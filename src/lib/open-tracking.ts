@@ -70,37 +70,35 @@ export async function updateOpenTrackingSettings(input: {
   const changes = parseUpdateOpenTrackingInput(input.payload);
   const now = input.now ?? new Date();
 
-  return db.transaction(async (tx) => {
-    const [membership] = await tx
-      .select({ role: orgMembers.role })
-      .from(orgMembers)
-      .where(
-        and(
-          eq(orgMembers.orgId, input.orgId),
-          eq(orgMembers.userId, input.actorUserId),
-        ),
-      )
-      .for("share");
-    if (!membership || !isOrgRole(membership.role)) {
-      throw new OpenTrackingSettingsError("MEMBERSHIP_REQUIRED");
-    }
-    requirePermission(membership.role, "openTracking.manage");
-    if (changes.enabled) {
-      parseOpenTrackingSigningKey();
-      openTrackingPublicUrl();
-    }
+  const [membership] = await db
+    .select({ role: orgMembers.role })
+    .from(orgMembers)
+    .where(
+      and(
+        eq(orgMembers.orgId, input.orgId),
+        eq(orgMembers.userId, input.actorUserId),
+      ),
+    )
+    .limit(1);
+  if (!membership || !isOrgRole(membership.role)) {
+    throw new OpenTrackingSettingsError("MEMBERSHIP_REQUIRED");
+  }
+  requirePermission(membership.role, "openTracking.manage");
+  if (changes.enabled) {
+    parseOpenTrackingSigningKey();
+    openTrackingPublicUrl();
+  }
 
-    const [updated] = await tx
-      .update(orgs)
-      .set({ openTrackingEnabled: changes.enabled, updatedAt: now })
-      .where(eq(orgs.id, input.orgId))
-      .returning({
-        enabled: orgs.openTrackingEnabled,
-        updatedAt: orgs.updatedAt,
-      });
-    if (!updated) throw new OpenTrackingSettingsError("MEMBERSHIP_REQUIRED");
-    return updated;
-  });
+  const [updated] = await db
+    .update(orgs)
+    .set({ openTrackingEnabled: changes.enabled, updatedAt: now })
+    .where(eq(orgs.id, input.orgId))
+    .returning({
+      enabled: orgs.openTrackingEnabled,
+      updatedAt: orgs.updatedAt,
+    });
+  if (!updated) throw new OpenTrackingSettingsError("MEMBERSHIP_REQUIRED");
+  return updated;
 }
 
 export async function recordOpenTrackingHit(input: {

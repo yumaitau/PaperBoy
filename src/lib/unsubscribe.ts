@@ -26,22 +26,25 @@ export async function unsubscribe(input: {
   if (!contactId) throw new UnsubscribeError();
   const now = input.now ?? new Date();
 
-  return db.transaction(async (tx) => {
-    const [target] = await tx
-      .select({
-        email: contacts.email,
-        orgId: contacts.orgId,
-        unsubscribedAt: contacts.unsubscribedAt,
-      })
-      .from(contacts)
-      .where(eq(contacts.id, contactId))
-      .for("update");
-    if (!target) throw new UnsubscribeError();
+  const [target] = await db
+    .select({
+      email: contacts.email,
+      orgId: contacts.orgId,
+      unsubscribedAt: contacts.unsubscribedAt,
+    })
+    .from(contacts)
+    .where(eq(contacts.id, contactId))
+    .limit(1);
+  if (!target) throw new UnsubscribeError();
 
-    await tx
+  // Both writes are idempotent (coalesce keeps the first unsubscribe time; the
+  // suppression upsert never downgrades bounced/complained), so a concurrent
+  // unsubscribe needs no lock. The batch keeps contact and suppression in step.
+  await db.batch([
+    db
       .update(contacts)
       .set({
-        unsubscribedAt: sql`coalesce(${contacts.unsubscribedAt}, ${now})`,
+        unsubscribedAt: sql`coalesce(${contacts.unsubscribedAt}, ${now.getTime()})`,
         updatedAt: now,
       })
       .where(
@@ -49,8 +52,8 @@ export async function unsubscribe(input: {
           eq(contacts.orgId, target.orgId),
           eq(contacts.email, target.email),
         ),
-      );
-    await tx
+      ),
+    db
       .insert(emailSuppressions)
       .values({
         createdAt: now,
@@ -69,11 +72,11 @@ export async function unsubscribe(input: {
           updatedAt: now,
         },
         target: [emailSuppressions.orgId, emailSuppressions.email],
-      });
+      }),
+  ]);
 
-    return {
-      replayed: target.unsubscribedAt !== null,
-      unsubscribedAt: target.unsubscribedAt ?? now,
-    };
-  });
+  return {
+    replayed: target.unsubscribedAt !== null,
+    unsubscribedAt: target.unsubscribedAt ?? now,
+  };
 }

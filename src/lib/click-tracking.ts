@@ -70,48 +70,46 @@ export async function updateDomainClickTracking(input: {
 }): Promise<DomainClickTrackingSettings> {
   const changes = parseUpdateDomainClickTrackingInput(input.payload);
   const now = input.now ?? new Date();
-  return db.transaction(async (tx) => {
-    const [membership] = await tx
-      .select({ role: orgMembers.role })
-      .from(orgMembers)
-      .where(
-        and(
-          eq(orgMembers.orgId, input.orgId),
-          eq(orgMembers.userId, input.actorUserId),
-        ),
-      )
-      .for("share");
-    if (!membership || !isOrgRole(membership.role)) {
-      throw new ClickTrackingError("MEMBERSHIP_REQUIRED");
-    }
-    requirePermission(membership.role, "domains.verify");
-    // Normalise once more inside the transaction boundary.
-    const trackingSubdomain =
-      changes.trackingSubdomain === null
-        ? null
-        : parseTrackingSubdomain(changes.trackingSubdomain);
-    const [updated] = await tx
-      .update(domains)
-      .set({
-        clickTrackingEnabled: changes.enabled,
-        clickTrackingSubdomain: trackingSubdomain,
-        updatedAt: now,
-      })
-      .where(
-        and(eq(domains.id, input.domainId), eq(domains.orgId, input.orgId)),
-      )
-      .returning({
-        enabled: domains.clickTrackingEnabled,
-        trackingSubdomain: domains.clickTrackingSubdomain,
-        updatedAt: domains.updatedAt,
-      });
-    if (!updated) throw new ClickTrackingError("NOT_FOUND");
-    return {
-      enabled: updated.enabled ?? false,
-      trackingSubdomain: updated.trackingSubdomain,
-      updatedAt: updated.updatedAt,
-    };
-  });
+  const [membership] = await db
+    .select({ role: orgMembers.role })
+    .from(orgMembers)
+    .where(
+      and(
+        eq(orgMembers.orgId, input.orgId),
+        eq(orgMembers.userId, input.actorUserId),
+      ),
+    )
+    .limit(1);
+  if (!membership || !isOrgRole(membership.role)) {
+    throw new ClickTrackingError("MEMBERSHIP_REQUIRED");
+  }
+  requirePermission(membership.role, "domains.verify");
+  // Normalise once more before writing.
+  const trackingSubdomain =
+    changes.trackingSubdomain === null
+      ? null
+      : parseTrackingSubdomain(changes.trackingSubdomain);
+  const [updated] = await db
+    .update(domains)
+    .set({
+      clickTrackingEnabled: changes.enabled,
+      clickTrackingSubdomain: trackingSubdomain,
+      updatedAt: now,
+    })
+    .where(
+      and(eq(domains.id, input.domainId), eq(domains.orgId, input.orgId)),
+    )
+    .returning({
+      enabled: domains.clickTrackingEnabled,
+      trackingSubdomain: domains.clickTrackingSubdomain,
+      updatedAt: domains.updatedAt,
+    });
+  if (!updated) throw new ClickTrackingError("NOT_FOUND");
+  return {
+    enabled: updated.enabled ?? false,
+    trackingSubdomain: updated.trackingSubdomain,
+    updatedAt: updated.updatedAt,
+  };
 }
 
 export async function recordClickTrackingHit(input: {
