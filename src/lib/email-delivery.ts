@@ -1,7 +1,12 @@
 import MailComposer from "nodemailer/lib/mail-composer";
 import { mimeContentIds, rewriteMimeCidReferences } from "@/lib/mime-content-ids";
 
-export const CLOUDFLARE_EMAIL_MAX_BYTES = 5 * 1024 * 1024;
+/** Cloudflare Email Service total message limit (body + attachments). */
+export const CLOUDFLARE_EMAIL_MAX_BYTES = 25 * 1024 * 1024;
+/** Cloudflare's SMTP relay still caps the MIME-encoded message at 5 MiB. */
+export const CLOUDFLARE_EMAIL_SMTP_MAX_BYTES = 5 * 1024 * 1024;
+/** Cloudflare Email Service recipient limit across to, cc and bcc. */
+export const CLOUDFLARE_EMAIL_MAX_RECIPIENTS = 50;
 
 export type DeliveryAttachment = {
   content: Buffer;
@@ -24,7 +29,7 @@ export type DeliveryMessage = {
 };
 
 export class DeliveryProviderError extends Error {
-  constructor(readonly code: "MESSAGE_TOO_LARGE") {
+  constructor(readonly code: "MESSAGE_TOO_LARGE" | "TOO_MANY_RECIPIENTS") {
     super(code);
     this.name = "DeliveryProviderError";
   }
@@ -110,16 +115,53 @@ async function buildMimeMessage(
 }
 
 /**
+ * Enforce Cloudflare Email Service limits: at most 50 recipients across
+ * to/cc/bcc, and at most 25 MiB in total, counting attachment bytes (before
+ * any transfer encoding), bodies, subject, addresses and headers.
+ */
+export function assertCloudflareEmailLimits(message: DeliveryMessage): void {
+  const recipients =
+    message.to.length + (message.cc?.length ?? 0) + (message.bcc?.length ?? 0);
+  if (recipients > CLOUDFLARE_EMAIL_MAX_RECIPIENTS) {
+    throw new DeliveryProviderError("TOO_MANY_RECIPIENTS");
+  }
+
+  const text = (value: string | null | undefined) =>
+    value ? Buffer.byteLength(value, "utf8") : 0;
+  let total =
+    text(message.from) +
+    text(message.subject) +
+    text(message.html) +
+    text(message.text) +
+    [...message.to, ...(message.cc ?? []), ...(message.bcc ?? []), ...(message.replyTo ?? [])]
+      .reduce((sum, address) => sum + text(address), 0) +
+    Object.entries(message.headers ?? {})
+      .reduce((sum, [name, value]) => sum + text(name) + text(value), 0);
+  for (const attachment of message.attachments) {
+    total +=
+      attachment.content.byteLength +
+      text(attachment.filename) +
+      text(attachment.contentType) +
+      text(attachment.contentId);
+  }
+  if (total > CLOUDFLARE_EMAIL_MAX_BYTES) {
+    throw new DeliveryProviderError("MESSAGE_TOO_LARGE");
+  }
+}
+
+/**
  * Convert validated fields into Cloudflare's unsigned structured send payload,
  * including envelope BCC, reply_to, custom headers, and Base64/CID attachments.
  * Omit absent optional fields and leave Date/signing to the provider. This does
- * not submit mail; throw MESSAGE_TOO_LARGE when serialized JSON exceeds 5 MiB.
+ * not submit mail; throw MESSAGE_TOO_LARGE above 25 MiB total and
+ * TOO_MANY_RECIPIENTS above 50 recipients (`assertCloudflareEmailLimits`).
  */
 export function prepareCloudflareEmailMessage(message: DeliveryMessage) {
+  assertCloudflareEmailLimits(message);
   const cc = message.cc ?? [];
   const bcc = message.bcc ?? [];
   const customHeaders = message.headers ?? {};
-  const payload = {
+  return {
     attachments: message.attachments.map((attachment) => ({
       content: attachment.content.toString("base64"),
       ...(attachment.contentId
@@ -145,13 +187,4 @@ export function prepareCloudflareEmailMessage(message: DeliveryMessage) {
     ...(message.text === null ? {} : { text: message.text }),
     to: message.to,
   };
-
-  if (
-    Buffer.byteLength(JSON.stringify(payload), "utf8") >
-    CLOUDFLARE_EMAIL_MAX_BYTES
-  ) {
-    throw new DeliveryProviderError("MESSAGE_TOO_LARGE");
-  }
-
-  return payload;
 }

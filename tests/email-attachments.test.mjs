@@ -361,14 +361,15 @@ test("Cloudflare receives structured Base64 attachments without Date or DKIM", a
       prepareCloudflareEmailMessage({
         attachments: [
           {
-            content: Buffer.alloc(4 * 1024 * 1024),
+            // Cloudflare Email Service allows 25 MiB in total.
+            content: Buffer.alloc(25 * 1024 * 1024),
             contentType: "application/octet-stream",
             filename: "provider-too-large.bin",
           },
         ],
         from: "sender@example.com",
         html: null,
-        subject: "Too large after Base64",
+        subject: "Over the 25 MiB total",
         text: "Body",
         to: ["reader@example.net"],
       }),
