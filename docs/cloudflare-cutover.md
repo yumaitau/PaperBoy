@@ -20,6 +20,36 @@ verification and Justin's approval**.
 | 10:3x | Inbound to snagspot.app stored in D1; email.received webhook delivered to app.snagspot.app (204) |
 | 12-08 22:3x | `scopestack.yumait.au` onboarded (15th sender): probe DKIM pass (d=scopestack.yumait.au) + DMARC pass; live API send `sent`. ScopeStack yarn Worker `scopestack-yarndigi` `PAPERBOY_FROM_EMAIL` changed from `@scopestack.yarndigi.com.au` (Yarndigi account, cannot be signed from Yuma) to `ScopeStack <no-reply@scopestack.yumait.au>` |
 
+## AWS teardown (2026-12-08 ~23:20 UTC, approved by Justin; 7-day watch waived)
+
+PR #139 merged (829a611) and production redeployed from `main`; API, live send
+(`cloudflare-email`, sent), cron heartbeat and Worker errors (0) verified first.
+Final `pg_dump -Fc` (sha256 754275d3…, 11,633 messages, pg_restore-verified)
+plus both buckets' current objects are archived off-AWS on Justin's Mac
+(`~/code-projects/archives/paperboy-aws/`).
+
+Removed:
+- EC2 `yumait-internal-apps`: containers paperboy-web, paperboy-jobs, Postgres
+  `postgres-okly7…`, Redis `qtzirbw6…` (PaperBoy's own Redis); their volumes,
+  network and images. kunthi (app/queue/scheduler, kunthi-pg, kunthi-redis
+  `vicehiacc…`), blaksmith and blakwattle untouched and healthy.
+- SES ap-northeast-1: receipt rule set `paperboy-inbound`, identity `snagspot.app`.
+- Lambdas `paperboy-inbound-forwarder`, `snagspot-hello-forwarder`, their log
+  groups and IAM roles.
+- S3 `paperboy-inbound-…-ap-northeast-1` and `paperboy-attachments-…-ap-southeast-2`
+  (all versions).
+- IAM inline policies `PaperBoyAttachmentsS3`, `PaperBoyInboundS3`,
+  `PaperBoySesVerifiedDomainSend` on `BlakSmithProductionEC2Role` (role kept).
+- SSM parameter `/paperboy/bootstrap/...`.
+
+Kept: SES ap-southeast-2 identities. They are not PaperBoy-only: `yumaos-inbound`
+(beta.autmin.net) is active there, and `YumaLaraApps` (AmazonSESFullAccess) and
+`rangeros-bedrock-haiku-user` (`rangeros-ses-send`) can send through SES.
+Coolify still lists the deleted PaperBoy resources in its UI; delete those
+entries there (the containers are already gone, so nothing will restart).
+
+Rollback to AWS is no longer possible; D1 is the system of record.
+
 Fix found during cutover: only formerly-SES orgs move to `cloudflare-email`. The
 empty "Josh Luongo's workspace" was reverted to `smtp`, because two
 provider-managed orgs make unowned recipient domains ambiguous (rejected).
