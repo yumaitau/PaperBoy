@@ -10,12 +10,10 @@ import {
   providerEventIngestions,
 } from "@/db/schema";
 import { isOrgRole, requirePermission } from "@/lib/authorization";
-import {
-  AWS_SES_MAX_EVENT_BYTES,
-  mapAwsSesEvent,
-} from "@/lib/aws-ses-adapter";
+import { AWS_SES_MAX_EVENT_BYTES, mapAwsSesEvent } from "@/lib/aws-ses-adapter";
 import { normalizeEmailAddress } from "@/lib/email-core";
-import { insertMessageEvent } from "@/lib/message-events";
+import { messageEventStatements } from "@/lib/message-events";
+import { isPostgresErrorCode } from "@/lib/postgres-errors";
 import { OutboundProviderEventError } from "@/lib/outbound-provider-event-core";
 import type {
   LiveOutboundProvider,
@@ -34,6 +32,8 @@ export type OutboundProviderEventIngestionResult = {
 };
 
 export { OutboundProviderEventError } from "@/lib/outbound-provider-event-core";
+
+type BatchStatement = Parameters<typeof db.batch>[0][number];
 
 type IngestInput = {
   now?: Date;
@@ -115,156 +115,176 @@ async function ingest(input: IngestInput & { actorUserId?: string | null }) {
   const { payloadSha256 } = serializedPayload(input.payload);
   const mapped = mappedEvents(input, receivedAt);
 
-  return db.transaction(async (tx) => {
-    const [organization] = await tx
-      .select({ id: orgs.id })
-      .from(orgs)
-      .where(eq(orgs.id, input.orgId))
-      .for("update");
-    if (!organization) {
+  // D1 has no interactive transactions or row locks: reads first, then each new
+  // event (+ webhook fan-out), its suppressions and its ingestion row commit
+  // in one batch. A concurrent duplicate trips the provider-event unique index,
+  // rolling back the batch; the retry reads the winner's rows as replays.
+  try {
+    return await ingestMapped(input, receivedAt, payloadSha256, mapped);
+  } catch (error) {
+    if (!isPostgresErrorCode(error, "23505")) throw error;
+    return ingestMapped(input, receivedAt, payloadSha256, mapped);
+  }
+}
+
+async function ingestMapped(
+  input: IngestInput & { actorUserId?: string | null },
+  receivedAt: Date,
+  payloadSha256: string,
+  mapped: ReturnType<typeof mappedEvents>,
+): Promise<OutboundProviderEventIngestionResult[]> {
+  const statements: BatchStatement[] = [];
+  const [organization] = await db
+    .select({ id: orgs.id })
+    .from(orgs)
+    .where(eq(orgs.id, input.orgId))
+    .limit(1);
+  if (!organization) {
+    throw new OutboundProviderEventError("NO_MATCHING_MESSAGE");
+  }
+  if (input.actorUserId !== undefined) {
+    if (!input.actorUserId) {
+      throw new OutboundProviderEventError("MEMBERSHIP_REQUIRED");
+    }
+    const [membership] = await db
+      .select({ role: orgMembers.role })
+      .from(orgMembers)
+      .where(
+        and(
+          eq(orgMembers.orgId, input.orgId),
+          eq(orgMembers.userId, input.actorUserId),
+        ),
+      )
+      .limit(1);
+    if (!membership || !isOrgRole(membership.role)) {
+      throw new OutboundProviderEventError("MEMBERSHIP_REQUIRED");
+    }
+    requirePermission(membership.role, "feedback.ingest");
+  }
+
+  const results: OutboundProviderEventIngestionResult[] = [];
+  for (const [index, providerEvent] of mapped.entries()) {
+    const providerEventId =
+      providerEvent.providerEventId ?? `${payloadSha256}:${index}`;
+    const [existing] = await db
+      .select({
+        createdAt: providerEventIngestions.createdAt,
+        eventId: providerEventIngestions.eventId,
+        messageId: providerEventIngestions.messageId,
+        payloadSha256: providerEventIngestions.payloadSha256,
+        suppressionCount: providerEventIngestions.suppressionCount,
+        type: events.type,
+      })
+      .from(providerEventIngestions)
+      .innerJoin(events, eq(events.id, providerEventIngestions.eventId))
+      .where(
+        and(
+          eq(providerEventIngestions.orgId, input.orgId),
+          eq(providerEventIngestions.provider, input.provider),
+          eq(providerEventIngestions.providerEventId, providerEventId),
+        ),
+      )
+      .limit(1);
+    if (existing) {
+      if (existing.payloadSha256 !== payloadSha256) {
+        throw new OutboundProviderEventError("INVALID_EVENT");
+      }
+      if (
+        existing.type !== "bounced" &&
+        existing.type !== "complained" &&
+        existing.type !== "deferred" &&
+        existing.type !== "delivered"
+      ) {
+        throw new OutboundProviderEventError("INVALID_EVENT");
+      }
+      results.push({
+        createdAt: existing.createdAt,
+        eventId: existing.eventId,
+        messageId: existing.messageId,
+        provider: input.provider,
+        providerEventId,
+        replayed: true,
+        suppressionCount: existing.suppressionCount,
+        type: existing.type,
+      });
+      continue;
+    }
+
+    const conditions = [
+      eq(messages.orgId, input.orgId),
+      eq(messages.outboundProvider, input.provider),
+    ];
+    if (providerEvent.messageId) {
+      conditions.push(eq(messages.id, providerEvent.messageId));
+    } else if (providerEvent.providerMessageId) {
+      conditions.push(
+        eq(messages.providerMessageId, providerEvent.providerMessageId),
+      );
+    } else {
       throw new OutboundProviderEventError("NO_MATCHING_MESSAGE");
     }
-    if (input.actorUserId !== undefined) {
-      if (!input.actorUserId) {
-        throw new OutboundProviderEventError("MEMBERSHIP_REQUIRED");
-      }
-      const [membership] = await tx
-        .select({ role: orgMembers.role })
-        .from(orgMembers)
-        .where(
-          and(
-            eq(orgMembers.orgId, input.orgId),
-            eq(orgMembers.userId, input.actorUserId),
-          ),
-        )
-        .limit(1);
-      if (!membership || !isOrgRole(membership.role)) {
-        throw new OutboundProviderEventError("MEMBERSHIP_REQUIRED");
-      }
-      requirePermission(membership.role, "feedback.ingest");
+    const candidates = await db
+      .select({
+        id: messages.id,
+        providerMessageId: messages.providerMessageId,
+        status: messages.status,
+        to: messages.to,
+        cc: messages.cc,
+        bcc: messages.bcc,
+      })
+      .from(messages)
+      .where(and(...conditions))
+      .limit(2);
+    if (
+      candidates.length === 1 &&
+      providerEvent.messageId &&
+      candidates[0].id === providerEvent.messageId &&
+      candidates[0].providerMessageId === null &&
+      (candidates[0].status === "sending" || candidates[0].status === "queued")
+    ) {
+      throw new OutboundProviderEventError("MESSAGE_DELIVERY_PENDING");
     }
+    if (
+      candidates.length !== 1 ||
+      !providerEvent.providerMessageId ||
+      candidates[0].providerMessageId !== providerEvent.providerMessageId
+    ) {
+      throw new OutboundProviderEventError("NO_MATCHING_MESSAGE");
+    }
+    const message = candidates[0];
+    const recipientSet = new Set(
+      [...message.to, ...message.cc, ...message.bcc].flatMap(
+        (recipient) => normalizeEmailAddress(recipient) ?? [],
+      ),
+    );
+    const suppressions = (providerEvent.suppressions ?? []).filter(
+      (suppression, suppressionIndex, all) =>
+        recipientSet.has(suppression.email) &&
+        all.findIndex((candidate) => candidate.email === suppression.email) ===
+          suppressionIndex,
+    );
+    const occurredAt = safeOccurredAt(providerEvent.occurredAt, receivedAt);
+    const event = messageEventStatements({
+      createdAt: occurredAt,
+      data: {
+        ...providerEvent.data,
+        suppression_count: suppressions.length,
+      },
+      messageId: message.id,
+      type: providerEvent.type,
+    });
+    statements.push(...event.statements);
 
-    const results: OutboundProviderEventIngestionResult[] = [];
-    for (const [index, providerEvent] of mapped.entries()) {
-      const providerEventId =
-        providerEvent.providerEventId ?? `${payloadSha256}:${index}`;
-      const [existing] = await tx
-        .select({
-          createdAt: providerEventIngestions.createdAt,
-          eventId: providerEventIngestions.eventId,
-          messageId: providerEventIngestions.messageId,
-          payloadSha256: providerEventIngestions.payloadSha256,
-          suppressionCount: providerEventIngestions.suppressionCount,
-          type: events.type,
-        })
-        .from(providerEventIngestions)
-        .innerJoin(events, eq(events.id, providerEventIngestions.eventId))
-        .where(
-          and(
-            eq(providerEventIngestions.orgId, input.orgId),
-            eq(providerEventIngestions.provider, input.provider),
-            eq(providerEventIngestions.providerEventId, providerEventId),
-          ),
-        )
-        .limit(1);
-      if (existing) {
-        if (existing.payloadSha256 !== payloadSha256) {
-          throw new OutboundProviderEventError("INVALID_EVENT");
-        }
-        if (
-          existing.type !== "bounced" &&
-          existing.type !== "complained" &&
-          existing.type !== "deferred" &&
-          existing.type !== "delivered"
-        ) {
-          throw new OutboundProviderEventError("INVALID_EVENT");
-        }
-        results.push({
-          createdAt: existing.createdAt,
-          eventId: existing.eventId,
-          messageId: existing.messageId,
-          provider: input.provider,
-          providerEventId,
-          replayed: true,
-          suppressionCount: existing.suppressionCount,
-          type: existing.type,
-        });
-        continue;
-      }
-
-      const conditions = [
-        eq(messages.orgId, input.orgId),
-        eq(messages.outboundProvider, input.provider),
-      ];
-      if (providerEvent.messageId) {
-        conditions.push(eq(messages.id, providerEvent.messageId));
-      } else if (providerEvent.providerMessageId) {
-        conditions.push(
-          eq(messages.providerMessageId, providerEvent.providerMessageId),
-        );
-      } else {
-        throw new OutboundProviderEventError("NO_MATCHING_MESSAGE");
-      }
-      const candidates = await tx
-        .select({
-          id: messages.id,
-          providerMessageId: messages.providerMessageId,
-          status: messages.status,
-          to: messages.to,
-          cc: messages.cc,
-          bcc: messages.bcc,
-        })
-        .from(messages)
-        .where(and(...conditions))
-        .limit(2);
-      if (
-        candidates.length === 1 &&
-        providerEvent.messageId &&
-        candidates[0].id === providerEvent.messageId &&
-        candidates[0].providerMessageId === null &&
-        (candidates[0].status === "sending" || candidates[0].status === "queued")
-      ) {
-        throw new OutboundProviderEventError("MESSAGE_DELIVERY_PENDING");
-      }
-      if (
-        candidates.length !== 1 ||
-        !providerEvent.providerMessageId ||
-        candidates[0].providerMessageId !== providerEvent.providerMessageId
-      ) {
-        throw new OutboundProviderEventError("NO_MATCHING_MESSAGE");
-      }
-      const message = candidates[0];
-      const recipientSet = new Set(
-        [...message.to, ...message.cc, ...message.bcc].flatMap(
-          (recipient) => normalizeEmailAddress(recipient) ?? [],
-        ),
-      );
-      const suppressions = (providerEvent.suppressions ?? []).filter(
-        (suppression, suppressionIndex, all) =>
-          recipientSet.has(suppression.email) &&
-          all.findIndex(
-            (candidate) => candidate.email === suppression.email,
-          ) === suppressionIndex,
-      );
-      const occurredAt = safeOccurredAt(providerEvent.occurredAt, receivedAt);
-      const event = await insertMessageEvent(tx, {
-        createdAt: occurredAt,
-        data: {
-          ...providerEvent.data,
-          suppression_count: suppressions.length,
-        },
-        messageId: message.id,
-        type: providerEvent.type,
-      });
-
-      for (const suppression of suppressions) {
-        await tx
+    for (const suppression of suppressions) {
+      statements.push(
+        db
           .insert(emailSuppressions)
           .values({
             createdAt: occurredAt,
             email: suppression.email,
             orgId: input.orgId,
             reason: suppression.reason,
+            updatedAt: occurredAt,
           })
           .onConflictDoUpdate({
             set: {
@@ -272,32 +292,37 @@ async function ingest(input: IngestInput & { actorUserId?: string | null }) {
               updatedAt: occurredAt,
             },
             target: [emailSuppressions.orgId, emailSuppressions.email],
-          });
-      }
+          }),
+      );
+    }
 
-      await tx.insert(providerEventIngestions).values({
+    statements.push(
+      db.insert(providerEventIngestions).values({
         createdAt: receivedAt,
-        eventId: event.id,
+        eventId: event.eventId,
         messageId: message.id,
         orgId: input.orgId,
         payloadSha256,
         provider: input.provider,
         providerEventId,
         suppressionCount: suppressions.length,
-      });
-      results.push({
-        createdAt: receivedAt,
-        eventId: event.id,
-        messageId: message.id,
-        provider: input.provider,
-        providerEventId,
-        replayed: false,
-        suppressionCount: suppressions.length,
-        type: providerEvent.type,
-      });
-    }
-    return results;
-  });
+      }),
+    );
+    results.push({
+      createdAt: receivedAt,
+      eventId: event.eventId,
+      messageId: message.id,
+      provider: input.provider,
+      providerEventId,
+      replayed: false,
+      suppressionCount: suppressions.length,
+      type: providerEvent.type,
+    });
+  }
+  if (statements.length > 0) {
+    await db.batch(statements as [BatchStatement, ...BatchStatement[]]);
+  }
+  return results;
 }
 
 export async function ingestOutboundProviderEvent(
