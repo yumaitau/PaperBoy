@@ -43,8 +43,11 @@ API keys are stored hashed and migrate verbatim, so callers need no change.
      be onboarded there, or keep SES for it. Decide before cutover.
    - yumait.au has `p=reject; adkim=s; aspf=s`. DKIM must align strictly (d=yumait.au).
      Verify `dkim=pass header.d=yumait.au` and `dmarc=pass` before proceeding.
-6. Switch each org's outbound provider to `cloudflare-email` in the copied data
-   (step 8 below runs against D1, so do it after import), or via the API after cutover.
+6. After import, switch only the orgs that used Amazon SES to `cloudflare-email`:
+   `UPDATE orgs SET outbound_provider='cloudflare-email' WHERE outbound_provider='aws-ses'`.
+   Leave other orgs alone: inbound routing for domains without a PaperBoy domain
+   row needs exactly one provider-managed org, so converting an unused workspace
+   too makes every such recipient ambiguous and it is rejected.
 7. Deploy the Worker **without** the custom domain: `bun run build:vinext && cf-vault cf deploy`.
 
 ## Phase 1: cutover (maintenance window, about 15 minutes)

@@ -37,23 +37,40 @@ export async function handleInboundEmail(
   }
 
   const raw = await new Response(message.raw).text();
-  if (inboundSinkholeReasonFromPayload({ email: raw })) {
+  const recipientDomain = message.to.split("@").pop()?.toLowerCase() ?? "?";
+  // Outcome log: recipient domain and result only, never addresses or content.
+  const outcome = (result: string, detail?: string) =>
+    console.log(
+      JSON.stringify({ inbound: result, domain: recipientDomain, ...(detail ? { detail } : {}) }),
+    );
+
+  const sinkhole = inboundSinkholeReasonFromPayload({ email: raw });
+  if (sinkhole) {
+    outcome("discarded", sinkhole);
     return; // Bounces and auto-replies are accepted and dropped, as before.
   }
 
   const recipient = message.to.toLowerCase();
   const orgId = await findLiveOrgForInboundRecipients([recipient]);
   if (!orgId) {
+    outcome("rejected", "no organisation owns this recipient domain");
     message.setReject("Unknown recipient.");
     return;
   }
 
   try {
-    await receiveInboundEmail({
+    const result = await receiveInboundEmail({
       envelopeRecipients: [recipient],
       payload: { email: raw },
       principal: { environment: "live", orgId },
     });
+    outcome("discarded" in result ? "discarded" : "stored");
+  } catch (error) {
+    outcome(
+      "failed",
+      error instanceof Error ? `${error.name}: ${error.message.split("\n")[0]?.slice(0, 200)}` : "unknown",
+    );
+    throw error;
   } finally {
     await flushJobDispatches();
   }
