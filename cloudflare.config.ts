@@ -27,6 +27,8 @@ const ENVIRONMENTS = {
     queue: "paperboy-preview-jobs",
     dlq: "paperboy-preview-jobs-dlq",
     domains: [] as string[],
+    // Preview only sends from the already-onboarded test domain.
+    senderDomains: "yumait.com.au,indigi.link",
   },
   production: {
     name: "paperboy",
@@ -38,6 +40,9 @@ const ENVIRONMENTS = {
     dlq: "paperboy-jobs-dlq",
     // Attached only at cutover; until then production traffic stays on EC2.
     domains: [] as string[],
+    // Every From domain onboarded in Cloudflare Email Sending (see docs/cloudflare-cutover.md).
+    senderDomains:
+      "rangeros.com.au,yumait.au,complianceondemand.com.au,snagspot.app,autmin.net,beta.autmin.net,billing.yumait.com.au,yumait.com.au,grick.au,indigi.link,wildtrack360.com.au,connect.yumait.com.au,upload.yumait.com.au,banksia.yumait.au",
   },
 } as const;
 
@@ -71,6 +76,7 @@ export default defineConfig(({ mode }) => {
         PAPERBOY_FIXED_TIME_ZONE: bindings.text("Australia/Sydney"),
         PAPERBOY_ATTACHMENT_STORAGE_DRIVER: bindings.text("r2"),
         PAPERBOY_ATTACHMENT_S3_PREFIX: bindings.text("attachments"),
+        PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS: bindings.text(target.senderDomains),
         BETTER_AUTH_SECRET: bindings.secret(),
         PAPERBOY_DKIM_ENCRYPTION_KEY: bindings.secret(),
         PAPERBOY_WEBHOOK_ENCRYPTION_KEY: bindings.secret(),

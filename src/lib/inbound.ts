@@ -245,12 +245,15 @@ export async function findLiveOrgForInboundRecipients(
   }
 
   if (matches.length === 0) {
-    const sesOrganizations = await db
+    // Orgs whose default provider owns sender identity (SES identities or
+    // Cloudflare Email Sending onboarded domains) may receive for domains that
+    // have no PaperBoy domain row; authorizeInboundRecipient checks each.
+    const providerManagedOrganizations = await db
       .select({ id: orgs.id })
       .from(orgs)
-      .where(eq(orgs.outboundProvider, "aws-ses"));
+      .where(inArray(orgs.outboundProvider, ["aws-ses", "cloudflare-email"]));
 
-    for (const organization of sesOrganizations) {
+    for (const organization of providerManagedOrganizations) {
       if (!(await checkOrganization(organization.id))) {
         return null;
       }
