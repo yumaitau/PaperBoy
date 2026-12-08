@@ -274,32 +274,37 @@ export async function sendCustomEvent(input: {
     contactEmail = definition.email;
   }
 
-  return db.transaction(async (tx) => {
-    const [existing] = await tx
-      .select({ id: customEvents.id, name: customEvents.name, schema: customEvents.schema })
-      .from(customEvents)
-      .where(
-        and(
-          eq(customEvents.orgId, input.orgId),
-          sql`lower(${customEvents.name}) = lower(${definition.event})`,
-        ),
-      )
-      .limit(1);
+  const [existing] = await db
+    .select({ id: customEvents.id, name: customEvents.name, schema: customEvents.schema })
+    .from(customEvents)
+    .where(
+      and(
+        eq(customEvents.orgId, input.orgId),
+        sql`lower(${customEvents.name}) = lower(${definition.event})`,
+      ),
+    )
+    .limit(1);
 
-    if (existing) {
-      const issues = validateEventPayload(existing.schema, definition.payload);
-      if (issues.length > 0) {
-        throw new CustomEventError("VALIDATION_ERROR", issues.slice(0, 100));
-      }
+  if (existing) {
+    const issues = validateEventPayload(existing.schema, definition.payload);
+    if (issues.length > 0) {
+      throw new CustomEventError("VALIDATION_ERROR", issues.slice(0, 100));
     }
+  }
 
-    const [occurrence] = await tx
+  const occurrenceId = crypto.randomUUID();
+  const name = existing?.name ?? definition.event;
+  // The occurrence and the runs of every enabled automation it triggers commit
+  // together; the trigger set is read inside the same atomic batch.
+  const [inserted] = await db.batch([
+    db
       .insert(customEventOccurrences)
       .values({
         contactEmail,
         createdAt: now,
         eventId: existing?.id ?? null,
-        name: existing?.name ?? definition.event,
+        id: occurrenceId,
+        name,
         orgId: input.orgId,
         payload: definition.payload,
       })
@@ -310,36 +315,29 @@ export async function sendCustomEvent(input: {
         id: customEventOccurrences.id,
         name: customEventOccurrences.name,
         payload: customEventOccurrences.payload,
-      });
+      }),
+    db.run(sql`
+      insert into ${automationRuns}
+        (id, org_id, automation_id, occurrence_id, status, created_at, updated_at)
+      select lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' ||
+               substr(hex(randomblob(2)), 2) || '-' ||
+               substr('89ab', 1 + (abs(random()) % 4), 1) ||
+               substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))),
+             ${input.orgId}, ${automations.id}, ${occurrenceId}, 'completed',
+             ${now.getTime()}, ${now.getTime()}
+      from ${automations}
+      where ${automations.orgId} = ${input.orgId}
+        and ${automations.status} = 'enabled'
+        and lower(${automations.triggerEvent}) = lower(${name})
+    `),
+  ]);
+  const [occurrence] = inserted;
 
-    if (!occurrence) {
-      throw new CustomEventError("EVENT_NOT_FOUND");
-    }
+  if (!occurrence) {
+    throw new CustomEventError("EVENT_NOT_FOUND");
+  }
 
-    const triggers = await tx
-      .select({ id: automations.id })
-      .from(automations)
-      .where(
-        and(
-          eq(automations.orgId, input.orgId),
-          eq(automations.status, "enabled"),
-          sql`lower(${automations.triggerEvent}) = lower(${occurrence.name})`,
-        ),
-      );
-
-    for (const trigger of triggers) {
-      await tx.insert(automationRuns).values({
-        automationId: trigger.id,
-        createdAt: now,
-        occurrenceId: occurrence.id,
-        orgId: input.orgId,
-        status: "completed",
-        updatedAt: now,
-      });
-    }
-
-    return occurrence;
-  });
+  return occurrence;
 }
 
 export async function listEventOccurrences(input: {
