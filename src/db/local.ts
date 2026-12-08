@@ -19,6 +19,9 @@ export type LocalDatabase = {
   close: () => void;
 };
 
+/** D1 limit: bound parameters per query. Enforced locally so tests catch it. */
+export const D1_MAX_BOUND_PARAMETERS = 100;
+
 const TRANSACTION_CONTROL = /^\s*(begin|commit|rollback|savepoint|release)\b/i;
 
 function run(
@@ -27,6 +30,11 @@ function run(
   params: unknown[],
   method: "run" | "all" | "values" | "get",
 ): { rows: unknown[] } {
+  if (params.length > D1_MAX_BOUND_PARAMETERS) {
+    throw new Error(
+      `D1 allows at most ${D1_MAX_BOUND_PARAMETERS} bound parameters per query (got ${params.length}).`,
+    );
+  }
   if (TRANSACTION_CONTROL.test(sql)) {
     throw new Error(
       "D1 does not support SQL transaction control statements; use db.batch().",

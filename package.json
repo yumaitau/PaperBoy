@@ -19,7 +19,7 @@
     "sdk:build": "tsc -p packages/sdk/tsconfig.json",
     "sdk:generate": "./scripts/generate-sdks.sh",
     "jobs": "bun src/jobs.ts",
-    "test": "bun test tests/*.test.mjs",
+    "test": "bun test tests/*.test.ts tests/*.test.mjs",
     "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "bun src/migrate.ts",
@@ -32,7 +32,6 @@
     "deploy:vinext": "vinext-cloudflare deploy"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1116.0",
     "@aws-sdk/client-sesv2": "^3.1116.0",
     "@aws-sdk/credential-providers": "^3.1116.0",
     "@better-auth/drizzle-adapter": "1.7.16",
@@ -48,7 +47,6 @@
     "@react-email/editor": "^1.7.10",
     "@vinext/cloudflare": "^1.5.1",
     "better-auth": "1.7.16",
-    "bullmq": "6.2.0",
     "chrono-node": "2.10.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
