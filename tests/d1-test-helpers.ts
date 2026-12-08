@@ -157,3 +157,13 @@ export function leaseHonouringQueue(local: LocalDatabase): BroadcastQueue & {
   queue.calls = calls;
   return queue;
 }
+
+/** Await a promise that must reject and return its error (bun lacks rejects.toSatisfy). */
+export async function rejection(promise: Promise<unknown>): Promise<unknown> {
+  try {
+    await promise;
+  } catch (error) {
+    return error;
+  }
+  throw new Error("Expected the promise to reject.");
+}
