@@ -1,11 +1,24 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import {
+  and,
+  eq,
+  getTableColumns,
+  gt,
+  inArray,
+  is,
+  isNull,
+  lte,
+  SQL,
+  sql,
+} from "drizzle-orm";
+import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import { db } from "@/db";
 import {
   broadcastRecipients,
   broadcasts,
   domains,
   emailSuppressions,
+  events,
   messageAttachments,
   messages,
   orgs,
@@ -39,7 +52,7 @@ import {
 import { authorizeSendingDomain } from "@/lib/domains";
 import { isOrganizationInviteMessage } from "@/lib/organization-invite-content";
 import type { providerVerifiedSenderDomains } from "@/lib/provider-sender-identities";
-import { insertMessageEvent } from "@/lib/message-events";
+import { messageEventStatements } from "@/lib/message-events";
 import { requestMessageJob } from "@/lib/job-queue";
 import {
   appendOpenTrackingPixel,
@@ -51,7 +64,7 @@ import {
   type OutboundProvider,
 } from "@/lib/outbound-provider-core";
 import { isPostgresErrorCode } from "@/lib/postgres-errors";
-import { consumeSendRateLimit } from "@/lib/rate-limits";
+import { sendRateLimitWindow } from "@/lib/rate-limits";
 import { materializeTemplateSendPayload } from "@/lib/templates";
 
 export {
@@ -92,12 +105,13 @@ export type QueuedMessageBatchItem =
 
 const IDEMPOTENCY_TTL_SECONDS = 24 * 60 * 60;
 
-function activeIdempotencyWindow() {
-  return sql`${messages.createdAt} > now() - (${IDEMPOTENCY_TTL_SECONDS} * interval '1 second')`;
+/** Keys created at or before this instant have expired (24 h TTL). */
+function idempotencyCutoff(now = new Date()): Date {
+  return new Date(now.getTime() - IDEMPOTENCY_TTL_SECONDS * 1000);
 }
 
-function expiredIdempotencyWindow() {
-  return sql`${messages.createdAt} <= now() - (${IDEMPOTENCY_TTL_SECONDS} * interval '1 second')`;
+function activeIdempotencyWindow() {
+  return gt(messages.createdAt, idempotencyCutoff());
 }
 
 function isUniqueViolation(error: unknown): boolean {
@@ -237,9 +251,393 @@ async function requireApiKeyCreatorCanSend(principal: MessageQueuePrincipal) {
   requirePermission(membership.role, "messages.send");
 }
 
+type BatchStatement = Parameters<typeof db.batch>[0][number];
+
+const createdSelection = {
+  createdAt: messages.createdAt,
+  deliveryMode: messages.deliveryMode,
+  domainId: messages.domainId,
+  environment: messages.environment,
+  id: messages.id,
+  nextAttemptAt: messages.nextAttemptAt,
+  provider: messages.outboundProvider,
+  status: messages.status,
+};
+
+/**
+ * `INSERT INTO table (...) SELECT <values> WHERE <guard>`: a single-row insert
+ * that only happens when `guard` holds at execution time. Values are encoded
+ * exactly like `.values()` (JSON, epoch-ms timestamps, booleans) and omitted
+ * columns take the same defaults. This is how D1 batches express "insert only
+ * if the invariant still holds" without row locks.
+ */
+function guardedInsert<TTable extends SQLiteTable>(
+  table: TTable,
+  values: Partial<TTable["$inferInsert"]>,
+  guard: SQL,
+) {
+  // Same column order and filtering drizzle uses for `.insert().select()`.
+  const columns = Object.entries(getTableColumns(table)).filter(
+    ([, column]) =>
+      !(column as unknown as { shouldDisableInsert(): boolean }).shouldDisableInsert(),
+  );
+  const row = columns.map(([key, column]) => {
+    const value = (values as Record<string, unknown>)[key];
+    if (value !== undefined) return sql.param(value, column);
+    if (column.default !== undefined && column.default !== null) {
+      return is(column.default, SQL) ? column.default : sql.param(column.default, column);
+    }
+    if (column.defaultFn) {
+      const generated = column.defaultFn();
+      return is(generated, SQL) ? generated : sql.param(generated, column);
+    }
+    if (column.onUpdateFn) {
+      const generated = column.onUpdateFn();
+      return is(generated, SQL) ? generated : sql.param(generated, column);
+    }
+    return sql`null`;
+  });
+  return db.insert(table).select(sql`select ${sql.join(row, sql`, `)} where ${guard}`);
+}
+
+/** Holds while the broadcast recipient lease is still current and unlinked. */
+function broadcastLeaseCurrent(
+  lease: BroadcastRecipientLease,
+  principal: MessageQueuePrincipal,
+): SQL {
+  return sql`exists (
+    select 1 from ${broadcastRecipients}
+    inner join ${broadcasts} on ${broadcasts.id} = ${broadcastRecipients.broadcastId}
+    where ${and(
+      eq(broadcastRecipients.id, lease.recipientId),
+      eq(broadcasts.id, lease.broadcastId),
+      eq(broadcasts.orgId, principal.orgId),
+      eq(broadcasts.environment, principal.environment),
+      isNull(broadcastRecipients.messageId),
+      eq(broadcastRecipients.status, "processing"),
+      eq(broadcastRecipients.updatedAt, lease.claimedAt),
+    )}
+  )`;
+}
+
+type BroadcastLeaseState =
+  | { kind: "available" }
+  | { kind: "linked"; message: QueuedMessageRow };
+
+type QueuedMessageRow = {
+  createdAt: Date;
+  deliveryMode: string;
+  domainId: string | null;
+  environment: string;
+  id: string;
+  nextAttemptAt: Date;
+  provider: string;
+  status: string;
+};
+
+/**
+ * Read the broadcast recipient for this lease. A recipient already linked to a
+ * message replays that message (reclaims never enqueue a second send); a stale
+ * or missing lease throws.
+ */
+async function readBroadcastLease(
+  lease: BroadcastRecipientLease,
+  principal: MessageQueuePrincipal,
+): Promise<BroadcastLeaseState> {
+  const [recipient] = await db
+    .select({
+      messageId: broadcastRecipients.messageId,
+      status: broadcastRecipients.status,
+      updatedAt: broadcastRecipients.updatedAt,
+    })
+    .from(broadcastRecipients)
+    .innerJoin(broadcasts, eq(broadcasts.id, broadcastRecipients.broadcastId))
+    .where(
+      and(
+        eq(broadcastRecipients.id, lease.recipientId),
+        eq(broadcasts.id, lease.broadcastId),
+        eq(broadcasts.orgId, principal.orgId),
+        eq(broadcasts.environment, principal.environment),
+      ),
+    )
+    .limit(1);
+  if (!recipient) throw new Error("Broadcast recipient is unavailable.");
+  if (recipient.messageId) {
+    const [existing] = await db
+      .select(createdSelection)
+      .from(messages)
+      .where(eq(messages.id, recipient.messageId))
+      .limit(1);
+    if (!existing) throw new Error("Broadcast message is unavailable.");
+    return { kind: "linked", message: existing };
+  }
+  if (
+    recipient.status !== "processing" ||
+    recipient.updatedAt.getTime() !== lease.claimedAt.getTime()
+  ) {
+    throw new Error("Broadcast recipient lease is no longer current.");
+  }
+  return { kind: "available" };
+}
+
+async function readRecipientSuppressions(orgId: string, normalized: string[]) {
+  return db
+    .select({
+      email: emailSuppressions.email,
+      reason: emailSuppressions.reason,
+    })
+    .from(emailSuppressions)
+    .where(
+      and(
+        eq(emailSuppressions.orgId, orgId),
+        inArray(emailSuppressions.email, normalized),
+      ),
+    );
+}
+
+/**
+ * Persist a validated send in one D1 batch: clear an expired idempotency key,
+ * insert the message only while the rate-limit window has room, the recipients
+ * are unsuppressed and any broadcast lease is current, then count the send and
+ * write events, attachments and the broadcast link, each guarded on the
+ * message row existing. A reused active idempotency key aborts the batch with a
+ * unique violation, which the caller resolves as a replay. When the insert's
+ * guard fails, the pre-checks are repeated to raise the same error the
+ * PostgreSQL version raised under its row locks.
+ */
+async function persistQueuedMessage(input: {
+  apiKeyId: string | null;
+  broadcastRecipient?: BroadcastRecipientLease;
+  domain: Awaited<ReturnType<typeof authorizeSendingDomain>>;
+  email: SendEmailInput;
+  idempotencyKey: string | null;
+  messageId: string;
+  normalizedRecipients: string[];
+  preparedAttachments: Array<{
+    attachment: SendEmailInput["attachments"][number];
+    attachmentId: string;
+    position: number;
+    storageKey: string;
+  }>;
+  principal: MessageQueuePrincipal;
+  rateLimitNow?: Date;
+  requestHash: string;
+  scheduledAt: Date | null;
+}): Promise<QueuedMessageRow & { replayed: boolean }> {
+  const { email, messageId, principal } = input;
+  const recipients = { bcc: email.bcc, cc: email.cc, to: email.to };
+
+  // Pre-checks, in the order the transactional version applied them.
+  if (input.broadcastRecipient) {
+    const lease = await readBroadcastLease(input.broadcastRecipient, principal);
+    if (lease.kind === "linked") return { ...lease.message, replayed: true };
+  }
+  const window = await sendRateLimitWindow({
+    environment: principal.environment,
+    now: input.rateLimitNow,
+    orgId: principal.orgId,
+  });
+  await window.precheck();
+  requireRecipientsNotSuppressed(
+    recipients,
+    await readRecipientSuppressions(principal.orgId, input.normalizedRecipients),
+  );
+
+  const [organization] = await db
+    .select({ openTrackingEnabled: orgs.openTrackingEnabled })
+    .from(orgs)
+    .where(eq(orgs.id, principal.orgId))
+    .limit(1);
+  if (!organization) {
+    throw new Error("Message organization is unavailable.");
+  }
+  let domainClickEnabled = false;
+  if (input.domain.domainId) {
+    const [domainRow] = await db
+      .select({ enabled: domains.clickTrackingEnabled })
+      .from(domains)
+      .where(eq(domains.id, input.domain.domainId))
+      .limit(1);
+    domainClickEnabled = domainRow?.enabled === true;
+  }
+  const isInvitation = isOrganizationInviteMessage(email);
+  let html = email.html;
+  let clickTrackingEnabled = false;
+  if (!isInvitation && domainClickEnabled && html !== null) {
+    const rewritten = rewriteHtmlLinksForMessage({ html, messageId });
+    if (rewritten.rewritten > 0) {
+      html = rewritten.html;
+      clickTrackingEnabled = true;
+    }
+  }
+  let openTrackingEnabled = false;
+  if (!isInvitation && organization.openTrackingEnabled && html !== null) {
+    html = appendOpenTrackingPixel({
+      html,
+      url: createOpenTrackingUrl({ messageId }),
+    });
+    openTrackingEnabled = true;
+  }
+
+  const createdAt = new Date();
+  const messageExists = sql`exists (select 1 from ${messages} where ${messages.id} = ${messageId})`;
+  const insertGuard = and(
+    window.hasRoom,
+    input.normalizedRecipients.length > 0
+      ? sql`not exists (select 1 from ${emailSuppressions} where ${and(
+          eq(emailSuppressions.orgId, principal.orgId),
+          inArray(emailSuppressions.email, input.normalizedRecipients),
+        )})`
+      : undefined,
+    input.broadcastRecipient
+      ? broadcastLeaseCurrent(input.broadcastRecipient, principal)
+      : undefined,
+  )!;
+
+  const statements: BatchStatement[] = [];
+  if (input.idempotencyKey && input.apiKeyId) {
+    statements.push(
+      db
+        .update(messages)
+        .set({
+          idempotencyKey: null,
+          requestHash: null,
+          updatedAt: sql`${messages.updatedAt}`,
+        })
+        .where(
+          and(
+            eq(messages.apiKeyId, input.apiKeyId),
+            eq(messages.idempotencyKey, input.idempotencyKey),
+            lte(messages.createdAt, idempotencyCutoff(createdAt)),
+          ),
+        ),
+    );
+  }
+  statements.push(
+    guardedInsert(
+      messages,
+      {
+        apiKeyId: input.apiKeyId,
+        bcc: email.bcc,
+        cc: email.cc,
+        clickTrackingEnabled,
+        createdAt,
+        deliveryMode: input.domain.mode,
+        domainId: input.domain.domainId,
+        environment: principal.environment,
+        from: email.from,
+        headers: email.headers,
+        html,
+        id: messageId,
+        idempotencyKey: input.idempotencyKey,
+        nextAttemptAt: input.scheduledAt ?? createdAt,
+        openTrackingEnabled,
+        orgId: principal.orgId,
+        outboundProvider: input.domain.provider,
+        replyTo: email.replyTo,
+        requestHash: input.idempotencyKey ? input.requestHash : null,
+        scheduledAt: input.scheduledAt,
+        subject: email.subject,
+        tags: email.tags,
+        textBody: email.text,
+        to: email.to,
+        updatedAt: createdAt,
+      },
+      insertGuard,
+    ),
+    window.consume(messageExists),
+    ...messageEventStatements({
+      createdAt,
+      data: {},
+      messageId,
+      type: "queued",
+    }).statements,
+  );
+  if (input.scheduledAt) {
+    const scheduled = messageEventStatements({
+      createdAt,
+      data: { scheduled_at: input.scheduledAt.toISOString() },
+      messageId,
+      type: "scheduled",
+    });
+    statements.push(
+      ...scheduled.statements,
+      // Both events share createdAt; order "scheduled" after "queued" the way
+      // the serial sequence did.
+      db
+        .update(events)
+        .set({
+          sequence: sql`(select max(${events.sequence}) + 1 from ${events} where ${events.messageId} = ${messageId})`,
+        })
+        .where(eq(events.id, scheduled.eventId)),
+    );
+  }
+  for (const { attachment, attachmentId, position, storageKey } of input.preparedAttachments) {
+    statements.push(
+      guardedInsert(
+        messageAttachments,
+        {
+          byteSize: attachment.size,
+          contentId: attachment.contentId,
+          contentSha256: attachment.contentSha256,
+          contentType: attachment.contentType,
+          filename: attachment.filename,
+          id: attachmentId,
+          messageId,
+          position,
+          storageKey,
+        },
+        messageExists,
+      ),
+    );
+  }
+  if (input.broadcastRecipient) {
+    statements.push(
+      db
+        .update(broadcastRecipients)
+        .set({
+          messageId,
+          // Commit completion too, so even deleting the message later cannot
+          // turn an interrupted acknowledgement into another send.
+          status: "queued",
+          processedAt: createdAt,
+          updatedAt: createdAt,
+        })
+        .where(
+          and(
+            eq(broadcastRecipients.id, input.broadcastRecipient.recipientId),
+            messageExists,
+          ),
+        ),
+    );
+  }
+
+  await db.batch(statements as [BatchStatement, ...BatchStatement[]]);
+
+  const [inserted] = await db
+    .select(createdSelection)
+    .from(messages)
+    .where(eq(messages.id, messageId))
+    .limit(1);
+  if (inserted) return { ...inserted, replayed: false };
+
+  // The guarded insert skipped: a concurrent writer changed state between the
+  // pre-checks and the batch. Re-run them to raise the matching error.
+  if (input.broadcastRecipient) {
+    const lease = await readBroadcastLease(input.broadcastRecipient, principal);
+    if (lease.kind === "linked") return { ...lease.message, replayed: true };
+  }
+  await window.precheck();
+  requireRecipientsNotSuppressed(
+    recipients,
+    await readRecipientSuppressions(principal.orgId, input.normalizedRecipients),
+  );
+  throw window.error();
+}
+
 /**
  * Materialize templates and validate a send, then persist its normalized fields,
- * provider snapshot, attachment metadata, and initial events in one transaction.
+ * provider snapshot, attachment metadata, and initial events in one D1 batch.
  * Reauthorize API-key creators; trusted callers without an API key must authorize
  * their own entry point. Domain/provider readiness, rate limits, and suppressions
  * are enforced before a new message is committed. Active idempotency keys replay
@@ -286,18 +684,10 @@ export async function queueEmail(input: {
 
     if (existing) {
       const replay = replayMessage(existing, email);
-      const suppressions = await db
-        .select({
-          email: emailSuppressions.email,
-          reason: emailSuppressions.reason,
-        })
-        .from(emailSuppressions)
-        .where(
-          and(
-            eq(emailSuppressions.orgId, input.principal.orgId),
-            inArray(emailSuppressions.email, normalizedRecipients),
-          ),
-        );
+      const suppressions = await readRecipientSuppressions(
+        input.principal.orgId,
+        normalizedRecipients,
+      );
       requireRecipientsNotSuppressed(
         { bcc: email.bcc, cc: email.cc, to: email.to },
         suppressions,
@@ -358,220 +748,19 @@ export async function queueEmail(input: {
       });
     }
 
-    const created = await db.transaction(async (tx) => {
-      if (input.broadcastRecipient) {
-        // Hold the recipient lock through message creation and link persistence.
-        // Reclaims cannot enqueue a second message, even after API idempotency expires.
-        const [recipient] = await tx
-          .select({
-            messageId: broadcastRecipients.messageId,
-            status: broadcastRecipients.status,
-            updatedAt: broadcastRecipients.updatedAt,
-          })
-          .from(broadcastRecipients)
-          .innerJoin(broadcasts, eq(broadcasts.id, broadcastRecipients.broadcastId))
-          .where(
-            and(
-              eq(broadcastRecipients.id, input.broadcastRecipient.recipientId),
-              eq(broadcasts.id, input.broadcastRecipient.broadcastId),
-              eq(broadcasts.orgId, input.principal.orgId),
-              eq(broadcasts.environment, input.principal.environment),
-            ),
-          )
-          .for("update", { of: broadcastRecipients });
-        if (!recipient) throw new Error("Broadcast recipient is unavailable.");
-        if (recipient.messageId) {
-          const [existing] = await tx
-            .select({
-              createdAt: messages.createdAt,
-              deliveryMode: messages.deliveryMode,
-              domainId: messages.domainId,
-              environment: messages.environment,
-              id: messages.id,
-              nextAttemptAt: messages.nextAttemptAt,
-              provider: messages.outboundProvider,
-              status: messages.status,
-            })
-            .from(messages)
-            .where(eq(messages.id, recipient.messageId));
-          if (!existing) throw new Error("Broadcast message is unavailable.");
-          return { ...existing, replayed: true };
-        }
-        if (
-          recipient.status !== "processing" ||
-          recipient.updatedAt.getTime() !== input.broadcastRecipient.claimedAt.getTime()
-        ) {
-          throw new Error("Broadcast recipient lease is no longer current.");
-        }
-      }
-      if (idempotencyKey && apiKeyId) {
-        await tx
-          .update(messages)
-          .set({
-            idempotencyKey: null,
-            requestHash: null,
-            updatedAt: sql`${messages.updatedAt}`,
-          })
-          .where(
-            and(
-              eq(messages.apiKeyId, apiKeyId),
-              eq(messages.idempotencyKey, idempotencyKey),
-              expiredIdempotencyWindow(),
-            ),
-          );
-      }
-
-      await consumeSendRateLimit({
-        environment: input.principal.environment,
-        now: input.rateLimitNow,
-        orgId: input.principal.orgId,
-        tx,
-      });
-      const suppressions = await tx
-        .select({
-          email: emailSuppressions.email,
-          reason: emailSuppressions.reason,
-        })
-        .from(emailSuppressions)
-        .where(
-          and(
-            eq(emailSuppressions.orgId, input.principal.orgId),
-            inArray(emailSuppressions.email, normalizedRecipients),
-          ),
-        );
-
-      requireRecipientsNotSuppressed(
-        { bcc: email.bcc, cc: email.cc, to: email.to },
-        suppressions,
-      );
-
-      const [organization] = await tx
-        .select({ openTrackingEnabled: orgs.openTrackingEnabled })
-        .from(orgs)
-        .where(eq(orgs.id, input.principal.orgId))
-        .for("share");
-      if (!organization) {
-        throw new Error("Message organization is unavailable.");
-      }
-      let domainClickEnabled = false;
-      if (domain.domainId) {
-        const [domainRow] = await tx
-          .select({ enabled: domains.clickTrackingEnabled })
-          .from(domains)
-          .where(eq(domains.id, domain.domainId))
-          .limit(1);
-        domainClickEnabled = domainRow?.enabled === true;
-      }
-      const isInvitation = isOrganizationInviteMessage(email);
-      let html = email.html;
-      let clickTrackingEnabled = false;
-      if (!isInvitation && domainClickEnabled && html !== null) {
-        const rewritten = rewriteHtmlLinksForMessage({ html, messageId });
-        if (rewritten.rewritten > 0) {
-          html = rewritten.html;
-          clickTrackingEnabled = true;
-        }
-      }
-      let openTrackingEnabled = false;
-      if (!isInvitation && organization.openTrackingEnabled && html !== null) {
-        html = appendOpenTrackingPixel({
-          html,
-          url: createOpenTrackingUrl({ messageId }),
-        });
-        openTrackingEnabled = true;
-      }
-
-      const [inserted] = await tx
-        .insert(messages)
-        .values({
-          apiKeyId,
-          bcc: email.bcc,
-          cc: email.cc,
-          clickTrackingEnabled,
-          deliveryMode: domain.mode,
-          domainId: domain.domainId,
-          environment: input.principal.environment,
-          from: email.from,
-          headers: email.headers,
-          html,
-          replyTo: email.replyTo,
-          id: messageId,
-          idempotencyKey,
-          nextAttemptAt: scheduledAt ?? undefined,
-          openTrackingEnabled,
-          orgId: input.principal.orgId,
-          outboundProvider: domain.provider,
-          requestHash: idempotencyKey ? requestHash : null,
-          scheduledAt,
-          subject: email.subject,
-          tags: email.tags,
-          textBody: email.text,
-          to: email.to,
-        })
-        .returning({
-          createdAt: messages.createdAt,
-          deliveryMode: messages.deliveryMode,
-          domainId: messages.domainId,
-          environment: messages.environment,
-          id: messages.id,
-          nextAttemptAt: messages.nextAttemptAt,
-          provider: messages.outboundProvider,
-          status: messages.status,
-        });
-
-      if (!inserted) {
-        throw new Error("Message insert returned no row.");
-      }
-
-      await insertMessageEvent(tx, {
-        createdAt: inserted.createdAt,
-        data: {},
-        messageId: inserted.id,
-        type: "queued",
-      });
-
-      if (scheduledAt) {
-        await insertMessageEvent(tx, {
-          createdAt: inserted.createdAt,
-          data: { scheduled_at: scheduledAt.toISOString() },
-          messageId: inserted.id,
-          type: "scheduled",
-        });
-      }
-
-      for (const {
-        attachment,
-        attachmentId,
-        position,
-        storageKey,
-      } of preparedAttachments) {
-        await tx.insert(messageAttachments).values({
-          byteSize: attachment.size,
-          contentId: attachment.contentId,
-          contentSha256: attachment.contentSha256,
-          contentType: attachment.contentType,
-          filename: attachment.filename,
-          id: attachmentId,
-          messageId: inserted.id,
-          position,
-          storageKey,
-        });
-      }
-
-      if (input.broadcastRecipient) {
-        await tx
-          .update(broadcastRecipients)
-          .set({
-            messageId: inserted.id,
-            // Commit completion too, so even deleting the message later cannot
-            // turn an interrupted acknowledgement into another send.
-            status: "queued",
-            processedAt: inserted.createdAt,
-            updatedAt: inserted.createdAt,
-          })
-          .where(eq(broadcastRecipients.id, input.broadcastRecipient.recipientId));
-      }
-      return { ...inserted, replayed: false };
+    const created = await persistQueuedMessage({
+      apiKeyId,
+      broadcastRecipient: input.broadcastRecipient,
+      domain,
+      email,
+      idempotencyKey,
+      messageId,
+      normalizedRecipients,
+      preparedAttachments,
+      principal: input.principal,
+      rateLimitNow: input.rateLimitNow,
+      requestHash,
+      scheduledAt,
     });
 
     if (created.replayed && storedKeys.length > 0) {

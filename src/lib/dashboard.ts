@@ -112,6 +112,30 @@ function percentageDelta(current: number, previous: number): number | null {
   return Number((((current - previous) / previous) * 100).toFixed(1));
 }
 
+const DASHBOARD_SLOT_MS = 15 * 60 * 1000;
+
+/** Fold per-slot event counts into per-local-day counts. */
+function dailyEventCounts(
+  rows: { count: number; slot: number; type: string }[],
+  timeZone: string,
+): { count: number; dateKey: string; type: string }[] {
+  const dateKeys = new Map<number, string>();
+  const totals = new Map<string, { count: number; dateKey: string; type: string }>();
+  for (const row of rows) {
+    const slot = Number(row.slot);
+    let dateKey = dateKeys.get(slot);
+    if (!dateKey) {
+      dateKey = localDateKey(new Date(slot * DASHBOARD_SLOT_MS), timeZone);
+      dateKeys.set(slot, dateKey);
+    }
+    const key = `${dateKey}\u0000${row.type}`;
+    const total = totals.get(key);
+    if (total) total.count += Number(row.count);
+    else totals.set(key, { count: Number(row.count), dateKey, type: row.type });
+  }
+  return [...totals.values()];
+}
+
 function emptyBucketCounts() {
   return { bounced: 0, clicked: 0, complained: 0, delivered: 0, opened: 0 };
 }
@@ -138,13 +162,16 @@ export async function getPaperBoyDashboard(input: {
     orgId: input.orgId,
   });
 
-  // Aggregate before crossing the database boundary; work scales with days, not events.
-  const eventDate = sql<string>`to_char(${events.createdAt} at time zone ${timeZone}, 'YYYY-MM-DD')`;
-  const [eventRows, recentRows] = await Promise.all([
+  // Aggregate before crossing the database boundary. SQLite has no time zones,
+  // so SQL groups by 15-minute UTC slot (every current IANA offset is a
+  // multiple of 15 minutes) and JS maps slots to local dates; work scales with
+  // slots in the range, not events.
+  const slot = sql<number>`cast(${events.createdAt} / ${DASHBOARD_SLOT_MS} as integer)`;
+  const [slotRows, recentRows] = await Promise.all([
     db
       .select({
-        dateKey: eventDate.as("date_key"),
         count: count(),
+        slot: slot.as("slot"),
         type: events.type,
       })
       .from(events)
@@ -157,7 +184,7 @@ export async function getPaperBoyDashboard(input: {
           lt(events.createdAt, end),
         ),
       )
-      .groupBy(sql`date_key`, events.type),
+      .groupBy(sql`slot`, events.type),
     db
       .select({
         createdAt: messages.createdAt,
@@ -171,6 +198,7 @@ export async function getPaperBoyDashboard(input: {
       .orderBy(desc(messages.createdAt), desc(messages.id))
       .limit(5),
   ]);
+  const eventRows = dailyEventCounts(slotRows, timeZone);
 
   const firstDateKey = eventRows.reduce<string | null>((earliest, event) => {
     const key = event.dateKey;

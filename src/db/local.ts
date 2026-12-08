@@ -15,6 +15,11 @@ import * as schema from "./schema";
  */
 export type LocalDatabase = {
   db: Database;
+  /**
+   * Same database without the D1 bound-parameter limit. Use ONLY for bulk test
+   * fixtures; application code always goes through `db`.
+   */
+  seed: Database;
   sqlite: SqliteDatabase;
   close: () => void;
 };
@@ -29,8 +34,9 @@ function run(
   sql: string,
   params: unknown[],
   method: "run" | "all" | "values" | "get",
+  enforceParameterLimit = true,
 ): { rows: unknown[] } {
-  if (params.length > D1_MAX_BOUND_PARAMETERS) {
+  if (enforceParameterLimit && params.length > D1_MAX_BOUND_PARAMETERS) {
     throw new Error(
       `D1 allows at most ${D1_MAX_BOUND_PARAMETERS} bound parameters per query (got ${params.length}).`,
     );
@@ -60,16 +66,19 @@ export function openLocalDatabase(path = ":memory:"): LocalDatabase {
   sqlite.exec("pragma foreign_keys = on");
   sqlite.exec("pragma journal_mode = wal");
 
-  const database = drizzle(
-    async (sql, params, method) => run(sqlite, sql, params, method),
-    async (queries) =>
-      sqlite.transaction(() =>
-        queries.map((query) => run(sqlite, query.sql, query.params, query.method)),
-      )(),
-    { schema },
-  ) as unknown as Database;
+  const make = (enforce: boolean) =>
+    drizzle(
+      async (sql, params, method) => run(sqlite, sql, params, method, enforce),
+      async (queries) =>
+        sqlite.transaction(() =>
+          queries.map((query) =>
+            run(sqlite, query.sql, query.params, query.method, enforce),
+          ),
+        )(),
+      { schema },
+    ) as unknown as Database;
 
-  return { close: () => sqlite.close(), db: database, sqlite };
+  return { close: () => sqlite.close(), db: make(true), seed: make(false), sqlite };
 }
 
 /** Apply every migration in `migrations/` in order (fresh databases only). */

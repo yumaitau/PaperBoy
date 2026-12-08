@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, lt, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, lt, or } from "drizzle-orm";
 import { db } from "@/db";
 import { messages, orgMembers } from "@/db/schema";
 import {
@@ -15,6 +15,7 @@ import {
   type MessageLogSort,
 } from "@/lib/message-status-core";
 import { isOutboundProvider } from "@/lib/outbound-provider-core";
+import { containsInsensitive } from "@/lib/postgres-search";
 
 export type {
   MessageDeliveryCounts,
@@ -147,10 +148,6 @@ function boundedLimit(limit: number | undefined): number {
     : 50;
 }
 
-function searchPattern(query: string): string {
-  return `%${query.replace(/[\\%_]/g, "\\$&")}%`;
-}
-
 /**
  * Build tenant-scoped SQL predicates with optional environment/status/domain and
  * a half-open creation-time range. Search matches subject, sender, To/CC/BCC,
@@ -163,7 +160,6 @@ function messageFilters(
   filters: MessageDeliveryStatusFilters = {},
 ) {
   const query = filters.query?.trim();
-  const pattern = query ? searchPattern(query) : null;
 
   return and(
     eq(messages.orgId, orgId),
@@ -176,14 +172,14 @@ function messageFilters(
     filters.createdAtBefore
       ? lt(messages.createdAt, filters.createdAtBefore)
       : undefined,
-    pattern
+    query
       ? or(
-          sql`${messages.subject} ilike ${pattern} escape '\\'`,
-          sql`${messages.from} ilike ${pattern} escape '\\'`,
-          sql`${messages.to}::text ilike ${pattern} escape '\\'`,
-          sql`${messages.cc}::text ilike ${pattern} escape '\\'`,
-          sql`${messages.bcc}::text ilike ${pattern} escape '\\'`,
-          sql`${messages.tags}::text ilike ${pattern} escape '\\'`,
+          containsInsensitive(messages.subject, query),
+          containsInsensitive(messages.from, query),
+          containsInsensitive(messages.to, query),
+          containsInsensitive(messages.cc, query),
+          containsInsensitive(messages.bcc, query),
+          containsInsensitive(messages.tags, query),
         )
       : undefined,
   );

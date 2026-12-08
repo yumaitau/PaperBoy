@@ -11,7 +11,7 @@ import { isOrgRole, requirePermission } from "@/lib/authorization";
 import { removeMessageJob, requestMessageJob } from "@/lib/job-queue";
 import {
   getMessageDetail,
-  insertMessageEvent,
+  messageEventStatements,
   type MessageDetailRecord,
 } from "@/lib/message-events";
 
@@ -30,15 +30,12 @@ export class MessageLifecycleError extends Error {
   }
 }
 
-async function requireSendPermission(
-  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
-  principal: ApiKeyPrincipal,
-): Promise<void> {
+async function requireSendPermission(principal: ApiKeyPrincipal): Promise<void> {
   if (!principal.actorUserId) {
     throw new MessageLifecycleError("MEMBERSHIP_REQUIRED");
   }
   const actorUserId: string = principal.actorUserId;
-  const [membership] = await tx
+  const [membership] = await db
     .select({ role: orgMembers.role })
     .from(orgMembers)
     .where(
@@ -47,11 +44,41 @@ async function requireSendPermission(
         eq(orgMembers.userId, actorUserId),
       ),
     )
-    .for("share");
+    .limit(1);
   if (!membership || !isOrgRole(membership.role)) {
     throw new MessageLifecycleError("MEMBERSHIP_REQUIRED");
   }
   requirePermission(membership.role, "messages.send");
+}
+
+/**
+ * Load the caller's message and require it to still be queued. Throws
+ * MESSAGE_NOT_FOUND outside the principal's org/environment, else `notQueued`.
+ */
+async function readQueuedMessage(
+  principal: ApiKeyPrincipal,
+  messageId: string,
+  notQueued: "NOT_CANCELLABLE" | "NOT_RESCHEDULABLE",
+) {
+  const [row] = await db
+    .select({
+      attemptCount: messages.attemptCount,
+      id: messages.id,
+      nextAttemptAt: messages.nextAttemptAt,
+      status: messages.status,
+    })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.id, messageId),
+        eq(messages.orgId, principal.orgId),
+        eq(messages.environment, principal.environment),
+      ),
+    )
+    .limit(1);
+  if (!row) throw new MessageLifecycleError("MESSAGE_NOT_FOUND");
+  if (row.status !== "queued") throw new MessageLifecycleError(notQueued);
+  return row;
 }
 
 function lifecycleContext(principal: ApiKeyPrincipal, messageId: string) {
@@ -80,40 +107,31 @@ export async function rescheduleEmail(input: {
     throw error;
   }
 
-  const locked = await db.transaction(async (tx) => {
-    await requireSendPermission(tx, input.principal);
-    const [row] = await tx
-      .select({
-        apiKeyId: messages.apiKeyId,
-        attemptCount: messages.attemptCount,
-        id: messages.id,
-        nextAttemptAt: messages.nextAttemptAt,
-        status: messages.status,
-      })
-      .from(messages)
-      .where(
-        and(
-          eq(messages.id, input.messageId),
-          eq(messages.orgId, input.principal.orgId),
-          eq(messages.environment, input.principal.environment),
-        ),
-      )
-      .for("update");
-    if (!row) throw new MessageLifecycleError("MESSAGE_NOT_FOUND");
-    if (row.status !== "queued") {
-      throw new MessageLifecycleError("NOT_RESCHEDULABLE");
-    }
-    const previousRunAt = row.nextAttemptAt;
-    await tx
-      .update(messages)
-      .set({
-        nextAttemptAt: scheduledAt ?? now,
-        scheduledAt,
-        updatedAt: now,
-      })
-      .where(eq(messages.id, row.id));
-    return { attemptCount: row.attemptCount, nextAttemptAt: previousRunAt };
-  });
+  await requireSendPermission(input.principal);
+  const row = await readQueuedMessage(input.principal, input.messageId, "NOT_RESCHEDULABLE");
+  // Guard on the state we read: if the worker claimed the message or another
+  // request rescheduled or cancelled it meanwhile, the update misses.
+  const [updated] = await db
+    .update(messages)
+    .set({
+      nextAttemptAt: scheduledAt ?? now,
+      scheduledAt,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(messages.id, row.id),
+        eq(messages.status, "queued"),
+        eq(messages.attemptCount, row.attemptCount),
+        eq(messages.nextAttemptAt, row.nextAttemptAt),
+      ),
+    )
+    .returning({ id: messages.id });
+  if (!updated) {
+    await readQueuedMessage(input.principal, input.messageId, "NOT_RESCHEDULABLE");
+    throw new MessageLifecycleError("NOT_RESCHEDULABLE");
+  }
+  const locked = { attemptCount: row.attemptCount, nextAttemptAt: row.nextAttemptAt };
 
   await removeMessageJob({
     attemptCount: locked.attemptCount,
@@ -136,30 +154,24 @@ export async function cancelEmail(input: {
 }): Promise<MessageDetailRecord> {
   const now = input.now ?? new Date();
 
-  const locked = await db.transaction(async (tx) => {
-    await requireSendPermission(tx, input.principal);
-    const [row] = await tx
-      .select({
-        attemptCount: messages.attemptCount,
-        createdAt: messages.createdAt,
-        id: messages.id,
-        nextAttemptAt: messages.nextAttemptAt,
-        status: messages.status,
-      })
-      .from(messages)
-      .where(
-        and(
-          eq(messages.id, input.messageId),
-          eq(messages.orgId, input.principal.orgId),
-          eq(messages.environment, input.principal.environment),
-        ),
-      )
-      .for("update");
-    if (!row) throw new MessageLifecycleError("MESSAGE_NOT_FOUND");
-    if (row.status !== "queued") {
-      throw new MessageLifecycleError("NOT_CANCELLABLE");
-    }
-    await tx
+  await requireSendPermission(input.principal);
+  const row = await readQueuedMessage(input.principal, input.messageId, "NOT_CANCELLABLE");
+  const queued = and(
+    eq(messages.id, row.id),
+    eq(messages.status, "queued"),
+    eq(messages.attemptCount, row.attemptCount),
+  );
+  // Cancel and record the event atomically; the event is guarded on the exact
+  // post-update state so it is skipped if the guarded update missed.
+  const event = messageEventStatements({
+    createdAt: now,
+    data: {},
+    messageId: row.id,
+    onlyIf: and(eq(messages.status, "cancelled"), eq(messages.cancelledAt, now)),
+    type: "cancelled",
+  });
+  const [cancelled] = await db.batch([
+    db
       .update(messages)
       .set({
         cancelledAt: now,
@@ -168,15 +180,15 @@ export async function cancelEmail(input: {
         updatedAt: now,
         workerId: null,
       })
-      .where(eq(messages.id, row.id));
-    await insertMessageEvent(tx, {
-      createdAt: now,
-      data: {},
-      messageId: row.id,
-      type: "cancelled",
-    });
-    return { attemptCount: row.attemptCount, nextAttemptAt: row.nextAttemptAt };
-  });
+      .where(queued)
+      .returning({ id: messages.id }),
+    ...event.statements,
+  ]);
+  if (cancelled.length !== 1) {
+    await readQueuedMessage(input.principal, input.messageId, "NOT_CANCELLABLE");
+    throw new MessageLifecycleError("NOT_CANCELLABLE");
+  }
+  const locked = { attemptCount: row.attemptCount, nextAttemptAt: row.nextAttemptAt };
 
   await removeMessageJob({
     attemptCount: locked.attemptCount,

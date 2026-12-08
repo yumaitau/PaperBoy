@@ -1,0 +1,214 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { randomUUID } from "node:crypto";
+import { installTestDatabase, type LocalDatabase } from "../src/db/local";
+import { domains, events, messages, orgMembers, orgs, users } from "../src/db/schema";
+import { getEmailMetrics, parseMetricsQuery, senderDomain } from "../src/lib/email-metrics";
+
+let local: LocalDatabase;
+beforeEach(() => {
+  local = installTestDatabase();
+});
+afterEach(() => local.close());
+
+type Row = typeof messages.$inferInsert & { domainId: string; from: string; id: string; status: string; tags: { name: string; value: string }[] };
+
+async function metricsFixture() {
+  const { db } = local;
+  const orgId = randomUUID();
+  const otherOrgId = randomUUID();
+  const actorUserId = `metrics-${randomUUID()}`;
+  const domainIds = [randomUUID(), randomUUID()];
+  const broadcastIds = [randomUUID(), randomUUID()];
+  const emailIds = Array.from({ length: 4 }, () => randomUUID());
+  const foreignEmailId = randomUUID();
+  const foreignDomainId = randomUUID();
+  const rows: Row[] = emailIds.map((id, index) => ({
+    id,
+    orgId,
+    domainId: domainIds[index % 2],
+    from: `sender@${index % 2 === 0 ? "alpha" : "beta"}.example.net`,
+    to: ["reader@example.net"],
+    subject: "Metrics ID filter regression",
+    textBody: "Synthetic metrics fixture",
+    createdAt: new Date("2026-10-01T12:00:00Z"),
+    status: index === 1 ? "failed" : "sent",
+    sentAt: index === 1 ? null : new Date("2026-10-01T12:01:00Z"),
+    failedAt: index === 1 ? new Date("2026-10-01T12:01:00Z") : null,
+    failureReason: index === 1 ? "Synthetic provider rejection" : null,
+    // An unrelated tag with a matching value must not match broadcast_id.
+    tags: [{ name: index === 3 ? "other" : "broadcast_id", value: broadcastIds[index < 2 ? 0 : 1] }],
+  })) as Row[];
+
+  await local.seed.insert(orgs).values([
+    { id: orgId, name: "Metrics ID filters" },
+    { id: otherOrgId, name: "Other metrics tenant" },
+  ]);
+  await local.seed.insert(users).values({ id: actorUserId, email: `${actorUserId}@example.net`, name: "Metrics operator" });
+  await local.seed.insert(orgMembers).values({ orgId, userId: actorUserId, role: "owner" });
+  await local.seed.insert(domains).values([
+    { id: domainIds[0], orgId, name: "alpha.example.net" },
+    { id: domainIds[1], orgId, name: "beta.example.net" },
+    { id: foreignDomainId, orgId: otherOrgId, name: "other.example.net" },
+  ]);
+  await local.seed.insert(messages).values([
+    ...rows,
+    { ...rows[0], id: randomUUID(), createdAt: new Date("2026-09-01T12:00:00Z") },
+    { ...rows[0], id: foreignEmailId, orgId: otherOrgId, domainId: foreignDomainId },
+  ] as never);
+
+  const metrics = (filters: Record<string, unknown> = {}) =>
+    getEmailMetrics({
+      actorUserId,
+      orgId,
+      environment: "test",
+      query: parseMetricsQuery({
+        start_date: "2026-10-01T00:00:00Z",
+        end_date: "2026-10-02T00:00:00Z",
+        metrics: "sent,failed",
+        ...filters,
+      }),
+    });
+  return { actorUserId, broadcastIds, domainIds, emailIds, foreignDomainId, foreignEmailId, metrics, orgId, rows };
+}
+
+function expectedTotals(rows: Row[]) {
+  return { sent: rows.length, failed: rows.filter((row) => row.status === "failed").length };
+}
+
+describe("metrics ID filters", () => {
+  for (const field of ["email_id", "domain_id", "broadcast_id"] as const) {
+    test(`${field} filters support one, many, and empty IDs`, async () => {
+      const { metrics, rows, emailIds, domainIds, broadcastIds, foreignEmailId, foreignDomainId } = await metricsFixture();
+      const ids = { email_id: emailIds, domain_id: domainIds, broadcast_id: broadcastIds }[field];
+      const matching = (selected: string[]) =>
+        rows.filter((row) => {
+          if (field === "email_id") return selected.includes(row.id);
+          if (field === "domain_id") return selected.includes(row.domainId);
+          return row.tags.some((tag) => tag.name === "broadcast_id" && selected.includes(tag.value));
+        });
+      const missing = randomUUID();
+      const cases: Array<[string, unknown, string[]]> = [
+        ["one ID", ids[0], [ids[0]]],
+        ["comma-separated IDs", `${ids[0]},${ids[1]}`, ids.slice(0, 2)],
+        ["array of IDs", ids.slice(0, 2), ids.slice(0, 2)],
+        ["duplicate IDs", `${ids[0]},${ids[0]}`, [ids[0]]],
+        ["unknown ID", missing, []],
+        ["known and unknown IDs", `${ids[0]},${missing}`, [ids[0]]],
+        ["empty array", [], []],
+        ["empty comma-separated list", " , ", []],
+      ];
+      if (field !== "broadcast_id") {
+        const foreign = field === "email_id" ? foreignEmailId : foreignDomainId;
+        cases.push(["foreign ID", foreign, []]);
+        cases.push(["known and foreign IDs", `${ids[0]},${foreign}`, [ids[0]]]);
+      }
+      for (const [label, value, selected] of cases) {
+        const result = await metrics({ [field]: value });
+        expect({ label, totals: result.totals }).toEqual({ label, totals: expectedTotals(matching(selected)) });
+        expect({ label, data: result.data }).toEqual({ label, data: [] });
+      }
+
+      const grouped = await metrics({ [field]: ids.slice(0, 2), dimensions: "period,domain" });
+      const selectedRows = matching(ids.slice(0, 2));
+      expect(grouped.totals).toEqual(expectedTotals(selectedRows));
+      const expectedGroups = Object.fromEntries(
+        ["alpha.example.net", "beta.example.net"].map((domain) => [
+          domain,
+          expectedTotals(selectedRows.filter((row) => row.from === `sender@${domain}`)),
+        ]),
+      );
+      expect(
+        Object.fromEntries(
+          grouped.data.map((row) => [
+            row.dimensions.domain,
+            Object.fromEntries(row.data.map(({ metric, value }) => [metric, value])),
+          ]),
+        ),
+      ).toEqual(expectedGroups);
+    });
+  }
+
+  test("ID filters combine and unfiltered behaviour is retained", async () => {
+    const { metrics, rows, emailIds, domainIds, broadcastIds } = await metricsFixture();
+    for (const filters of [{}, { email_id: "", domain_id: "", broadcast_id: "" }]) {
+      expect((await metrics(filters)).totals).toEqual(expectedTotals(rows));
+    }
+    const combined = await metrics({
+      email_id: emailIds.slice(0, 3),
+      domain_id: domainIds[0],
+      broadcast_id: broadcastIds[0],
+    });
+    expect(combined.totals).toEqual(expectedTotals([rows[0]]));
+    const disjoint = await metrics({ email_id: emailIds[1], domain_id: domainIds[0] });
+    expect(disjoint.totals).toEqual(expectedTotals([]));
+  });
+});
+
+test("period buckets follow the requested time zone and granularity", async () => {
+  const { db } = local;
+  const { actorUserId, orgId } = await metricsFixture();
+  // 2026-10-01T15:00Z is 2026-10-02 01:00 in Sydney (UTC+10).
+  const lateId = randomUUID();
+  await local.seed.insert(messages).values({
+    id: lateId,
+    orgId,
+    from: "Sender <sender@Alpha.Example.NET>",
+    to: ["reader@example.net"],
+    subject: "Late",
+    textBody: "Late body",
+    sentAt: new Date("2026-10-01T15:01:00Z"),
+    createdAt: new Date("2026-10-01T15:00:00Z"),
+    status: "sent",
+  });
+  await local.seed.insert(events).values([
+    { messageId: lateId, type: "opened", createdAt: new Date("2026-10-01T15:05:00Z") },
+    { messageId: lateId, type: "clicked", createdAt: new Date("2026-10-01T15:06:00Z") },
+  ]);
+  const run = (granularity: string, timezone: string) =>
+    getEmailMetrics({
+      actorUserId,
+      orgId,
+      environment: "test",
+      query: parseMetricsQuery({
+        start_date: "2026-10-01T00:00:00Z",
+        end_date: "2026-10-02T00:00:00Z",
+        dimensions: "period",
+        granularity,
+        metrics: "sent,opened,clicked",
+        timezone,
+      }),
+    });
+  const periods = (result: Awaited<ReturnType<typeof run>>) =>
+    result.data.map((row) => [
+      new Date(row.dimensions.period!).toISOString(),
+      Object.fromEntries(row.data.map(({ metric, value }) => [metric, value])),
+    ]);
+
+  expect(periods(await run("daily", "UTC"))).toEqual([
+    ["2026-10-01T00:00:00.000Z", { sent: 5, opened: 1, clicked: 1 }],
+  ]);
+  expect(periods(await run("daily", "Australia/Sydney"))).toEqual([
+    ["2026-10-01T00:00:00.000Z", { sent: 4, opened: 0, clicked: 0 }],
+    ["2026-10-02T00:00:00.000Z", { sent: 1, opened: 1, clicked: 1 }],
+  ]);
+  expect(periods(await run("hourly", "UTC"))).toEqual([
+    ["2026-10-01T12:00:00.000Z", { sent: 4, opened: 0, clicked: 0 }],
+    ["2026-10-01T15:00:00.000Z", { sent: 1, opened: 1, clicked: 1 }],
+  ]);
+  // 2026-10-01 is a Thursday; ISO weeks start on Monday 2026-09-28.
+  expect(periods(await run("weekly", "UTC"))).toEqual([
+    ["2026-09-28T00:00:00.000Z", { sent: 5, opened: 1, clicked: 1 }],
+  ]);
+  expect(periods(await run("monthly", "Australia/Sydney"))).toEqual([
+    ["2026-10-01T00:00:00.000Z", { sent: 5, opened: 1, clicked: 1 }],
+  ]);
+  const totals = await run("daily", "UTC");
+  expect(totals.totals).toEqual({ sent: 5, opened: 1, clicked: 1 });
+});
+
+test("sender domain matches the PostgreSQL substring pattern", () => {
+  expect(senderDomain("Sender <sender@Alpha.Example.NET>")).toBe("alpha.example.net");
+  expect(senderDomain("sender@beta.example.net")).toBe("beta.example.net");
+  expect(senderDomain("no address")).toBeNull();
+  expect(senderDomain("trailing@example.net>>")).toBeNull();
+});

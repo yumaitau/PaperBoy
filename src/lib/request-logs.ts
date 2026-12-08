@@ -181,8 +181,8 @@ export async function listRequestLogs(input: {
 
   const cursorCondition = cursor
     ? input.after
-      ? sql`("request_logs"."created_at", "request_logs"."id") < (${cursor.createdAt.toISOString()}, ${cursor.id})`
-      : sql`("request_logs"."created_at", "request_logs"."id") > (${cursor.createdAt.toISOString()}, ${cursor.id})`
+      ? sql`(${requestLogs.createdAt}, ${requestLogs.id}) < (${cursor.createdAt.getTime()}, ${cursor.id})`
+      : sql`(${requestLogs.createdAt}, ${requestLogs.id}) > (${cursor.createdAt.getTime()}, ${cursor.id})`
     : null;
 
   const rows = await db

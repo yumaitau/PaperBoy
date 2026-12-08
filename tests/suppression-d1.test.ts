@@ -16,7 +16,6 @@ import {
 } from "../src/lib/suppressions";
 import {
   installD1TestDatabase,
-  queueEmailRunsOnD1,
   rejection,
   seedOrgUsers,
 } from "./d1-test-helpers";
@@ -191,7 +190,7 @@ test("suppression CRUD and CSV stay tenant-bound before provider queueing", asyn
     )[0]!.value;
   expect(await countFor(firstOrgId)).toBe(2);
 
-  if (await queueEmailRunsOnD1()) {
+  {
     const { queueEmail } = await import("../src/lib/messages");
     const error = await rejection(
       queueEmail({
@@ -216,7 +215,7 @@ test("suppression CRUD and CSV stay tenant-bound before provider queueing", asyn
   }
 
   await deleteSuppression({ actorUserId: adminId, orgId: firstOrgId, suppressionId: created.id });
-  if (await queueEmailRunsOnD1()) {
+  {
     const { queueEmail } = await import("../src/lib/messages");
     const queued = await queueEmail({
       payload: {

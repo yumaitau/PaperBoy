@@ -38,7 +38,6 @@ import { createUnsubscribeToken, createUnsubscribeUrl } from "../src/lib/unsubsc
 import {
   installD1TestDatabase,
   leaseHonouringQueue,
-  queueEmailRunsOnD1,
   rejection,
   seedOrgUsers,
 } from "./d1-test-helpers";
@@ -300,7 +299,7 @@ test("audiences unsubscribe atomically before SMTP or Cloudflare queueing", asyn
     payload: { email: "opted-out@example.net", reason: "unsubscribed" },
   });
 
-  if (await queueEmailRunsOnD1()) {
+  {
     const { queueEmail } = await import("../src/lib/messages");
     const error = await rejection(
       queueEmail({
