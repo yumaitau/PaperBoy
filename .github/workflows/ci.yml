@@ -84,6 +84,9 @@ jobs:
       - name: Lint
         run: bun run lint
 
+      - name: Generate Workers types
+        run: bunx cf workers types
+
       - name: Typecheck
         run: bun run typecheck
 
