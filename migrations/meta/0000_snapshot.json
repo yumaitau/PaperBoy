@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "3da0d50a-24ce-4687-834a-17278f065d0d",
+  "id": "a0bc10b0-d3a3-4315-ae75-6d4048cd64df",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "tables": {
     "accounts": {
@@ -2985,6 +2985,37 @@
           "value": "\"feedback_ingestions\".\"status\" is null or (\"feedback_ingestions\".\"status\" glob '[245].[0-9]*.[0-9]*' and \"feedback_ingestions\".\"status\" not glob '*[^0-9.]*' and length(\"feedback_ingestions\".\"status\") between 5 and 9)"
         }
       }
+    },
+    "job_heartbeats": {
+      "name": "job_heartbeats",
+      "columns": {
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "value": {
+          "name": "value",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
     },
     "message_attachments": {
       "name": "message_attachments",

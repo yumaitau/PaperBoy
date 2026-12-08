@@ -6,6 +6,7 @@ import {
   reconcilePendingJobs,
   type JobMessage,
 } from "@/lib/job-queue";
+import { touchJobHeartbeat } from "@/lib/job-heartbeat";
 import { createEnvironmentOutboundRouter } from "@/lib/outbound-provider-runtime";
 import { postgresWebhookStore as webhookStore } from "@/lib/postgres-webhook-store";
 import { postgresWorkerStore as workerStore } from "@/lib/postgres-worker-store";
@@ -71,5 +72,6 @@ export async function runJob(job: JobMessage): Promise<void> {
 /** Per-minute maintenance: re-dispatch due work and recover expired leases. */
 export async function reconcile(): Promise<void> {
   await reconcilePendingJobs();
+  await touchJobHeartbeat({ workerId: "cf-cron" });
   await flushJobDispatches();
 }

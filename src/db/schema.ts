@@ -1980,3 +1980,10 @@ export const webhookDeliveries = sqliteTable(  "webhook_deliveries",
     ),
   ],
 );
+
+/** Jobs liveness heartbeat (written by the per-minute cron). */
+export const jobHeartbeats = sqliteTable("job_heartbeats", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  expiresAt: integer("expires_at").notNull(),
+});

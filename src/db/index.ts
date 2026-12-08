@@ -1,3 +1,4 @@
+import type { BatchItem, BatchResponse } from "drizzle-orm/batch";
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
 import { drizzle as drizzleD1 } from "drizzle-orm/d1";
 import * as schema from "./schema";
@@ -7,7 +8,15 @@ import * as schema from "./schema";
  * Local scripts and tests may install a libsql/SQLite handle with `setDatabase`.
  * Both speak the SQLite dialect, so queries are written once.
  */
-export type Database = BaseSQLiteDatabase<"async", unknown, typeof schema>;
+export type Database = BaseSQLiteDatabase<"async", unknown, typeof schema> & {
+  /**
+   * Run statements atomically in one implicit transaction (D1 batch). This is
+   * the only multi-statement atomicity D1 offers; `transaction()` is rejected.
+   */
+  batch<U extends BatchItem<"sqlite">, T extends Readonly<[U, ...U[]]>>(
+    batch: T,
+  ): Promise<BatchResponse<T>>;
+};
 
 let installed: Database | null = null;
 const perBinding = new WeakMap<object, Database>();

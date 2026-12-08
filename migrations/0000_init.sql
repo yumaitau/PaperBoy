@@ -427,6 +427,12 @@ CREATE UNIQUE INDEX `feedback_ingestions_event_id_unique` ON `feedback_ingestion
 CREATE UNIQUE INDEX `feedback_ingestions_report_recipient_unique` ON `feedback_ingestions` (`report_sha256`,`message_id`,`recipient`,`classification`);--> statement-breakpoint
 CREATE INDEX `feedback_ingestions_org_id_created_at_idx` ON `feedback_ingestions` (`org_id`,`created_at`);--> statement-breakpoint
 CREATE INDEX `feedback_ingestions_message_id_created_at_idx` ON `feedback_ingestions` (`message_id`,`created_at`);--> statement-breakpoint
+CREATE TABLE `job_heartbeats` (
+	`key` text PRIMARY KEY NOT NULL,
+	`value` text NOT NULL,
+	`expires_at` integer NOT NULL
+);
+--> statement-breakpoint
 CREATE TABLE `message_attachments` (
 	`id` text PRIMARY KEY NOT NULL,
 	`message_id` text NOT NULL,

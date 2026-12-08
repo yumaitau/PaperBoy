@@ -46,3 +46,6 @@ secrets/
 /dist/
 .vinext/
 .cloudflare/
+.cloudflare/output
+dist
+.vinext
