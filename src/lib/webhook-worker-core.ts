@@ -1,4 +1,3 @@
-import { lookup } from "node:dns/promises";
 import {
   configuredWebhookEncryptionKey,
   decryptWebhookSigningSecret,
@@ -113,21 +112,77 @@ function deliveryFailure(error: unknown): WebhookFailure {
   };
 }
 
-async function resolveHost(hostname: string): Promise<string[]> {
-  const host = hostname.replace(/^\[|\]$/g, "");
-  if (/^[\d.]+$/.test(host) || host.includes(":")) return [host];
-  return (await lookup(host, { all: true, verbatim: true })).map((entry) => entry.address);
+export type HostResolver = (hostname: string) => Promise<string[]>;
+
+export const DOH_ENDPOINT = "https://cloudflare-dns.com/dns-query";
+const DOH_TIMEOUT_MS = 5_000;
+const DNS_TYPE_A = 1;
+const DNS_TYPE_AAAA = 28;
+
+type DohAnswer = { data?: unknown; type?: unknown };
+type DohResponse = { Answer?: DohAnswer[]; Status?: unknown };
+
+/**
+ * Resolve a host with DNS-over-HTTPS (Cloudflare dns-json, A and AAAA).
+ * `node:dns` does not exist on Workers. CNAME chains are followed by the
+ * resolver; only the final A/AAAA records are returned. Throws when the host
+ * has no addresses or the lookup fails, so the caller treats it as a network
+ * error and retries.
+ */
+export function createDohResolver(
+  options: { endpoint?: string; fetch?: typeof fetch; timeoutMs?: number } = {},
+): HostResolver {
+  const request = options.fetch ?? fetch;
+  const endpoint = options.endpoint ?? DOH_ENDPOINT;
+
+  async function query(name: string, type: "A" | "AAAA"): Promise<string[]> {
+    const url = new URL(endpoint);
+    url.searchParams.set("name", name);
+    url.searchParams.set("type", type);
+    const response = await request(url.toString(), {
+      headers: { accept: "application/dns-json" },
+      signal: AbortSignal.timeout(options.timeoutMs ?? DOH_TIMEOUT_MS),
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`DNS-over-HTTPS lookup failed with HTTP ${response.status}.`);
+    }
+    const body = (await response.json()) as DohResponse;
+    // 0 = NOERROR, 3 = NXDOMAIN (no records); anything else is a resolver failure.
+    if (body.Status !== 0 && body.Status !== 3) {
+      throw new Error("DNS-over-HTTPS lookup failed.");
+    }
+    const wanted = type === "A" ? DNS_TYPE_A : DNS_TYPE_AAAA;
+    return (body.Answer ?? [])
+      .filter((answer) => answer.type === wanted && typeof answer.data === "string")
+      .map((answer) => answer.data as string);
+  }
+
+  return async (hostname) => {
+    const host = hostname.replace(/^\[|\]$/g, "");
+    if (/^[\d.]+$/.test(host) || host.includes(":")) return [host];
+    const [v4, v6] = await Promise.all([query(host, "A"), query(host, "AAAA")]);
+    const addresses = [...v4, ...v6];
+    if (addresses.length === 0) {
+      throw new Error("Webhook host has no A or AAAA records.");
+    }
+    return addresses;
+  };
 }
+
+const resolveHost: HostResolver = (hostname) => createDohResolver()(hostname);
 
 /**
  * Re-check the destination right before each delivery: the stored URL may
  * name a DNS host that resolves inward, or predate the save-time check.
- * (DNS can still change between this lookup and the connection; operators
- * should also restrict worker egress.)
+ * Resolution uses DNS-over-HTTPS (see `createDohResolver`). DNS can still
+ * change between this lookup and the connection; on Cloudflare Workers the
+ * runtime's fetch() cannot reach private or loopback addresses anyway, so this
+ * check is defence in depth there and the primary guard on self-hosted runs.
  */
 async function assertDeliverableDestination(
   url: string,
-  resolve: (hostname: string) => Promise<string[]>,
+  resolve: HostResolver,
 ): Promise<void> {
   if (webhookPrivateNetworksAllowed()) return;
   const { hostname } = new URL(url);
@@ -160,7 +215,7 @@ export async function postWebhook(input: {
   encryptionKey?: Buffer;
   fetch?: typeof fetch;
   now?: Date;
-  resolve?: (hostname: string) => Promise<string[]>;
+  resolve?: HostResolver;
   timeoutMs?: number;
 }): Promise<number> {
   await assertDeliverableDestination(input.claim.url, input.resolve ?? resolveHost);
@@ -208,7 +263,7 @@ export async function processNextWebhook(input: {
   encryptionKey?: Buffer;
   fetch?: typeof fetch;
   now?: () => Date;
-  resolve?: (hostname: string) => Promise<string[]>;
+  resolve?: HostResolver;
   store: WebhookStore;
   workerId: string;
 }): Promise<WebhookWorkerResult> {
