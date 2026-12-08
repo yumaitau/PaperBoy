@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, ilike, inArray, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   apiKeys,
@@ -26,6 +26,7 @@ import {
   type BroadcastRecipientStatus,
   type BroadcastStatus,
 } from "@/lib/broadcast-core";
+import { jsonChunks, jsonValues, runBatch } from "@/lib/d1-bulk";
 import { DomainError } from "@/lib/domain-core";
 import { EmailError } from "@/lib/email-core";
 import {
@@ -34,6 +35,7 @@ import {
   type MessageQueuePrincipal,
   type QueuedMessageRecord,
 } from "@/lib/messages";
+import { containsInsensitive } from "@/lib/postgres-search";
 import { RateLimitError } from "@/lib/rate-limit-core";
 import { requestBroadcastJob } from "@/lib/job-queue";
 import { TemplateError, renderTemplateForSend } from "@/lib/template-core";
@@ -88,6 +90,8 @@ export type BroadcastQueue = (input: {
 }) => Promise<QueuedMessageRecord>;
 
 type ProcessBroadcastDependencies = {
+  /** Recipients handled per invocation before re-dispatching the job (default 100). */
+  maxRecipientsPerRun?: number;
   now?: () => Date;
   queue?: BroadcastQueue;
   unsubscribeUrl?: (contactId: string) => string;
@@ -118,6 +122,11 @@ const broadcastSelection = {
 };
 // A crashed worker leaves a reclaimable lease, not a permanent processing state.
 const RECIPIENT_LEASE_MS = 5 * 60 * 1000;
+// One queue job handles a bounded slice, then re-dispatches itself, so a large
+// broadcast never runs into Worker/D1 time limits.
+const DEFAULT_RECIPIENTS_PER_RUN = 100;
+const RUN_TIME_BUDGET_MS = 20_000;
+const CLAIM_ATTEMPTS = 5;
 
 const BROADCAST_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -181,7 +190,7 @@ async function broadcastProgress(
       status: broadcastRecipients.status,
     })
     .from(broadcastRecipients)
-    .where(inArray(broadcastRecipients.broadcastId, broadcastIds))
+    .where(inArray(broadcastRecipients.broadcastId, jsonValues(broadcastIds)))
     .groupBy(broadcastRecipients.broadcastId, broadcastRecipients.status);
 
   for (const row of rows) {
@@ -264,87 +273,110 @@ function failureCode(error: unknown): string {
   return "queue_error";
 }
 
+const runningBroadcast = (broadcastId: string) =>
+  sql`exists (select 1 from ${broadcasts} where ${broadcasts.id} = ${broadcastId} and ${broadcasts.status} = 'running')`;
+
+async function broadcastCreatorMaySend(
+  broadcast: { apiKeyId: string | null; createdByUserId: string | null; orgId: string },
+  now: Date,
+): Promise<boolean> {
+  // API-key broadcasts act for the key's creator, so both the key and the
+  // creator's current membership must still allow sending.
+  let creatorId: string | null = broadcast.createdByUserId;
+  if (broadcast.apiKeyId) {
+    const [credential] = await db
+      .select({
+        createdByUserId: apiKeys.createdByUserId,
+        expiresAt: apiKeys.expiresAt,
+        revokedAt: apiKeys.revokedAt,
+      })
+      .from(apiKeys)
+      .where(
+        and(
+          eq(apiKeys.id, broadcast.apiKeyId),
+          eq(apiKeys.orgId, broadcast.orgId),
+        ),
+      )
+      .limit(1);
+    if (
+      !credential ||
+      credential.revokedAt ||
+      (credential.expiresAt && credential.expiresAt <= now)
+    ) {
+      return false;
+    }
+    creatorId = credential.createdByUserId;
+  }
+  if (!creatorId) return false;
+
+  const [membership] = await db
+    .select({ role: orgMembers.role })
+    .from(orgMembers)
+    .where(
+      and(
+        eq(orgMembers.orgId, broadcast.orgId),
+        eq(orgMembers.userId, creatorId),
+      ),
+    )
+    .limit(1);
+  return Boolean(
+    membership &&
+      isOrgRole(membership.role) &&
+      can(membership.role, "broadcasts.create"),
+  );
+}
+
+/**
+ * Lease the next recipient. D1 has no row locks, so the claim is one guarded
+ * UPDATE: it only succeeds while the recipient is still claimable and the
+ * broadcast is still running. A lost race simply re-selects.
+ */
 async function claimRecipient(input: {
   broadcastId: string;
   orgId: string;
   now: Date;
 }) {
   requireBroadcastId(input.broadcastId);
-  return db.transaction(async (tx) => {
-    const [broadcast] = await tx
-      .select(broadcastSelection)
-      .from(broadcasts)
+  const [broadcast] = await db
+    .select(broadcastSelection)
+    .from(broadcasts)
+    .where(
+      and(
+        eq(broadcasts.id, input.broadcastId),
+        eq(broadcasts.orgId, input.orgId),
+      ),
+    )
+    .limit(1);
+
+  if (!broadcast) {
+    throw new BroadcastError("BROADCAST_NOT_FOUND");
+  }
+
+  if (broadcast.status !== "running") {
+    return null;
+  }
+
+  if (!(await broadcastCreatorMaySend(broadcast, input.now))) {
+    await db
+      .update(broadcasts)
+      .set({ pausedAt: input.now, status: "paused", updatedAt: input.now })
       .where(
-        and(
-          eq(broadcasts.id, input.broadcastId),
-          eq(broadcasts.orgId, input.orgId),
-        ),
-      )
-      .for("update");
-
-    if (!broadcast) {
-      throw new BroadcastError("BROADCAST_NOT_FOUND");
-    }
-
-    if (broadcast.status !== "running") {
-      return null;
-    }
-
-    // API-key broadcasts act for the key's creator, so both the key and the
-    // creator's current membership must still allow sending.
-    let creatorId: string | null = broadcast.createdByUserId;
-    let keyUsable = true;
-    if (broadcast.apiKeyId) {
-      const [credential] = await tx
-        .select({
-          createdByUserId: apiKeys.createdByUserId,
-          expiresAt: apiKeys.expiresAt,
-          revokedAt: apiKeys.revokedAt,
-        })
-        .from(apiKeys)
-        .where(
-          and(
-            eq(apiKeys.id, broadcast.apiKeyId),
-            eq(apiKeys.orgId, broadcast.orgId),
-          ),
-        )
-        .limit(1);
-      keyUsable = Boolean(
-        credential &&
-          !credential.revokedAt &&
-          (!credential.expiresAt || credential.expiresAt > input.now),
+        and(eq(broadcasts.id, broadcast.id), eq(broadcasts.status, "running")),
       );
-      creatorId = credential?.createdByUserId ?? null;
-    }
+    return null;
+  }
 
-    let authorized = false;
-    if (keyUsable && creatorId) {
-      const [membership] = await tx
-        .select({ role: orgMembers.role })
-        .from(orgMembers)
-        .where(
-          and(
-            eq(orgMembers.orgId, broadcast.orgId),
-            eq(orgMembers.userId, creatorId),
-          ),
-        )
-        .limit(1);
-      authorized = Boolean(
-        membership &&
-          isOrgRole(membership.role) &&
-          can(membership.role, "broadcasts.create"),
-      );
-    }
+  const staleBefore = new Date(input.now.getTime() - RECIPIENT_LEASE_MS);
+  const claimable = or(
+    eq(broadcastRecipients.status, "pending"),
+    and(
+      eq(broadcastRecipients.status, "processing"),
+      lte(broadcastRecipients.updatedAt, staleBefore),
+    ),
+  );
 
-    if (!authorized) {
-      await tx
-        .update(broadcasts)
-        .set({ pausedAt: input.now, status: "paused", updatedAt: input.now })
-        .where(eq(broadcasts.id, broadcast.id));
-      return null;
-    }
-
-    const [recipient] = await tx
+  for (let attempt = 0; attempt < CLAIM_ATTEMPTS; attempt += 1) {
+    const [recipient] = await db
       .select({
         data: broadcastRecipients.data,
         email: broadcastRecipients.email,
@@ -353,67 +385,41 @@ async function claimRecipient(input: {
         status: broadcastRecipients.status,
       })
       .from(broadcastRecipients)
-      .where(
-        and(
-          eq(broadcastRecipients.broadcastId, broadcast.id),
-          or(
-            eq(broadcastRecipients.status, "pending"),
-            and(
-              eq(broadcastRecipients.status, "processing"),
-              lte(
-                broadcastRecipients.updatedAt,
-                new Date(input.now.getTime() - RECIPIENT_LEASE_MS),
-              ),
-            ),
-          ),
-        ),
-      )
+      .where(and(eq(broadcastRecipients.broadcastId, broadcast.id), claimable))
       .orderBy(asc(broadcastRecipients.position))
-      .limit(1)
-      .for("update");
+      .limit(1);
 
     if (!recipient) {
-      const [processing] = await tx
-        .select({ count: count() })
-        .from(broadcastRecipients)
+      // Complete only when nothing is pending or still leased.
+      await db
+        .update(broadcasts)
+        .set({
+          completedAt: input.now,
+          status: "completed",
+          updatedAt: input.now,
+        })
         .where(
           and(
-            eq(broadcastRecipients.broadcastId, broadcast.id),
-            eq(broadcastRecipients.status, "processing"),
+            eq(broadcasts.id, broadcast.id),
+            eq(broadcasts.status, "running"),
+            sql`not exists (select 1 from ${broadcastRecipients} where ${broadcastRecipients.broadcastId} = ${broadcast.id} and ${broadcastRecipients.status} in ('pending', 'processing'))`,
           ),
         );
-
-      if (Number(processing?.count ?? 0) === 0) {
-        await tx
-          .update(broadcasts)
-          .set({
-            completedAt: input.now,
-            status: "completed",
-            updatedAt: input.now,
-          })
-          .where(
-            and(
-              eq(broadcasts.id, broadcast.id),
-              eq(broadcasts.status, "running"),
-            ),
-          );
-      }
-
       return null;
     }
 
     // Older workers did not atomically link queued messages. Recover their
     // already committed sends by the broadcast tag and frozen recipient.
     if (recipient.status === "processing" && !recipient.messageId) {
-      const [existing] = await tx
+      const [existing] = await db
         .select({ id: messages.id })
         .from(messages)
         .where(
           and(
             eq(messages.orgId, broadcast.orgId),
             eq(messages.environment, broadcast.environment),
-            sql`${messages.tags} @> jsonb_build_array(jsonb_build_object('name', 'broadcast_id', 'value', ${broadcast.id}::text))`,
-            sql`${messages.to} = jsonb_build_array(${recipient.email}::text)`,
+            sql`exists (select 1 from json_each(${messages.tags}) where json_extract(value, '$.name') = 'broadcast_id' and json_extract(value, '$.value') = ${broadcast.id})`,
+            sql`json(${messages.to}) = json_array(${recipient.email})`,
           ),
         )
         .orderBy(asc(messages.createdAt), asc(messages.id))
@@ -421,13 +427,24 @@ async function claimRecipient(input: {
       recipient.messageId = existing?.id ?? null;
     }
 
-    await tx
+    const claimed = await db
       .update(broadcastRecipients)
       .set({ messageId: recipient.messageId, status: "processing", updatedAt: input.now })
-      .where(eq(broadcastRecipients.id, recipient.id));
+      .where(
+        and(
+          eq(broadcastRecipients.id, recipient.id),
+          claimable,
+          runningBroadcast(broadcast.id),
+        ),
+      )
+      .returning({ id: broadcastRecipients.id });
 
-    return { broadcast, recipient, claimedAt: input.now };
-  });
+    if (claimed.length === 1) {
+      return { broadcast, recipient, claimedAt: input.now };
+    }
+  }
+
+  return null;
 }
 
 async function finishRecipient(input: {
@@ -439,27 +456,28 @@ async function finishRecipient(input: {
   recipientId: string;
   status: Exclude<BroadcastRecipientStatus, "pending" | "processing">;
 }) {
-  await db
-    .update(broadcastRecipients)
-    .set({
-      failureCode: input.failureCode ?? null,
-      ...(input.messageId ? { messageId: input.messageId } : {}),
-      processedAt: input.now,
-      status: input.status,
-      updatedAt: input.now,
-    })
-    .where(
-      and(
-        eq(broadcastRecipients.id, input.recipientId),
-        eq(broadcastRecipients.status, "processing"),
-        eq(broadcastRecipients.updatedAt, input.claimedAt),
+  await db.batch([
+    db
+      .update(broadcastRecipients)
+      .set({
+        failureCode: input.failureCode ?? null,
+        ...(input.messageId ? { messageId: input.messageId } : {}),
+        processedAt: input.now,
+        status: input.status,
+        updatedAt: input.now,
+      })
+      .where(
+        and(
+          eq(broadcastRecipients.id, input.recipientId),
+          eq(broadcastRecipients.status, "processing"),
+          eq(broadcastRecipients.updatedAt, input.claimedAt),
+        ),
       ),
-    );
-
-  await db
-    .update(broadcasts)
-    .set({ updatedAt: input.now })
-    .where(eq(broadcasts.id, input.broadcastId));
+    db
+      .update(broadcasts)
+      .set({ updatedAt: input.now })
+      .where(eq(broadcasts.id, input.broadcastId)),
+  ]);
 }
 
 async function deferRateLimitedBroadcast(input: {
@@ -471,21 +489,16 @@ async function deferRateLimitedBroadcast(input: {
 }) {
   const delaySeconds = Math.max(1, input.retryAfterSeconds);
   const runAt = new Date(input.now.getTime() + delaySeconds * 1000);
-  const [updated] = await db.transaction(async (tx) => {
-    // A pause or cancel may commit while queueEmail runs; never overwrite it.
-    const [current] = await tx
-      .select({ status: broadcasts.status })
-      .from(broadcasts)
-      .where(eq(broadcasts.id, input.broadcastId))
-      .for("update");
-    const running = current?.status === "running";
-
-    const [recipient] = await tx
+  // A pause or cancel may commit while queueEmail runs; never overwrite it.
+  // The broadcast status is read inside each statement, not before the batch.
+  const cancelled = sql`(select ${broadcasts.status} from ${broadcasts} where ${broadcasts.id} = ${input.broadcastId}) = 'cancelled'`;
+  const [, updated] = await db.batch([
+    db
       .update(broadcastRecipients)
       .set({
         failureCode: null,
-        processedAt: current?.status === "cancelled" ? input.now : null,
-        status: current?.status === "cancelled" ? "cancelled" : "pending",
+        processedAt: sql`case when ${cancelled} then ${input.now.getTime()} else null end`,
+        status: sql`case when ${cancelled} then 'cancelled' else 'pending' end`,
         updatedAt: input.now,
       })
       .where(
@@ -494,11 +507,10 @@ async function deferRateLimitedBroadcast(input: {
           eq(broadcastRecipients.status, "processing"),
           eq(broadcastRecipients.updatedAt, input.claimedAt),
         ),
-      )
-      .returning({ id: broadcastRecipients.id });
-    if (!recipient || !running) return [];
-
-    return tx
+      ),
+    // Reschedule only if this worker still owned the lease (now released to
+    // pending) and the broadcast is still running.
+    db
       .update(broadcasts)
       .set({
         pausedAt: null,
@@ -507,14 +519,19 @@ async function deferRateLimitedBroadcast(input: {
         updatedAt: input.now,
       })
       .where(
-        and(eq(broadcasts.id, input.broadcastId), eq(broadcasts.status, "running")),
+        and(
+          eq(broadcasts.id, input.broadcastId),
+          eq(broadcasts.status, "running"),
+          sql`exists (select 1 from ${broadcastRecipients} where ${broadcastRecipients.id} = ${input.recipientId} and ${broadcastRecipients.status} = 'pending' and ${broadcastRecipients.updatedAt} = ${input.now.getTime()})`,
+        ),
       )
-      .returning({ id: broadcasts.id, orgId: broadcasts.orgId });
-  });
-  if (updated) {
+      .returning({ id: broadcasts.id, orgId: broadcasts.orgId }),
+  ]);
+  const [rescheduled] = updated;
+  if (rescheduled) {
     requestBroadcastJob({
-      broadcastId: updated.id,
-      orgId: updated.orgId,
+      broadcastId: rescheduled.id,
+      orgId: rescheduled.orgId,
       runAt,
     });
   }
@@ -526,8 +543,16 @@ export async function processBroadcast(
 ): Promise<void> {
   const now = dependencies.now ?? (() => new Date());
   const queue = dependencies.queue ?? queueEmail;
+  const limit = Math.max(1, dependencies.maxRecipientsPerRun ?? DEFAULT_RECIPIENTS_PER_RUN);
+  const startedAt = Date.now();
 
-  for (;;) {
+  for (let handled = 0; ; handled += 1) {
+    if (handled >= limit || Date.now() - startedAt > RUN_TIME_BUDGET_MS) {
+      // Bounded slice: continue in a fresh queue job (the per-minute reconcile
+      // also re-dispatches running broadcasts if this hint is lost).
+      requestBroadcastJob({ ...input, runAt: now() });
+      return;
+    }
     const claimed = await claimRecipient({ ...input, now: now() });
 
     if (!claimed) {
@@ -642,6 +667,45 @@ export async function processBroadcast(
   }
 }
 
+type RecipientSnapshot = {
+  contactId: string;
+  data: Record<string, unknown>;
+  email: string;
+  position: number;
+};
+
+/**
+ * Insert recipients with one JSON parameter per chunk (D1 allows at most 100
+ * bound parameters per statement). `onlyIf` guards every chunk, so a batch
+ * whose leading guarded write lost its race inserts nothing.
+ */
+function recipientInsertStatements(
+  broadcastId: string,
+  recipients: RecipientSnapshot[],
+  now: Date,
+  onlyIf?: ReturnType<typeof sql>,
+) {
+  return jsonChunks(
+    recipients.map((recipient) => ({
+      c: recipient.contactId,
+      d: recipient.data,
+      e: recipient.email,
+      i: crypto.randomUUID(),
+      p: recipient.position,
+    })),
+  ).map((chunk) =>
+    db.run(sql`
+      insert into ${broadcastRecipients}
+        (id, broadcast_id, contact_id, email, position, data, status, created_at, updated_at)
+      select json_extract(value, '$.i'), ${broadcastId}, json_extract(value, '$.c'),
+             json_extract(value, '$.e'), json_extract(value, '$.p'),
+             json(json_extract(value, '$.d')), 'pending', ${now.getTime()}, ${now.getTime()}
+      from json_each(${chunk})
+      ${onlyIf ? sql`where ${onlyIf}` : sql``}
+    `),
+  );
+}
+
 export async function createBroadcast(
   input: { payload: unknown; principal: BroadcastPrincipal },
   dependencies: ProcessBroadcastDependencies = {},
@@ -692,48 +756,32 @@ export async function createBroadcast(
     email: contact.email,
     position: contact.position,
   }));
-  const created = await db.transaction(async (tx) => {
-    const [broadcast] = await tx
-      .insert(broadcasts)
-      .values({
-        apiKeyId: input.principal.apiKeyId,
-        createdByUserId: actorUserId,
-        environment: input.principal.environment,
-        from: definition.from,
-        name: definition.name,
-        orgId: input.principal.orgId,
-        scheduledFor: definition.scheduledFor,
-        sourceAudienceId: definition.audienceId,
-        sourceTemplateId: template.id,
-        templateHtml: templateBodies.html,
-        templateName: template.name,
-        templateRequiredVariables: template.requiredVariables,
-        templateSubject: template.subject,
-        templateText: templateBodies.text,
-        ...(definition.scheduledFor ? { status: "scheduled" as const } : {}),
-        createdAt: now,
-        updatedAt: now,
-      })
-      .returning({ id: broadcasts.id });
-
-    if (!broadcast) {
-      throw new Error("Broadcast insert returned no row.");
-    }
-
-    for (let offset = 0; offset < recipients.length; offset += 1_000) {
-      await tx.insert(broadcastRecipients).values(
-        recipients.slice(offset, offset + 1_000).map((recipient) => ({
-          broadcastId: broadcast.id,
-          contactId: recipient.contactId,
-          data: recipient.data,
-          email: recipient.email,
-          position: recipient.position,
-        })),
-      );
-    }
-
-    return broadcast;
-  });
+  const broadcastId = crypto.randomUUID();
+  // The broadcast and its frozen recipient list commit together.
+  await db.batch([
+    db.insert(broadcasts).values({
+      apiKeyId: input.principal.apiKeyId,
+      createdByUserId: actorUserId,
+      environment: input.principal.environment,
+      from: definition.from,
+      id: broadcastId,
+      name: definition.name,
+      orgId: input.principal.orgId,
+      scheduledFor: definition.scheduledFor,
+      sourceAudienceId: definition.audienceId,
+      sourceTemplateId: template.id,
+      templateHtml: templateBodies.html,
+      templateName: template.name,
+      templateRequiredVariables: template.requiredVariables,
+      templateSubject: template.subject,
+      templateText: templateBodies.text,
+      ...(definition.scheduledFor ? { status: "scheduled" as const } : {}),
+      createdAt: now,
+      updatedAt: now,
+    }),
+    ...recipientInsertStatements(broadcastId, recipients, now),
+  ]);
+  const created = { id: broadcastId };
 
   if (!definition.scheduledFor && dependencies.queue) {
     await processBroadcast(
@@ -781,8 +829,8 @@ export async function updateScheduledBroadcast(
     ]);
   }
 
-  const current = await readBroadcastRow(input);
-  if (current.status !== "scheduled" || !current.scheduledFor) {
+  const initial = await readBroadcastRow(input);
+  if (initial.status !== "scheduled" || !initial.scheduledFor) {
     throw new BroadcastError("INVALID_TRANSITION");
   }
 
@@ -822,29 +870,13 @@ export async function updateScheduledBroadcast(
     ? withUnsubscribeFooter({ html: template.html, text: template.text })
     : null;
 
-  const runAt = await db.transaction(async (tx) => {
-    const [locked] = await tx
-      .select({
-        scheduledFor: broadcasts.scheduledFor,
-        status: broadcasts.status,
-        templateHtml: broadcasts.templateHtml,
-        templateText: broadcasts.templateText,
-      })
-      .from(broadcasts)
-      .where(
-        and(
-          eq(broadcasts.id, input.broadcastId),
-          eq(broadcasts.orgId, input.orgId),
-        ),
-      )
-      .for("update");
-    if (!locked) throw new BroadcastError("BROADCAST_NOT_FOUND");
-    if (locked.status !== "scheduled" || !locked.scheduledFor) {
-      throw new BroadcastError("INVALID_TRANSITION");
-    }
-
+  // Optimistic concurrency replaces the row lock: a concurrent edit makes the
+  // guarded update miss, and this edit re-applies on the fresh row.
+  const applyEdit = async (
+    current: typeof initial,
+  ): Promise<Date | null> => {
     const nextTemplateText =
-      template && templateBodies ? templateBodies.text : locked.templateText;
+      template && templateBodies ? templateBodies.text : current.templateText;
     const nextTemplateHtml =
       definition.html !== undefined
         ? withUnsubscribeFooter({
@@ -853,7 +885,7 @@ export async function updateScheduledBroadcast(
           }).html
         : template && templateBodies
           ? templateBodies.html
-          : locked.templateHtml;
+          : current.templateHtml;
 
     if (nextTemplateHtml === null && nextTemplateText === null) {
       throw new BroadcastError("VALIDATION_ERROR", [
@@ -864,54 +896,74 @@ export async function updateScheduledBroadcast(
       ]);
     }
 
-    await tx
-      .update(broadcasts)
-      .set({
-        ...(definition.audienceId
-          ? { sourceAudienceId: definition.audienceId }
-          : {}),
-        ...(definition.from ? { from: definition.from } : {}),
-        ...(definition.name ? { name: definition.name } : {}),
-        ...(definition.scheduledFor
-          ? { scheduledFor: definition.scheduledFor }
-          : {}),
-        ...(template && templateBodies
-          ? {
-              sourceTemplateId: template.id,
-              templateHtml: templateBodies.html,
-              templateName: template.name,
-              templateRequiredVariables: template.requiredVariables,
-              templateSubject: template.subject,
-              templateText: templateBodies.text,
-            }
-          : {}),
-        ...(definition.subject ? { templateSubject: definition.subject } : {}),
-        ...(definition.html !== undefined
-          ? { templateHtml: nextTemplateHtml }
-          : {}),
-        updatedAt: now,
-      })
-      .where(eq(broadcasts.id, input.broadcastId));
+    // Optimistic guard in place of the row lock: the edit applies only if the
+    // broadcast is still scheduled and unchanged since it was read. The
+    // recipient rewrite is conditioned on that edit having committed.
+    const applied = sql`exists (select 1 from ${broadcasts} where ${broadcasts.id} = ${input.broadcastId} and ${broadcasts.status} = 'scheduled' and ${broadcasts.updatedAt} = ${now.getTime()})`;
+    const [updatedRows] = await db.batch([
+      db
+        .update(broadcasts)
+        .set({
+          ...(definition.audienceId
+            ? { sourceAudienceId: definition.audienceId }
+            : {}),
+          ...(definition.from ? { from: definition.from } : {}),
+          ...(definition.name ? { name: definition.name } : {}),
+          ...(definition.scheduledFor
+            ? { scheduledFor: definition.scheduledFor }
+            : {}),
+          ...(template && templateBodies
+            ? {
+                sourceTemplateId: template.id,
+                templateHtml: templateBodies.html,
+                templateName: template.name,
+                templateRequiredVariables: template.requiredVariables,
+                templateSubject: template.subject,
+                templateText: templateBodies.text,
+              }
+            : {}),
+          ...(definition.subject ? { templateSubject: definition.subject } : {}),
+          ...(definition.html !== undefined
+            ? { templateHtml: nextTemplateHtml }
+            : {}),
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(broadcasts.id, input.broadcastId),
+            eq(broadcasts.orgId, input.orgId),
+            eq(broadcasts.status, "scheduled"),
+            eq(broadcasts.updatedAt, current.updatedAt),
+          ),
+        )
+        .returning({ scheduledFor: broadcasts.scheduledFor }),
+      ...(recipients
+        ? [
+            db
+              .delete(broadcastRecipients)
+              .where(
+                and(
+                  eq(broadcastRecipients.broadcastId, input.broadcastId),
+                  applied,
+                ),
+              ),
+            ...recipientInsertStatements(input.broadcastId, recipients, now, applied),
+          ]
+        : []),
+    ]);
+    const [updated] = updatedRows;
+    return updated ? (updated.scheduledFor ?? current.scheduledFor) : null;
+  };
 
-    if (recipients) {
-      await tx
-        .delete(broadcastRecipients)
-        .where(eq(broadcastRecipients.broadcastId, input.broadcastId));
-      for (let offset = 0; offset < recipients.length; offset += 1_000) {
-        await tx.insert(broadcastRecipients).values(
-          recipients.slice(offset, offset + 1_000).map((recipient) => ({
-            broadcastId: input.broadcastId,
-            contactId: recipient.contactId,
-            data: recipient.data,
-            email: recipient.email,
-            position: recipient.position,
-          })),
-        );
-      }
+  let runAt = await applyEdit(initial);
+  for (let attempt = 1; attempt < CLAIM_ATTEMPTS && !runAt; attempt += 1) {
+    const current = await readBroadcastRow(input);
+    if (current.status !== "scheduled" || !current.scheduledFor) {
+      throw new BroadcastError("INVALID_TRANSITION");
     }
-
-    return definition.scheduledFor ?? locked.scheduledFor;
-  });
+    runAt = await applyEdit(current);
+  }
+  if (!runAt) throw new BroadcastError("INVALID_TRANSITION");
 
   requestBroadcastJob({
     broadcastId: input.broadcastId,
@@ -928,51 +980,43 @@ export async function processBroadcastJob(
 ): Promise<boolean> {
   requireBroadcastId(input.broadcastId);
   const now = dependencies.now?.() ?? new Date();
-  const runnable = await db.transaction(async (tx) => {
-    const [broadcast] = await tx
-      .select({
-        id: broadcasts.id,
-        orgId: broadcasts.orgId,
-        scheduledFor: broadcasts.scheduledFor,
-        status: broadcasts.status,
-      })
-      .from(broadcasts)
-      .where(
-        and(
-          eq(broadcasts.id, input.broadcastId),
-          eq(broadcasts.orgId, input.orgId),
-        ),
-      )
-      .for("update");
+  const [broadcast] = await db
+    .select({
+      id: broadcasts.id,
+      orgId: broadcasts.orgId,
+      scheduledFor: broadcasts.scheduledFor,
+      status: broadcasts.status,
+    })
+    .from(broadcasts)
+    .where(
+      and(
+        eq(broadcasts.id, input.broadcastId),
+        eq(broadcasts.orgId, input.orgId),
+      ),
+    )
+    .limit(1);
 
-    if (!broadcast) {
-      return null;
-    }
-
-    if (broadcast.status === "running") {
-      return { id: broadcast.id, orgId: broadcast.orgId };
-    }
-
-    if (
-      broadcast.status !== "scheduled" ||
-      !broadcast.scheduledFor ||
-      broadcast.scheduledFor > now
-    ) {
-      return null;
-    }
-
-    const [updated] = await tx
+  let runnable: { id: string; orgId: string } | null = null;
+  if (broadcast?.status === "running") {
+    runnable = { id: broadcast.id, orgId: broadcast.orgId };
+  } else if (
+    broadcast?.status === "scheduled" &&
+    broadcast.scheduledFor &&
+    broadcast.scheduledFor <= now
+  ) {
+    const [started] = await db
       .update(broadcasts)
       .set({ status: "running", updatedAt: now })
       .where(
         and(
           eq(broadcasts.id, broadcast.id),
           eq(broadcasts.status, "scheduled"),
+          lte(broadcasts.scheduledFor, now),
         ),
       )
       .returning({ id: broadcasts.id, orgId: broadcasts.orgId });
-    return updated ?? null;
-  });
+    runnable = started ?? null;
+  }
 
   if (!runnable) return false;
   await processBroadcast(
@@ -986,8 +1030,10 @@ export async function processNextScheduledBroadcast(
   dependencies: ProcessBroadcastDependencies = {},
 ): Promise<boolean> {
   const now = dependencies.now?.() ?? new Date();
-  const claimed = await db.transaction(async (tx) => {
-    const [due] = await tx
+  let claimed: { id: string; orgId: string } | null = null;
+  // Without SKIP LOCKED, a worker that loses the start race picks the next one.
+  for (let attempt = 0; attempt < CLAIM_ATTEMPTS && !claimed; attempt += 1) {
+    const [due] = await db
       .select({ id: broadcasts.id, orgId: broadcasts.orgId })
       .from(broadcasts)
       .where(
@@ -997,17 +1043,16 @@ export async function processNextScheduledBroadcast(
         ),
       )
       .orderBy(asc(broadcasts.scheduledFor), asc(broadcasts.createdAt))
-      .limit(1)
-      .for("update", { skipLocked: true });
+      .limit(1);
 
-    if (!due) return null;
-    const [updated] = await tx
+    if (!due) break;
+    const [updated] = await db
       .update(broadcasts)
       .set({ status: "running", updatedAt: now })
       .where(and(eq(broadcasts.id, due.id), eq(broadcasts.status, "scheduled")))
       .returning({ id: broadcasts.id, orgId: broadcasts.orgId });
-    return updated ?? null;
-  });
+    claimed = updated ?? null;
+  }
 
   if (!claimed) return false;
   await processBroadcast(
@@ -1057,8 +1102,8 @@ async function setBroadcastStatus(input: {
   });
   const now = input.now?.() ?? new Date();
 
-  await db.transaction(async (tx) => {
-    const [current] = await tx
+  for (let attempt = 0; ; attempt += 1) {
+    const [current] = await db
       .select({ status: broadcasts.status })
       .from(broadcasts)
       .where(
@@ -1067,7 +1112,7 @@ async function setBroadcastStatus(input: {
           eq(broadcasts.orgId, input.orgId),
         ),
       )
-      .for("update");
+      .limit(1);
 
     if (!current) {
       throw new BroadcastError("BROADCAST_NOT_FOUND");
@@ -1093,28 +1138,43 @@ async function setBroadcastStatus(input: {
       throw new BroadcastError("INVALID_TRANSITION");
     }
 
-    await tx
-      .update(broadcasts)
-      .set({
-        cancelledAt: input.target === "cancelled" ? now : null,
-        pausedAt: input.target === "paused" ? now : null,
-        status: input.target,
-        updatedAt: now,
-      })
-      .where(eq(broadcasts.id, input.broadcastId));
-
-    if (input.target === "cancelled") {
-      await tx
-        .update(broadcastRecipients)
-        .set({ processedAt: now, status: "cancelled", updatedAt: now })
+    // Guarded on the status the transition was validated against; the
+    // recipient cancellation commits in the same batch.
+    const [changed] = await db.batch([
+      db
+        .update(broadcasts)
+        .set({
+          cancelledAt: input.target === "cancelled" ? now : null,
+          pausedAt: input.target === "paused" ? now : null,
+          status: input.target,
+          updatedAt: now,
+        })
         .where(
           and(
-            eq(broadcastRecipients.broadcastId, input.broadcastId),
-            eq(broadcastRecipients.status, "pending"),
+            eq(broadcasts.id, input.broadcastId),
+            eq(broadcasts.orgId, input.orgId),
+            eq(broadcasts.status, current.status),
           ),
-        );
-    }
-  });
+        )
+        .returning({ id: broadcasts.id }),
+      ...(input.target === "cancelled"
+        ? [
+            db
+              .update(broadcastRecipients)
+              .set({ processedAt: now, status: "cancelled", updatedAt: now })
+              .where(
+                and(
+                  eq(broadcastRecipients.broadcastId, input.broadcastId),
+                  eq(broadcastRecipients.status, "pending"),
+                  sql`exists (select 1 from ${broadcasts} where ${broadcasts.id} = ${input.broadcastId} and ${broadcasts.status} = 'cancelled')`,
+                ),
+              ),
+          ]
+        : []),
+    ]);
+    if (changed.length === 1) break;
+    if (attempt >= CLAIM_ATTEMPTS) throw new BroadcastError("INVALID_TRANSITION");
+  }
 
   if (input.target === "running") {
     requestBroadcastJob({
@@ -1160,7 +1220,7 @@ export async function cancelBroadcast(input: {
 
 // Running or paused broadcasts must be cancelled first so no recipient job is
 // orphaned mid-send; delivered messages stay in logs after deletion.
-const DELETABLE_BROADCAST_STATUSES: ReadonlySet<string> = new Set([
+const DELETABLE_BROADCAST_STATUSES: ReadonlySet<BroadcastStatus> = new Set<BroadcastStatus>([
   "scheduled",
   "completed",
   "cancelled",
@@ -1178,28 +1238,22 @@ export async function deleteBroadcast(input: {
     permission: "broadcasts.delete",
   });
 
-  await db.transaction(async (tx) => {
-    const [current] = await tx
-      .select({ status: broadcasts.status })
-      .from(broadcasts)
-      .where(
-        and(eq(broadcasts.id, input.broadcastId), eq(broadcasts.orgId, input.orgId)),
-      )
-      .for("update");
+  const deleted = await db
+    .delete(broadcasts)
+    .where(
+      and(
+        eq(broadcasts.id, input.broadcastId),
+        eq(broadcasts.orgId, input.orgId),
+        inArray(broadcasts.status, [...DELETABLE_BROADCAST_STATUSES]),
+      ),
+    )
+    .returning({ id: broadcasts.id });
 
-    if (!current) {
-      throw new BroadcastError("BROADCAST_NOT_FOUND");
-    }
-    if (!DELETABLE_BROADCAST_STATUSES.has(current.status)) {
-      throw new BroadcastError("INVALID_TRANSITION");
-    }
-
-    await tx
-      .delete(broadcasts)
-      .where(
-        and(eq(broadcasts.id, input.broadcastId), eq(broadcasts.orgId, input.orgId)),
-      );
-  });
+  if (deleted.length === 0) {
+    // Distinguish a missing broadcast from one that is still sending.
+    await readBroadcastRow(input);
+    throw new BroadcastError("INVALID_TRANSITION");
+  }
 }
 
 const RFC3339_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
@@ -1271,35 +1325,27 @@ export async function sendBroadcast(
     ]);
   }
 
-  await db.transaction(async (tx) => {
-    const [locked] = await tx
-      .select({ status: broadcasts.status })
-      .from(broadcasts)
-      .where(
-        and(eq(broadcasts.id, input.broadcastId), eq(broadcasts.orgId, input.orgId)),
-      )
-      .for("update");
+  const started = await db
+    .update(broadcasts)
+    .set({
+      pausedAt: null,
+      scheduledFor: scheduledAt,
+      status: scheduledAt ? "scheduled" : "running",
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(broadcasts.id, input.broadcastId),
+        eq(broadcasts.orgId, input.orgId),
+        inArray(broadcasts.status, ["scheduled", "paused"]),
+      ),
+    )
+    .returning({ id: broadcasts.id });
 
-    if (!locked) {
-      throw new BroadcastError("BROADCAST_NOT_FOUND");
-    }
-
-    if (locked.status !== "scheduled" && locked.status !== "paused") {
-      throw new BroadcastError("INVALID_TRANSITION");
-    }
-
-    await tx
-      .update(broadcasts)
-      .set({
-        pausedAt: null,
-        scheduledFor: scheduledAt,
-        status: scheduledAt ? "scheduled" : "running",
-        updatedAt: now,
-      })
-      .where(
-        and(eq(broadcasts.id, input.broadcastId), eq(broadcasts.orgId, input.orgId)),
-      );
-  });
+  if (started.length === 0) {
+    await readBroadcastRow(input);
+    throw new BroadcastError("INVALID_TRANSITION");
+  }
 
   requestBroadcastJob({
     broadcastId: input.broadcastId,
@@ -1423,7 +1469,7 @@ export async function listBroadcastRecipients(input: {
     .where(
       and(
         eq(broadcastRecipients.broadcastId, input.broadcastId),
-        ...(input.email ? [ilike(broadcastRecipients.email, `%${input.email}%`)] : []),
+        ...(input.email ? [containsInsensitive(broadcastRecipients.email, input.email)] : []),
       ),
     )
     .orderBy(asc(broadcastRecipients.position))
@@ -1440,7 +1486,7 @@ export async function listBroadcastRecipients(input: {
             type: events.type,
           })
           .from(events)
-          .where(inArray(events.messageId, messageIds))
+          .where(inArray(events.messageId, jsonValues(messageIds)))
       : [];
 
   const eventsByMessage = new Map<string, Map<string, { createdAt: Date; data: Record<string, unknown> }>>();
@@ -1464,7 +1510,7 @@ export async function listBroadcastRecipients(input: {
             and(
               eq(emailSuppressions.orgId, input.orgId),
               eq(emailSuppressions.reason, "unsubscribed"),
-              inArray(emailSuppressions.email, emails),
+              inArray(emailSuppressions.email, jsonValues(emails)),
             ),
           )
       : [];
@@ -1571,21 +1617,19 @@ export async function listBroadcastClickedLinks(input: {
     return [];
   }
 
-  const recipientRows = await db
-    .select({ messageId: broadcastRecipients.messageId })
-    .from(broadcastRecipients)
-    .where(eq(broadcastRecipients.broadcastId, input.broadcastId));
-
-  const messageIds = [...new Set(recipientRows.map((row) => row.messageId).filter((id) => id !== null))] as string[];
-
-  if (messageIds.length === 0) {
-    return links.map((url) => ({ clickCount: 0, uniqueClicks: 0, url }));
-  }
-
   const clickRows = await db
     .select({ data: events.data, messageId: events.messageId })
     .from(events)
-    .where(and(inArray(events.messageId, messageIds), eq(events.type, "clicked")));
+    .innerJoin(
+      broadcastRecipients,
+      eq(broadcastRecipients.messageId, events.messageId),
+    )
+    .where(
+      and(
+        eq(broadcastRecipients.broadcastId, input.broadcastId),
+        eq(events.type, "clicked"),
+      ),
+    );
 
   const counts = new Map<string, Set<string>>();
   for (const row of clickRows) {

@@ -1,0 +1,65 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import type { LocalDatabase } from "../src/db/local";
+import { emailTemplates } from "../src/db/schema";
+import {
+  createTemplate,
+  duplicateTemplate,
+  publishTemplate,
+  updateTemplate,
+} from "../src/lib/templates";
+import { installD1TestDatabase, seedOrgUsers } from "./d1-test-helpers";
+
+let local: LocalDatabase;
+let orgId: string;
+let actorUserId: string;
+
+beforeEach(async () => {
+  local = installD1TestDatabase();
+  orgId = crypto.randomUUID();
+  actorUserId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [{ orgId, role: "admin", userId: actorUserId }],
+    orgs: [orgId],
+  });
+});
+afterEach(() => local.close());
+
+test("repeated template duplication retries names without failing the write", async () => {
+  const source = await createTemplate({
+    actorUserId,
+    orgId,
+    payload: { name: "Welcome", subject: "Hello", text: "Welcome reader" },
+  });
+  for (let index = 1; index <= 10; index += 1) {
+    const copy = await duplicateTemplate({ actorUserId, orgId, templateId: source.id });
+    expect(copy.name).toBe(index === 1 ? "Copy of Welcome" : `Copy ${index} of Welcome`);
+    expect(copy.text).toBe(source.text);
+    expect(copy.status).toBe("draft");
+  }
+  await expect(
+    duplicateTemplate({ actorUserId, orgId, templateId: source.id }),
+  ).rejects.toMatchObject({ code: "TEMPLATE_EXISTS" });
+});
+
+test("template names are unique case-insensitively and edits bump the version", async () => {
+  const template = await createTemplate({
+    actorUserId,
+    orgId,
+    payload: { name: "Digest", subject: "Hi", text: "Body" },
+  });
+  await expect(
+    createTemplate({ actorUserId, orgId, payload: { name: "DIGEST", subject: "Hi", text: "x" } }),
+  ).rejects.toMatchObject({ code: "TEMPLATE_EXISTS" });
+  const edited = await Promise.all(
+    ["One", "Two", "Three"].map((subject) =>
+      updateTemplate({ actorUserId, orgId, payload: { subject }, templateId: template.id }),
+    ),
+  );
+  // Concurrent edits each apply once; none is lost to a version race.
+  expect(edited.map((row) => row.version).sort()).toEqual([2, 3, 4]);
+  const published = await publishTemplate({ actorUserId, orgId, templateId: template.id });
+  expect(published.publishedVersion).toBe(4);
+  const again = await publishTemplate({ actorUserId, orgId, templateId: template.id });
+  expect(again.publishedAt?.getTime()).toBe(published.publishedAt?.getTime());
+  expect(await local.db.select().from(emailTemplates)).toHaveLength(1);
+});
