@@ -9,6 +9,18 @@ import {
 import { flushJobDispatches } from "@/lib/job-queue";
 
 /**
+ * The parts of the Workers `ForwardableEmailMessage` this handler uses,
+ * declared structurally so it type-checks (and is testable) without the
+ * Workers ambient types. A real ForwardableEmailMessage satisfies it.
+ */
+export type InboundEmailMessage = {
+  readonly raw: ReadableStream<Uint8Array>;
+  readonly rawSize: number;
+  readonly to: string;
+  setReject(reason: string): void;
+};
+
+/**
  * Email Routing entry point (replaces SES receiving -> S3 -> Lambda -> REST).
  *
  * The envelope recipient (`message.to`) routes the mail to the single live
@@ -17,7 +29,7 @@ import { flushJobDispatches } from "@/lib/job-queue";
  * sending MTA retries (Cloudflare answers 4xx).
  */
 export async function handleInboundEmail(
-  message: ForwardableEmailMessage,
+  message: InboundEmailMessage,
 ): Promise<void> {
   if (message.rawSize > MAX_INBOUND_RAW_BYTES) {
     message.setReject("Message exceeds the PaperBoy inbound size limit.");

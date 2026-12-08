@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
@@ -31,7 +30,7 @@ import {
   parseInboundEmailInput,
   type DiscardedInboundEmail,
 } from "@/lib/inbound-core";
-import { enqueuePendingWebhook } from "@/lib/job-queue";
+import { enqueuePendingWebhook, jobQueueConfigured } from "@/lib/job-queue";
 import { isPostgresErrorCode } from "@/lib/postgres-errors";
 import { receivedEmailWebhookBody } from "@/lib/webhook-core";
 
@@ -159,58 +158,46 @@ async function authorizeInboundRecipient(input: {
   throw lastError;
 }
 
-type InboundTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type BatchStatement = Parameters<typeof db.batch>[0][number];
 
-async function insertReceivedEmailWebhooks(tx: InboundTransaction, input: {
+/**
+ * Build the statement that fans an `email.received` webhook out to every
+ * enabled endpoint of the organisation. INSERT ... SELECT reads the endpoint
+ * set inside the caller's atomic batch, and it only writes when the received
+ * email row exists, so a deduplicated (conflicting) insert writes nothing.
+ * Delivery IDs are generated in SQL (UUID v4 form) and read back afterwards.
+ */
+function receivedEmailWebhookStatement(input: {
   email: ReceivedEmailRecord;
   orgId: string;
-}) {
-  const endpoints = await tx
-    .select({
-      encryptedSecret: webhookEndpoints.encryptedSecret,
-      id: webhookEndpoints.id,
-      url: webhookEndpoints.url,
-    })
-    .from(webhookEndpoints)
-    .where(
-      and(
-        eq(webhookEndpoints.orgId, input.orgId),
-        eq(webhookEndpoints.enabled, true),
-      ),
-    );
-
-  if (endpoints.length === 0) return [];
-
-  const created = await tx
-    .insert(webhookDeliveries)
-    .values(
-      endpoints.map((endpoint) => ({
-        body: receivedEmailWebhookBody({
-          createdAt: input.email.createdAt,
-          environment: input.email.environment,
-          from: input.email.from,
-          messageId: input.email.messageId,
-          receivedEmailId: input.email.id,
-          subject: input.email.subject,
-          to: input.email.to,
-        }),
-        createdAt: input.email.createdAt,
-        encryptedSecret: endpoint.encryptedSecret,
-        endpointId: endpoint.id,
-        nextAttemptAt: input.email.createdAt,
-        orgId: input.orgId,
-        receivedEmailId: input.email.id,
-        updatedAt: input.email.createdAt,
-        url: endpoint.url,
-      })),
-    )
-    .onConflictDoNothing({
-      target: [webhookDeliveries.receivedEmailId, webhookDeliveries.endpointId],
-      where: sql`${webhookDeliveries.receivedEmailId} is not null`,
-    })
-    .returning({ id: webhookDeliveries.id });
-
-  return created.map((delivery) => delivery.id);
+}): BatchStatement {
+  const body = receivedEmailWebhookBody({
+    createdAt: input.email.createdAt,
+    environment: input.email.environment,
+    from: input.email.from,
+    messageId: input.email.messageId,
+    receivedEmailId: input.email.id,
+    subject: input.email.subject,
+    to: input.email.to,
+  });
+  const at = input.email.createdAt.getTime();
+  return db.run(sql`
+    insert into ${webhookDeliveries}
+      (id, org_id, endpoint_id, received_email_id, url, encrypted_secret, body,
+       status, attempt_count, next_attempt_at, created_at, updated_at)
+    select lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' ||
+             substr(hex(randomblob(2)), 2) || '-' ||
+             substr('89ab', 1 + (abs(random()) % 4), 1) ||
+             substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))),
+           ${webhookEndpoints.orgId}, ${webhookEndpoints.id}, ${input.email.id},
+           ${webhookEndpoints.url}, ${webhookEndpoints.encryptedSecret}, ${body},
+           'queued', 0, ${at}, ${at}, ${at}
+    from ${webhookEndpoints}
+    where ${webhookEndpoints.orgId} = ${input.orgId}
+      and ${webhookEndpoints.enabled} = 1
+      and exists (select 1 from ${receivedEmails} where ${receivedEmails.id} = ${input.email.id})
+    on conflict (received_email_id, endpoint_id) where received_email_id is not null do nothing
+  `);
 }
 
 const MAX_INBOUND_RECIPIENT_DOMAINS = 100;
@@ -296,7 +283,7 @@ export async function receiveInboundEmail(input: {
 
   const attachmentStore = input.attachmentStore ?? configuredAttachmentStore;
   const storedKeys: string[] = [];
-  const receivedEmailId = randomUUID();
+  const receivedEmailId = crypto.randomUUID();
 
   try {
     const preparedAttachments: Array<{
@@ -307,7 +294,7 @@ export async function receiveInboundEmail(input: {
     }> = [];
 
     for (const [position, attachment] of email.attachments.entries()) {
-      const attachmentId = randomUUID();
+      const attachmentId = crypto.randomUUID();
       const storageKey = attachmentStorageKey({
         attachmentId,
         messageId: receivedEmailId,
@@ -327,73 +314,82 @@ export async function receiveInboundEmail(input: {
       });
     }
 
-    const created = await db.transaction(async (tx) => {
-      await tx
-        .select({ id: orgs.id })
-        .from(orgs)
-        .where(eq(orgs.id, input.principal.orgId))
-        .for("share");
-
-      const [inserted] = await tx
-        .insert(receivedEmails)
-        .values({
-          apiKeyId: input.principal.apiKeyId ?? null,
-          domainId: domain.domainId,
-          environment: input.principal.environment,
-          from: email.from,
-          html: email.html,
-          id: receivedEmailId,
-          orgId: input.principal.orgId,
-          rfc822MessageId: email.rfc822MessageId,
-          contentSha256: email.contentSha256,
-          subject: email.subject,
-          textBody: email.text,
-          to: email.to,
-          cc: email.cc,
-          bcc: email.bcc,
-        })
-        .returning();
-
-      if (!inserted) {
-        throw new Error("Inbound email insert returned no row.");
-      }
-
-      const record = recordFromRow(inserted);
-      const deliveryIds = await insertReceivedEmailWebhooks(tx, {
-        email: record,
+    // D1 has no interactive transactions: the received email, its attachment
+    // rows and the webhook outbox rows commit together in one batch. IDs are
+    // generated in JS. A unique conflict on the dedup indexes aborts the whole
+    // batch and is answered with the existing record below.
+    const createdAt = new Date();
+    const record: ReceivedEmailRecord = {
+      bcc: email.bcc,
+      cc: email.cc,
+      createdAt,
+      environment: input.principal.environment === "live" ? "live" : "test",
+      from: email.from,
+      html: email.html,
+      id: receivedEmailId,
+      messageId: email.rfc822MessageId,
+      replayed: false,
+      subject: email.subject,
+      text: email.text,
+      to: email.to,
+    };
+    await db.batch([
+      db.insert(receivedEmails).values({
+        apiKeyId: input.principal.apiKeyId ?? null,
+        domainId: domain.domainId,
+        environment: input.principal.environment,
+        from: email.from,
+        html: email.html,
+        id: receivedEmailId,
         orgId: input.principal.orgId,
-      });
+        rfc822MessageId: email.rfc822MessageId,
+        contentSha256: email.contentSha256,
+        subject: email.subject,
+        textBody: email.text,
+        to: email.to,
+        cc: email.cc,
+        bcc: email.bcc,
+        createdAt,
+        updatedAt: createdAt,
+      }),
+      ...preparedAttachments.map(
+        ({ attachment, attachmentId, position, storageKey }) =>
+          db.insert(receivedEmailAttachments).values({
+            byteSize: attachment.size,
+            contentId: attachment.contentId,
+            contentSha256: attachment.contentSha256,
+            contentType: attachment.contentType,
+            createdAt,
+            filename: attachment.filename,
+            id: attachmentId,
+            position,
+            receivedEmailId,
+            storageKey,
+          }),
+      ),
+      receivedEmailWebhookStatement({ email: record, orgId: input.principal.orgId }),
+    ]);
 
-      for (const {
-        attachment,
-        attachmentId,
-        position,
-        storageKey,
-      } of preparedAttachments) {
-        await tx.insert(receivedEmailAttachments).values({
-          byteSize: attachment.size,
-          contentId: attachment.contentId,
-          contentSha256: attachment.contentSha256,
-          contentType: attachment.contentType,
-          filename: attachment.filename,
-          id: attachmentId,
-          position,
-          receivedEmailId: inserted.id,
-          storageKey,
-        });
-      }
-
-      return { email: record, deliveryIds };
-    });
+    const deliveries = await db
+      .select({ id: webhookDeliveries.id })
+      .from(webhookDeliveries)
+      .where(eq(webhookDeliveries.receivedEmailId, receivedEmailId));
+    const created = { deliveryIds: deliveries.map((row) => row.id), email: record };
 
     // Dispatch only after email, attachments and the webhook outbox commit.
-    // A queue outage is recoverable by the existing outbox reconciliation.
-    for (const deliveryId of created.deliveryIds) {
-      void enqueuePendingWebhook(deliveryId).catch(() => {
-        console.error(
-          `PaperBoy could not dispatch inbound webhook ${deliveryId}; BullMQ reconciliation will retry it.`,
-        );
-      });
+    // A queue outage is recoverable by the cron reconcile. On Workers the
+    // dispatch outlives the response via waitUntil.
+    if (jobQueueConfigured()) {
+      for (const deliveryId of created.deliveryIds) {
+        const dispatch = enqueuePendingWebhook(deliveryId).catch(() => {
+          console.error(
+            `PaperBoy could not dispatch inbound webhook ${deliveryId}; the cron reconcile will retry it.`,
+          );
+        });
+        (
+          globalThis as { __PAPERBOY_CTX__?: { waitUntil(promise: Promise<unknown>): void } }
+        ).__PAPERBOY_CTX__?.waitUntil(dispatch);
+      }
     }
     return created.email;
   } catch (error) {
