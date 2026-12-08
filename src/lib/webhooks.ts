@@ -1,10 +1,8 @@
-import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, exists, inArray, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   events,
   orgMembers,
-  orgs,
   webhookDeliveries,
   webhookEndpoints,
 } from "@/db/schema";
@@ -100,80 +98,87 @@ export async function configureWebhookEndpoint(input: {
     throw new WebhookError("MEMBERSHIP_REQUIRED");
   }
 
-  return db.transaction(async (tx) => {
-    await tx
-      .select({ id: orgs.id })
-      .from(orgs)
-      .where(eq(orgs.id, input.orgId))
-      .for("update");
-    const [membership] = await tx
-      .select({ role: orgMembers.role })
-      .from(orgMembers)
-      .where(
-        and(
-          eq(orgMembers.orgId, input.orgId),
-          eq(orgMembers.userId, actorUserId),
-        ),
-      )
-      .limit(1);
+  // Authorization is a plain read (D1 has no row locks); the single-endpoint
+  // invariant the org lock protected is enforced by a conditional insert below.
+  await requireWebhookPermission({
+    actorUserId,
+    orgId: input.orgId,
+    permission: "webhooks.manage",
+  });
+  const { url } = parseWebhookConfigurationInput(input.payload, {
+    allowInsecureLoopback:
+      input.allowInsecureLoopback ?? process.env.NODE_ENV !== "production",
+  });
+  const now = input.now ?? new Date();
 
-    if (!membership || !isOrgRole(membership.role)) {
-      throw new WebhookError("MEMBERSHIP_REQUIRED");
+  const updateExisting = async (endpointId: string) => {
+    const [updated] = await db
+      .update(webhookEndpoints)
+      .set({ updatedAt: now, url })
+      .where(eq(webhookEndpoints.id, endpointId))
+      .returning();
+
+    if (!updated) {
+      throw new Error("Webhook endpoint update returned no row.");
     }
 
-    requirePermission(membership.role, "webhooks.manage");
-    const { url } = parseWebhookConfigurationInput(input.payload, {
-      allowInsecureLoopback:
-        input.allowInsecureLoopback ?? process.env.NODE_ENV !== "production",
-    });
-    const now = input.now ?? new Date();
-    const [existing] = await tx
-      .select()
+    return { endpoint: endpointFromRow(updated), signingSecret: null };
+  };
+
+  const [existing] = await db
+    .select({ id: webhookEndpoints.id })
+    .from(webhookEndpoints)
+    .where(eq(webhookEndpoints.orgId, input.orgId))
+    .limit(1);
+
+  if (existing) {
+    return updateExisting(existing.id);
+  }
+
+  const id = crypto.randomUUID();
+  const signingSecret = createWebhookSigningSecret();
+  const encryptedSecret = encryptWebhookSigningSecret({
+    context: { endpointId: id, orgId: input.orgId },
+    encryptionKey:
+      input.encryptionKey ?? configuredWebhookEncryptionKey(),
+    secret: signingSecret,
+  });
+  // Insert only while the organisation still has no endpoint, so concurrent
+  // configure calls cannot create two (the Postgres version locked the org row).
+  const inserted = await db.all<{ id: string }>(sql`
+    insert into ${webhookEndpoints}
+      (id, org_id, created_by_user_id, url, enabled, encrypted_secret, created_at, updated_at)
+    select ${id}, ${input.orgId}, ${actorUserId}, ${url}, 1, ${encryptedSecret},
+           ${now.getTime()}, ${now.getTime()}
+    where not exists (
+      select 1 from ${webhookEndpoints} where ${webhookEndpoints.orgId} = ${input.orgId}
+    )
+    returning id
+  `);
+
+  if (inserted.length === 0) {
+    const [raced] = await db
+      .select({ id: webhookEndpoints.id })
       .from(webhookEndpoints)
       .where(eq(webhookEndpoints.orgId, input.orgId))
       .limit(1);
-
-    if (existing) {
-      const [updated] = await tx
-        .update(webhookEndpoints)
-        .set({ updatedAt: now, url })
-        .where(eq(webhookEndpoints.id, existing.id))
-        .returning();
-
-      if (!updated) {
-        throw new Error("Webhook endpoint update returned no row.");
-      }
-
-      return { endpoint: endpointFromRow(updated), signingSecret: null };
-    }
-
-    const id = randomUUID();
-    const signingSecret = createWebhookSigningSecret();
-    const encryptedSecret = encryptWebhookSigningSecret({
-      context: { endpointId: id, orgId: input.orgId },
-      encryptionKey:
-        input.encryptionKey ?? configuredWebhookEncryptionKey(),
-      secret: signingSecret,
-    });
-    const [created] = await tx
-      .insert(webhookEndpoints)
-      .values({
-        createdAt: now,
-        createdByUserId: actorUserId,
-        encryptedSecret,
-        id,
-        orgId: input.orgId,
-        updatedAt: now,
-        url,
-      })
-      .returning();
-
-    if (!created) {
+    if (!raced) {
       throw new Error("Webhook endpoint insert returned no row.");
     }
+    return updateExisting(raced.id);
+  }
 
-    return { endpoint: endpointFromRow(created), signingSecret };
-  });
+  const [created] = await db
+    .select()
+    .from(webhookEndpoints)
+    .where(eq(webhookEndpoints.id, id))
+    .limit(1);
+
+  if (!created) {
+    throw new Error("Webhook endpoint insert returned no row.");
+  }
+
+  return { endpoint: endpointFromRow(created), signingSecret };
 }
 
 export type WebhookEventRecord = {
@@ -228,63 +233,50 @@ export async function createWebhook(input: {
     throw new WebhookError("MEMBERSHIP_REQUIRED");
   }
 
-  return db.transaction(async (tx) => {
-    const [membership] = await tx
-      .select({ role: orgMembers.role })
-      .from(orgMembers)
-      .where(
-        and(
-          eq(orgMembers.orgId, input.orgId),
-          eq(orgMembers.userId, input.actorUserId as string),
-        ),
-      )
-      .limit(1);
-
-    if (!membership || !isOrgRole(membership.role)) {
-      throw new WebhookError("MEMBERSHIP_REQUIRED");
-    }
-
-    requirePermission(membership.role, "webhooks.manage");
-
-    if (!input.payload || typeof input.payload !== "object" || Array.isArray(input.payload)) {
-      throw new WebhookError("INVALID_INPUT");
-    }
-
-    const body = input.payload as Record<string, unknown>;
-    const { url } = parseWebhookConfigurationInput(
-      { url: body["url"] },
-      { allowInsecureLoopback: process.env.NODE_ENV !== "production" },
-    );
-    const enabled = parseEnabled(body["enabled"]) ?? true;
-    const now = input.now ?? new Date();
-    const id = randomUUID();
-    const signingSecret = createWebhookSigningSecret();
-    const encryptedSecret = encryptWebhookSigningSecret({
-      context: { endpointId: id, orgId: input.orgId },
-      encryptionKey: input.encryptionKey ?? configuredWebhookEncryptionKey(),
-      secret: signingSecret,
-    });
-
-    const [created] = await tx
-      .insert(webhookEndpoints)
-      .values({
-        createdAt: now,
-        createdByUserId: input.actorUserId as string,
-        enabled,
-        encryptedSecret,
-        id,
-        orgId: input.orgId,
-        updatedAt: now,
-        url,
-      })
-      .returning();
-
-    if (!created) {
-      throw new Error("Webhook endpoint insert returned no row.");
-    }
-
-    return { endpoint: endpointFromRow(created), signingSecret };
+  await requireWebhookPermission({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+    permission: "webhooks.manage",
   });
+
+  if (!input.payload || typeof input.payload !== "object" || Array.isArray(input.payload)) {
+    throw new WebhookError("INVALID_INPUT");
+  }
+
+  const body = input.payload as Record<string, unknown>;
+  const { url } = parseWebhookConfigurationInput(
+    { url: body["url"] },
+    { allowInsecureLoopback: process.env.NODE_ENV !== "production" },
+  );
+  const enabled = parseEnabled(body["enabled"]) ?? true;
+  const now = input.now ?? new Date();
+  const id = crypto.randomUUID();
+  const signingSecret = createWebhookSigningSecret();
+  const encryptedSecret = encryptWebhookSigningSecret({
+    context: { endpointId: id, orgId: input.orgId },
+    encryptionKey: input.encryptionKey ?? configuredWebhookEncryptionKey(),
+    secret: signingSecret,
+  });
+
+  const [created] = await db
+    .insert(webhookEndpoints)
+    .values({
+      createdAt: now,
+      createdByUserId: input.actorUserId,
+      enabled,
+      encryptedSecret,
+      id,
+      orgId: input.orgId,
+      updatedAt: now,
+      url,
+    })
+    .returning();
+
+  if (!created) {
+    throw new Error("Webhook endpoint insert returned no row.");
+  }
+
+  return { endpoint: endpointFromRow(created), signingSecret };
 }
 
 export async function listWebhooks(input: {
@@ -338,71 +330,58 @@ export async function updateWebhook(input: {
     throw new WebhookError("MEMBERSHIP_REQUIRED");
   }
 
-  return db.transaction(async (tx) => {
-    const [membership] = await tx
-      .select({ role: orgMembers.role })
-      .from(orgMembers)
-      .where(
-        and(
-          eq(orgMembers.orgId, input.orgId),
-          eq(orgMembers.userId, input.actorUserId as string),
-        ),
-      )
-      .limit(1);
-
-    if (!membership || !isOrgRole(membership.role)) {
-      throw new WebhookError("MEMBERSHIP_REQUIRED");
-    }
-
-    requirePermission(membership.role, "webhooks.manage");
-    requireWebhookId(input.webhookId);
-
-    if (!input.payload || typeof input.payload !== "object" || Array.isArray(input.payload)) {
-      throw new WebhookError("INVALID_INPUT");
-    }
-
-    const body = input.payload as Record<string, unknown>;
-    const patch: { enabled?: boolean; updatedAt: Date; url?: string } = {
-      updatedAt: new Date(),
-    };
-
-    if (Object.hasOwn(body, "url")) {
-      const { url } = parseWebhookConfigurationInput(
-        { url: body["url"] },
-        { allowInsecureLoopback: process.env.NODE_ENV !== "production" },
-      );
-      patch.url = url;
-    }
-
-    if (Object.hasOwn(body, "enabled")) {
-      const enabled = parseEnabled(body["enabled"]);
-      if (enabled === undefined) {
-        throw new WebhookError("INVALID_INPUT");
-      }
-      patch.enabled = enabled;
-    }
-
-    if (patch.url === undefined && patch.enabled === undefined) {
-      throw new WebhookError("INVALID_INPUT");
-    }
-
-    const [updated] = await tx
-      .update(webhookEndpoints)
-      .set(patch)
-      .where(
-        and(
-          eq(webhookEndpoints.id, input.webhookId),
-          eq(webhookEndpoints.orgId, input.orgId),
-        ),
-      )
-      .returning();
-
-    if (!updated) {
-      throw new WebhookError("WEBHOOK_NOT_FOUND");
-    }
-
-    return { endpoint: endpointFromRow(updated), signingSecret: null };
+  await requireWebhookPermission({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+    permission: "webhooks.manage",
   });
+  requireWebhookId(input.webhookId);
+
+  if (!input.payload || typeof input.payload !== "object" || Array.isArray(input.payload)) {
+    throw new WebhookError("INVALID_INPUT");
+  }
+
+  const body = input.payload as Record<string, unknown>;
+  const patch: { enabled?: boolean; updatedAt: Date; url?: string } = {
+    updatedAt: new Date(),
+  };
+
+  if (Object.hasOwn(body, "url")) {
+    const { url } = parseWebhookConfigurationInput(
+      { url: body["url"] },
+      { allowInsecureLoopback: process.env.NODE_ENV !== "production" },
+    );
+    patch.url = url;
+  }
+
+  if (Object.hasOwn(body, "enabled")) {
+    const enabled = parseEnabled(body["enabled"]);
+    if (enabled === undefined) {
+      throw new WebhookError("INVALID_INPUT");
+    }
+    patch.enabled = enabled;
+  }
+
+  if (patch.url === undefined && patch.enabled === undefined) {
+    throw new WebhookError("INVALID_INPUT");
+  }
+
+  const [updated] = await db
+    .update(webhookEndpoints)
+    .set(patch)
+    .where(
+      and(
+        eq(webhookEndpoints.id, input.webhookId),
+        eq(webhookEndpoints.orgId, input.orgId),
+      ),
+    )
+    .returning();
+
+  if (!updated) {
+    throw new WebhookError("WEBHOOK_NOT_FOUND");
+  }
+
+  return { endpoint: endpointFromRow(updated), signingSecret: null };
 }
 
 export async function deleteWebhook(input: {
@@ -413,31 +392,29 @@ export async function deleteWebhook(input: {
   await requireWebhookPermission({ ...input, permission: "webhooks.delete" });
   requireWebhookId(input.webhookId);
 
-  await db.transaction(async (tx) => {
-    const deleted = await tx
-      .delete(webhookEndpoints)
-      .where(
-        and(
-          eq(webhookEndpoints.id, input.webhookId),
-          eq(webhookEndpoints.orgId, input.orgId),
-        ),
-      )
-      .returning({ id: webhookEndpoints.id });
-
-    if (deleted.length !== 1) {
-      throw new WebhookError("WEBHOOK_NOT_FOUND");
-    }
-
-    await tx
+  const endpoint = and(
+    eq(webhookEndpoints.id, input.webhookId),
+    eq(webhookEndpoints.orgId, input.orgId),
+  );
+  // One atomic batch. Queued deliveries go first, guarded on the endpoint still
+  // existing, so a not-found delete changes nothing.
+  const [, deleted] = await db.batch([
+    db
       .delete(webhookDeliveries)
       .where(
         and(
           eq(webhookDeliveries.endpointId, input.webhookId),
           eq(webhookDeliveries.orgId, input.orgId),
           inArray(webhookDeliveries.status, ["queued"]),
+          exists(db.select({ one: sql`1` }).from(webhookEndpoints).where(endpoint)),
         ),
-      );
-  });
+      ),
+    db.delete(webhookEndpoints).where(endpoint).returning({ id: webhookEndpoints.id }),
+  ]);
+
+  if (deleted.length !== 1) {
+    throw new WebhookError("WEBHOOK_NOT_FOUND");
+  }
 }
 
 const deliverySelection = {
@@ -611,79 +588,69 @@ export async function replayWebhookEvent(input: {
 
   const now = input.now ?? new Date();
 
-  return db.transaction(async (tx) => {
-    const [endpoint] = await tx
-      .select()
-      .from(webhookEndpoints)
-      .where(
-        and(
-          eq(webhookEndpoints.id, input.webhookId),
-          eq(webhookEndpoints.orgId, input.orgId),
-        ),
-      )
-      .limit(1);
+  const [endpoint] = await db
+    .select()
+    .from(webhookEndpoints)
+    .where(
+      and(
+        eq(webhookEndpoints.id, input.webhookId),
+        eq(webhookEndpoints.orgId, input.orgId),
+      ),
+    )
+    .limit(1);
 
-    if (!endpoint) {
-      throw new WebhookError("WEBHOOK_NOT_FOUND");
-    }
+  if (!endpoint) {
+    throw new WebhookError("WEBHOOK_NOT_FOUND");
+  }
 
-    if (!endpoint.enabled) {
-      throw new WebhookError("ENDPOINT_DISABLED");
-    }
+  if (!endpoint.enabled) {
+    throw new WebhookError("ENDPOINT_DISABLED");
+  }
 
-    const [existing] = await tx
-      .select({ id: webhookDeliveries.id, status: webhookDeliveries.status })
+  const scoped = and(
+    eq(webhookDeliveries.id, input.eventId),
+    eq(webhookDeliveries.orgId, input.orgId),
+    eq(webhookDeliveries.endpointId, input.webhookId),
+  );
+  // The `status <> 'sending'` guard replaces the row lock: a delivery a worker
+  // holds right now is never requeued underneath it.
+  const [requeued] = await db
+    .update(webhookDeliveries)
+    .set({
+      attemptCount: 0,
+      deliveredAt: null,
+      encryptedSecret: endpoint.encryptedSecret,
+      failedAt: null,
+      failureReason: null,
+      lastErrorCode: null,
+      leaseExpiresAt: null,
+      nextAttemptAt: now,
+      responseStatus: null,
+      status: "queued",
+      updatedAt: now,
+      url: endpoint.url,
+      workerId: null,
+    })
+    .where(and(scoped, ne(webhookDeliveries.status, "sending")))
+    .returning(deliverySelection);
+
+  if (!requeued) {
+    const [existing] = await db
+      .select({ id: webhookDeliveries.id })
       .from(webhookDeliveries)
-      .where(
-        and(
-          eq(webhookDeliveries.id, input.eventId),
-          eq(webhookDeliveries.orgId, input.orgId),
-          eq(webhookDeliveries.endpointId, input.webhookId),
-        ),
-      )
-      .for("update");
-
-    if (!existing) {
-      throw new WebhookError("EVENT_NOT_FOUND");
-    }
-
-    if (existing.status === "sending") {
-      throw new WebhookError("EVENT_IN_PROGRESS");
-    }
-
-    const [requeued] = await tx
-      .update(webhookDeliveries)
-      .set({
-        attemptCount: 0,
-        deliveredAt: null,
-        encryptedSecret: endpoint.encryptedSecret,
-        failedAt: null,
-        failureReason: null,
-        lastErrorCode: null,
-        leaseExpiresAt: null,
-        nextAttemptAt: now,
-        responseStatus: null,
-        status: "queued",
-        updatedAt: now,
-        url: endpoint.url,
-        workerId: null,
-      })
-      .where(eq(webhookDeliveries.id, existing.id))
-      .returning(deliverySelection);
-
-    if (!requeued) {
-      throw new WebhookError("EVENT_NOT_FOUND");
-    }
-
-    const [eventRow] = await tx
-      .select({ type: events.type })
-      .from(webhookDeliveries)
-      .leftJoin(events, eq(events.id, webhookDeliveries.eventId))
-      .where(eq(webhookDeliveries.id, requeued.id))
+      .where(scoped)
       .limit(1);
+    throw new WebhookError(existing ? "EVENT_IN_PROGRESS" : "EVENT_NOT_FOUND");
+  }
 
-    return toEventRecord(requeued, eventRow?.type ?? null);
-  });
+  const [eventRow] = await db
+    .select({ type: events.type })
+    .from(webhookDeliveries)
+    .leftJoin(events, eq(events.id, webhookDeliveries.eventId))
+    .where(eq(webhookDeliveries.id, requeued.id))
+    .limit(1);
+
+  return toEventRecord(requeued, eventRow?.type ?? null);
 }
 
 export async function listWebhookEventAttempts(input: {
