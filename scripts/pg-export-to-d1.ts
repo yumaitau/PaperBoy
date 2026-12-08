@@ -79,6 +79,48 @@ function literal(value: unknown, kind: ColumnInfo["kind"]): string {
   }
 }
 
+/** D1 rejects SQL statements over 100 KB; stay well under it. */
+const MAX_STATEMENT_BYTES = 90_000;
+const CHUNK_CHARS = 20_000;
+
+/**
+ * Rows too large for one statement: insert with oversized text columns set to
+ * their first chunk, then append the rest with `col = col || chunk` updates.
+ * (CHECKs on those columns only bound length from above, so partial values pass.)
+ */
+function splitLargeRow(
+  table: string,
+  columns: ColumnInfo[],
+  row: Record<string, unknown>,
+): string[] {
+  const id = row.id;
+  if (typeof id !== "string") throw new Error(`${table}: oversized row without id`);
+  const pending: { column: string; rest: string }[] = [];
+  const values = columns.map((column) => {
+    const value = row[column.name];
+    const text = column.kind === "json" && value != null ? JSON.stringify(value) : value;
+    if (typeof text === "string" && text.length > CHUNK_CHARS) {
+      pending.push({ column: column.name, rest: text.slice(CHUNK_CHARS) });
+      return quote(text.slice(0, CHUNK_CHARS));
+    }
+    return literal(value, column.kind);
+  });
+  const names = columns.map((column) => `"${column.name}"`).join(", ");
+  const out = [`INSERT INTO "${table}" (${names}) VALUES (${values.join(", ")});`];
+  for (const { column, rest } of pending) {
+    for (let offset = 0; offset < rest.length; offset += CHUNK_CHARS) {
+      const chunk = rest.slice(offset, offset + CHUNK_CHARS);
+      out.push(`UPDATE "${table}" SET "${column}" = "${column}" || ${quote(chunk)} WHERE "id" = ${quote(id)};`);
+    }
+  }
+  for (const statement of out) {
+    if (Buffer.byteLength(statement, "utf8") > MAX_STATEMENT_BYTES) {
+      throw new Error(`${table} ${id}: statement still too large after splitting`);
+    }
+  }
+  return out;
+}
+
 /** Undo PostgreSQL COPY text-format escaping (\\, \n, \r, \t, \b, \f, \v). */
 export function decodeCopyText(line: string): string {
   const map: Record<string, string> = {
@@ -119,7 +161,12 @@ export function convert(exportDir: string): { sql: string; counts: Record<string
       );
       if (extra.length > 0) throw new Error(`${table}: unmapped columns ${extra.join(", ")}`);
       const values = columns.map((column) => literal(row[column.name], column.kind)).join(", ");
-      lines.push(`INSERT INTO "${table}" (${names}) VALUES (${values});`);
+      const statement = `INSERT INTO "${table}" (${names}) VALUES (${values});`;
+      if (Buffer.byteLength(statement, "utf8") <= MAX_STATEMENT_BYTES) {
+        lines.push(statement);
+        continue;
+      }
+      lines.push(...splitLargeRow(table, columns, row));
     }
   }
   return { counts, sql: `${lines.join("\n")}\n` };
