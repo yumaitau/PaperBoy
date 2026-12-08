@@ -4,6 +4,28 @@ Goal: move `https://paperboy.yumait.au` to the `paperboy` Worker without
 changing the API contract, then retire PaperBoy's AWS dependencies **only after
 verification and Justin's approval**.
 
+## Cutover log (2026-12-08, completed)
+
+| Time (UTC) | Step |
+|---|---|
+| 09:4x | 14 sender domains onboarded in Cloudflare Email Sending; real probe from each: DKIM pass (d=own domain) + DMARC pass |
+| 09:5x | Production D1 `26e6f808-e04c-4a1f-b731-9240d30a9d89` (OC), R2 `paperboy-attachments`, queues `paperboy-jobs(-dlq)`; schema applied; Worker deployed without domain |
+| 10:01:32 | Coolify PaperBoy web + jobs containers stopped (`docker stop`; not deleted). 0 queued/sending rows, 0 DB connections |
+| 10:02 | Final read-only export (sha256 d0b7bd4e…), converted + verified locally, imported to D1 |
+| 10:06 | 54 attachments copied S3 -> R2 (MD5 verified) |
+| 10:09 | Tunnel CNAME `paperboy.yumait.au` deleted; Worker custom domain attached. Downtime ~9 min |
+| 10:10 | First live API send (yuma-factory, from yumait.au) -> Cloudflare Email -> sent |
+| 10:12 | snagspot.app: SES MX replaced by Email Routing; apex SPF `v=spf1 -all` -> `v=spf1 include:_spf.mx.cloudflare.net ~all`; `hello@` forward rule; catch-all -> Worker `paperboy` |
+| 10:19 | RangerOS, ScopeStack, WildTrack360 confirmed authenticating from their own hosts |
+| 10:3x | Inbound to snagspot.app stored in D1; email.received webhook delivered to app.snagspot.app (204) |
+
+Fix found during cutover: only formerly-SES orgs move to `cloudflare-email`. The
+empty "Josh Luongo's workspace" was reverted to `smtp`, because two
+provider-managed orgs make unowned recipient domains ambiguous (rejected).
+
+Rollback records: tunnel CNAME `paperboy.yumait.au -> f61d8354-6c1c-421a-90c6-01f87c558767.cfargotunnel.com` (proxied);
+snagspot.app `MX 10 inbound-smtp.ap-northeast-1.amazonaws.com`; snagspot.app SPF `"v=spf1 -all"`.
+
 ## Current state (audited 2026-12-08)
 
 | Concern | Today | Target |
