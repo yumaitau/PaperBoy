@@ -49,12 +49,12 @@ test("revoked API key deletion enforces permissions, waits for broadcasts, and r
   await expect(listApiKeyAuditEvents({ actorUserId: memberId, orgId })).rejects.toThrow();
 
   const template = {
-    createdByUserId: adminId, environment: "test", from: "sender@example.com",
+    createdByUserId: adminId, environment: "test" as const, from: "sender@example.com",
     orgId, apiKeyId: key.id, templateName: "Example", templateSubject: "Example", templateText: "Example",
   };
   const [historical, scheduled] = await db.insert(broadcasts).values([
-    { ...template, name: "Historical broadcast", status: "completed" },
-    { ...template, name: "Queued broadcast", scheduledFor: new Date(Date.now() + 86_400_000), status: "scheduled" },
+    { ...template, name: "Historical broadcast", status: "completed" as const },
+    { ...template, name: "Queued broadcast", scheduledFor: new Date(Date.now() + 86_400_000), status: "scheduled" as const },
   ]).returning({ id: broadcasts.id });
 
   // A scheduled or running broadcast would fall back to its creator's
