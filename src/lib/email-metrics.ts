@@ -1,5 +1,5 @@
 import type { ApiKeyEnvironment } from "@/lib/api-key-crypto";
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { messages, orgMembers } from "@/db/schema";
 import { and, eq, inArray } from "drizzle-orm";
@@ -285,20 +285,12 @@ export async function getEmailMetrics(input: {
   requirePermission(membership.role, "emails.metrics");
 
   const { query } = input;
-  const bucket =
-    query.granularity === "hourly"
-      ? "hour"
-      : query.granularity === "weekly"
-        ? "week"
-        : query.granularity === "monthly"
-          ? "month"
-          : "day";
 
   const conditions = [
     sql`"messages"."org_id" = ${input.orgId}`,
     sql`"messages"."environment" = ${input.environment}`,
-    sql`"messages"."created_at" >= ${query.startDate.toISOString()}`,
-    sql`"messages"."created_at" <= ${query.endDate.toISOString()}`,
+    sql`"messages"."created_at" >= ${query.startDate.getTime()}`,
+    sql`"messages"."created_at" <= ${query.endDate.getTime()}`,
   ];
 
   if (query.emailIds) {
@@ -311,57 +303,65 @@ export async function getEmailMetrics(input: {
 
   if (query.broadcastIds) {
     conditions.push(sql`EXISTS (
-      SELECT 1 FROM jsonb_to_recordset("messages"."tags") AS tag("name" text, "value" text)
-      WHERE tag."name" = 'broadcast_id' AND ${inArray(sql`tag."value"`, query.broadcastIds)}
+      SELECT 1 FROM json_each("messages"."tags") AS tag
+      WHERE json_extract(tag.value, '$.name') = 'broadcast_id'
+        AND ${inArray(sql`json_extract(tag.value, '$.value')`, query.broadcastIds)}
     )`);
   }
 
   const where = sql.join(conditions, sql` AND `);
-  const periodExpr =
-    sql`date_trunc(${bucket}, "messages"."created_at" AT TIME ZONE ${query.timezone})`;
-  const domainExpr = sql`lower(substring("messages"."from" from '@([^@>]+)>?$'))`;
   const broadcastExpr = sql`(
-    SELECT tag."value" FROM jsonb_to_recordset("messages"."tags") AS tag("name" text, "value" text)
-    WHERE tag."name" = 'broadcast_id' LIMIT 1
+    SELECT json_extract(tag.value, '$.value') FROM json_each("messages"."tags") AS tag
+    WHERE json_extract(tag.value, '$.name') = 'broadcast_id' LIMIT 1
   )`;
 
-  const groupColumns: string[] = [];
+  const groupColumns: MetricDimension[] = [];
   if (query.dimensions.includes("period")) groupColumns.push("period");
   if (query.dimensions.includes("domain")) groupColumns.push("domain");
   if (query.dimensions.includes("email")) groupColumns.push("email");
   if (query.dimensions.includes("broadcast")) groupColumns.push("broadcast");
 
+  // SQLite has no time zones or regex, so SQL groups by raw keys (a 15-minute
+  // UTC slot, the From header) and JS maps them to the local period and sender
+  // domain below. Every message lands in exactly one raw group, so merging
+  // raw groups by their mapped key sums the counts exactly.
+  const rawKeys: Array<{ alias: string; expr: SQL }> = [];
+  if (groupColumns.includes("period")) {
+    rawKeys.push({
+      alias: "period_slot",
+      expr: sql`cast("messages"."created_at" / ${PERIOD_SLOT_MS} as integer)`,
+    });
+  }
+  if (groupColumns.includes("domain")) {
+    rawKeys.push({ alias: "sender", expr: sql`"messages"."from"` });
+  }
+  if (groupColumns.includes("email")) {
+    rawKeys.push({ alias: "email", expr: sql`"messages"."id"` });
+  }
+  if (groupColumns.includes("broadcast")) {
+    rawKeys.push({ alias: "broadcast", expr: broadcastExpr });
+  }
+
   const selects = [
-    query.dimensions.includes("period")
-      ? sql`(${periodExpr}) AS "period"`
-      : sql`NULL AS "period"`,
-    query.dimensions.includes("domain")
-      ? sql`(${domainExpr}) AS "domain"`
-      : sql`NULL AS "domain"`,
-    query.dimensions.includes("email")
-      ? sql`"messages"."id" AS "email"`
-      : sql`NULL AS "email"`,
-    query.dimensions.includes("broadcast")
-      ? sql`(${broadcastExpr}) AS "broadcast"`
-      : sql`NULL AS "broadcast"`,
-    sql`count(*)::int AS "sent"`,
-    sql`count(*) FILTER (WHERE "messages"."status" = 'failed')::int AS "failed"`,
-    sql`count(DISTINCT "open_events"."message_id")::int AS "opened"`,
-    sql`count(DISTINCT "click_events"."message_id")::int AS "clicked"`,
-    sql`count(DISTINCT "delivered_events"."message_id")::int AS "delivered"`,
-    sql`count(DISTINCT "bounce_events"."message_id")::int AS "bounced"`,
-    sql`count(DISTINCT "complaint_events"."message_id")::int AS "complained"`,
+    ...rawKeys.map(({ alias, expr }) => sql`(${expr}) AS ${sql.raw(`"${alias}"`)}`),
+    sql`count(*) AS "sent"`,
+    sql`sum(CASE WHEN "messages"."status" = 'failed' THEN 1 ELSE 0 END) AS "failed"`,
+    sql`count(DISTINCT "open_events"."message_id") AS "opened"`,
+    sql`count(DISTINCT "click_events"."message_id") AS "clicked"`,
+    sql`count(DISTINCT "delivered_events"."message_id") AS "delivered"`,
+    sql`count(DISTINCT "bounce_events"."message_id") AS "bounced"`,
+    sql`count(DISTINCT "complaint_events"."message_id") AS "complained"`,
   ];
 
   const groupBy =
-    groupColumns.length > 0
+    rawKeys.length > 0
       ? sql`GROUP BY ${sql.join(
-          groupColumns.map((column) => sql.raw(`"${column}"`)),
+          rawKeys.map(({ alias }) => sql.raw(`"${alias}"`)),
           sql`, `,
         )}`
       : sql``;
 
-  const rows = (await db.execute(sql`
+  const rawRows = await db.all<Record<string, string | number | null>>(sql`
     SELECT ${sql.join(selects, sql`, `)}
     FROM "messages"
     LEFT JOIN "events" AS "open_events"
@@ -376,9 +376,9 @@ export async function getEmailMetrics(input: {
       ON "complaint_events"."message_id" = "messages"."id" AND "complaint_events"."type" = 'complained'
     WHERE ${where}
     ${groupBy}
-    ORDER BY ${groupColumns.length > 0 ? sql.join(groupColumns.map((column) => sql.raw(`"${column}"`)), sql`, `) : sql`1`}
-    LIMIT 10000
-  `)) as unknown as Record<string, string | number | null>[];
+  `);
+
+  const rows = mergeMetricGroups(rawRows, groupColumns, query);
 
   const totals: Record<string, number> = {};
   for (const metric of query.metrics) {
@@ -387,7 +387,7 @@ export async function getEmailMetrics(input: {
 
   const data: MetricsRow[] = rows.map((row) => {
     const values = query.metrics.map((metric) => {
-      const value = Number(row[metric] ?? 0);
+      const value = row.counts[metric];
       totals[metric] += value;
       return { metric, value };
     });
@@ -395,7 +395,7 @@ export async function getEmailMetrics(input: {
     return {
       data: values,
       dimensions: Object.fromEntries(
-        groupColumns.map((column) => [column, row[column] == null ? null : String(row[column])]),
+        groupColumns.map((column) => [column, row.dimensions[column]]),
       ),
     };
   });
@@ -408,4 +408,144 @@ export async function getEmailMetrics(input: {
     timezone: query.timezone,
     totals,
   };
+}
+
+/** Raw period grouping slot. Every current IANA offset is a multiple of 15 minutes. */
+const PERIOD_SLOT_MS = 15 * 60 * 1000;
+const METRICS_ROW_LIMIT = 10000;
+
+type MergedMetricGroup = {
+  counts: Record<EmailMetric, number>;
+  dimensions: Record<string, string | null>;
+  sortKeys: Array<number | string | null>;
+};
+
+/** Wall-clock parts of an instant in a time zone. */
+function zonedParts(instant: number, timeZone: string) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      day: "numeric",
+      hour: "numeric",
+      hourCycle: "h23",
+      minute: "numeric",
+      month: "numeric",
+      second: "numeric",
+      timeZone,
+      year: "numeric",
+    })
+      .formatToParts(new Date(instant))
+      .filter((part) => part.type !== "literal")
+      .map((part) => [part.type, Number(part.value)]),
+  ) as Record<"day" | "hour" | "minute" | "month" | "second" | "year", number>;
+  return parts;
+}
+
+/**
+ * Start of the local period containing `instant`, as the wall-clock time
+ * encoded in UTC milliseconds (PostgreSQL `date_trunc(unit, ts AT TIME ZONE tz)`,
+ * a timestamp without time zone). Weeks start on Monday, as in PostgreSQL.
+ */
+function localPeriodStart(
+  instant: number,
+  timeZone: string,
+  granularity: MetricGranularity,
+): number {
+  const p = zonedParts(instant, timeZone);
+  switch (granularity) {
+    case "hourly":
+      return Date.UTC(p.year, p.month - 1, p.day, p.hour);
+    case "weekly": {
+      const day = Date.UTC(p.year, p.month - 1, p.day);
+      const mondayOffset = (new Date(day).getUTCDay() + 6) % 7;
+      return day - mondayOffset * 24 * 60 * 60 * 1000;
+    }
+    case "monthly":
+      return Date.UTC(p.year, p.month - 1, 1);
+    default:
+      return Date.UTC(p.year, p.month - 1, p.day);
+  }
+}
+
+/**
+ * Lower-cased domain after the last "@" of a From header, allowing one trailing
+ * ">" (PostgreSQL `lower(substring(from from '@([^@>]+)>?$'))`), else null.
+ */
+export function senderDomain(from: string): string | null {
+  const match = /@([^@>]+)>?$/.exec(from);
+  return match ? match[1].toLowerCase() : null;
+}
+
+function compareNullsLast(a: number | string | null, b: number | string | null): number {
+  if (a === b) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  return a < b ? -1 : 1;
+}
+
+/**
+ * Map raw SQL groups to the requested dimensions, merge groups that map to the
+ * same key, and order them like PostgreSQL `ORDER BY <dimensions>` (ascending,
+ * NULLs last), keeping at most 10,000 rows.
+ */
+function mergeMetricGroups(
+  rawRows: Record<string, string | number | null>[],
+  groupColumns: MetricDimension[],
+  query: MetricsQuery,
+): MergedMetricGroup[] {
+  const groups = new Map<string, MergedMetricGroup>();
+  const periodLabels = new Map<number, { label: string; start: number }>();
+
+  for (const raw of rawRows) {
+    const dimensions: Record<string, string | null> = {};
+    const sortKeys: Array<number | string | null> = [];
+    for (const column of groupColumns) {
+      if (column === "period") {
+        const slot = Number(raw.period_slot);
+        let period = periodLabels.get(slot);
+        if (!period) {
+          const start = localPeriodStart(slot * PERIOD_SLOT_MS, query.timezone, query.granularity);
+          // Matches how the PostgreSQL driver surfaced the timestamp (a Date
+          // stringified on a UTC host).
+          period = { label: String(new Date(start)), start };
+          periodLabels.set(slot, period);
+        }
+        dimensions.period = period.label;
+        sortKeys.push(period.start);
+      } else if (column === "domain") {
+        const domain = raw.sender == null ? null : senderDomain(String(raw.sender));
+        dimensions.domain = domain;
+        sortKeys.push(domain);
+      } else {
+        const value = raw[column] == null ? null : String(raw[column]);
+        dimensions[column] = value;
+        sortKeys.push(value);
+      }
+    }
+    const key = JSON.stringify(sortKeys);
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        counts: Object.fromEntries(EMAIL_METRICS.map((metric) => [metric, 0])) as Record<
+          EmailMetric,
+          number
+        >,
+        dimensions,
+        sortKeys,
+      };
+      groups.set(key, group);
+    }
+    for (const metric of EMAIL_METRICS) {
+      group.counts[metric] += Number(raw[metric] ?? 0);
+    }
+  }
+
+  return [...groups.values()]
+    .sort((a, b) => {
+      for (let index = 0; index < a.sortKeys.length; index += 1) {
+        const order = compareNullsLast(a.sortKeys[index], b.sortKeys[index]);
+        if (order !== 0) return order;
+      }
+      return 0;
+    })
+    .slice(0, METRICS_ROW_LIMIT);
 }
