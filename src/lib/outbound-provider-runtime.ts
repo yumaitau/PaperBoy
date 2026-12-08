@@ -6,6 +6,7 @@ import {
   providerSmtpConfiguration,
   requireProviderConfigured,
   type ProviderRuntime,
+  cloudflareEmailSenderDomains,
 } from "@/lib/outbound-provider-configuration";
 import { createCloudflareEmailAdapter } from "@/lib/cloudflare-email-adapter";
 import {
@@ -33,7 +34,12 @@ export function createConfiguredOutboundProvider(input: {
 
   if (input.provider === "cloudflare-email") {
     const binding = providerCloudflareEmailBinding(input);
-    if (binding) return createCloudflareEmailAdapter({ binding });
+    if (binding) {
+      return createCloudflareEmailAdapter({
+        binding,
+        senderDomains: cloudflareEmailSenderDomains(input.environment),
+      });
+    }
   }
 
   if (input.provider === "smtp" || input.provider === "cloudflare-email") {

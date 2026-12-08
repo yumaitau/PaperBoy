@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-test("queued dispatch goes to BullMQ instead of the web process", async () => {
+test("queued dispatch goes to the jobs queue instead of the web process", async () => {
   const [delivery, actions, jobs, queue] = await Promise.all([
     readFile(new URL("../src/lib/queued-delivery.ts", import.meta.url), "utf8"),
     readFile(new URL("../src/app/app/logs/actions.ts", import.meta.url), "utf8"),
-    readFile(new URL("../src/jobs.ts", import.meta.url), "utf8"),
+    readFile(new URL("../worker/jobs.ts", import.meta.url), "utf8"),
     readFile(new URL("../src/lib/job-queue.ts", import.meta.url), "utf8"),
   ]);
 
@@ -17,10 +17,12 @@ test("queued dispatch goes to BullMQ instead of the web process", async () => {
   assert.doesNotMatch(delivery, /processNextMessage/);
   assert.doesNotMatch(delivery, /web-fallback/);
   assert.match(actions, /dispatchQueuedOrganizationMessages/);
-  assert.match(jobs, /result.state === "idle"/);
-  assert.match(jobs, /enqueuePendingMessage\(job.data.messageId\)/);
-  assert.match(queue, /replaceFinishedVersionedJob/);
-  assert.match(queue, /existing.remove/);
+  // The queue consumer retries via the queue; idle claims are left to the cron.
+  assert.match(jobs, /result.state === "retry"/);
+  assert.match(jobs, /enqueuePendingMessage\(result.messageId\)/);
+  // Work beyond the Queues delay cap is dispatched by the per-minute reconcile.
+  assert.match(queue, /MAX_QUEUE_DELAY_SECONDS/);
+  assert.match(queue, /reconcilePendingJobs/);
 });
 
 test("rate-limited broadcasts stay on the jobs worker instead of pausing", async () => {

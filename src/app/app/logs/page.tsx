@@ -299,11 +299,9 @@ export default async function Logs({ searchParams }: LogsPageProps) {
       {!jobsLive ? (
         <div className="form-error delivery-jobs-alert" role="alert">
           <p>
-            The dedicated BullMQ jobs worker is not heartbeating. Queued mail
-            stays queued until the Coolify PaperBoy Jobs service is up with{" "}
-            <code>PAPERBOY_PROCESS_TYPE=jobs</code> and the same{" "}
-            <code>DATABASE_URL</code>, <code>REDIS_URL</code>, and SES
-            credentials as web.
+            The jobs cron has not heartbeated in the last few minutes. Queued
+            mail stays queued until the Worker&apos;s per-minute Cron Trigger
+            and the <code>JOBS</code> queue consumer are running.
           </p>
         </div>
       ) : null}
@@ -315,14 +313,14 @@ export default async function Logs({ searchParams }: LogsPageProps) {
       ) : null}
       {query.error === "send" ? (
         <p className="form-error" role="alert">
-          Queued mail could not be dispatched to the jobs worker. Check Redis
-          and try again.
+          Queued mail could not be dispatched to the jobs queue. Check the
+          Worker&apos;s <code>JOBS</code> queue binding and try again.
         </p>
       ) : null}
       {dispatchedCount !== null ? (
         <p className="form-success" role="status">
           Dispatched {dispatchedCount} queued message
-          {dispatchedCount === 1 ? "" : "s"} to the BullMQ worker.{" "}
+          {dispatchedCount === 1 ? "" : "s"} to the jobs queue.{" "}
           {remainingCount} still queued
           {remainingCount > 0 ? " — dispatch again to continue." : "."}
         </p>
@@ -333,7 +331,7 @@ export default async function Logs({ searchParams }: LogsPageProps) {
           <p>
             {firstPage.counts.queued} message
             {firstPage.counts.queued === 1 ? "" : "s"} queued. Dispatch up to 25
-            to the dedicated BullMQ jobs worker now.
+            to the jobs queue now.
           </p>
           <button className="btn btn-primary" type="submit">
             Send queued now

@@ -148,6 +148,8 @@ export function cloudflareEmailBuilder(
 export function createCloudflareEmailAdapter(input: {
   binding: CloudflareEmailBinding;
   now?: () => Date;
+  /** Sender domains onboarded in Cloudflare Email Sending (operator-configured). */
+  senderDomains?: readonly string[];
 }): OutboundProviderAdapter {
   const now = input.now ?? (() => new Date());
 
@@ -206,8 +208,17 @@ export function createCloudflareEmailAdapter(input: {
       return { providerMessageId };
     },
     async testConnection() {
-      // The binding has no side-effect-free probe; presence is readiness.
-      return null;
+      // The binding has no side-effect-free probe. Like SES identities, the
+      // sender domains are provider-managed: report the operator-configured
+      // list of domains onboarded in Cloudflare Email Sending. Cloudflare still
+      // rejects any From domain that is not actually onboarded.
+      const verifiedDomains = [...(input.senderDomains ?? [])];
+      return {
+        accountMode: "production",
+        region: "global",
+        sendingEnabled: verifiedDomains.length > 0,
+        verifiedDomains,
+      };
     },
   });
 }

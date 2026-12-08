@@ -60,6 +60,36 @@ function resolvedRuntime(runtime: ProviderRuntime | undefined) {
 }
 
 /** The `EMAIL` binding when it should carry Cloudflare Email Service mail. */
+/**
+ * Sender domains onboarded in Cloudflare Email Sending, from the comma-separated
+ * `PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS` operator variable.
+ */
+export function cloudflareEmailSenderDomains(
+  environment: Readonly<Record<string, string | undefined>> = process.env,
+): string[] {
+  return (environment.PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS ?? "")
+    .split(",")
+    .map((domain) => domain.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/**
+ * Whether the provider, not PaperBoy's DNS/DKIM checks, decides which From
+ * domains may send. True for Amazon SES (verified identities) and for
+ * Cloudflare Email Service over the Workers binding (onboarded domains, which
+ * Cloudflare signs with its own DKIM).
+ */
+export function providerManagesSenderIdentity(input: {
+  provider: LiveOutboundProvider;
+  runtime?: ProviderRuntime;
+}): boolean {
+  if (input.provider === "aws-ses") return true;
+  return (
+    input.provider === "cloudflare-email" &&
+    resolvedRuntime(input.runtime).emailBinding !== null
+  );
+}
+
 export function providerCloudflareEmailBinding(input: {
   runtime?: ProviderRuntime;
 }): CloudflareEmailBinding | null {

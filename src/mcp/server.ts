@@ -282,7 +282,7 @@ const resourceDefinitions = [
     uri: PAPERBOY_MCP_RESOURCE_URIS[4],
   },
   {
-    description: "Operate and inspect durable Redis and BullMQ jobs.",
+    description: "Operate and inspect durable jobs (Cloudflare Queues and the per-minute cron).",
     uri: PAPERBOY_MCP_RESOURCE_URIS[5],
   },
   {
@@ -373,7 +373,7 @@ const broadcastDocument = `# PaperBoy broadcasts
 
 - Broadcasts belong to the organization bound to the API key. Never pass an organization ID.
 - Create accepts one stored template and one tenant-owned audience ID without an application-level contact-count cap. List returns every broadcast owned by the authenticated organization.
-- paperboy_update_broadcast changes only a still-scheduled broadcast. Changing audienceId atomically replaces every pending recipient snapshot; changing templateId replaces the frozen template snapshot; scheduledFor moves the deterministic delayed BullMQ job.
+- paperboy_update_broadcast changes only a still-scheduled broadcast. Changing audienceId atomically replaces every pending recipient snapshot; changing templateId replaces the frozen template snapshot; scheduledFor moves the scheduled dispatch; the per-minute cron picks it up when due.
 - PaperBoy snapshots the template and active contacts, appends a signed unsubscribe link when missing, checks the per-organization suppression table before each enqueue, and uses the same opt-in organization setting to inject one signed open-tracking pixel into future HTML as every other send path.
 - Template data contains name, email, contact.name, contact.email, and unsubscribe_url. Opening the link is read-only; the recipient confirms before PaperBoy records the opt-out.
 - Progress separates pending, processing, queued, suppressed, failed, and cancelled recipients. Tool output never returns audience addresses or rendered message content.
@@ -382,26 +382,26 @@ const broadcastDocument = `# PaperBoy broadcasts
 - Stored instants and MCP timestamps are UTC. Console presentation uses the signed-in user's IANA timezone.
 `;
 
-const jobsDocument = `# PaperBoy BullMQ jobs
+const jobsDocument = `# PaperBoy jobs
 
-- Run 'bun run jobs' as a dedicated worker service beside every web deployment. REDIS_URL is required by both web and jobs. Redis carries BullMQ dispatch, delays, and concurrency; PostgreSQL remains authoritative state. Message and webhook job IDs are replaced after a finished Redis job so reconciliation can send rows that already had a completed or failed job.
-- Configure persistent Redis storage and maxmemory-policy=noeviction. A recurring reconciliation job restores exact message, broadcast, and webhook jobs from PostgreSQL after Redis loss or enqueue failure.
-- PAPERBOY_MESSAGE_JOB_CONCURRENCY, PAPERBOY_BROADCAST_JOB_CONCURRENCY, and PAPERBOY_WEBHOOK_JOB_CONCURRENCY default to 5, 1, and 5. PAPERBOY_JOB_RECONCILE_MS defaults to 5000.
-- SMTP_URL supplies the operator-default SMTP secret. Per-organization SMTP, Cloudflare Email Service, and Amazon SES variables use a normalized organization UUID suffix. Credentials stay in operator injection and never enter MCP arguments or output.
-- SMTP_TLS_MODE defaults to required. smtp:// must negotiate STARTTLS; opportunistic and disabled are weaker opt-ins for controlled environments. smtps:// uses implicit TLS.
+- Jobs run inside the PaperBoy Cloudflare Worker. A Cloudflare Queue (binding JOBS) carries message, broadcast, and webhook dispatch; D1 remains authoritative state, and a queue message is only a wake-up hint, so duplicate or stale messages are harmless.
+- A Cron Trigger runs every minute to reconcile due messages, scheduled broadcasts, webhook retries, and expired leases, and writes the jobs heartbeat. Work scheduled more than 24 hours ahead (the Queues delay cap) is dispatched by this reconcile once it is due.
+- Cloudflare Email Sending is the operator default: the Worker's send_email binding (EMAIL) delivers from domains onboarded in Cloudflare Email Sending and listed in PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS. Cloudflare remains its own DKIM/ARC signing authority.
+- SMTP_URL supplies the operator-default SMTP secret for self-hosted (non-Workers) runs. Per-organization SMTP, Cloudflare Email Service, and Amazon SES variables use a normalized organization UUID suffix. Credentials stay in operator injection and never enter MCP arguments or output.
+- SMTP_TLS_MODE defaults to required. smtp:// must negotiate STARTTLS; opportunistic and disabled are weaker opt-ins for controlled environments. smtps:// uses implicit TLS. Raw TCP SMTP cannot run on Workers.
 - For local capture, run 'docker compose -f compose.dev.yml up --wait mailpit', use SMTP_URL=smtp://127.0.0.1:1025 with SMTP_TLS_MODE=disabled, and inspect http://127.0.0.1:8025.
-- Cloudflare Email Service is selectable directly through the same hardened transport with CLOUDFLARE_EMAIL_SMTP_URL=smtps://api_token:<URL-encoded API token>@smtp.mx.cloudflare.net:465 and required TLS. A compatible SMTP_URL remains supported. Cloudflare remains its own DKIM/ARC signing authority.
-- Amazon SES uses the regional v2 API with an organization IAM role, access-key pair, or explicitly enabled workload chain. Recipient-specific jobs preserve raw MIME and attachments through SendEmail; the provider contract also exposes SendBulkEmail for compatible groups. A PostgreSQL guard shares GetAccount-derived recipient-per-second and rolling 24-hour capacity across job processes, retaining 20% rate and 10% daily headroom. Configuration-set message tags correlate signed SNS or authenticated EventBridge events without storing provider payloads.
-- PAPERBOY_ATTACHMENT_STORAGE_DRIVER=s3 uses the standard AWS credential chain with PAPERBOY_ATTACHMENT_S3_BUCKET and PAPERBOY_ATTACHMENT_S3_REGION. Keep the bucket private and grant only GetObject, PutObject, and DeleteObject on its configured prefix. PostgreSQL retains attachment metadata and hashes.
-- Optional PAPERBOY_INBOUND_S3_BUCKET and PAPERBOY_INBOUND_S3_REGION let the jobs process poll SES inbound objects, store mail for the unique live organization that owns a recipient domain, and delete the object. Unmatched objects stay in the bucket. Returned auto-replies and bounce reports are discarded and deleted; they do not become email.received.
+- Cloudflare Email Service is also reachable over SMTP with CLOUDFLARE_EMAIL_SMTP_URL=smtps://api_token:<URL-encoded API token>@smtp.mx.cloudflare.net:465 and required TLS when the EMAIL binding is not present.
+- Amazon SES remains available as a legacy provider through the regional v2 API with an organization IAM role or access-key pair. A D1 guard shares recipient-per-second and rolling 24-hour capacity across job invocations.
+- Attachments are stored in Cloudflare R2 (binding ATTACHMENTS) under the same attachments/ key layout. D1 retains attachment metadata and hashes; reads are integrity-checked.
+- Inbound mail arrives through Cloudflare Email Routing: the Worker's email handler stores mail for the unique live organization that owns the envelope recipient domain and rejects unknown recipients. Returned auto-replies and bounce reports are discarded; they do not become email.received.
 - Each message stores its resolved provider. Settings changes affect future queue rows only. Missing credentials fail before insertion; credentials removed later fail that row explicitly instead of falling back to another provider.
-- A message job atomically claims an eligible row, records 'sending', and holds a five-minute lease. If it exits mid-delivery, reconciliation makes the row claimable again after lease expiry.
-- Delivery is at least once. A process exit after a provider accepts a message but before PostgreSQL records 'sent' can cause a duplicate, so preserve send idempotency where the provider supports it.
-- Retry transient network failures, HTTP 5xx, and SMTP 4xx with bounded backoff. SES quota waits and throttles return to queued without consuming an attempt. SMTP 550 and other permanent failures move directly to 'failed'. Five real delivery attempts exhaust the retry budget.
+- A message job atomically claims an eligible row with one conditional UPDATE, records 'sending', and holds a five-minute lease. If it exits mid-delivery, reconciliation makes the row claimable again after lease expiry.
+- Delivery is at least once. A process exit after a provider accepts a message but before D1 records 'sent' can cause a duplicate, so preserve send idempotency where the provider supports it.
+- Retry transient network failures, HTTP 5xx, provider rate limits, and SMTP 4xx with bounded backoff. Quota waits and throttles return to queued without consuming an attempt. SMTP 550 and other permanent failures move directly to 'failed'. Five real delivery attempts exhaust the retry budget.
 - Failure codes and reasons are sanitized before storage. Message bodies, addresses, attachments, credentials, and provider responses never appear in MCP status output.
 - Use paperboy_list_delivery_statuses and paperboy_get_delivery_status to inspect queued, sending, sent, and failed records. The list supports status, domainId, and RFC 3339 UTC creation bounds while retaining key-derived tenant and environment scope. Use paperboy_list_message_events for the ordered queued, delivered, deferred, bounced, complained, and opted-in opened timeline. Opened events cannot exist unless that message persisted tracking opt-in. MCP timestamps remain RFC 3339 UTC, and these tools never return MIME or provider-owned signing material.
 - Jobs hand the same rendered semantic message to every adapter. SMTP builds MIME at delivery time; Cloudflare Email Sending receives structured, unsigned fields and remains its own signing authority.
-- The same process also sends queued webhooks. Supply the same PAPERBOY_WEBHOOK_ENCRYPTION_KEY to every web and job process that configures or delivers webhooks; without it, webhook rows remain queued.
+- The same Worker also sends queued webhooks. Set PAPERBOY_WEBHOOK_ENCRYPTION_KEY as a Worker secret; without it, webhook rows remain queued.
 `;
 
 const webhookDocument = `# PaperBoy signed webhooks

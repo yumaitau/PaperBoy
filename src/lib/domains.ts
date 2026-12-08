@@ -36,6 +36,7 @@ import {
 } from "@/lib/authorization";
 import {
   OutboundProviderConfigurationError,
+  providerManagesSenderIdentity,
   requireProviderConfigured,
 } from "@/lib/outbound-provider-configuration";
 import { isLiveOutboundProvider } from "@/lib/outbound-provider-core";
@@ -686,7 +687,17 @@ export async function authorizeSendingDomain(
     provider,
   });
 
-  if (provider === "aws-ses") {
+  // A domain PaperBoy itself verified (DNS ownership + active DKIM) is always
+  // allowed. Providers that own sender identity can additionally allow domains
+  // they verified/onboarded (SES identities, Cloudflare Email Sending domains).
+  const locallyVerified =
+    Boolean(domain) &&
+    domainDeliveryMode(input.environment, domain!.status, Boolean(domain!.dkimKeyId)) ===
+      "live";
+  if (
+    providerManagesSenderIdentity({ provider }) &&
+    !(provider === "cloudflare-email" && locallyVerified)
+  ) {
     let verifiedDomains: string[];
     try {
       verifiedDomains = await (

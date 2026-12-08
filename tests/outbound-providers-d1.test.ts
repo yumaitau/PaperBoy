@@ -185,3 +185,41 @@ test("connection tests wrap unexpected failures without leaking details", async 
   });
   expect(ok).toEqual({ details: null, provider: "cloudflare-email", testedAt: new Date("2026-12-08T00:00:00.000Z") });
 });
+
+test("cloudflare-email on the Workers binding authorizes onboarded sender domains without PaperBoy DKIM", async () => {
+  const { authorizeSendingDomain } = await import("../src/lib/domains");
+  const { readySenderDomains } = await import("../src/lib/provider-sender-identities");
+  const { orgs } = await import("../src/db/schema");
+  const { eq } = await import("drizzle-orm");
+  const { orgId } = await seed();
+  const { db } = await import("../src/db");
+  await db.update(orgs).set({ outboundProvider: "cloudflare-email" }).where(eq(orgs.id, orgId));
+  (globalThis as { __PAPERBOY_ENV__?: unknown }).__PAPERBOY_ENV__ = {
+    EMAIL: { send: async () => ({ messageId: "x" }) },
+  };
+  try {
+    const environment = { PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS: "onboarded.example.com, other.example.org" };
+    // Onboarded in Cloudflare but never added to PaperBoy: allowed.
+    const onboarded = await authorizeSendingDomain({
+      environment: "live",
+      fromDomain: "onboarded.example.com",
+      orgId,
+      providerEnvironment: environment,
+    });
+    expect(onboarded).toMatchObject({ mode: "live", provider: "cloudflare-email" });
+    // Neither onboarded nor PaperBoy-verified: rejected.
+    await expect(
+      authorizeSendingDomain({ environment: "live", fromDomain: "nope.example.net", orgId, providerEnvironment: environment }),
+    ).rejects.toMatchObject({ code: "DOMAIN_NOT_VERIFIED" });
+    const ready = await readySenderDomains({
+      defaultProvider: "cloudflare-email",
+      domains: [],
+      environment,
+      orgId,
+      providerDomains: [],
+    });
+    expect(ready).toEqual(["onboarded.example.com", "other.example.org"]);
+  } finally {
+    delete (globalThis as { __PAPERBOY_ENV__?: unknown }).__PAPERBOY_ENV__;
+  }
+});

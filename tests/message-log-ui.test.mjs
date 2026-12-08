@@ -28,7 +28,7 @@ test("emails log shows subject in the list and body in the drawer", async () => 
   assert.match(page, /sendQueuedMessagesAction/);
   assert.match(page, /jobsWorkerIsLive/);
   assert.match(page, /Send queued now/);
-  assert.match(page, /BullMQ jobs worker/);
+  assert.match(page, /jobs queue/);
   assert.match(page, /className="dashboard-wide"/);
   assert.match(page, /Newest first/);
   assert.match(page, /message-log-toolbar/);
@@ -45,7 +45,7 @@ test("emails log shows subject in the list and body in the drawer", async () => 
   assert.match(actions, /text: message\.text/);
   assert.match(statuses, /subject: messages\.subject/);
   assert.match(statuses, /overviewFromRow/);
-  assert.match(statuses, /ilike/);
+  assert.match(statuses, /containsInsensitive/);
   assert.match(statuses, /offset\(/);
   assert.doesNotMatch(
     statuses,
