@@ -138,7 +138,7 @@ type BatchStatement = Parameters<typeof db.batch>[0][number];
 
 // D1 caps bound parameters at 100 per statement.
 const IDS_PER_STATEMENT = 80;
-const CONTACT_ROWS_PER_INSERT = 10;
+const CONTACT_ROWS_PER_INSERT = 8; // 11 columns per row
 
 function chunks<T>(items: T[], size: number): T[][] {
   const out: T[][] = [];

@@ -42,7 +42,7 @@ type BatchStatement = Parameters<typeof db.batch>[0][number];
 
 // D1 caps bound parameters at 100 per statement.
 const EMAILS_PER_STATEMENT = 90;
-const CONTACT_ROWS_PER_INSERT = 10;
+const CONTACT_ROWS_PER_INSERT = 8; // 11 columns per row
 
 export type ContactImportResult = {
   created: number;

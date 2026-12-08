@@ -26,22 +26,24 @@ export async function unsubscribe(input: {
   if (!contactId) throw new UnsubscribeError();
   const now = input.now ?? new Date();
 
-  return db.transaction(async (tx) => {
-    const [target] = await tx
-      .select({
-        email: contacts.email,
-        orgId: contacts.orgId,
-        unsubscribedAt: contacts.unsubscribedAt,
-      })
-      .from(contacts)
-      .where(eq(contacts.id, contactId))
-      .for("update");
-    if (!target) throw new UnsubscribeError();
+  const [target] = await db
+    .select({
+      email: contacts.email,
+      orgId: contacts.orgId,
+      unsubscribedAt: contacts.unsubscribedAt,
+    })
+    .from(contacts)
+    .where(eq(contacts.id, contactId))
+    .limit(1);
+  if (!target) throw new UnsubscribeError();
 
-    await tx
+  // Contact state and the suppression commit together. coalesce() keeps the
+  // first unsubscribe time, so a concurrent duplicate is harmless.
+  await db.batch([
+    db
       .update(contacts)
       .set({
-        unsubscribedAt: sql`coalesce(${contacts.unsubscribedAt}, ${now})`,
+        unsubscribedAt: sql`coalesce(${contacts.unsubscribedAt}, ${now.getTime()})`,
         updatedAt: now,
       })
       .where(
@@ -49,8 +51,8 @@ export async function unsubscribe(input: {
           eq(contacts.orgId, target.orgId),
           eq(contacts.email, target.email),
         ),
-      );
-    await tx
+      ),
+    db
       .insert(emailSuppressions)
       .values({
         createdAt: now,
@@ -69,11 +71,21 @@ export async function unsubscribe(input: {
           updatedAt: now,
         },
         target: [emailSuppressions.orgId, emailSuppressions.email],
-      });
+      }),
+  ]);
 
-    return {
-      replayed: target.unsubscribedAt !== null,
-      unsubscribedAt: target.unsubscribedAt ?? now,
-    };
-  });
+  if (target.unsubscribedAt) {
+    return { replayed: true, unsubscribedAt: target.unsubscribedAt };
+  }
+  // Report the stored time in case a concurrent request won the race.
+  const [stored] = await db
+    .select({ unsubscribedAt: contacts.unsubscribedAt })
+    .from(contacts)
+    .where(eq(contacts.id, contactId))
+    .limit(1);
+  const unsubscribedAt = stored?.unsubscribedAt ?? now;
+  return {
+    replayed: unsubscribedAt.getTime() !== now.getTime(),
+    unsubscribedAt,
+  };
 }
