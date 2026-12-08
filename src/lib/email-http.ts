@@ -259,7 +259,9 @@ export function describeEmailFailure(error: unknown): EmailFailure {
     };
   }
 
-  console.error("PaperBoy failed to queue an email.");
+  // Log the failure class and database/runtime message only: no payload,
+  // addresses or headers. Needed to diagnose D1/Workers runtime failures.
+  console.error("PaperBoy failed to queue an email.", unexpectedErrorSummary(error));
 
   return {
     body: {
@@ -381,4 +383,23 @@ export async function handleSendEmailRequest(
   } catch (error) {
     return errorResponse(error);
   }
+}
+
+/**
+ * Bounded, content-free summary of an unexpected error: the error name plus
+ * the first line of its message (and of its cause), with email addresses and
+ * quoted SQL parameter lists stripped.
+ */
+function unexpectedErrorSummary(error: unknown): string {
+  const describe = (value: unknown): string => {
+    if (!(value instanceof Error)) return typeof value;
+    const firstLine = value.message.split("\n")[0] ?? "";
+    const scrubbed = firstLine
+      .replace(/[^\s@<>"']+@[^\s@<>"']+/g, "<address>")
+      .replace(/params:.*$/i, "params: <redacted>")
+      .slice(0, 300);
+    return `${value.name}: ${scrubbed}`;
+  };
+  const cause = error instanceof Error && error.cause ? ` | cause ${describe(error.cause)}` : "";
+  return `${describe(error)}${cause}`;
 }

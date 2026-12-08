@@ -49,10 +49,46 @@ export function getDatabase(): Database {
   }
   let database = perBinding.get(binding);
   if (!database) {
-    database = drizzleD1(binding, { schema }) as unknown as Database;
+    database = withRawStatementBatching(
+      drizzleD1(binding, { schema }) as unknown as Database,
+      binding,
+    );
     perBinding.set(binding, database);
   }
   return database;
+}
+
+type BatchableQuery = {
+  _prepare(): { getQuery(): { params: unknown[]; sql: string }; stmt?: unknown };
+  getQuery?(): { params: unknown[]; sql: string };
+  mapResult(result: unknown, isFromBatch?: boolean): unknown;
+};
+
+/**
+ * drizzle-orm's D1 `batch()` binds each item via `preparedQuery.stmt`, which raw
+ * `db.run(sql\`...\`)` statements (SQLiteRaw) do not have, so any parameterised
+ * raw statement crashes with "Cannot read properties of undefined (reading
+ * 'bind')". Prepare every batch item against the D1 binding ourselves; this is
+ * equivalent for builder queries and correct for raw ones.
+ */
+function withRawStatementBatching(database: Database, binding: D1Database): Database {
+  const batch = async (queries: readonly BatchableQuery[]) => {
+    const prepared = queries.map((query) => query._prepare());
+    const statements = prepared.map((item) => {
+      const { params, sql } = item.getQuery();
+      return binding.prepare(sql).bind(...params);
+    });
+    const results = await binding.batch(statements);
+    return results.map((result, index) =>
+      (prepared[index] as unknown as BatchableQuery).mapResult(result, true),
+    );
+  };
+  return new Proxy(database, {
+    get(target, property, receiver) {
+      if (property === "batch") return batch;
+      return Reflect.get(target, property, receiver);
+    },
+  });
 }
 
 /**
