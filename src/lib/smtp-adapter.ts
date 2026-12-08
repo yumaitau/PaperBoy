@@ -2,7 +2,7 @@ import nodemailer, { type SendMailOptions } from "nodemailer";
 import type SMTPTransport from "nodemailer/lib/smtp-transport";
 import {
   buildSmtpMimeMessage,
-  CLOUDFLARE_EMAIL_MAX_BYTES,
+  CLOUDFLARE_EMAIL_SMTP_MAX_BYTES,
 } from "@/lib/email-delivery";
 import { normalizeEmailAddress } from "@/lib/email-core";
 import { parseFeedbackReport } from "@/lib/feedback-core";
@@ -242,7 +242,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-function cloudflareProviderEvent(input: {
+/** Map one Cloudflare Email Service `email.sending` event (shared by both Cloudflare adapters). */
+export function cloudflareProviderEvent(input: {
   payload: unknown;
   receivedAt: Date;
 }) {
@@ -402,7 +403,7 @@ export function createSmtpAdapter(
       });
       if (
         provider === "cloudflare-email" &&
-        raw.byteLength > CLOUDFLARE_EMAIL_MAX_BYTES
+        raw.byteLength > CLOUDFLARE_EMAIL_SMTP_MAX_BYTES
       ) {
         throw new OutboundDeliveryError({
           code: "provider_message_too_large",

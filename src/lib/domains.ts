@@ -1,6 +1,5 @@
-import { resolveTxt } from "node:dns/promises";
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, ne } from "drizzle-orm";
+import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { domainDkimKeys, domains, orgMembers, orgs } from "@/db/schema";
 import type { ApiKeyEnvironment } from "@/lib/api-key-crypto";
@@ -42,6 +41,7 @@ import {
 import { isLiveOutboundProvider } from "@/lib/outbound-provider-core";
 import { providerVerifiedSenderDomains } from "@/lib/provider-sender-identities";
 import { isPostgresErrorCode } from "@/lib/postgres-errors";
+import { resolveTxtOverHttps } from "@/lib/dns-over-https";
 
 export { DomainError } from "@/lib/domain-core";
 export type { DomainErrorCode } from "@/lib/domain-core";
@@ -256,25 +256,11 @@ export async function createDomain(input: {
   const preparedKey = await prepareEncryptedDkimKey({ domainId });
 
   try {
-    const created = await db.transaction(async (tx) => {
-      const [membership] = await tx
-        .select({ role: orgMembers.role })
-        .from(orgMembers)
-        .where(
-          and(
-            eq(orgMembers.orgId, input.orgId),
-            eq(orgMembers.userId, input.actorUserId),
-          ),
-        )
-        .for("update");
-
-      if (!membership || !isOrgRole(membership.role)) {
-        throw new DomainError("MEMBERSHIP_REQUIRED");
-      }
-
-      requirePermission(membership.role, "domains.create");
-
-      const [created] = await tx
+    // The domain and its first (pending) DKIM key commit together. The
+    // permission was checked just above; a membership revoked in between is
+    // an accepted race (see docs/d1-port-guide.md).
+    const [[created]] = await db.batch([
+      db
         .insert(domains)
         .values({ id: domainId, name, orgId: input.orgId })
         .returning({
@@ -289,23 +275,20 @@ export async function createDomain(input: {
           updatedAt: domains.updatedAt,
           verificationToken: domains.verificationToken,
           verifiedAt: domains.verifiedAt,
-        });
-
-      if (!created) {
-        throw new DomainError("DOMAIN_NOT_FOUND");
-      }
-
-      await tx.insert(domainDkimKeys).values({
+        }),
+      db.insert(domainDkimKeys).values({
         domainId,
         encryptedPrivateKey: preparedKey.encryptedPrivateKey,
         id: preparedKey.id,
         publicKey: preparedKey.publicKey,
         selector: preparedKey.selector,
         status: "pending",
-      });
+      }),
+    ]);
 
-      return created;
-    });
+    if (!created) {
+      throw new DomainError("DOMAIN_NOT_FOUND");
+    }
     const keys = await dkimKeysByDomainIds([created.id]);
     return normalizeDomainRow(created, keys.get(created.id) ?? []);
   } catch (error) {
@@ -372,7 +355,7 @@ export async function verifyDomain(input: {
     ...input,
     permission: "domains.verify",
   });
-  const resolver = input.resolveTxt ?? resolveTxt;
+  const resolver = input.resolveTxt ?? resolveTxtOverHttps;
   const verificationRecords = domainVerificationRecords(domain);
   const result = await verifyDomainDns(verificationRecords, resolver);
   const primary = currentSigningKey(domain);
@@ -406,67 +389,69 @@ export async function verifyDomain(input: {
   });
   const checkedAt = new Date();
   const status: DomainStatus = verified ? "verified" : "pending";
-  const updated = await db.transaction(async (tx) => {
-    const [current] = await tx
-      .select({ role: orgMembers.role, verifiedAt: domains.verifiedAt })
-      .from(domains)
-      .innerJoin(
-        orgMembers,
-        and(
-          eq(orgMembers.orgId, domains.orgId),
-          eq(orgMembers.userId, input.actorUserId),
-        ),
-      )
-      .where(
-        and(eq(domains.id, input.domainId), eq(domains.orgId, input.orgId)),
-      )
-      .for("update");
+  const [current] = await db
+    .select({ role: orgMembers.role, verifiedAt: domains.verifiedAt })
+    .from(domains)
+    .innerJoin(
+      orgMembers,
+      and(
+        eq(orgMembers.orgId, domains.orgId),
+        eq(orgMembers.userId, input.actorUserId),
+      ),
+    )
+    .where(
+      and(eq(domains.id, input.domainId), eq(domains.orgId, input.orgId)),
+    )
+    .limit(1);
 
-    if (!current || !isOrgRole(current.role)) {
-      throw new DomainError("DOMAIN_NOT_FOUND");
-    }
+  if (!current || !isOrgRole(current.role)) {
+    throw new DomainError("DOMAIN_NOT_FOUND");
+  }
 
-    requirePermission(current.role, "domains.verify");
+  requirePermission(current.role, "domains.verify");
 
-    const lockedKeys = await tx
-      .select({ id: domainDkimKeys.id, status: domainDkimKeys.status })
-      .from(domainDkimKeys)
-      .where(
-        and(
-          eq(domainDkimKeys.domainId, input.domainId),
-          ne(domainDkimKeys.status, "retired"),
-        ),
-      )
-      .for("update");
+  // The DNS checks ran against `currentKeys`. Every write is guarded on the
+  // domain's non-retired key set still being exactly that set (same IDs and
+  // states), replacing the old row locks: if a rotation or finalisation raced
+  // the lookup, no write applies and the caller sees DOMAIN_NOT_FOUND, as before.
+  const keySetUnchanged = sql`(select count(*) from ${domainDkimKeys}
+      where ${domainDkimKeys.domainId} = ${input.domainId}
+        and ${domainDkimKeys.status} <> 'retired') = ${currentKeys.length}
+    and (select count(*) from ${domainDkimKeys}
+      where ${domainDkimKeys.domainId} = ${input.domainId}
+        and ${domainDkimKeys.status} <> 'retired'
+        and ${currentKeys.length > 0
+          ? sql`(${domainDkimKeys.id} || ':' || ${domainDkimKeys.status}) in (${sql.join(
+              currentKeys.map((key) => sql`${`${key.id}:${key.status}`}`),
+              sql`, `,
+            )})`
+          : sql`0`}) = ${currentKeys.length}`;
 
-    if (
-      lockedKeys.length !== currentKeys.length ||
-      lockedKeys.some(
-        (key) =>
-          !currentKeys.some(
-            (original) =>
-              original.id === key.id && original.status === key.status,
-          ),
-      )
-    ) {
-      throw new DomainError("DOMAIN_NOT_FOUND");
-    }
-
-    for (const [keyId, dnsStatus] of keyChecks) {
-      await tx
+  const statements: Parameters<typeof db.batch>[0][number][] = [];
+  for (const [keyId, dnsStatus] of keyChecks) {
+    statements.push(
+      db
         .update(domainDkimKeys)
         .set({ dnsStatus, lastCheckedAt: checkedAt, updatedAt: checkedAt })
         .where(
           and(
             eq(domainDkimKeys.id, keyId),
             eq(domainDkimKeys.domainId, input.domainId),
+            keySetUnchanged,
           ),
-        );
-    }
+        ),
+    );
+  }
 
-    if (activatePending && pending) {
-      if (active) {
-        await tx
+  if (activatePending && pending) {
+    // Promote pending -> active and demote active -> retiring together. The
+    // demotion runs first so the partial unique index on active keys holds.
+    // Both are guarded on the pre-promotion key set; the promotion re-checks
+    // the demotion happened (or no active key existed) instead of reusing the
+    // set guard, which the demotion itself just invalidated.
+    if (active) {
+      statements.push(
+        db
           .update(domainDkimKeys)
           .set({ status: "retiring", updatedAt: checkedAt })
           .where(
@@ -474,11 +459,14 @@ export async function verifyDomain(input: {
               eq(domainDkimKeys.id, active.id),
               eq(domainDkimKeys.domainId, input.domainId),
               eq(domainDkimKeys.status, "active"),
+              keySetUnchanged,
             ),
-          );
-      }
+          ),
+      );
+    }
 
-      await tx
+    statements.push(
+      db
         .update(domainDkimKeys)
         .set({
           activatedAt: checkedAt,
@@ -490,11 +478,51 @@ export async function verifyDomain(input: {
             eq(domainDkimKeys.id, pending.id),
             eq(domainDkimKeys.domainId, input.domainId),
             eq(domainDkimKeys.status, "pending"),
+            active
+              ? sql`exists (select 1 from ${domainDkimKeys} as demoted
+                  where demoted.id = ${active.id}
+                    and demoted.status = 'retiring'
+                    and demoted.updated_at = ${checkedAt.getTime()})`
+              : keySetUnchanged,
           ),
-        );
-    }
+        ),
+    );
+  }
 
-    const [saved] = await tx
+  // The domain update runs last. Its guard is "every DKIM write above applied
+  // or was unnecessary": the key set now matches what this verification
+  // intended to leave behind.
+  const expectedAfter = currentKeys.map((key) => ({
+    id: key.id,
+    status:
+      activatePending && pending
+        ? key.id === pending.id
+          ? "active"
+          : key.id === active?.id
+            ? "retiring"
+            : key.status
+        : key.status,
+  }));
+  const keySetAsIntended = sql`(select count(*) from ${domainDkimKeys}
+      where ${domainDkimKeys.domainId} = ${input.domainId}
+        and ${domainDkimKeys.status} <> 'retired') = ${expectedAfter.length}
+    and (select count(*) from ${domainDkimKeys}
+      where ${domainDkimKeys.domainId} = ${input.domainId}
+        and ${domainDkimKeys.status} <> 'retired'
+        and ${expectedAfter.length > 0
+          ? sql`(${domainDkimKeys.id} || ':' || ${domainDkimKeys.status}) in (${sql.join(
+              expectedAfter.map((key) => sql`${`${key.id}:${key.status}`}`),
+              sql`, `,
+            )})`
+          : sql`0`}) = ${expectedAfter.length}
+    ${keyChecks.size > 0
+      ? sql`and (select count(*) from ${domainDkimKeys}
+          where ${inArray(domainDkimKeys.id, [...keyChecks.keys()])}
+            and ${domainDkimKeys.lastCheckedAt} = ${checkedAt.getTime()}) = ${keyChecks.size}`
+      : sql``}`;
+
+  statements.push(
+    db
       .update(domains)
       .set({
         dnsChecks: { ...result.checks, dkim: dkimCheck },
@@ -504,7 +532,11 @@ export async function verifyDomain(input: {
         verifiedAt: verified ? current.verifiedAt ?? checkedAt : null,
       })
       .where(
-        and(eq(domains.id, input.domainId), eq(domains.orgId, input.orgId)),
+        and(
+          eq(domains.id, input.domainId),
+          eq(domains.orgId, input.orgId),
+          keySetAsIntended,
+        ),
       )
       .returning({
         clickTrackingEnabled: domains.clickTrackingEnabled,
@@ -518,10 +550,28 @@ export async function verifyDomain(input: {
         updatedAt: domains.updatedAt,
         verificationToken: domains.verificationToken,
         verifiedAt: domains.verifiedAt,
-      });
+      }),
+  );
 
-    return saved;
-  });
+  const results = await db.batch(
+    statements as [
+      Parameters<typeof db.batch>[0][number],
+      ...Parameters<typeof db.batch>[0][number][],
+    ],
+  );
+  const [updated] = results[results.length - 1] as Array<{
+    clickTrackingEnabled: boolean;
+    clickTrackingSubdomain: string | null;
+    createdAt: Date;
+    dnsChecks: DomainDnsCheckSnapshot | null;
+    id: string;
+    lastCheckedAt: Date | null;
+    name: string;
+    status: string;
+    updatedAt: Date;
+    verificationToken: string;
+    verifiedAt: Date | null;
+  }>;
 
   if (!updated) {
     throw new DomainError("DOMAIN_NOT_FOUND");
@@ -537,39 +587,37 @@ export async function deleteDomain(input: {
   domainId: string;
   orgId: string;
 }): Promise<void> {
-  await db.transaction(async (tx) => {
-    const [access] = await tx
-      .select({ role: orgMembers.role })
-      .from(domains)
-      .innerJoin(
-        orgMembers,
-        and(
-          eq(orgMembers.orgId, domains.orgId),
-          eq(orgMembers.userId, input.actorUserId),
-        ),
-      )
-      .where(
-        and(eq(domains.id, input.domainId), eq(domains.orgId, input.orgId)),
-      )
-      .for("update");
+  const [access] = await db
+    .select({ role: orgMembers.role })
+    .from(domains)
+    .innerJoin(
+      orgMembers,
+      and(
+        eq(orgMembers.orgId, domains.orgId),
+        eq(orgMembers.userId, input.actorUserId),
+      ),
+    )
+    .where(
+      and(eq(domains.id, input.domainId), eq(domains.orgId, input.orgId)),
+    )
+    .limit(1);
 
-    if (!access || !isOrgRole(access.role)) {
-      throw new DomainError("DOMAIN_NOT_FOUND");
-    }
+  if (!access || !isOrgRole(access.role)) {
+    throw new DomainError("DOMAIN_NOT_FOUND");
+  }
 
-    requirePermission(access.role, "domains.delete");
+  requirePermission(access.role, "domains.delete");
 
-    const [deleted] = await tx
-      .delete(domains)
-      .where(
-        and(eq(domains.id, input.domainId), eq(domains.orgId, input.orgId)),
-      )
-      .returning({ id: domains.id });
+  const [deleted] = await db
+    .delete(domains)
+    .where(
+      and(eq(domains.id, input.domainId), eq(domains.orgId, input.orgId)),
+    )
+    .returning({ id: domains.id });
 
-    if (!deleted) {
-      throw new DomainError("DOMAIN_NOT_FOUND");
-    }
-  });
+  if (!deleted) {
+    throw new DomainError("DOMAIN_NOT_FOUND");
+  }
 }
 
 type ProviderSenderDomainResolver = typeof providerVerifiedSenderDomains;

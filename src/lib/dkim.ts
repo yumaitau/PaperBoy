@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, ne } from "drizzle-orm";
+import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { domainDkimKeys, domains, orgMembers } from "@/db/schema";
 import {
@@ -79,32 +79,44 @@ async function requireDkimRole(input: {
   return access.role;
 }
 
-async function lockDkimAccess(
-  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
-  input: {
-    actorUserId: string;
-    domainId: string;
-    orgId: string;
-  },
-): Promise<void> {
-  const [access] = await tx
-    .select({ role: orgMembers.role })
-    .from(domains)
-    .innerJoin(
-      orgMembers,
-      and(
-        eq(orgMembers.orgId, domains.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
-    .where(and(eq(domains.id, input.domainId), eq(domains.orgId, input.orgId)))
-    .for("update");
+/** SQL predicate: the domain still exists in this org. */
+function domainInOrg(input: { domainId: string; orgId: string }) {
+  return sql`exists (select 1 from ${domains}
+    where ${domains.id} = ${input.domainId} and ${domains.orgId} = ${input.orgId})`;
+}
 
-  if (!access || !isOrgRole(access.role)) {
-    throw new DomainError("DOMAIN_NOT_FOUND");
-  }
-
-  requirePermission(access.role, "domains.manageDkim");
+/**
+ * Insert a pending key only while the domain has no key in the states listed
+ * in `forbidden` and (when `requireActive`) still has an active key. The
+ * partial unique index on pending keys backs this up under concurrency.
+ */
+function insertPendingKeyStatement(input: {
+  domainId: string;
+  orgId: string;
+  prepared: Awaited<ReturnType<typeof prepareEncryptedDkimKey>>;
+  requireActive: boolean;
+}) {
+  const now = Date.now();
+  const activeGuard = input.requireActive
+    ? sql`and exists (select 1 from ${domainDkimKeys}
+        where ${domainDkimKeys.domainId} = ${input.domainId}
+          and ${domainDkimKeys.status} = 'active')
+      and not exists (select 1 from ${domainDkimKeys}
+        where ${domainDkimKeys.domainId} = ${input.domainId}
+          and ${domainDkimKeys.status} in ('pending', 'retiring'))`
+    : sql`and not exists (select 1 from ${domainDkimKeys}
+        where ${domainDkimKeys.domainId} = ${input.domainId}
+          and ${domainDkimKeys.status} <> 'retired')`;
+  return db
+    .run(sql`
+      insert into ${domainDkimKeys}
+        (id, domain_id, selector, public_key, encrypted_private_key, status,
+         dns_status, created_at, updated_at)
+      select ${input.prepared.id}, ${input.domainId}, ${input.prepared.selector},
+        ${input.prepared.publicKey}, ${input.prepared.encryptedPrivateKey},
+        'pending', 'unchecked', ${now}, ${now}
+      where ${domainInOrg(input)} ${activeGuard}
+    `);
 }
 
 export async function dkimKeysByDomainIds(
@@ -174,31 +186,13 @@ export async function setupDomainDkim(input: {
     now: input.now,
   });
 
-  await db.transaction(async (tx) => {
-    await lockDkimAccess(tx, input);
-    const [current] = await tx
-      .select({ id: domainDkimKeys.id })
-      .from(domainDkimKeys)
-      .where(
-        and(
-          eq(domainDkimKeys.domainId, input.domainId),
-          ne(domainDkimKeys.status, "retired"),
-        ),
-      )
-      .for("update");
-
-    if (current) {
-      return;
-    }
-
-    await tx.insert(domainDkimKeys).values({
-      domainId: input.domainId,
-      encryptedPrivateKey: prepared.encryptedPrivateKey,
-      id: prepared.id,
-      publicKey: prepared.publicKey,
-      selector: prepared.selector,
-      status: "pending",
-    });
+  // Re-check access, then insert only if the domain still has no current key.
+  await requireDkimRole(input);
+  await insertPendingKeyStatement({
+    domainId: input.domainId,
+    orgId: input.orgId,
+    prepared,
+    requireActive: false,
   });
 }
 
@@ -234,36 +228,36 @@ export async function rotateDomainDkim(input: {
     now: input.now,
   });
 
-  await db.transaction(async (tx) => {
-    await lockDkimAccess(tx, input);
-    const keys = await tx
-      .select({ status: domainDkimKeys.status })
-      .from(domainDkimKeys)
-      .where(
-        and(
-          eq(domainDkimKeys.domainId, input.domainId),
-          ne(domainDkimKeys.status, "retired"),
-        ),
-      )
-      .for("update");
-
-    if (!keys.some((key) => key.status === "active")) {
-      throw new DkimError("KEY_NOT_ACTIVE");
-    }
-
-    if (keys.some((key) => key.status !== "active")) {
-      throw new DkimError("ROTATION_PENDING");
-    }
-
-    await tx.insert(domainDkimKeys).values({
-      domainId: input.domainId,
-      encryptedPrivateKey: prepared.encryptedPrivateKey,
-      id: prepared.id,
-      publicKey: prepared.publicKey,
-      selector: prepared.selector,
-      status: "pending",
-    });
+  // The insert is guarded on the state checked above (one active key and no
+  // pending or retiring key), so a concurrent rotation cannot add a second
+  // pending key. Report the reason if the guard rejected it.
+  await requireDkimRole(input);
+  await insertPendingKeyStatement({
+    domainId: input.domainId,
+    orgId: input.orgId,
+    prepared,
+    requireActive: true,
   });
+  const [inserted] = await db
+    .select({ id: domainDkimKeys.id })
+    .from(domainDkimKeys)
+    .where(eq(domainDkimKeys.id, prepared.id))
+    .limit(1);
+  if (inserted) return;
+
+  const keys = await db
+    .select({ status: domainDkimKeys.status })
+    .from(domainDkimKeys)
+    .where(
+      and(
+        eq(domainDkimKeys.domainId, input.domainId),
+        ne(domainDkimKeys.status, "retired"),
+      ),
+    );
+  if (!keys.some((key) => key.status === "active")) {
+    throw new DkimError("KEY_NOT_ACTIVE");
+  }
+  throw new DkimError("ROTATION_PENDING");
 }
 
 export async function finalizeDomainDkimRotation(input: {
@@ -274,47 +268,57 @@ export async function finalizeDomainDkimRotation(input: {
 }): Promise<void> {
   const retiredAt = input.now ?? new Date();
 
-  await db.transaction(async (tx) => {
-    await lockDkimAccess(tx, input);
-    const keys = await tx
-      .select({ id: domainDkimKeys.id, status: domainDkimKeys.status })
-      .from(domainDkimKeys)
-      .where(
-        and(
-          eq(domainDkimKeys.domainId, input.domainId),
-          ne(domainDkimKeys.status, "retired"),
-        ),
-      )
-      .for("update");
+  await requireDkimRole(input);
+  const keys = await db
+    .select({ id: domainDkimKeys.id, status: domainDkimKeys.status })
+    .from(domainDkimKeys)
+    .where(
+      and(
+        eq(domainDkimKeys.domainId, input.domainId),
+        ne(domainDkimKeys.status, "retired"),
+      ),
+    );
 
-    if (
-      keys.some((key) => key.status === "pending") ||
-      !keys.some((key) => key.status === "active")
-    ) {
-      throw new DkimError("ROTATION_NOT_READY");
-    }
+  if (
+    keys.some((key) => key.status === "pending") ||
+    !keys.some((key) => key.status === "active")
+  ) {
+    throw new DkimError("ROTATION_NOT_READY");
+  }
 
-    const retiring = keys.find((key) => key.status === "retiring");
+  const retiring = keys.find((key) => key.status === "retiring");
 
-    if (!retiring) {
-      throw new DkimError("ROTATION_NOT_READY");
-    }
+  if (!retiring) {
+    throw new DkimError("ROTATION_NOT_READY");
+  }
 
-    await tx
-      .update(domainDkimKeys)
-      .set({
-        encryptedPrivateKey: null,
-        retiredAt,
-        status: "retired",
-        updatedAt: retiredAt,
-      })
-      .where(
-        and(
-          eq(domainDkimKeys.id, retiring.id),
-          eq(domainDkimKeys.domainId, input.domainId),
-        ),
-      );
-  });
+  // Guarded on the same readiness: still retiring, an active key present and
+  // no pending key, so a racing rotation leaves the key in place.
+  const [retired] = await db
+    .update(domainDkimKeys)
+    .set({
+      encryptedPrivateKey: null,
+      retiredAt,
+      status: "retired",
+      updatedAt: retiredAt,
+    })
+    .where(
+      and(
+        eq(domainDkimKeys.id, retiring.id),
+        eq(domainDkimKeys.domainId, input.domainId),
+        eq(domainDkimKeys.status, "retiring"),
+        domainInOrg(input),
+        sql`exists (select 1 from ${domainDkimKeys} as active_key
+          where active_key.domain_id = ${input.domainId} and active_key.status = 'active')`,
+        sql`not exists (select 1 from ${domainDkimKeys} as pending_key
+          where pending_key.domain_id = ${input.domainId} and pending_key.status = 'pending')`,
+      ),
+    )
+    .returning({ id: domainDkimKeys.id });
+
+  if (!retired) {
+    throw new DkimError("ROTATION_NOT_READY");
+  }
 }
 
 export async function signOutboundMessage(input: {
