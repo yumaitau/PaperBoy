@@ -114,6 +114,9 @@ test("open tracking is opt-in and two pixel GETs create one UTC event", async ()
   assert.equal(routePrefix, "o");
   assert.equal(messageId, tracked.id);
 
+  // Event sequence is ms-based with a random suffix (message-events.ts), so
+  // keep the open out of the queued event's millisecond.
+  await Bun.sleep(2);
   const context = { params: Promise.resolve({ messageId, pixel }) };
   const [first, second] = await Promise.all([
     getPixel(new Request(pixelUrl), context),
