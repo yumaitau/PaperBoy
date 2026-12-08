@@ -17,7 +17,7 @@ import {
   type OrgPermission,
 } from "@/lib/authorization";
 import { isPostgresErrorCode } from "@/lib/postgres-errors";
-import { containsPattern } from "@/lib/postgres-search";
+import { containsInsensitive } from "@/lib/postgres-search";
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -37,6 +37,12 @@ const contactSelection = {
   unsubscribedAt: contacts.unsubscribedAt,
   updatedAt: contacts.updatedAt,
 };
+
+type BatchStatement = Parameters<typeof db.batch>[0][number];
+
+// D1 caps bound parameters at 100 per statement.
+const EMAILS_PER_STATEMENT = 90;
+const CONTACT_ROWS_PER_INSERT = 10;
 
 export type ContactImportResult = {
   created: number;
@@ -86,7 +92,7 @@ async function requireOrganizationPermission(input: {
 async function countsForAudience(audienceId: string) {
   const [row] = await db
     .select({
-      active: sql<number>`count(${contacts.id}) filter (where ${isNull(contacts.unsubscribedAt)})`,
+      active: sql<number>`sum(case when ${contacts.unsubscribedAt} is null then 1 else 0 end)`,
       total: count(contacts.id),
     })
     .from(contacts)
@@ -145,15 +151,14 @@ export async function listAudiences(input: {
   search?: string | null;
 }): Promise<AudienceRecord[]> {
   await requireOrganizationPermission({ ...input, permission: "audiences.read" });
-  const pattern = input.search ? containsPattern(input.search) : null;
   const rows = await db
     .select(audienceSelection)
     .from(audiences)
     .where(
       and(
         eq(audiences.orgId, input.orgId),
-        pattern
-          ? sql`${audiences.name} ilike ${pattern} escape '\\'`
+        input.search
+          ? containsInsensitive(audiences.name, input.search)
           : undefined,
       ),
     )
@@ -242,17 +247,16 @@ export async function listContacts(input: {
 }): Promise<ContactRecord[]> {
   await requireOrganizationPermission({ ...input, permission: "audiences.read" });
   await readAudience(input);
-  const pattern = input.search ? containsPattern(input.search) : null;
   return db
     .select(contactSelection)
     .from(contacts)
     .where(
       and(
         eq(contacts.audienceId, input.audienceId),
-        pattern
+        input.search
           ? or(
-              sql`${contacts.email} ilike ${pattern} escape '\\'`,
-              sql`${contacts.name} ilike ${pattern} escape '\\'`,
+              containsInsensitive(contacts.email, input.search),
+              containsInsensitive(contacts.name, input.search),
             )
           : undefined,
       ),
@@ -282,40 +286,35 @@ export async function createContact(input: {
   const definition = parseCreateContactInput(input.payload);
   const now = input.now ?? new Date();
   try {
-    return await db.transaction(async (tx) => {
-      const [audience] = await tx
-        .select({ id: audiences.id })
-        .from(audiences)
-        .where(
-          and(eq(audiences.id, input.audienceId), eq(audiences.orgId, input.orgId)),
-        )
-        .for("update");
-      if (!audience) throw new AudienceError("AUDIENCE_NOT_FOUND");
-      const [suppression] = await tx
-        .select({ reason: emailSuppressions.reason })
-        .from(emailSuppressions)
+    const contactId = crypto.randomUUID();
+    // Insert only while the audience still belongs to the organisation, then
+    // apply an existing unsubscribe suppression in the same atomic batch.
+    await db.batch([
+      db.run(sql`
+        insert into ${contacts}
+          (id, org_id, audience_id, email, name, created_at, updated_at)
+        select ${contactId}, ${input.orgId}, ${audiences.id}, ${definition.email},
+               ${definition.name}, ${now.getTime()}, ${now.getTime()}
+        from ${audiences}
+        where ${audiences.id} = ${input.audienceId} and ${audiences.orgId} = ${input.orgId}
+      `),
+      db
+        .update(contacts)
+        .set({ unsubscribedAt: now, updatedAt: now })
         .where(
           and(
-            eq(emailSuppressions.orgId, input.orgId),
-            eq(emailSuppressions.email, definition.email),
+            eq(contacts.id, contactId),
+            sql`exists (select 1 from ${emailSuppressions} where ${emailSuppressions.orgId} = ${input.orgId} and ${emailSuppressions.email} = ${definition.email} and ${emailSuppressions.reason} = 'unsubscribed')`,
           ),
-        )
-        .limit(1);
-      const [created] = await tx
-        .insert(contacts)
-        .values({
-          ...definition,
-          audienceId: input.audienceId,
-          createdAt: now,
-          orgId: input.orgId,
-          unsubscribedAt:
-            suppression?.reason === "unsubscribed" ? now : null,
-          updatedAt: now,
-        })
-        .returning(contactSelection);
-      if (!created) throw new AudienceError("CONTACT_NOT_FOUND");
-      return created;
-    });
+        ),
+    ]);
+    const [created] = await db
+      .select(contactSelection)
+      .from(contacts)
+      .where(eq(contacts.id, contactId))
+      .limit(1);
+    if (!created) throw new AudienceError("AUDIENCE_NOT_FOUND");
+    return created;
   } catch (error) {
     if (isUniqueViolation(error)) throw new AudienceError("CONTACT_EXISTS");
     throw error;
@@ -381,26 +380,17 @@ export async function deleteUnsubscribedContacts(input: {
 }): Promise<{ deleted: number }> {
   requireId(input.audienceId, "AUDIENCE_NOT_FOUND");
   await requireOrganizationPermission({ ...input, permission: "audiences.delete" });
-  return db.transaction(async (tx) => {
-    const [audience] = await tx
-      .select({ id: audiences.id })
-      .from(audiences)
-      .where(
-        and(eq(audiences.id, input.audienceId), eq(audiences.orgId, input.orgId)),
-      )
-      .for("update");
-    if (!audience) throw new AudienceError("AUDIENCE_NOT_FOUND");
-    const deleted = await tx
-      .delete(contacts)
-      .where(
-        and(
-          eq(contacts.audienceId, input.audienceId),
-          isNotNull(contacts.unsubscribedAt),
-        ),
-      )
-      .returning({ id: contacts.id });
-    return { deleted: deleted.length };
-  });
+  await readAudience(input);
+  const deleted = await db
+    .delete(contacts)
+    .where(
+      and(
+        eq(contacts.audienceId, input.audienceId),
+        isNotNull(contacts.unsubscribedAt),
+      ),
+    )
+    .returning({ id: contacts.id });
+  return { deleted: deleted.length };
 }
 
 export async function importContacts(input: {
@@ -415,60 +405,57 @@ export async function importContacts(input: {
   const parsed = parseContactCsv(input.csv);
   const now = input.now ?? new Date();
 
-  return db.transaction(async (tx) => {
-    const [audience] = await tx
-      .select({ id: audiences.id })
-      .from(audiences)
+  await readAudience(input);
+  const existing = await db
+    .select(contactSelection)
+    .from(contacts)
+    .where(eq(contacts.audienceId, input.audienceId));
+  const existingByEmail = new Map(existing.map((contact) => [contact.email, contact]));
+  const suppressedUnsubscribed = new Set<string>();
+  for (let offset = 0; offset < parsed.rows.length; offset += EMAILS_PER_STATEMENT) {
+    const rows = await db
+      .select({ email: emailSuppressions.email })
+      .from(emailSuppressions)
       .where(
-        and(eq(audiences.id, input.audienceId), eq(audiences.orgId, input.orgId)),
-      )
-      .for("update");
-    if (!audience) throw new AudienceError("AUDIENCE_NOT_FOUND");
-    const existing = await tx
-      .select(contactSelection)
-      .from(contacts)
-      .where(eq(contacts.audienceId, input.audienceId));
-    const existingByEmail = new Map(existing.map((contact) => [contact.email, contact]));
-    const suppressedUnsubscribed = new Set(
-      parsed.rows.length === 0
-        ? []
-        : (
-            await tx
-              .select({ email: emailSuppressions.email })
-              .from(emailSuppressions)
-              .where(
-                and(
-                  eq(emailSuppressions.orgId, input.orgId),
-                  eq(emailSuppressions.reason, "unsubscribed"),
-                  inArray(
-                    emailSuppressions.email,
-                    parsed.rows.map((row) => row.email),
-                  ),
-                ),
-              )
-          ).map((row) => row.email),
-    );
-    let created = 0;
-    let updated = 0;
-    let unchanged = 0;
-    for (const row of parsed.rows) {
-      const current = existingByEmail.get(row.email);
-      const unsubscribedAt = suppressedUnsubscribed.has(row.email) ? now : null;
-      if (!current) {
-        await tx.insert(contacts).values({
-          ...row,
-          audienceId: input.audienceId,
-          createdAt: now,
-          orgId: input.orgId,
-          unsubscribedAt,
-          updatedAt: now,
-        });
-        created += 1;
-      } else if (
-        current.name !== row.name ||
-        (unsubscribedAt && !current.unsubscribedAt)
-      ) {
-        await tx
+        and(
+          eq(emailSuppressions.orgId, input.orgId),
+          eq(emailSuppressions.reason, "unsubscribed"),
+          inArray(
+            emailSuppressions.email,
+            parsed.rows
+              .slice(offset, offset + EMAILS_PER_STATEMENT)
+              .map((row) => row.email),
+          ),
+        ),
+      );
+    for (const row of rows) suppressedUnsubscribed.add(row.email);
+  }
+
+  let created = 0;
+  let updated = 0;
+  let unchanged = 0;
+  const inserts: (typeof contacts.$inferInsert)[] = [];
+  const statements: BatchStatement[] = [];
+  for (const row of parsed.rows) {
+    const current = existingByEmail.get(row.email);
+    const unsubscribedAt = suppressedUnsubscribed.has(row.email) ? now : null;
+    if (!current) {
+      inserts.push({
+        ...row,
+        audienceId: input.audienceId,
+        createdAt: now,
+        id: crypto.randomUUID(),
+        orgId: input.orgId,
+        unsubscribedAt,
+        updatedAt: now,
+      });
+      created += 1;
+    } else if (
+      current.name !== row.name ||
+      (unsubscribedAt && !current.unsubscribedAt)
+    ) {
+      statements.push(
+        db
           .update(contacts)
           .set({
             ...(current.name !== row.name ? { name: row.name } : {}),
@@ -477,20 +464,31 @@ export async function importContacts(input: {
               : {}),
             updatedAt: now,
           })
-          .where(eq(contacts.id, current.id));
-        updated += 1;
-      } else unchanged += 1;
-    }
+          .where(eq(contacts.id, current.id)),
+      );
+      updated += 1;
+    } else unchanged += 1;
+  }
+  for (let offset = 0; offset < inserts.length; offset += CONTACT_ROWS_PER_INSERT) {
+    statements.push(
+      db.insert(contacts).values(inserts.slice(offset, offset + CONTACT_ROWS_PER_INSERT)),
+    );
+  }
 
-    return {
-      created,
-      importedAt: now,
-      inputRows: parsed.inputRows,
-      unchanged,
-      uniqueRows: parsed.rows.length,
-      updated,
-    };
-  });
+  if (statements.length > 0) {
+    // All rows commit together; a concurrent insert of the same email fails
+    // the whole batch with a unique violation, as the transaction did.
+    await db.batch(statements as [BatchStatement, ...BatchStatement[]]);
+  }
+
+  return {
+    created,
+    importedAt: now,
+    inputRows: parsed.inputRows,
+    unchanged,
+    uniqueRows: parsed.rows.length,
+    updated,
+  };
 }
 
 export async function getActiveAudienceContacts(input: {
