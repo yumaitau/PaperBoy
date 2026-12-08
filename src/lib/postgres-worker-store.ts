@@ -2,7 +2,7 @@ import { and, asc, eq, inArray, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { messages } from "@/db/schema";
 import type { MessageDeliveryMode } from "@/lib/email-core";
-import { insertMessageEvent } from "@/lib/message-events";
+import { messageEventStatements } from "@/lib/message-events";
 import { isOutboundProvider } from "@/lib/outbound-provider-core";
 import { loadMessageAttachments } from "@/lib/stored-message-attachments";
 import type { WorkerStore } from "@/lib/worker-core";
@@ -45,8 +45,7 @@ async function markOwnedMessage(
 export const postgresWorkerStore: WorkerStore = {
   /**
    * Lease the earliest due queued message or expired send in the requested modes,
-   * optionally restricted to one ID. SKIP LOCKED prevents competing claims; the
-   * transaction increments the attempt and returns persisted delivery fields.
+   * optionally restricted to one ID. A single conditional UPDATE prevents competing claims; it increments the attempt and returns persisted delivery fields.
    * Return null when none is eligible; reject invalid worker IDs. Trusted workers
    * must load attachment bytes separately and use the lease fields on completion.
    */
@@ -59,78 +58,63 @@ export const postgresWorkerStore: WorkerStore = {
       return null;
     }
 
-    return db.transaction(async (tx) => {
-      const [candidate] = await tx
-        .select({ id: messages.id })
-        .from(messages)
-        .where(
-          and(
-            ...(input.messageId ? [eq(messages.id, input.messageId)] : []),
-            inArray(messages.deliveryMode, input.deliveryModes),
-            or(
-              and(
-                eq(messages.status, "queued"),
-                lte(messages.nextAttemptAt, input.now),
-              ),
-              and(
-                eq(messages.status, "sending"),
-                lte(messages.leaseExpiresAt, input.now),
-              ),
-            ),
-          ),
-        )
-        .orderBy(
-          asc(messages.nextAttemptAt),
-          asc(messages.createdAt),
-          asc(messages.id),
-        )
-        .limit(1)
-        .for("update", { skipLocked: true });
+    // D1 has no SELECT ... FOR UPDATE SKIP LOCKED. Claim with one conditional
+    // UPDATE whose WHERE re-checks eligibility: D1 executes statements one at a
+    // time, so exactly one concurrent claimer can win a given row.
+    const eligible = and(
+      ...(input.messageId ? [eq(messages.id, input.messageId)] : []),
+      inArray(messages.deliveryMode, input.deliveryModes),
+      or(
+        and(eq(messages.status, "queued"), lte(messages.nextAttemptAt, input.now)),
+        and(eq(messages.status, "sending"), lte(messages.leaseExpiresAt, input.now)),
+      ),
+    );
+    const candidate = db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(eligible)
+      .orderBy(asc(messages.nextAttemptAt), asc(messages.createdAt), asc(messages.id))
+      .limit(1);
 
-      if (!candidate) {
-        return null;
-      }
+    const [claimed] = await db
+      .update(messages)
+      .set({
+        attemptCount: sql`${messages.attemptCount} + 1`,
+        lastAttemptAt: input.now,
+        leaseExpiresAt: input.leaseExpiresAt,
+        status: "sending",
+        updatedAt: input.now,
+        workerId: input.workerId,
+      })
+      .where(and(inArray(messages.id, candidate), eligible))
+      .returning({
+        attemptCount: messages.attemptCount,
+        bcc: messages.bcc,
+        cc: messages.cc,
+        deliveryMode: messages.deliveryMode,
+        environment: messages.environment,
+        from: messages.from,
+        headers: messages.headers,
+        html: messages.html,
+        id: messages.id,
+        replyTo: messages.replyTo,
+        orgId: messages.orgId,
+        provider: messages.outboundProvider,
+        subject: messages.subject,
+        text: messages.textBody,
+        to: messages.to,
+      });
 
-      const [claimed] = await tx
-        .update(messages)
-        .set({
-          attemptCount: sql`${messages.attemptCount} + 1`,
-          lastAttemptAt: input.now,
-          leaseExpiresAt: input.leaseExpiresAt,
-          status: "sending",
-          updatedAt: input.now,
-          workerId: input.workerId,
-        })
-        .where(eq(messages.id, candidate.id))
-        .returning({
-          attemptCount: messages.attemptCount,
-          bcc: messages.bcc,
-          cc: messages.cc,
-          deliveryMode: messages.deliveryMode,
-          environment: messages.environment,
-          from: messages.from,
-          headers: messages.headers,
-          html: messages.html,
-          id: messages.id,
-          replyTo: messages.replyTo,
-          orgId: messages.orgId,
-          provider: messages.outboundProvider,
-          subject: messages.subject,
-          text: messages.textBody,
-          to: messages.to,
-        });
+    if (!claimed) {
+      return null;
+    }
 
-      if (!claimed) {
-        return null;
-      }
-
-      return {
-        ...claimed,
-        deliveryMode: deliveryMode(claimed.deliveryMode),
-        environment: claimed.environment === "live" ? "live" : "test",
-        provider: outboundProvider(claimed.provider),
-      };
-    });
+    return {
+      ...claimed,
+      deliveryMode: deliveryMode(claimed.deliveryMode),
+      environment: claimed.environment === "live" ? "live" : "test",
+      provider: outboundProvider(claimed.provider),
+    };
   },
 
   /**
@@ -187,9 +171,24 @@ export const postgresWorkerStore: WorkerStore = {
     return updated.length === 1;
   },
 
-  markSent(input) {
-    return db.transaction(async (tx) => {
-      const [updated] = await tx
+  async markSent(input) {
+    const owned = and(
+      eq(messages.id, input.messageId),
+      eq(messages.attemptCount, input.attemptCount),
+      eq(messages.status, "sending"),
+      eq(messages.workerId, input.workerId),
+    );
+    // Mark sent and record the delivered event atomically. The event statements
+    // are guarded on the post-update state so they no-op if we lost the lease.
+    const event = messageEventStatements({
+      createdAt: input.now,
+      data: {},
+      messageId: input.messageId,
+      onlyIf: and(eq(messages.status, "sent"), eq(messages.sentAt, input.now)),
+      type: "delivered",
+    });
+    const [updated] = await db.batch([
+      db
         .update(messages)
         .set({
           failedAt: null,
@@ -202,27 +201,10 @@ export const postgresWorkerStore: WorkerStore = {
           updatedAt: input.now,
           workerId: null,
         })
-        .where(
-          and(
-            eq(messages.id, input.messageId),
-            eq(messages.attemptCount, input.attemptCount),
-            eq(messages.status, "sending"),
-            eq(messages.workerId, input.workerId),
-          ),
-        )
-        .returning({ id: messages.id });
-
-      if (!updated) {
-        return false;
-      }
-
-      await insertMessageEvent(tx, {
-        createdAt: input.now,
-        data: {},
-        messageId: input.messageId,
-        type: "delivered",
-      });
-      return true;
-    });
+        .where(owned)
+        .returning({ id: messages.id }),
+      ...event.statements,
+    ]);
+    return updated.length === 1;
   },
 };

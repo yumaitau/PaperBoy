@@ -1,0 +1,160 @@
+import "./support/d1-test-env";
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
+import { installTestDatabase, type LocalDatabase } from "../src/db/local";
+import { domainDkimKeys, domains, orgMembers, orgs, users } from "../src/db/schema";
+import { dkimDnsValue } from "../src/lib/dkim-core";
+import {
+  finalizeDomainDkimRotation,
+  rotateDomainDkim,
+  setupDomainDkim,
+} from "../src/lib/dkim";
+import {
+  configuredSpfRecord,
+  createDomain,
+  deleteDomain,
+  verifyDomain,
+} from "../src/lib/domains";
+
+let local: LocalDatabase;
+const priorKey = process.env.PAPERBOY_DKIM_ENCRYPTION_KEY;
+beforeEach(() => {
+  process.env.PAPERBOY_DKIM_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
+  local = installTestDatabase();
+});
+afterEach(() => {
+  local.close();
+  if (priorKey === undefined) delete process.env.PAPERBOY_DKIM_ENCRYPTION_KEY;
+  else process.env.PAPERBOY_DKIM_ENCRYPTION_KEY = priorKey;
+});
+
+async function seed() {
+  const { db } = local;
+  const orgId = crypto.randomUUID();
+  const ownerId = crypto.randomUUID();
+  const memberId = crypto.randomUUID();
+  await db.insert(orgs).values({ id: orgId, name: "Domains" });
+  await db.insert(users).values([ownerId, memberId].map((id) => ({
+    email: `${id}@example.com`, id, name: "Domain tester",
+  })));
+  await db.insert(orgMembers).values([
+    { orgId, role: "owner", userId: ownerId },
+    { orgId, role: "member", userId: memberId },
+  ]);
+  return { memberId, orgId, ownerId };
+}
+
+async function nonRetiredKeys(domainId: string) {
+  const rows = await local.db
+    .select()
+    .from(domainDkimKeys)
+    .where(eq(domainDkimKeys.domainId, domainId));
+  return rows.filter((row) => row.status !== "retired");
+}
+
+/** A resolver that publishes the given DKIM keys plus ownership and SPF. */
+function resolverFor(domain: { name: string; verificationToken: string }, keys: { selector: string; publicKey: string }[]) {
+  const records = new Map<string, string[][]>([
+    [`_paperboy.${domain.name}`, [[`paperboy-verification=${domain.verificationToken}`]]],
+    [domain.name, [[configuredSpfRecord()]]],
+  ]);
+  for (const key of keys) {
+    records.set(`${key.selector}._domainkey.${domain.name}`, [[dkimDnsValue(key.publicKey)]]);
+  }
+  return async (hostname: string) => {
+    const answer = records.get(hostname);
+    if (!answer) throw Object.assign(new Error("not found"), { code: "ENOTFOUND" });
+    return answer;
+  };
+}
+
+test("domain lifecycle: create, verify via injected resolver, rotate, promote, finalise", async () => {
+  const { memberId, orgId, ownerId } = await seed();
+  const actor = { actorUserId: ownerId, orgId };
+  const domain = await createDomain({ ...actor, name: "Mail.Example.com" });
+  expect(domain.name).toBe("mail.example.com");
+  expect(domain.dkimKeys.map((key) => key.status)).toEqual(["pending"]);
+  await expect(createDomain({ ...actor, name: "mail.example.com" }))
+    .rejects.toMatchObject({ code: "DOMAIN_EXISTS" });
+  await expect(createDomain({ actorUserId: memberId, name: "other.example.com", orgId })).rejects.toThrow();
+
+  // Nothing published yet: stays pending.
+  const unpublished = await verifyDomain({
+    ...actor,
+    domainId: domain.id,
+    resolveTxt: async () => {
+      throw Object.assign(new Error("nx"), { code: "ENOTFOUND" });
+    },
+  });
+  expect(unpublished.domain.status).toBe("pending");
+  expect(unpublished.domain.verifiedAt).toBeNull();
+
+  // Publishing the pending key activates it and verifies the domain.
+  const [first] = await nonRetiredKeys(domain.id);
+  const verified = await verifyDomain({ ...actor, domainId: domain.id, resolveTxt: resolverFor(domain, [first]) });
+  expect(verified.domain.status).toBe("verified");
+  expect(verified.domain.verifiedAt).toBeInstanceOf(Date);
+  expect(verified.domain.dkimKeys.map((key) => [key.id, key.status, key.dnsStatus]))
+    .toEqual([[first.id, "active", "matched"]]);
+
+  // setup is idempotent while a current key exists.
+  await setupDomainDkim({ ...actor, domainId: domain.id });
+  expect(await nonRetiredKeys(domain.id)).toHaveLength(1);
+
+  // Rotation adds one pending key and refuses a second rotation.
+  await rotateDomainDkim({ ...actor, domainId: domain.id });
+  await expect(rotateDomainDkim({ ...actor, domainId: domain.id }))
+    .rejects.toMatchObject({ code: "ROTATION_PENDING" });
+  await expect(finalizeDomainDkimRotation({ ...actor, domainId: domain.id }))
+    .rejects.toMatchObject({ code: "ROTATION_NOT_READY" });
+  const rotated = await nonRetiredKeys(domain.id);
+  const next = rotated.find((key) => key.status === "pending")!;
+  expect(rotated).toHaveLength(2);
+
+  // Verification with only the old key keeps it active; the pending key stays pending.
+  const keepOld = await verifyDomain({ ...actor, domainId: domain.id, resolveTxt: resolverFor(domain, [first]) });
+  expect(keepOld.domain.status).toBe("verified");
+  expect(keepOld.domain.dkimKeys.find((key) => key.id === next.id)!.status).toBe("pending");
+
+  // Publishing the next key promotes it and moves the old one to retiring.
+  const promoted = await verifyDomain({ ...actor, domainId: domain.id, resolveTxt: resolverFor(domain, [first, next]) });
+  expect(new Map(promoted.domain.dkimKeys.map((key) => [key.id, key.status]))).toEqual(
+    new Map([[first.id, "retiring"], [next.id, "active"]]),
+  );
+  expect(promoted.domain.verifiedAt!.getTime()).toBe(verified.domain.verifiedAt!.getTime());
+
+  await finalizeDomainDkimRotation({ ...actor, domainId: domain.id });
+  const [retired] = await local.db.select().from(domainDkimKeys).where(eq(domainDkimKeys.id, first.id));
+  expect(retired.status).toBe("retired");
+  expect(retired.encryptedPrivateKey).toBeNull();
+  expect((await nonRetiredKeys(domain.id)).map((key) => key.status)).toEqual(["active"]);
+  await expect(finalizeDomainDkimRotation({ ...actor, domainId: domain.id }))
+    .rejects.toMatchObject({ code: "ROTATION_NOT_READY" });
+
+  // Members cannot delete; owners can.
+  await expect(deleteDomain({ actorUserId: memberId, domainId: domain.id, orgId })).rejects.toThrow();
+  await deleteDomain({ ...actor, domainId: domain.id });
+  expect(await local.db.select().from(domains).where(eq(domains.id, domain.id))).toEqual([]);
+  await expect(deleteDomain({ ...actor, domainId: domain.id })).rejects.toMatchObject({ code: "DOMAIN_NOT_FOUND" });
+});
+
+test("verification that races a key-set change writes nothing", async () => {
+  const { orgId, ownerId } = await seed();
+  const actor = { actorUserId: ownerId, orgId };
+  const domain = await createDomain({ ...actor, name: "race.example.com" });
+  const [first] = await nonRetiredKeys(domain.id);
+  const resolver = resolverFor(domain, [first]);
+  // Simulate a concurrent key change between the DNS lookup and the write.
+  const racing = async (hostname: string) => {
+    await local.db.update(domainDkimKeys).set({ dnsStatus: "error" }).where(eq(domainDkimKeys.id, first.id));
+    if (hostname.includes("_domainkey")) {
+      await local.db.delete(domainDkimKeys).where(eq(domainDkimKeys.id, first.id));
+    }
+    return resolver(hostname);
+  };
+  await expect(verifyDomain({ ...actor, domainId: domain.id, resolveTxt: racing }))
+    .rejects.toMatchObject({ code: "DOMAIN_NOT_FOUND" });
+  const [row] = await local.db.select().from(domains).where(eq(domains.id, domain.id));
+  expect(row.status).toBe("pending");
+  expect(row.lastCheckedAt).toBeNull();
+});

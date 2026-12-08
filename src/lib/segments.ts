@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   contactImports,
@@ -134,7 +134,19 @@ async function contactCountForSegment(segmentId: string): Promise<number> {
   return Number(row?.total ?? 0);
 }
 
-type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type BatchStatement = Parameters<typeof db.batch>[0][number];
+
+// D1 caps bound parameters at 100 per statement.
+const IDS_PER_STATEMENT = 80;
+const CONTACT_ROWS_PER_INSERT = 8; // 11 columns per row
+
+function chunks<T>(items: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let offset = 0; offset < items.length; offset += size) {
+    out.push(items.slice(offset, offset + size));
+  }
+  return out;
+}
 
 function toSegmentRecord(
   row: { createdAt: Date; id: string; name: string; updatedAt: Date },
@@ -227,57 +239,6 @@ async function membershipsForContact(
   };
 }
 
-async function segmentContactRecordTx(
-  tx: Transaction,
-  contactId: string,
-  orgId: string,
-): Promise<SegmentContactRecord> {
-  const [row] = await tx
-    .select(contactSelection)
-    .from(contacts)
-    .where(and(eq(contacts.id, contactId), eq(contacts.orgId, orgId)))
-    .limit(1);
-
-  if (!row) {
-    throw new SegmentError("CONTACT_NOT_FOUND");
-  }
-
-  const [segmentRows, topicRows] = await Promise.all([
-    tx
-      .select({ id: segments.id, name: segments.name })
-      .from(contactSegments)
-      .innerJoin(segments, eq(segments.id, contactSegments.segmentId))
-      .where(
-        and(
-          eq(contactSegments.contactId, contactId),
-          eq(segments.orgId, orgId),
-        ),
-      )
-      .orderBy(asc(segments.name)),
-    tx
-      .select({
-        id: topics.id,
-        name: topics.name,
-        subscription: contactTopics.subscription,
-      })
-      .from(contactTopics)
-      .innerJoin(topics, eq(topics.id, contactTopics.topicId))
-      .where(
-        and(eq(contactTopics.contactId, contactId), eq(topics.orgId, orgId)),
-      )
-      .orderBy(asc(topics.name)),
-  ]);
-
-  return {
-    ...row,
-    segments: segmentRows,
-    topics: topicRows.map((entry) => ({
-      ...entry,
-      subscription: entry.subscription as "opt_in" | "opt_out",
-    })),
-  };
-}
-
 async function segmentContactRecord(
   contactId: string,
   orgId: string,
@@ -342,12 +303,11 @@ async function resolveContactId(
 }
 
 async function requireSegment(
-  tx: Transaction,
   orgId: string,
   segmentId: string,
 ): Promise<void> {
   requireId(segmentId);
-  const [row] = await tx
+  const [row] = await db
     .select({ id: segments.id })
     .from(segments)
     .where(and(eq(segments.id, segmentId), eq(segments.orgId, orgId)))
@@ -359,14 +319,13 @@ async function requireSegment(
 }
 
 async function requireTopic(
-  tx: Transaction,
   orgId: string,
   topicId: string,
 ): Promise<{ defaultSubscription: "opt_in" | "opt_out" }> {
   if (!UUID_PATTERN.test(topicId)) {
     throw new SegmentError("TOPIC_NOT_FOUND");
   }
-  const [row] = await tx
+  const [row] = await db
     .select({ defaultSubscription: topics.defaultSubscription })
     .from(topics)
     .where(and(eq(topics.id, topicId), eq(topics.orgId, orgId)))
@@ -381,37 +340,67 @@ async function requireTopic(
   };
 }
 
-async function attachSegments(
-  tx: Transaction,
+/**
+ * Link contacts to a segment. The segment and contacts are re-checked inside
+ * the statement, so a concurrent delete turns it into a no-op instead of a
+ * foreign-key failure or a cross-organisation link.
+ */
+function attachSegmentStatements(
   orgId: string,
-  contactId: string,
-  segmentIds: { id: string }[],
-): Promise<void> {
-  for (const segment of segmentIds) {
-    await requireSegment(tx, orgId, segment.id);
-    await tx
-      .insert(contactSegments)
-      .values({ contactId, segmentId: segment.id })
-      .onConflictDoNothing();
-  }
+  contactIds: string[],
+  segmentId: string,
+  now: Date,
+): BatchStatement[] {
+  return chunks(contactIds, IDS_PER_STATEMENT).map((group) =>
+    db.run(sql`
+      insert into ${contactSegments} (contact_id, segment_id, created_at)
+      select ${contacts.id}, ${segments.id}, ${now.getTime()}
+      from ${contacts} join ${segments} on ${segments.orgId} = ${contacts.orgId}
+      where ${segments.id} = ${segmentId} and ${segments.orgId} = ${orgId}
+        and ${inArray(contacts.id, group)}
+      on conflict (contact_id, segment_id) do nothing
+    `),
+  );
 }
 
-async function attachTopics(
-  tx: Transaction,
+function attachTopicStatements(
   orgId: string,
-  contactId: string,
-  refs: { id: string; subscription: "opt_in" | "opt_out" }[],
-): Promise<void> {
-  for (const ref of refs) {
-    await requireTopic(tx, orgId, ref.id);
-    await tx
-      .insert(contactTopics)
-      .values({ contactId, subscription: ref.subscription, topicId: ref.id })
-      .onConflictDoUpdate({
-        set: { subscription: ref.subscription, updatedAt: new Date() },
-        target: [contactTopics.contactId, contactTopics.topicId],
-      });
-  }
+  contactIds: string[],
+  ref: { id: string; subscription: "opt_in" | "opt_out" },
+  now: Date,
+): BatchStatement[] {
+  return chunks(contactIds, IDS_PER_STATEMENT).map((group) =>
+    db.run(sql`
+      insert into ${contactTopics} (contact_id, topic_id, subscription, created_at, updated_at)
+      select ${contacts.id}, ${topics.id}, ${ref.subscription}, ${now.getTime()}, ${now.getTime()}
+      from ${contacts} join ${topics} on ${topics.orgId} = ${contacts.orgId}
+      where ${topics.id} = ${ref.id} and ${topics.orgId} = ${orgId}
+        and ${inArray(contacts.id, group)}
+      on conflict (contact_id, topic_id) do update
+        set subscription = excluded.subscription, updated_at = excluded.updated_at
+    `),
+  );
+}
+
+function attachStatements(
+  orgId: string,
+  contactIds: string[],
+  segmentRefs: { id: string }[],
+  topicRefs: { id: string; subscription: "opt_in" | "opt_out" }[],
+  now: Date,
+): BatchStatement[] {
+  if (contactIds.length === 0) return [];
+  return [
+    ...segmentRefs.flatMap((segment) =>
+      attachSegmentStatements(orgId, contactIds, segment.id, now),
+    ),
+    ...topicRefs.flatMap((ref) => attachTopicStatements(orgId, contactIds, ref, now)),
+  ];
+}
+
+async function runBatch(statements: BatchStatement[]): Promise<void> {
+  if (statements.length === 0) return;
+  await db.batch(statements as [BatchStatement, ...BatchStatement[]]);
 }
 
 export async function createSegment(input: {
@@ -850,48 +839,50 @@ export async function createTopLevelContact(input: {
   const definition = parseTopLevelCreateContactInput(input.payload);
   const now = input.now ?? new Date();
 
+  for (const segment of definition.segments) {
+    await requireSegment(input.orgId, segment.id);
+  }
+  for (const topic of definition.topics) {
+    await requireTopic(input.orgId, topic.id);
+  }
+
   try {
-    return await db.transaction(async (tx) => {
-      const [suppression] = await tx
-        .select({ reason: emailSuppressions.reason })
-        .from(emailSuppressions)
+    const contactId = crypto.randomUUID();
+    // Contact, unsubscribe state, segment and topic links commit together.
+    await runBatch([
+      db.insert(contacts).values({
+        audienceId: null,
+        createdAt: now,
+        email: definition.email,
+        firstName: definition.firstName,
+        id: contactId,
+        lastName: definition.lastName,
+        name: null,
+        orgId: input.orgId,
+        properties: definition.properties,
+        unsubscribedAt: definition.unsubscribed ? now : null,
+        updatedAt: now,
+      }),
+      db
+        .update(contacts)
+        .set({ unsubscribedAt: now })
         .where(
           and(
-            eq(emailSuppressions.orgId, input.orgId),
-            eq(emailSuppressions.email, definition.email),
+            eq(contacts.id, contactId),
+            isNull(contacts.unsubscribedAt),
+            sql`exists (select 1 from ${emailSuppressions} where ${emailSuppressions.orgId} = ${input.orgId} and ${emailSuppressions.email} = ${definition.email} and ${emailSuppressions.reason} = 'unsubscribed')`,
           ),
-        )
-        .limit(1);
+        ),
+      ...attachStatements(
+        input.orgId,
+        [contactId],
+        definition.segments,
+        definition.topics,
+        now,
+      ),
+    ]);
 
-      const [created] = await tx
-        .insert(contacts)
-        .values({
-          audienceId: null,
-          createdAt: now,
-          email: definition.email,
-          firstName: definition.firstName,
-          lastName: definition.lastName,
-          name: null,
-          orgId: input.orgId,
-          properties: definition.properties,
-          unsubscribedAt:
-            definition.unsubscribed ||
-            suppression?.reason === "unsubscribed"
-              ? now
-              : null,
-          updatedAt: now,
-        })
-        .returning({ id: contacts.id });
-
-      if (!created) {
-        throw new SegmentError("CONTACT_NOT_FOUND");
-      }
-
-      await attachSegments(tx, input.orgId, created.id, definition.segments);
-      await attachTopics(tx, input.orgId, created.id, definition.topics);
-
-      return segmentContactRecordTx(tx, created.id, input.orgId);
-    });
+    return await segmentContactRecord(contactId, input.orgId);
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw new SegmentError("CONTACT_EXISTS");
@@ -1051,13 +1042,8 @@ export async function addContactToSegment(input: {
   });
   const id = await resolveContactId(input.orgId, input.contactId);
 
-  await db.transaction(async (tx) => {
-    await requireSegment(tx, input.orgId, input.segmentId);
-    await tx
-      .insert(contactSegments)
-      .values({ contactId: id, segmentId: input.segmentId })
-      .onConflictDoNothing();
-  });
+  await requireSegment(input.orgId, input.segmentId);
+  await runBatch(attachSegmentStatements(input.orgId, [id], input.segmentId, new Date()));
 
   return segmentContactRecord(id, input.orgId);
 }
@@ -1119,16 +1105,15 @@ export async function setContactTopic(input: {
     ]);
   }
 
-  await db.transaction(async (tx) => {
-    await requireTopic(tx, input.orgId, input.topicId);
-    await tx
-      .insert(contactTopics)
-      .values({ contactId: id, subscription, topicId: input.topicId })
-      .onConflictDoUpdate({
-        set: { subscription, updatedAt: new Date() },
-        target: [contactTopics.contactId, contactTopics.topicId],
-      });
-  });
+  await requireTopic(input.orgId, input.topicId);
+  await runBatch(
+    attachTopicStatements(
+      input.orgId,
+      [id],
+      { id: input.topicId, subscription },
+      new Date(),
+    ),
+  );
 
   return segmentContactRecord(id, input.orgId);
 }
@@ -1184,25 +1169,12 @@ export async function updateContactTopics(input: {
     ]);
   }
 
-  await db.transaction(async (tx) => {
-    for (const ref of refs as {
-      id: string;
-      subscription: "opt_in" | "opt_out";
-    }[]) {
-      await requireTopic(tx, input.orgId, ref.id);
-      await tx
-        .insert(contactTopics)
-        .values({
-          contactId: id,
-          subscription: ref.subscription,
-          topicId: ref.id,
-        })
-        .onConflictDoUpdate({
-          set: { subscription: ref.subscription, updatedAt: new Date() },
-          target: [contactTopics.contactId, contactTopics.topicId],
-        });
-    }
-  });
+  const validRefs = refs as { id: string; subscription: "opt_in" | "opt_out" }[];
+  for (const ref of validRefs) {
+    await requireTopic(input.orgId, ref.id);
+  }
+  // Apply every topic change or none.
+  await runBatch(attachStatements(input.orgId, [id], [], validRefs, new Date()));
 
   return segmentContactRecord(id, input.orgId);
 }
@@ -1367,53 +1339,66 @@ export async function createContactImport(input: {
     let updated = 0;
     let skipped = 0;
 
-    await db.transaction(async (tx) => {
-      for (const segment of definition.segments) {
-        await requireSegment(tx, input.orgId, segment.id);
+    for (const segment of definition.segments) {
+      await requireSegment(input.orgId, segment.id);
+    }
+    for (const topic of definition.topics) {
+      await requireTopic(input.orgId, topic.id);
+    }
+
+    const existingByEmail = new Map<
+      string,
+      { id: string; unsubscribedAt: Date | null }
+    >();
+    for (const group of chunks(rows.map((row) => row.email), IDS_PER_STATEMENT)) {
+      const found = await db
+        .select({
+          email: contacts.email,
+          id: contacts.id,
+          unsubscribedAt: contacts.unsubscribedAt,
+        })
+        .from(contacts)
+        .where(
+          and(
+            eq(contacts.orgId, input.orgId),
+            isNull(contacts.audienceId),
+            inArray(sql`lower(${contacts.email})`, group),
+          ),
+        );
+      for (const contact of found) {
+        const key = contact.email.toLowerCase();
+        if (!existingByEmail.has(key)) existingByEmail.set(key, contact);
       }
-      for (const topic of definition.topics) {
-        await requireTopic(tx, input.orgId, topic.id);
-      }
+    }
 
-      for (const row of rows) {
-        const [existing] = await tx
-          .select({ id: contacts.id, unsubscribedAt: contacts.unsubscribedAt })
-          .from(contacts)
-          .where(
-            and(
-              eq(contacts.orgId, input.orgId),
-              isNull(contacts.audienceId),
-              sql`lower(${contacts.email}) = lower(${row.email})`,
-            ),
-          )
-          .limit(1);
+    const inserts: (typeof contacts.$inferInsert)[] = [];
+    const statements: BatchStatement[] = [];
+    const touched: string[] = [];
+    for (const row of rows) {
+      const existing = existingByEmail.get(row.email.toLowerCase());
 
-        let contactId = existing?.id ?? null;
-
-        if (!existing) {
-          const [inserted] = await tx
-            .insert(contacts)
-            .values({
-              audienceId: null,
-              createdAt: now,
-              email: row.email,
-              firstName: row.firstName,
-              lastName: row.lastName,
-              name: null,
-              orgId: input.orgId,
-              properties: {},
-              unsubscribedAt: row.unsubscribed ? now : null,
-              updatedAt: now,
-            })
-            .returning({ id: contacts.id });
-
-          contactId = inserted?.id ?? null;
-          created += 1;
-        } else if (definition.onConflict === "skip") {
-          skipped += 1;
-          continue;
-        } else {
-          await tx
+      if (!existing) {
+        const id = crypto.randomUUID();
+        inserts.push({
+          audienceId: null,
+          createdAt: now,
+          email: row.email,
+          firstName: row.firstName,
+          id,
+          lastName: row.lastName,
+          name: null,
+          orgId: input.orgId,
+          properties: {},
+          unsubscribedAt: row.unsubscribed ? now : null,
+          updatedAt: now,
+        });
+        touched.push(id);
+        created += 1;
+      } else if (definition.onConflict === "skip") {
+        skipped += 1;
+      } else {
+        statements.push(
+          db
             .update(contacts)
             .set({
               ...(Object.hasOwn(columnMap, "first_name") ? { firstName: row.firstName } : {}),
@@ -1423,29 +1408,40 @@ export async function createContactImport(input: {
                 : {}),
               updatedAt: now,
             })
-            .where(eq(contacts.id, existing.id));
-          updated += 1;
-        }
-
-        if (contactId) {
-          await attachSegments(tx, input.orgId, contactId, definition.segments);
-          await attachTopics(tx, input.orgId, contactId, definition.topics);
-        }
+            .where(eq(contacts.id, existing.id)),
+        );
+        touched.push(existing.id);
+        updated += 1;
       }
-    });
+    }
 
-    const [completed] = await db
-      .update(contactImports)
-      .set({
-        createdRows: created,
-        skippedRows: skipped,
-        status: "completed",
-        totalRows: rows.length,
-        updatedAt: new Date(),
-        updatedRows: updated,
-      })
-      .where(eq(contactImports.id, record.id))
-      .returning(importSelection);
+    // Contacts, links and the import counts commit together.
+    const [completedRows] = await db.batch([
+      db
+        .update(contactImports)
+        .set({
+          createdRows: created,
+          skippedRows: skipped,
+          status: "completed",
+          totalRows: rows.length,
+          updatedAt: new Date(),
+          updatedRows: updated,
+        })
+        .where(eq(contactImports.id, record.id))
+        .returning(importSelection),
+      ...chunks(inserts, CONTACT_ROWS_PER_INSERT).map((group) =>
+        db.insert(contacts).values(group),
+      ),
+      ...statements,
+      ...attachStatements(
+        input.orgId,
+        touched,
+        definition.segments,
+        definition.topics,
+        now,
+      ),
+    ]);
+    const [completed] = completedRows;
 
     if (!completed) {
       throw new SegmentError("CONTACT_IMPORT_NOT_FOUND");

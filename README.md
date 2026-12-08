@@ -44,24 +44,24 @@ identity is redacted; no real recipients or credentials are shown.
 
 - Next.js 16.3 App Router
 - Instant navigation (no full reloads on dashboard routes)
-- Drizzle ORM + Postgres
+- Drizzle ORM + Cloudflare D1 (SQLite)
 - Bun 1.4 runtime, package manager, and test runner
-- Redis + BullMQ for delayed, retrying, and concurrent jobs
+- Cloudflare Workers (via vinext), Queues + per-minute Cron for jobs, R2 for attachments, Email Sending/Routing for mail
 - Better Auth
 - First-class MCP server over the same domain services as HTTP and the console
-- CI on GitHub's native Linux ARM64 runner with isolated PostgreSQL, Redis, and Mailpit service containers, the fixed `Australia/Sydney` application timezone, and read-only repository permissions. Fork pull requests are skipped; same-repository pull requests and `main` pushes run the full gate, while `main` also builds and verifies the ARM64 GHCR image with authenticated registry access.
+- CI on GitHub's native Linux ARM64 runner with a Mailpit service container, the fixed `Australia/Sydney` application timezone, and read-only repository permissions. Fork pull requests are skipped; same-repository pull requests and `main` pushes run the full gate, and the gate ends by building the Worker bundle.
 
-## Container image
+## Deployment
 
-After the full `main` CI gate passes, PaperBoy publishes an ARM64 image as `ghcr.io/yumaitau/paperboy:main`, `:latest`, and `:sha-<full commit SHA>`. The organization's package policy keeps this image private. Sign in to GHCR with an account that has package access and a personal access token with `read:packages` before pulling:
+PaperBoy runs on Cloudflare Workers in the Yuma IT account, deployed with the `cf` CLI from `cloudflare.config.ts` (production: Worker `paperboy` on `paperboy.yumait.au`; preview: `paperboy-preview`):
 
 ```sh
-docker login ghcr.io
-docker pull --platform linux/arm64 ghcr.io/yumaitau/paperboy:main
-docker run --rm --platform linux/arm64 --env-file /path/to/protected.env -p 3000:3000 ghcr.io/yumaitau/paperboy:main
+bun run build:vinext
+cf deploy --prebuilt                 # production
+cf deploy --prebuilt --mode preview  # preview
 ```
 
-The image runs Next.js and the remote MCP server on Bun as a non-root user with `TZ=Australia/Sydney` and `PAPERBOY_DEFAULT_TIME_ZONE=Australia/Sydney`. Run BullMQ jobs from the same immutable image digest as a separately supervised process by overriding the command with `bun run jobs`; local MCP clients can use `bun run mcp:stdio`. Each signed-in user can choose their IANA timezone in Settings; stored instants and public protocol timestamps remain UTC.
+Secrets (`BETTER_AUTH_SECRET`, `PAPERBOY_*_KEY`) are Worker secrets. Sender domains onboarded in Cloudflare Email Sending are listed in `senderDomains` per environment. See [`docs/cloudflare-cutover.md`](docs/cloudflare-cutover.md) and [`docs/d1-port-guide.md`](docs/d1-port-guide.md). Local MCP clients can use `bun run mcp:stdio`. Each signed-in user can choose their IANA timezone in Settings; stored instants and public protocol timestamps remain UTC.
 
 ## Security
 
@@ -77,17 +77,14 @@ Paper watermark (newsprint, cream stock). Light blue accent `#7EB8DA`. Ink `#1A1
 
 ## Database
 
-PaperBoy uses PostgreSQL through Drizzle ORM. Set `DATABASE_URL` to an operator-controlled PostgreSQL instance hosted in the approved Australian region, then apply the in-repo migrations:
+PaperBoy uses Cloudflare D1 through Drizzle ORM (`sqlite-core`). Migrations live in `migrations/`; apply them with:
 
 ```sh
-bun run db:migrate
+cf d1 migrations apply --dir migrations <database-id>
+bun src/migrate.ts --local .data/paperboy.sqlite   # local SQLite for development
 ```
 
-Generate a migration after changing `src/db/schema.ts` with `bun run db:generate`.
-
-The production image includes the immutable `drizzle/` migration bundle and its
-runtime dependencies, so the same `bun run db:migrate` command can run as a
-one-off release task before the web and job containers are replaced.
+Generate a migration after changing `src/db/schema.ts` with `bun run db:generate`. D1 has no interactive transactions, so multi-statement writes use `db.batch([...])` with guarded writes (see the port guide). Tests run against `src/db/local.ts`, a bun:sqlite stand-in that enforces D1's limits.
 
 All stored instants and public protocol timestamps are UTC. PaperBoy persists each user's IANA timezone and uses it for every user-facing calendar, console, log, and scheduling surface. New accounts default to `Australia/Sydney` until they choose another zone in Settings.
 
@@ -95,7 +92,7 @@ The matching SQL in `drizzle/down/` exists only to prove rollback on a throwaway
 
 ## API keys
 
-The console mints `pb_live_` and `pb_test_` bearer keys. A key contains a public identifier and a 256-bit secret; PostgreSQL stores the identifier and SHA-256 hash, never the raw key. The raw value is shown once. Revocation is enforced by the shared HTTP/MCP authentication boundary on the next request. A key can carry an expiry set at creation (`expires_at` over REST, `expiresAt` over MCP, or the console's Expires menu); keys never expire by default, and an expiry cannot be extended afterwards.
+The console mints `pb_live_` and `pb_test_` bearer keys. A key contains a public identifier and a 256-bit secret; the database stores the identifier and SHA-256 hash, never the raw key. The raw value is shown once. Revocation is enforced by the shared HTTP/MCP authentication boundary on the next request. A key can carry an expiry set at creation (`expires_at` over REST, `expiresAt` over MCP, or the console's Expires menu); keys never expire by default, and an expiry cannot be extended afterwards.
 
 A key acts for the member who created it. Every REST and MCP operation, including sends, re-checks that member's current role, and removing a member revokes their keys. A key that manages keys can only create or rescope keys in its own environment and within its own scopes; omitted scopes inherit the calling key's scopes. Editing another member's key requires at least their role. Deletions use dedicated `*.delete` permissions (owners and admins); the agency role can manage but not delete. A revoked key can be permanently deleted from the console once no scheduled, running or paused broadcast was sent with it. Key creation, updates, revocation and deletion are recorded in an audit log shown on the API keys page.
 
@@ -103,11 +100,11 @@ Organization invitations are bound to the emailed link. With public sign-up disa
 
 ## Organization rate limits
 
-Every accepted message consumes one PostgreSQL rate-limit slot shared by all keys in its organization and environment. Defaults are `PAPERBOY_LIVE_RATE_LIMIT_PER_MINUTE=60` and the higher `PAPERBOY_TEST_RATE_LIMIT_PER_MINUTE=600`. Both must be whole numbers from 1 to 1,000,000 and the effective test cap must remain higher than live. Owners and admins can set or clear per-organization overrides in the Organization console, through `GET`/`PATCH /api/v1/rate-limits`, or with the first-class `paperboy_get_rate_limits` and `paperboy_update_rate_limits` MCP tools; members can read them.
+Every accepted message consumes one D1 rate-limit slot shared by all keys in its organization and environment. Defaults are `PAPERBOY_LIVE_RATE_LIMIT_PER_MINUTE=60` and the higher `PAPERBOY_TEST_RATE_LIMIT_PER_MINUTE=600`. Both must be whole numbers from 1 to 1,000,000 and the effective test cap must remain higher than live. Owners and admins can set or clear per-organization overrides in the Organization console, through `GET`/`PATCH /api/v1/rate-limits`, or with the first-class `paperboy_get_rate_limits` and `paperboy_update_rate_limits` MCP tools; members can read them.
 
 Windows are fixed UTC minutes. The counter update and queue insert share one database transaction, so parallel web/MCP processes cannot exceed the cap. Validation failures, suppressed recipients, rolled-back attachment writes, and idempotent replays consume no slot. A rejected single send returns HTTP 429, `Retry-After`, and a `rate_limit_exceeded` body containing the environment, effective limit, and matching retry delay. Mixed batches preserve accepted neighbors with 207 and retry metadata; an entirely capped batch returns 429. A broadcast pauses with the unprocessed recipient still pending, ready to resume after reset.
 
-The gate runs before provider queue insertion. Self-hosted SMTP and Cloudflare Email Sending therefore receive identical behavior, without Redis or a provider-specific counter. See the [rate-limit API, MCP, concurrency, timezone, and Cloudflare guide](docs/rate-limits.md).
+The gate runs before provider queue insertion. Self-hosted SMTP and Cloudflare Email Sending therefore receive identical behavior, without a provider-specific counter. See the [rate-limit API, MCP, concurrency, timezone, and Cloudflare guide](docs/rate-limits.md).
 
 ## Open tracking
 
@@ -131,7 +128,7 @@ This is a real provider check rather than isolated test-sink traffic. A developm
 
 ## Message logs
 
-The signed-in console at `/app/logs` lists every matching message with search, status, sending-domain, inclusive calendar-date, and sort controls. Results page in hundreds; the matching total is always shown. Search matches subject, sender, and recipients. Calendar dates are interpreted in the signed-in user's timezone before indexed tenant-safe PostgreSQL queries receive UTC boundaries. Selecting a row opens its safe metadata and ordered event timeline in a drawer without a page reload; message HTML, plain text, attachment bytes, event data, and provider payloads are not rendered there.
+The signed-in console at `/app/logs` lists every matching message with search, status, sending-domain, inclusive calendar-date, and sort controls. Results page in hundreds; the matching total is always shown. Search matches subject, sender, and recipients. Calendar dates are interpreted in the signed-in user's timezone before indexed tenant-safe D1 queries receive UTC boundaries. Selecting a row opens its safe metadata and ordered event timeline in a drawer without a page reload; message HTML, plain text, attachment bytes, event data, and provider payloads are not rendered there.
 
 Only organization owners can click **Download MIME (.eml)**. The file is an unsigned reconstruction from the stored semantic message and verified private attachment bytes, not a captured provider transmission. PaperBoy never stores Cloudflare's provider-owned DKIM or ARC headers, so those signatures are intentionally absent; Cloudflare Email Service remains the signing authority when it submits the live message. Admins and members can inspect logs and events but cannot download reconstructed MIME.
 
@@ -170,9 +167,9 @@ Single sends accept up to 100 private attachments as `{content, filename, conten
 
 For local storage, set `PAPERBOY_ATTACHMENT_STORAGE_DRIVER=local` and `PAPERBOY_ATTACHMENT_STORAGE_PATH` to a dedicated absolute path on a private volume shared by web and jobs. PaperBoy creates generated blob keys with directory mode `0700` and file mode `0600`.
 
-For production S3, set the driver to `s3` plus `PAPERBOY_ATTACHMENT_S3_BUCKET`, `PAPERBOY_ATTACHMENT_S3_REGION`, and optional `PAPERBOY_ATTACHMENT_S3_PREFIX` (default `attachments`). The AWS SDK uses the standard credential chain, including the EC2 instance role; do not inject static access keys. Writes are create-only, checksum-protected, private, and explicitly SSE-S3 encrypted. Keep all S3 Block Public Access controls enabled and grant only `GetObject`, `PutObject`, and `DeleteObject` on the configured prefix. PaperBoy never creates an attachment URL. PostgreSQL stores only attachment metadata, byte size, SHA-256 integrity hash, and the opaque storage key.
+On Workers, attachments are stored in the private R2 bucket bound as `ATTACHMENTS` (`attachments/<org>/<message>/<attachment>.blob`). PaperBoy never creates an attachment URL. D1 stores only attachment metadata, byte size, SHA-256 integrity hash, and the opaque storage key.
 
-A live key can queue only from a verified domain in its organization with an active PaperBoy DKIM key. A test key always queues to the isolated `test-sink` mode and cannot become live delivery. Send idempotency is optional through either the `Idempotency-Key` header or JSON `idempotency_key` field; when both are present they must match exactly. Keys are scoped to the authenticated API key, limited to 256 visible ASCII characters, and active for 24 hours from the first accepted message using PostgreSQL UTC instants. During that window, repeating the same normalized request returns the original ID and a changed body returns 409. After expiry, reuse creates a new message. Replays insert no queue row, consume no rate-limit slot, and never resubmit to SMTP or Cloudflare Email Service. The first-class MCP `idempotencyKey` input uses the same 24-hour service.
+A live key can queue only from a verified domain in its organization with an active PaperBoy DKIM key. A test key always queues to the isolated `test-sink` mode and cannot become live delivery. Send idempotency is optional through either the `Idempotency-Key` header or JSON `idempotency_key` field; when both are present they must match exactly. Keys are scoped to the authenticated API key, limited to 256 visible ASCII characters, and active for 24 hours from the first accepted message using UTC instants. During that window, repeating the same normalized request returns the original ID and a changed body returns 409. After expiry, reuse creates a new message. Replays insert no queue row, consume no rate-limit slot, and never resubmit to SMTP or Cloudflare Email Service. The first-class MCP `idempotencyKey` input uses the same 24-hour service.
 
 For active keys created by older releases, see the [scheduled-email idempotency rollout guide](docs/idempotency-rollout.md). Legacy near/past replay requires a verified creation-time cutoff; new keys always retain the exact requested schedule in their identity.
 
@@ -198,9 +195,9 @@ curl https://paperboy.example/api/v1/emails/batch \
 
 Each item is validated and queued independently under the same API-key, domain, suppression, and organization rate-limit rules. Inline and template-backed items can be mixed in one batch. Mixed success returns HTTP 207 with each array position containing either `{id}` or a structured `{error}`; valid neighbors are not dropped. If rate limiting affects any item, `Retry-After` reports the window delay; an entirely capped batch returns 429. Invalid envelopes return 422. Batch idempotency is not available yet, so an `Idempotency-Key` fails explicitly instead of being ignored.
 
-The queue stores semantic `from`, `to`, subject, HTML/text, tags, and private attachment references rather than prebuilt MIME. This leaves Date and DKIM ownership to the selected outbound adapter: a self-hosted SMTP path builds MIME with the stored bytes and can use PaperBoy signing, while Cloudflare Email Sending receives structured Base64 attachments and constructs and signs its provider-managed message without double-signing. This endpoint persists authoritative `queued` rows in PostgreSQL and dispatches exact BullMQ jobs through Redis; the job runner is a separate deployment component.
+The queue stores semantic `from`, `to`, subject, HTML/text, tags, and private attachment references rather than prebuilt MIME. This leaves Date and DKIM ownership to the selected outbound adapter: a self-hosted SMTP path builds MIME with the stored bytes and can use PaperBoy signing, while Cloudflare Email Sending receives structured Base64 attachments and constructs and signs its provider-managed message without double-signing. This endpoint persists authoritative `queued` rows in D1 and dispatches jobs onto the Cloudflare Queue consumed by the same Worker.
 
-Message and event instants are PostgreSQL `timestamptz` values. REST and MCP expose them as RFC 3339 UTC; console presentation uses the signed-in user's IANA timezone, set in Settings.
+Message and event instants are stored as UTC epoch milliseconds. REST and MCP expose them as RFC 3339 UTC; console presentation uses the signed-in user's IANA timezone, set in Settings.
 
 ### OpenAPI, console docs, CLI, and TypeScript SDK
 
@@ -218,21 +215,11 @@ Full generated clients for TypeScript (`@paperboy/openapi`) and PHP (`paperboy/o
 
 SDK, CLI, and MCP timestamps remain UTC, with explicit IANA timezones applied only by presentation clients. Self-hosted SMTP and Cloudflare Email Service consume the same provider-neutral queued message; Cloudflare remains responsible for its provider-owned DKIM/ARC signatures.
 
-## BullMQ jobs
+## Jobs
 
-Run a supervised job process beside the web process after applying migrations:
+The same Worker runs jobs. Sends, broadcasts and webhooks are dispatched to the Cloudflare Queue `paperboy-jobs` (dead-letter `paperboy-jobs-dlq`); delays over the Queues 24-hour limit are picked up by a per-minute Cron reconcile, which also re-dispatches anything due and writes the jobs heartbeat that `/app/logs` checks. D1 remains the authoritative message, broadcast, webhook, lease, retry, and delivery state.
 
-```sh
-bun run jobs
-```
-
-Both web and jobs require `REDIS_URL`. The job process also needs the same `DATABASE_URL`, attachment driver settings, provider variables, and `PAPERBOY_WEBHOOK_ENCRYPTION_KEY` as the web process. Redis is BullMQ's dispatch, delay, and concurrency plane; configure persistent storage and `maxmemory-policy=noeviction`. PostgreSQL remains the authoritative message, broadcast, webhook, lease, retry, and delivery state. A five-second reconciler restores Redis jobs from PostgreSQL after enqueue errors, Redis loss, or process restarts.
-
-The production image defaults to the web process. Set `PAPERBOY_PROCESS_TYPE=jobs` on the separate jobs application; its entrypoint applies pending database migrations before starting BullMQ. Any other process value fails closed. Keep that dedicated jobs service at desired count 1 or more. It writes a Redis heartbeat every reconcile. If the heartbeat is missing, `/app/logs` warns. **Send queued now** resets due times and re-dispatches those rows onto the same BullMQ queues the worker already consumes. Completed or failed job IDs are replaced so reconciliation can send mail that already had a finished Redis job.
-
-`PAPERBOY_MESSAGE_JOB_CONCURRENCY`, `PAPERBOY_BROADCAST_JOB_CONCURRENCY`, and `PAPERBOY_WEBHOOK_JOB_CONCURRENCY` default to 5, 1, and 5. `PAPERBOY_JOB_RECONCILE_MS` defaults to 5,000 and `PAPERBOY_JOB_RECONCILE_LIMIT` to 250. `PAPERBOY_QUEUE_PREFIX` defaults to `paperboy`; set a distinct prefix when multiple PaperBoy deployments share Redis. `PAPERBOY_JOB_WORKER_ID` may supply a stable process identity. Keep every process on fixed `Australia/Sydney`; queue instants, retries, and provider timestamps remain UTC.
-
-Set `SMTP_URL` to provide the operator-default SMTP credential. PaperBoy accepts `smtp://` submission and `smtps://` implicit TLS URLs. `SMTP_TLS_MODE` defaults to `required`: an `smtp://` connection must upgrade with STARTTLS or fail safely. `opportunistic` permits a failed upgrade to continue and `disabled` sends plaintext, so use either weaker mode only on a trusted development network. `smtps://` always requires implicit TLS. Inject URL credentials through the deployment secret store; PaperBoy never writes the URL, credentials, or raw relay response to PostgreSQL, REST, console, MCP, delivery status, or logs.
+Set `SMTP_URL` to provide the operator-default SMTP credential. PaperBoy accepts `smtp://` submission and `smtps://` implicit TLS URLs. `SMTP_TLS_MODE` defaults to `required`: an `smtp://` connection must upgrade with STARTTLS or fail safely. `opportunistic` permits a failed upgrade to continue and `disabled` sends plaintext, so use either weaker mode only on a trusted development network. `smtps://` always requires implicit TLS. Inject URL credentials through the deployment secret store; PaperBoy never writes the URL, credentials, or raw relay response to the database, REST, console, MCP, delivery status, or logs.
 
 Each organisation selects a default provider and may override individual sending domains. The choice is snapshotted on every queued message, so later changes cannot reroute existing mail. Missing credentials fail closed with a clear 422 before a new live row is inserted. If credentials disappear after queueing, the job runner fails that provider route explicitly instead of silently falling back to SMTP. See the [provider contract, secret naming, REST, console, MCP, and Cloudflare guide](docs/outbound-providers.md).
 
@@ -241,11 +228,10 @@ Each organisation selects a default provider and may override individual sending
 The committed development Compose file runs the official Mailpit image with its UI and SMTP listener bound to host loopback:
 
 ```sh
-docker compose -f compose.dev.yml up --wait redis mailpit
-bun run jobs
+docker compose -f compose.dev.yml up --wait mailpit
 ```
 
-The development values in `.env.example` point jobs at plaintext Mailpit on `127.0.0.1:1025` and Redis on `127.0.0.1:6379`; inspect captured messages at [http://127.0.0.1:8025](http://127.0.0.1:8025). Start both with `docker compose -f compose.dev.yml up --wait redis mailpit`. Stop this isolated service with `docker compose -f compose.dev.yml down`. Do not carry `SMTP_TLS_MODE=disabled` into production.
+The development values in `.env.example` point SMTP at plaintext Mailpit on `127.0.0.1:1025`; inspect captured messages at [http://127.0.0.1:8025](http://127.0.0.1:8025). Start it with `docker compose -f compose.dev.yml up --wait mailpit`. Stop this isolated service with `docker compose -f compose.dev.yml down`. Do not carry `SMTP_TLS_MODE=disabled` into production.
 
 For a production Postfix, Haraka, or equivalent submission service, use its authenticated `smtp://...:587` endpoint and leave `SMTP_TLS_MODE` unset so STARTTLS is mandatory. An implicit-TLS relay uses `smtps://...:465`.
 
@@ -255,13 +241,13 @@ Cloudflare Email Service is a first-class selectable identity over the same hard
 
 ### Amazon SES
 
-Amazon SES is a first-class regional SES v2 adapter. It accepts an operator default or per-organisation IAM role/access-key configuration, submits recipient-specific jobs as complete raw MIME with `SendEmail`, stores the returned SES message ID, and exposes `SendBulkEmail` through the provider contract for compatible groups of up to 50. A PostgreSQL-backed quota guard refreshes regional `GetAccount` quotas, reserves recipient capacity across every job process, uses 80% of the observed per-second rate and 90% of the rolling 24-hour allowance, and defers safely when capacity is unavailable without consuming the message retry budget. Connection tests combine `GetAccount` with paginated `ListEmailIdentities` discovery and surface only the region, sandbox/production access, sending-enabled state, and normalized domains whose SES verification is successful and sending is enabled. SES Easy DKIM owns signing on this path.
+Amazon SES is a first-class regional SES v2 adapter. It accepts an operator default or per-organisation IAM role/access-key configuration, submits recipient-specific jobs as complete raw MIME with `SendEmail`, stores the returned SES message ID, and exposes `SendBulkEmail` through the provider contract for compatible groups of up to 50. A database-backed quota guard refreshes regional `GetAccount` quotas, reserves recipient capacity across every job process, uses 80% of the observed per-second rate and 90% of the rolling 24-hour allowance, and defers safely when capacity is unavailable without consuming the message retry budget. Connection tests combine `GetAccount` with paginated `ListEmailIdentities` discovery and surface only the region, sandbox/production access, sending-enabled state, and normalized domains whose SES verification is successful and sending is enabled. SES Easy DKIM owns signing on this path.
 
 Configuration-set tags correlate delivery, delay, bounce, and complaint events. Signed SNS uses the per-organisation public callback; EventBridge, REST, and MCP use the authenticated tenant service. Events are idempotent and content-free. Permanent bounces and complaints update the same provider-neutral suppression list checked before future sends. See the [SES credentials, event endpoints, console, REST, MCP, and DNS guide](docs/outbound-providers.md).
 
 PaperBoy still keeps a provider-neutral semantic queue. SMTP builds raw MIME only inside the SMTP adapter. The separate Cloudflare structured-payload builder remains available for a REST or Workers adapter and deliberately omits PaperBoy-owned Date and DKIM headers. Both paths consume the same validated bodies, signed first-party open pixels when the organization opted in, and attachment bytes, so enabling SMTP does not turn the queue or MCP surface into an SMTP-only contract.
 
-BullMQ schedules exact message, broadcast, webhook, and reconciliation jobs in Redis. Each job re-checks authoritative PostgreSQL state before acting. A message job claims one due `queued` message with `FOR UPDATE SKIP LOCKED`, changes it to `sending`, and holds a five-minute lease. `sent` and `failed` are terminal. If a process exits mid-send, PostgreSQL retains the row and reconciliation makes it claimable after lease expiry. Delivery remains at least once: a crash after an external provider accepts a message but before PaperBoy commits `sent` can cause a duplicate, so adapters should use provider idempotency where available.
+Queue messages carry only IDs. Each job re-checks authoritative D1 state before acting. A message job claims one due `queued` message with a single conditional `UPDATE … RETURNING`, changes it to `sending`, and holds a five-minute lease. `sent` and `failed` are terminal. If a Worker invocation dies mid-send, D1 retains the row and reconciliation makes it claimable after lease expiry. Delivery remains at least once: a crash after an external provider accepts a message but before PaperBoy commits `sent` can cause a duplicate, so adapters should use provider idempotency where available.
 
 Transient network failures, HTTP 5xx, and SMTP 4xx return to `queued` after 1 minute, 5 minutes, 30 minutes, then 2 hours. Five failed attempts exhaust the retry budget. SMTP 550 and other permanent errors move directly to `failed`. Sanitized error codes and reasons are stored for the console and MCP; message content, recipient addresses, attachments, credentials, and raw provider responses are not returned by those status surfaces.
 
@@ -300,7 +286,7 @@ First creation returns a generated `whsec_...` `signing_secret`. Store it immedi
 
 Each event POST carries `webhook-id`, `webhook-timestamp`, and `webhook-signature`. The signature is `v1,<Base64 HMAC-SHA256>` over the exact raw UTF-8 string `<id>.<Unix-seconds timestamp>.<body>`, keyed by the Base64-decoded portion after `whsec_`. Verify the raw body before JSON parsing, compare in constant time, and reject timestamps outside a five-minute tolerance. The format follows Svix's [white-labelled signing contract and manual verification algorithm](https://docs.svix.com/receiving/verifying-payloads/how-manual).
 
-The stable event ID remains unchanged across retries; attempt timestamp and signature change. Any 2xx response completes delivery. Network failures and 5xx responses retry after 1 minute, 5 minutes, 30 minutes, then 2 hours; 3xx and 4xx responses fail without retry, and five attempts exhaust the queue. PostgreSQL leases make abandoned attempts reclaimable, with the same at-least-once caveat as email delivery.
+The stable event ID remains unchanged across retries; attempt timestamp and signature change. Any 2xx response completes delivery. Network failures and 5xx responses retry after 1 minute, 5 minutes, 30 minutes, then 2 hours; 3xx and 4xx responses fail without retry, and five attempts exhaust the queue. D1 leases make abandoned attempts reclaimable, with the same at-least-once caveat as email delivery.
 
 Outbound delivery bodies contain only `type`, UTC `created_at`, and `data.email_id` plus `data.environment`. Inbound `email.received` also includes `to`, `from`, and `subject` so a support desk can match `reply+{token}@domain` without receiving the body in the webhook; fetch the stored content with `GET /api/v1/received-emails/:id`. Message content, attachments, credentials, and provider payloads stay out. SMTP, Cloudflare Email Service, and future adapters emit through the same transactionally queued event path. Production configuration accepts HTTPS only. Plain HTTP is restricted to `localhost`/loopback receivers outside production for local validation.
 
@@ -362,7 +348,7 @@ Set `PAPERBOY_PUBLIC_URL` to the stable externally reachable origin and `PAPERBO
 
 The signed URL and rendered footer are part of the provider-neutral semantic body before queue insertion. SMTP and Cloudflare Email Sending therefore receive the same unsubscribe behavior; PaperBoy does not replace or bypass Cloudflare's independent `cf-bounce` and provider suppression pipeline. See [audience, CSV, unsubscribe, MCP, timezone, and Cloudflare behavior](docs/audiences.md).
 
-Progress is available from uncapped `GET /api/v1/broadcasts` and `GET /api/v1/broadcasts/:broadcastId`. `PATCH /api/v1/broadcasts/:broadcastId` updates a still-scheduled broadcast; changing its audience or template atomically replaces the corresponding frozen snapshot, and changing `scheduled_for` reschedules its deterministic BullMQ job. Use `POST` on `/pause`, `/resume`, or `/cancel` beneath that broadcast URL. Pause takes effect after an already-processing recipient; resume handles pending recipients; cancel irreversibly marks pending recipients cancelled so they cannot be claimed. Responses expose counts and the source audience ID, never contact addresses or rendered bodies. REST timestamps are RFC 3339 UTC; the console renders them in the signed-in user's timezone.
+Progress is available from uncapped `GET /api/v1/broadcasts` and `GET /api/v1/broadcasts/:broadcastId`. `PATCH /api/v1/broadcasts/:broadcastId` updates a still-scheduled broadcast; changing its audience or template atomically replaces the corresponding frozen snapshot, and changing `scheduled_for` reschedules its queued job. Use `POST` on `/pause`, `/resume`, or `/cancel` beneath that broadcast URL. Pause takes effect after an already-processing recipient; resume handles pending recipients; cancel irreversibly marks pending recipients cancelled so they cannot be claimed. Responses expose counts and the source audience ID, never contact addresses or rendered bodies. REST timestamps are RFC 3339 UTC; the console renders them in the signed-in user's timezone.
 
 ## Sending domains
 
@@ -370,7 +356,7 @@ Add a domain in the console or through MCP to get exact ownership, SPF, and DKIM
 
 The default SPF value is `v=spf1 mx ~all`. Operators whose outbound host is not authorised by the domain's MX records must set `PAPERBOY_SPF_RECORD` to their exact policy before adding or checking domains. Publish only one SPF record at each owner name. The [DNS operator guide](docs/dns.md) gives exact direct-IP, Cloudflare Email Routing, Cloudflare Email Sending, and staged DMARC instructions; authenticated MCP clients can read the identical guide at `paperboy://docs/dns`.
 
-Set `PAPERBOY_DKIM_ENCRYPTION_KEY` to a base64-encoded 32-byte random value before adding domains or managing DKIM. For example, generate it in the deployment secret store with `openssl rand -base64 32`; do not put the result in source control, command-line arguments, or logs. PaperBoy stores each RSA private key in PostgreSQL inside a context-bound AES-256-GCM envelope. Console, API, and MCP responses expose only selector/public DNS material.
+Set `PAPERBOY_DKIM_ENCRYPTION_KEY` to a base64-encoded 32-byte random value before adding domains or managing DKIM. For example, generate it in the deployment secret store with `openssl rand -base64 32`; do not put the result in source control, command-line arguments, or logs. PaperBoy stores each RSA private key in D1 inside a context-bound AES-256-GCM envelope. Console, API, and MCP responses expose only selector/public DNS material.
 
 Rotation is staged: PaperBoy keeps signing with the active selector while the replacement is pending. A DNS check activates the replacement only after its public key resolves, moves the old selector to retiring, and keeps both DNS instructions visible. Finalising rotation destroys the retiring encrypted private key. Stored lifecycle instants are UTC; console presentation uses the signed-in user's IANA timezone, set in Settings.
 
@@ -417,7 +403,7 @@ Streamable HTTP clients must send `Authorization: Bearer <PaperBoy API key>`. Lo
 
 Inject secrets through the agent runtime's secret or environment facility. Do not put keys in tool arguments, URLs, command-line arguments, source control, or logs.
 
-The contract exposes capability/account context plus first-class rate-limit settings, audience/contact CRUD and CSV import, single/batch sending, delivery-status list/get, ordered message-event timelines, signed webhook get/configure, invitation list/invite, template list/get/create/update/delete/preview, broadcast list/get/create/update/pause/resume/cancel, domain list/create/verify/delete, and DKIM setup/rotate/finalise tools. Authenticated resources cover configuration, operator safety, rate limits, audiences, BullMQ job operation, signed webhook verification, templates, broadcasts, suppressions, and DNS. Rate-limit and audience/contact tools never accept an organization ID; destructive deletions require explicit confirmation. `paperboy_list_delivery_statuses` and `paperboy_get_delivery_status` expose attempts, state times, and sanitized failures without recipients or message content. `paperboy_list_message_events` exposes the ordered lifecycle without recipients, content, event data, provider payloads, or the internal sequence. `paperboy_get_webhook` omits all secret material; `paperboy_configure_webhook` returns a signing secret only when first creating the endpoint. `paperboy_list_invitations` lists pending membership invitations; `paperboy_invite_member` queues the same live invite email as the console and returns the message ID, not the email body. `paperboy_preview_template` renders sample JSON and lists missing required variables without queueing or sending mail. Broadcast tools accept an audience ID without a PaperBoy recipient-count cap, list every organization broadcast, and expose aggregate progress without returning contact addresses or message bodies; cancellation requires explicit confirmation. `paperboy_send_email` accepts inline content or `template_id` plus `data`, as well as the same private Base64 attachments as HTTP, but never returns message or attachment content. `paperboy_send_email_batch` preserves input order, reports per-item failures, supports template-backed items, and rejects attachments. Every tool schema carries `paperboy/schemaVersion`. Tenant context comes from the key; callers cannot select another organization. Rate-limit, template, audience, contact, broadcast, delivery, webhook, invitation, domain, and DKIM reads or mutations re-read the key creator's current membership and role. MCP protocol timestamps are RFC 3339 UTC and identify `UTC` explicitly. DKIM output contains public DNS material and lifecycle metadata only.
+The contract exposes capability/account context plus first-class rate-limit settings, audience/contact CRUD and CSV import, single/batch sending, delivery-status list/get, ordered message-event timelines, signed webhook get/configure, invitation list/invite, template list/get/create/update/delete/preview, broadcast list/get/create/update/pause/resume/cancel, domain list/create/verify/delete, and DKIM setup/rotate/finalise tools. Authenticated resources cover configuration, operator safety, rate limits, audiences, job operation, signed webhook verification, templates, broadcasts, suppressions, and DNS. Rate-limit and audience/contact tools never accept an organization ID; destructive deletions require explicit confirmation. `paperboy_list_delivery_statuses` and `paperboy_get_delivery_status` expose attempts, state times, and sanitized failures without recipients or message content. `paperboy_list_message_events` exposes the ordered lifecycle without recipients, content, event data, provider payloads, or the internal sequence. `paperboy_get_webhook` omits all secret material; `paperboy_configure_webhook` returns a signing secret only when first creating the endpoint. `paperboy_list_invitations` lists pending membership invitations; `paperboy_invite_member` queues the same live invite email as the console and returns the message ID, not the email body. `paperboy_preview_template` renders sample JSON and lists missing required variables without queueing or sending mail. Broadcast tools accept an audience ID without a PaperBoy recipient-count cap, list every organization broadcast, and expose aggregate progress without returning contact addresses or message bodies; cancellation requires explicit confirmation. `paperboy_send_email` accepts inline content or `template_id` plus `data`, as well as the same private Base64 attachments as HTTP, but never returns message or attachment content. `paperboy_send_email_batch` preserves input order, reports per-item failures, supports template-backed items, and rejects attachments. Every tool schema carries `paperboy/schemaVersion`. Tenant context comes from the key; callers cannot select another organization. Rate-limit, template, audience, contact, broadcast, delivery, webhook, invitation, domain, and DKIM reads or mutations re-read the key creator's current membership and role. MCP protocol timestamps are RFC 3339 UTC and identify `UTC` explicitly. DKIM output contains public DNS material and lifecycle metadata only.
 
 HTTP checks revocation on every request. Stdio checks at startup and before every tool call; after revocation, reconnect with a newly issued key. Tool schemas and non-tenant documentation may remain discoverable on an already-open stdio connection, but tenant operations fail immediately.
 

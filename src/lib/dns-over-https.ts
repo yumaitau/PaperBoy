@@ -1,0 +1,140 @@
+import type { TxtResolver } from "@/lib/domain-core";
+
+/**
+ * TXT lookups over DNS-over-HTTPS (JSON API). Workers have no `node:dns`, so
+ * domain verification resolves through Cloudflare's public resolver.
+ *
+ * Errors carry the same `code` values `node:dns` used (ENOTFOUND, ENODATA,
+ * ESERVFAIL, ...), so `checkDomainDnsRecord` classifies them unchanged.
+ */
+export const DEFAULT_DOH_ENDPOINT = "https://cloudflare-dns.com/dns-query";
+
+const TXT_TYPE = 16;
+const DOH_TIMEOUT_MS = 10_000;
+
+// DNS RCODEs from RFC 1035 / 6895 mapped to node:dns error codes.
+const RCODE_ERRORS: Record<number, string> = {
+  1: "EFORMERR",
+  2: "ESERVFAIL",
+  3: "ENOTFOUND",
+  4: "ENOTIMP",
+  5: "EREFUSED",
+};
+
+export class DnsLookupError extends Error {
+  constructor(
+    readonly code: string,
+    readonly hostname: string,
+  ) {
+    super(`${code} ${hostname}`);
+    this.name = "DnsLookupError";
+  }
+}
+
+type DohAnswer = { data?: unknown; type?: unknown };
+type DohResponse = { Answer?: unknown; Status?: unknown };
+
+/**
+ * Split one TXT RDATA presentation string into its character-strings, e.g.
+ * `"v=spf1 " "mx ~all"` -> ["v=spf1 ", "mx ~all"]. Handles `\"`, `\\` and
+ * `\DDD` escapes. Unquoted data is returned as a single chunk.
+ */
+export function parseTxtData(data: string): string[] {
+  const trimmed = data.trim();
+  if (!trimmed.startsWith('"')) return [trimmed];
+
+  const chunks: string[] = [];
+  let index = 0;
+  while (index < trimmed.length) {
+    while (trimmed[index] === " ") index++;
+    if (index >= trimmed.length) break;
+    if (trimmed[index] !== '"') {
+      // Malformed tail: keep it verbatim rather than dropping data.
+      chunks.push(trimmed.slice(index));
+      break;
+    }
+    index++;
+    const bytes: number[] = [];
+    let closed = false;
+    while (index < trimmed.length) {
+      const char = trimmed[index];
+      if (char === '"') {
+        index++;
+        closed = true;
+        break;
+      }
+      if (char === "\\" && index + 1 < trimmed.length) {
+        const decimal = /^\d{3}/.exec(trimmed.slice(index + 1, index + 4));
+        if (decimal) {
+          bytes.push(Number(decimal[0]) & 0xff);
+          index += 4;
+          continue;
+        }
+        bytes.push(...Buffer.from(trimmed[index + 1], "utf8"));
+        index += 2;
+        continue;
+      }
+      bytes.push(...Buffer.from(char, "utf8"));
+      index++;
+    }
+    chunks.push(Buffer.from(bytes).toString("utf8"));
+    if (!closed) break;
+  }
+  return chunks;
+}
+
+/** Create a TXT resolver backed by a DoH JSON endpoint. `fetch` is injectable for tests. */
+export function createDohTxtResolver(
+  options: {
+    endpoint?: string;
+    fetch?: typeof fetch;
+    timeoutMs?: number;
+  } = {},
+): TxtResolver {
+  const endpoint = options.endpoint ?? DEFAULT_DOH_ENDPOINT;
+  const fetchImpl = options.fetch ?? ((input, init) => fetch(input, init));
+  const timeoutMs = options.timeoutMs ?? DOH_TIMEOUT_MS;
+
+  return async (hostname: string) => {
+    const url = new URL(endpoint);
+    url.searchParams.set("name", hostname);
+    url.searchParams.set("type", "TXT");
+
+    let response: Response;
+    try {
+      response = await fetchImpl(url.toString(), {
+        headers: { accept: "application/dns-json" },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch {
+      throw new DnsLookupError("ECONNREFUSED", hostname);
+    }
+    if (!response.ok) {
+      throw new DnsLookupError("ESERVFAIL", hostname);
+    }
+
+    let body: DohResponse;
+    try {
+      body = (await response.json()) as DohResponse;
+    } catch {
+      throw new DnsLookupError("EBADRESP", hostname);
+    }
+
+    const status = typeof body.Status === "number" ? body.Status : -1;
+    if (status !== 0) {
+      throw new DnsLookupError(RCODE_ERRORS[status] ?? "EBADRESP", hostname);
+    }
+
+    const answers = Array.isArray(body.Answer) ? (body.Answer as DohAnswer[]) : [];
+    // Answers may include the CNAME chain; keep only TXT records.
+    const records = answers
+      .filter((answer) => answer.type === TXT_TYPE && typeof answer.data === "string")
+      .map((answer) => parseTxtData(answer.data as string));
+    if (records.length === 0) {
+      throw new DnsLookupError("ENODATA", hostname);
+    }
+    return records;
+  };
+}
+
+export const resolveTxtOverHttps: TxtResolver = createDohTxtResolver();

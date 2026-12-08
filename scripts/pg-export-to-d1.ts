@@ -1,0 +1,201 @@
+/**
+ * Convert a PaperBoy PostgreSQL JSON-lines export into D1-ready SQL.
+ *
+ * Input:  a directory with one `<table>.jsonl` per table, each line produced by
+ *         `copy (select row_to_json(x) from "<table>" x) to stdout`.
+ * Output: one SQL file of INSERT statements in foreign-key order, values typed
+ *         from the Drizzle sqlite schema:
+ *           timestamps -> epoch milliseconds, booleans -> 0/1,
+ *           json/jsonb and text[] -> JSON text, everything else verbatim.
+ *
+ * Usage:  bun scripts/pg-export-to-d1.ts <export-dir> <out.sql> [--verify]
+ *   --verify also loads the SQL into a fresh migrated local database and
+ *   compares row counts with the export.
+ */
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import { getTableColumns, getTableName, is } from "drizzle-orm";
+import { SQLiteTable } from "drizzle-orm/sqlite-core";
+import * as schema from "../src/db/schema";
+
+// Parents before children (foreign keys are enforced during import).
+const ORDER = [
+  "orgs", "users", "two_factors", "passkeys", "org_members", "org_invites",
+  "sessions", "accounts", "verifications", "api_keys", "api_key_audit_events",
+  "send_rate_limit_windows", "aws_ses_rate_limit_states", "aws_ses_send_reservations",
+  "domains", "domain_dkim_keys", "email_templates", "email_suppressions",
+  "audiences", "contacts", "segments", "topics", "contact_properties",
+  "contact_segments", "contact_topics", "contact_imports", "broadcasts",
+  "messages", "broadcast_recipients", "message_attachments", "events",
+  "feedback_ingestions", "provider_event_ingestions", "webhook_endpoints",
+  "received_emails", "received_email_attachments", "custom_events",
+  "custom_event_occurrences", "automations", "automation_runs", "request_logs",
+  "webhook_deliveries",
+];
+
+// Columns the source may still have because it predates a migration that
+// dropped them (production ran migration 0040; 0044 dropped accounts.issuer).
+const DROPPED_COLUMNS: Record<string, string[]> = {
+  accounts: ["issuer"],
+};
+
+type ColumnInfo ={ name: string; kind: "timestamp" | "boolean" | "json" | "integer" | "text" };
+
+function tableColumns(): Map<string, ColumnInfo[]> {
+  const tables = new Map<string, ColumnInfo[]>();
+  for (const value of Object.values(schema)) {
+    if (!is(value, SQLiteTable)) continue;
+    const columns = Object.values(getTableColumns(value)).map((column) => {
+      const config = column as unknown as { name: string; columnType: string; mode?: string };
+      const kind: ColumnInfo["kind"] =
+        config.columnType === "SQLiteTimestamp" ? "timestamp"
+        : config.columnType === "SQLiteBoolean" ? "boolean"
+        : config.columnType === "SQLiteTextJson" ? "json"
+        : config.columnType.startsWith("SQLiteInteger") ? "integer"
+        : "text";
+      return { kind, name: config.name };
+    });
+    tables.set(getTableName(value), columns);
+  }
+  return tables;
+}
+
+function literal(value: unknown, kind: ColumnInfo["kind"]): string {
+  if (value === null || value === undefined) return "NULL";
+  switch (kind) {
+    case "timestamp": {
+      const ms = new Date(value as string).getTime();
+      if (Number.isNaN(ms)) throw new Error(`Bad timestamp: ${String(value)}`);
+      return String(ms);
+    }
+    case "boolean":
+      return value ? "1" : "0";
+    case "integer":
+      return String(Number(value));
+    case "json":
+      return quote(JSON.stringify(value));
+    default:
+      return quote(typeof value === "string" ? value : String(value));
+  }
+}
+
+/** D1 rejects SQL statements over 100 KB; stay well under it. */
+const MAX_STATEMENT_BYTES = 90_000;
+const CHUNK_CHARS = 20_000;
+
+/**
+ * Rows too large for one statement: insert with oversized text columns set to
+ * their first chunk, then append the rest with `col = col || chunk` updates.
+ * (CHECKs on those columns only bound length from above, so partial values pass.)
+ */
+function splitLargeRow(
+  table: string,
+  columns: ColumnInfo[],
+  row: Record<string, unknown>,
+): string[] {
+  const id = row.id;
+  if (typeof id !== "string") throw new Error(`${table}: oversized row without id`);
+  const pending: { column: string; rest: string }[] = [];
+  const values = columns.map((column) => {
+    const value = row[column.name];
+    const text = column.kind === "json" && value != null ? JSON.stringify(value) : value;
+    if (typeof text === "string" && text.length > CHUNK_CHARS) {
+      pending.push({ column: column.name, rest: text.slice(CHUNK_CHARS) });
+      return quote(text.slice(0, CHUNK_CHARS));
+    }
+    return literal(value, column.kind);
+  });
+  const names = columns.map((column) => `"${column.name}"`).join(", ");
+  const out = [`INSERT INTO "${table}" (${names}) VALUES (${values.join(", ")});`];
+  for (const { column, rest } of pending) {
+    for (let offset = 0; offset < rest.length; offset += CHUNK_CHARS) {
+      const chunk = rest.slice(offset, offset + CHUNK_CHARS);
+      out.push(`UPDATE "${table}" SET "${column}" = "${column}" || ${quote(chunk)} WHERE "id" = ${quote(id)};`);
+    }
+  }
+  for (const statement of out) {
+    if (Buffer.byteLength(statement, "utf8") > MAX_STATEMENT_BYTES) {
+      throw new Error(`${table} ${id}: statement still too large after splitting`);
+    }
+  }
+  return out;
+}
+
+/** Undo PostgreSQL COPY text-format escaping (\\, \n, \r, \t, \b, \f, \v). */
+export function decodeCopyText(line: string): string {
+  const map: Record<string, string> = {
+    "\\": "\\", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v",
+  };
+  return line.replace(/\\([\\bfnrtv])/g, (_match, code: string) => map[code]);
+}
+
+function quote(text: string): string {
+  return `'${text.replaceAll("'", "''")}'`;
+}
+
+export function convert(exportDir: string): { sql: string; counts: Record<string, number> } {
+  const columnsByTable = tableColumns();
+  const lines: string[] = ["PRAGMA defer_foreign_keys = on;"];
+  const counts: Record<string, number> = {};
+  const known = new Set(ORDER);
+  for (const table of columnsByTable.keys()) {
+    if (!known.has(table) && table !== "job_heartbeats") {
+      throw new Error(`Table ${table} is missing from ORDER.`);
+    }
+  }
+
+  for (const table of ORDER) {
+    const columns = columnsByTable.get(table);
+    if (!columns) throw new Error(`Unknown table ${table}`);
+    const file = join(exportDir, `${table}.jsonl`);
+    if (!existsSync(file)) { counts[table] = 0; continue; }
+    const rows = readFileSync(file, "utf8").split("\n").filter(Boolean);
+    counts[table] = rows.length;
+    const names = columns.map((column) => `"${column.name}"`).join(", ");
+    for (const line of rows) {
+      const row = JSON.parse(decodeCopyText(line)) as Record<string, unknown>;
+      const extra = Object.keys(row).filter(
+        (key) =>
+          !columns.some((c) => c.name === key) &&
+          !(DROPPED_COLUMNS[table] ?? []).includes(key),
+      );
+      if (extra.length > 0) throw new Error(`${table}: unmapped columns ${extra.join(", ")}`);
+      const values = columns.map((column) => literal(row[column.name], column.kind)).join(", ");
+      const statement = `INSERT INTO "${table}" (${names}) VALUES (${values});`;
+      if (Buffer.byteLength(statement, "utf8") <= MAX_STATEMENT_BYTES) {
+        lines.push(statement);
+        continue;
+      }
+      lines.push(...splitLargeRow(table, columns, row));
+    }
+  }
+  return { counts, sql: `${lines.join("\n")}\n` };
+}
+
+if (import.meta.main) {
+  const [exportDir, outFile] = process.argv.slice(2);
+  if (!exportDir || !outFile) {
+    console.error("usage: bun scripts/pg-export-to-d1.ts <export-dir> <out.sql> [--verify]");
+    process.exit(64);
+  }
+  const { sql, counts } = convert(exportDir);
+  writeFileSync(outFile, sql, { mode: 0o600 });
+  console.error(`Wrote ${outFile}`);
+
+  if (process.argv.includes("--verify")) {
+    const { openLocalDatabase, applyLocalMigrations } = await import("../src/db/local");
+    const local = openLocalDatabase();
+    applyLocalMigrations(local.sqlite);
+    local.sqlite.exec("pragma foreign_keys = on");
+    local.sqlite.transaction(() => local.sqlite.exec(sql))();
+    const fk = local.sqlite.query("pragma foreign_key_check").all();
+    let mismatches = 0;
+    for (const [table, expected] of Object.entries(counts)) {
+      const actual = (local.sqlite.query(`select count(*) as n from "${table}"`).get() as { n: number }).n;
+      if (actual !== expected) { mismatches++; console.error(`MISMATCH ${table}: export ${expected}, d1 ${actual}`); }
+    }
+    console.error(`verify: ${Object.keys(counts).length} tables, ${mismatches} count mismatches, ${fk.length} FK violations`);
+    local.close();
+    if (mismatches > 0 || fk.length > 0) process.exit(1);
+  }
+}

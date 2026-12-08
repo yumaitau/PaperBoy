@@ -1,10 +1,14 @@
 import {
   OutboundProviderConfigurationError,
   providerAwsSesConfiguration,
+  providerCloudflareEmailBinding,
   providerConfigurationErrorMessage,
   providerSmtpConfiguration,
   requireProviderConfigured,
+  type ProviderRuntime,
+  cloudflareEmailSenderDomains,
 } from "@/lib/outbound-provider-configuration";
+import { createCloudflareEmailAdapter } from "@/lib/cloudflare-email-adapter";
 import {
   type OutboundProviderConnectionDetails,
   type LiveOutboundProvider,
@@ -24,8 +28,19 @@ export function createConfiguredOutboundProvider(input: {
   environment?: Readonly<Record<string, string | undefined>>;
   orgId: string;
   provider: LiveOutboundProvider;
+  runtime?: ProviderRuntime;
 }): OutboundProviderAdapter {
   requireProviderConfigured(input);
+
+  if (input.provider === "cloudflare-email") {
+    const binding = providerCloudflareEmailBinding(input);
+    if (binding) {
+      return createCloudflareEmailAdapter({
+        binding,
+        senderDomains: cloudflareEmailSenderDomains(input.environment),
+      });
+    }
+  }
 
   if (input.provider === "smtp" || input.provider === "cloudflare-email") {
     const configuration = providerSmtpConfiguration({
@@ -71,6 +86,7 @@ export async function testConfiguredOutboundProvider(input: {
   environment?: Readonly<Record<string, string | undefined>>;
   orgId: string;
   provider: LiveOutboundProvider;
+  runtime?: ProviderRuntime;
 }): Promise<OutboundProviderConnectionDetails | null> {
   const adapter = createConfiguredOutboundProvider(input);
   try {
@@ -83,6 +99,7 @@ export async function testConfiguredOutboundProvider(input: {
 export function createEnvironmentOutboundRouter(input: {
   awsSesQuotaGuard?: AwsSesQuotaGuard;
   environment?: Readonly<Record<string, string | undefined>>;
+  runtime?: ProviderRuntime;
 } = {}): OutboundAdapter & { close: () => void } {
   const adapters = new Map<string, OutboundProviderAdapter>();
 
@@ -107,6 +124,7 @@ export function createEnvironmentOutboundRouter(input: {
             environment: input.environment,
             orgId: message.orgId,
             provider: message.provider,
+            runtime: input.runtime,
           });
         } catch (error) {
           if (error instanceof OutboundProviderConfigurationError) {

@@ -3,6 +3,7 @@ import type {
   LiveOutboundProvider,
   OutboundProviderConnectionDetails,
 } from "@/lib/outbound-provider-core";
+import { providerManagesSenderIdentity } from "@/lib/outbound-provider-configuration";
 import { testConfiguredOutboundProvider } from "@/lib/outbound-provider-runtime";
 
 const CACHE_TTL_MS = 60_000;
@@ -85,33 +86,49 @@ export async function readySenderDomains(input: {
       domain.effectiveProvider,
     ]),
   );
-  const usesAwsSes =
-    input.defaultProvider === "aws-ses" ||
-    input.providerDomains.some(
-      (domain) => domain.effectiveProvider === "aws-ses",
-    );
-  const sesDomains = usesAwsSes
-    ? await providerVerifiedSenderDomains({
+  // Providers that own sender identity (Amazon SES identities; Cloudflare
+  // Email Sending onboarded domains) decide which domains are ready for them.
+  const managed = (provider: LiveOutboundProvider) =>
+    providerManagesSenderIdentity({ provider });
+  const managedProviders = [
+    ...new Set(
+      [
+        input.defaultProvider,
+        ...input.providerDomains.map((domain) => domain.effectiveProvider),
+      ].filter(managed),
+    ),
+  ];
+  const providerReady = new Map<LiveOutboundProvider, string[]>();
+  for (const provider of managedProviders) {
+    providerReady.set(
+      provider,
+      await providerVerifiedSenderDomains({
         environment: input.environment,
         orgId: input.orgId,
-        provider: "aws-ses",
+        provider,
         testConnection: input.testConnection,
-      })
-    : [];
+      }),
+    );
+  }
   const localDomains = input.domains
-    .filter(
-      (domain) =>
+    .filter((domain) => {
+      const provider = effectiveProviders.get(domain.id);
+      return (
         domain.status === "verified" &&
         domain.dkimKeys.some((key) => key.status === "active") &&
-        (effectiveProviders.get(domain.id) !== "aws-ses" ||
-          sesDomains.includes(domain.name)),
-    )
+        (!provider ||
+          !managed(provider) ||
+          (providerReady.get(provider) ?? []).includes(domain.name))
+      );
+    })
     .map((domain) => domain.name);
 
   return [
     ...new Set([
       ...localDomains,
-      ...(input.defaultProvider === "aws-ses" ? sesDomains : []),
+      ...(managed(input.defaultProvider)
+        ? (providerReady.get(input.defaultProvider) ?? [])
+        : []),
     ]),
   ].sort();
 }

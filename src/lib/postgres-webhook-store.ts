@@ -1,4 +1,4 @@
-import { and, asc, eq, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, exists, inArray, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { webhookDeliveries, webhookEndpoints } from "@/db/schema";
 import type { WebhookStore } from "@/lib/webhook-worker-core";
@@ -36,82 +36,79 @@ export const postgresWebhookStore: WebhookStore = {
       throw new Error("Worker ID must be 1-128 characters without controls.");
     }
 
-    return db.transaction(async (tx) => {
-      const [candidate] = await tx
-        .select({ id: webhookDeliveries.id })
-        .from(webhookDeliveries)
-        .innerJoin(
-          webhookEndpoints,
-          and(
-            eq(webhookEndpoints.id, webhookDeliveries.endpointId),
-            eq(webhookEndpoints.enabled, true),
-          ),
-        )
-        .where(
-          and(
-            ...(input.deliveryId
-              ? [eq(webhookDeliveries.id, input.deliveryId)]
-              : []),
-            or(
-              and(
-                eq(webhookDeliveries.status, "queued"),
-                lte(webhookDeliveries.nextAttemptAt, input.now),
-              ),
-              and(
-                eq(webhookDeliveries.status, "sending"),
-                lte(webhookDeliveries.leaseExpiresAt, input.now),
-              ),
+    // D1 has no SELECT ... FOR UPDATE SKIP LOCKED. Claim with one conditional
+    // UPDATE whose WHERE re-checks eligibility (as the message claim does): D1
+    // runs statements one at a time, so exactly one concurrent claimer wins.
+    const eligible = and(
+      ...(input.deliveryId ? [eq(webhookDeliveries.id, input.deliveryId)] : []),
+      or(
+        and(
+          eq(webhookDeliveries.status, "queued"),
+          lte(webhookDeliveries.nextAttemptAt, input.now),
+        ),
+        and(
+          eq(webhookDeliveries.status, "sending"),
+          lte(webhookDeliveries.leaseExpiresAt, input.now),
+        ),
+      ),
+      exists(
+        db
+          .select({ one: sql`1` })
+          .from(webhookEndpoints)
+          .where(
+            and(
+              eq(webhookEndpoints.id, webhookDeliveries.endpointId),
+              eq(webhookEndpoints.enabled, true),
             ),
           ),
-        )
-        .orderBy(
-          asc(webhookDeliveries.nextAttemptAt),
-          asc(webhookDeliveries.createdAt),
-          asc(webhookDeliveries.id),
-        )
-        .limit(1)
-        .for("update", { of: webhookDeliveries, skipLocked: true });
+      ),
+    );
+    const candidate = db
+      .select({ id: webhookDeliveries.id })
+      .from(webhookDeliveries)
+      .where(eligible)
+      .orderBy(
+        asc(webhookDeliveries.nextAttemptAt),
+        asc(webhookDeliveries.createdAt),
+        asc(webhookDeliveries.id),
+      )
+      .limit(1);
 
-      if (!candidate) {
-        return null;
-      }
+    const [claimed] = await db
+      .update(webhookDeliveries)
+      .set({
+        attemptCount: sql`${webhookDeliveries.attemptCount} + 1`,
+        lastAttemptAt: input.now,
+        leaseExpiresAt: input.leaseExpiresAt,
+        status: "sending",
+        updatedAt: input.now,
+        workerId: input.workerId,
+      })
+      .where(and(inArray(webhookDeliveries.id, candidate), eligible))
+      .returning({
+        attemptCount: webhookDeliveries.attemptCount,
+        body: webhookDeliveries.body,
+        encryptedSecret: webhookDeliveries.encryptedSecret,
+        endpointId: webhookDeliveries.endpointId,
+        eventId: webhookDeliveries.eventId,
+        id: webhookDeliveries.id,
+        orgId: webhookDeliveries.orgId,
+        receivedEmailId: webhookDeliveries.receivedEmailId,
+        url: webhookDeliveries.url,
+      });
 
-      const [claimed] = await tx
-        .update(webhookDeliveries)
-        .set({
-          attemptCount: sql`${webhookDeliveries.attemptCount} + 1`,
-          lastAttemptAt: input.now,
-          leaseExpiresAt: input.leaseExpiresAt,
-          status: "sending",
-          updatedAt: input.now,
-          workerId: input.workerId,
-        })
-        .where(eq(webhookDeliveries.id, candidate.id))
-        .returning({
-          attemptCount: webhookDeliveries.attemptCount,
-          body: webhookDeliveries.body,
-          encryptedSecret: webhookDeliveries.encryptedSecret,
-          endpointId: webhookDeliveries.endpointId,
-          eventId: webhookDeliveries.eventId,
-          id: webhookDeliveries.id,
-          orgId: webhookDeliveries.orgId,
-          receivedEmailId: webhookDeliveries.receivedEmailId,
-          url: webhookDeliveries.url,
-        });
+    if (!claimed) return null;
 
-      if (!claimed) return null;
-
-      return {
-        attemptCount: claimed.attemptCount,
-        body: claimed.body,
-        encryptedSecret: claimed.encryptedSecret,
-        endpointId: claimed.endpointId,
-        eventId: claimed.eventId ?? claimed.receivedEmailId ?? claimed.id,
-        id: claimed.id,
-        orgId: claimed.orgId,
-        url: claimed.url,
-      };
-    });
+    return {
+      attemptCount: claimed.attemptCount,
+      body: claimed.body,
+      encryptedSecret: claimed.encryptedSecret,
+      endpointId: claimed.endpointId,
+      eventId: claimed.eventId ?? claimed.receivedEmailId ?? claimed.id,
+      id: claimed.id,
+      orgId: claimed.orgId,
+      url: claimed.url,
+    };
   },
 
   markDelivered(input) {

@@ -1,3 +1,7 @@
 
 # Documentation example uses a literal API-key placeholder, not a credential.
 81cdaf36b1b08ae973e724bc670557e29de03a9d:src/lib/api-guides.ts:curl-auth-header:26
+
+# D1 test fixtures used the placeholder password "pass" before being changed to the allowlisted "secret".
+0329bc17214758ef19546d81a8fcccb73df3b600:tests/console-send-d1.test.ts:paperboy-smtp-url-credential:35
+ef60e0fec26ce479b50e53ee64fc141df016ec0b:tests/rate-limit-d1.test.ts:paperboy-smtp-url-credential:44

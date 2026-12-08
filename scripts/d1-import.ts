@@ -1,0 +1,78 @@
+/**
+ * Bulk-import a SQL file into a remote D1 database via the D1 import API
+ * (init -> upload to presigned R2 URL -> ingest -> poll). The `cf` CLI has no
+ * file import, and per-statement queries would be far too slow for ~120k rows.
+ *
+ * Requires CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in the environment
+ * (run through `cf-vault`). The token is only sent in Authorization headers.
+ *
+ * Usage: cf-vault bun scripts/d1-import.ts <database-id> <file.sql>
+ * Note: D1 blocks the database for the duration of an import.
+ */
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+
+const [databaseId, file] = process.argv.slice(2);
+const token = process.env.CLOUDFLARE_API_TOKEN;
+const account = process.env.CLOUDFLARE_ACCOUNT_ID;
+if (!databaseId || !file || !token || !account) {
+  console.error("usage: cf-vault bun scripts/d1-import.ts <database-id> <file.sql>");
+  process.exit(64);
+}
+
+const endpoint = `https://api.cloudflare.com/client/v4/accounts/${account}/d1/database/${databaseId}/import`;
+
+async function call(body: Record<string, unknown>) {
+  const response = await fetch(endpoint, {
+    body: JSON.stringify(body),
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    method: "POST",
+  });
+  const json = (await response.json()) as {
+    errors?: { message: string }[];
+    result?: Record<string, unknown>;
+    success: boolean;
+  };
+  if (!json.success) {
+    throw new Error(`D1 import ${String(body.action)} failed: ${JSON.stringify(json.errors)}`);
+  }
+  return json.result ?? {};
+}
+
+const sql = readFileSync(file);
+const etag = createHash("md5").update(sql).digest("hex");
+console.error(`file ${file}: ${sql.byteLength} bytes, md5 ${etag}`);
+
+const init = await call({ action: "init", etag });
+if (typeof init.upload_url === "string") {
+  const upload = await fetch(init.upload_url, { body: sql, method: "PUT" });
+  if (!upload.ok) throw new Error(`upload failed: HTTP ${upload.status}`);
+  const uploadedEtag = upload.headers.get("etag")?.replaceAll('"', "");
+  if (uploadedEtag && uploadedEtag !== etag) {
+    throw new Error(`upload etag mismatch: ${uploadedEtag} != ${etag}`);
+  }
+  console.error("uploaded");
+} else {
+  console.error("file already present server-side; skipping upload");
+}
+
+const ingest = await call({ action: "ingest", etag, filename: init.filename });
+let bookmark = ingest.at_bookmark as string | undefined;
+let status = ingest.status as string | undefined;
+let last = ingest;
+while (status !== "complete" && status !== "error") {
+  await new Promise((resolve) => setTimeout(resolve, 3_000));
+  last = await call({ action: "poll", current_bookmark: bookmark });
+  bookmark = (last.at_bookmark as string | undefined) ?? bookmark;
+  status = last.status as string | undefined;
+  for (const message of (last.messages as string[] | undefined) ?? []) console.error(message);
+}
+
+if (status === "error") {
+  console.error(`import error: ${String(last.error)}`);
+  process.exit(1);
+}
+const result = last.result as { num_queries?: number; final_bookmark?: string; meta?: Record<string, unknown> };
+console.error(
+  `import complete: ${result?.num_queries} queries, final bookmark ${result?.final_bookmark}, size_after ${String(result?.meta?.size_after)}`,
+);

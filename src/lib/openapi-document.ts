@@ -1,5 +1,5 @@
-import { readFile } from "node:fs/promises";
-import path from "node:path";
+// Bundled at build time: Workers has no filesystem to read it from at runtime.
+import openApiSpec from "../../openapi.yaml?raw";
 
 export type OpenApiOperation = {
   description: string;
@@ -20,12 +20,8 @@ export type OpenApiDocumentView = {
 
 const METHODS = new Set(["delete", "get", "patch", "post", "put"]);
 
-export function openApiSpecPath(): string {
-  return path.join(process.cwd(), "openapi.yaml");
-}
-
 export async function readOpenApiSpec(): Promise<string> {
-  return readFile(openApiSpecPath(), "utf8");
+  return openApiSpec;
 }
 
 export function parseOpenApiDocument(source: string): OpenApiDocumentView {

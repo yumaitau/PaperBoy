@@ -1,0 +1,61 @@
+/**
+ * Upload every file under a local directory to an R2 bucket, using the path
+ * relative to the directory as the object key (so an `aws s3 sync` download of
+ * the S3 attachments bucket maps 1:1 onto R2). Verifies each upload by size and
+ * MD5 (R2's ETag for single-part uploads).
+ *
+ * Requires CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (run via `cf-vault`).
+ * Usage: cf-vault bun scripts/r2-upload-dir.ts <bucket> <local-dir>
+ */
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+
+const [bucket, root] = process.argv.slice(2);
+const token = process.env.CLOUDFLARE_API_TOKEN;
+const account = process.env.CLOUDFLARE_ACCOUNT_ID;
+if (!bucket || !root || !token || !account) {
+  console.error("usage: cf-vault bun scripts/r2-upload-dir.ts <bucket> <local-dir>");
+  process.exit(64);
+}
+
+function* walk(directory: string): Generator<string> {
+  for (const entry of readdirSync(directory)) {
+    const path = join(directory, entry);
+    if (statSync(path).isDirectory()) yield* walk(path);
+    else yield path;
+  }
+}
+
+let uploaded = 0;
+let failed = 0;
+for (const path of walk(root)) {
+  const key = relative(root, path).split("\\").join("/");
+  const body = readFileSync(path);
+  const md5 = createHash("md5").update(body).digest("hex");
+  const url = `https://api.cloudflare.com/client/v4/accounts/${account}/r2/buckets/${bucket}/objects/${key
+    .split("/")
+    .map(encodeURIComponent)
+    .join("/")}`;
+  const response = await fetch(url, {
+    body,
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/octet-stream",
+    },
+    method: "PUT",
+  });
+  const json = (await response.json().catch(() => ({}))) as {
+    result?: { etag?: string; size?: number };
+    success?: boolean;
+  };
+  const etag = json.result?.etag?.replaceAll('"', "");
+  if (!response.ok || !json.success || (etag && etag !== md5)) {
+    failed++;
+    console.error(`FAILED ${key}: HTTP ${response.status}`);
+  } else {
+    uploaded++;
+  }
+}
+console.error(`uploaded ${uploaded}, failed ${failed}`);
+if (failed > 0) process.exit(1);

@@ -1,18 +1,11 @@
 import { defineConfig } from "drizzle-kit";
 
-const databaseUrl = process.env.DATABASE_URL;
-
-if (!databaseUrl) {
-  throw new Error("DATABASE_URL is required");
-}
-
+// D1 (SQLite) migrations. Generate with `bun run db:generate`; apply with
+// `cf d1 migrations apply --dir migrations <database-id>`.
 export default defineConfig({
-  dialect: "postgresql",
+  dialect: "sqlite",
   schema: "./src/db/schema.ts",
-  out: "./drizzle",
-  dbCredentials: {
-    url: databaseUrl,
-  },
+  out: "./migrations",
   strict: true,
   verbose: true,
 });

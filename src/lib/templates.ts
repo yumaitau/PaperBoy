@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { emailTemplates, orgMembers } from "@/db/schema";
 import {
@@ -80,47 +80,32 @@ export async function createTemplate(input: {
   payload: unknown;
 }): Promise<TemplateRecord> {
   const definition = parseCreateTemplateInput(input.payload);
+  await requireOrganizationPermission({
+    ...input,
+    permission: "templates.create",
+  });
 
   try {
-    return await db.transaction(async (tx) => {
-      const [membership] = await tx
-        .select({ role: orgMembers.role })
-        .from(orgMembers)
-        .where(
-          and(
-            eq(orgMembers.orgId, input.orgId),
-            eq(orgMembers.userId, input.actorUserId),
-          ),
-        )
-        .for("update");
+    const [created] = await db
+      .insert(emailTemplates)
+      .values({
+        html: definition.html,
+        name: definition.name,
+        orgId: input.orgId,
+        react: definition.react,
+        requiredVariables: definition.requiredVariables,
+        status: "draft",
+        subject: definition.subject,
+        textBody: definition.text,
+        version: 1,
+      })
+      .returning(templateSelection);
 
-      if (!membership || !isOrgRole(membership.role)) {
-        throw new TemplateError("MEMBERSHIP_REQUIRED");
-      }
+    if (!created) {
+      throw new TemplateError("TEMPLATE_NOT_FOUND");
+    }
 
-      requirePermission(membership.role, "templates.create");
-
-      const [created] = await tx
-        .insert(emailTemplates)
-        .values({
-          html: definition.html,
-          name: definition.name,
-          orgId: input.orgId,
-          react: definition.react,
-          requiredVariables: definition.requiredVariables,
-          status: "draft",
-          subject: definition.subject,
-          textBody: definition.text,
-          version: 1,
-        })
-        .returning(templateSelection);
-
-      if (!created) {
-        throw new TemplateError("TEMPLATE_NOT_FOUND");
-      }
-
-      return created;
-    });
+    return created;
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw new TemplateError("TEMPLATE_EXISTS");
@@ -146,12 +131,11 @@ export async function listTemplates(input: {
     .orderBy(asc(emailTemplates.name), asc(emailTemplates.id));
 }
 
-export async function getTemplate(input: {
+async function readTemplateWithRole(input: {
   actorUserId: string;
   orgId: string;
   templateId: string;
-}): Promise<TemplateRecord> {
-  requireTemplateId(input.templateId);
+}) {
   const [row] = await db
     .select({ ...templateSelection, role: orgMembers.role })
     .from(emailTemplates)
@@ -174,10 +158,23 @@ export async function getTemplate(input: {
     throw new TemplateError("TEMPLATE_NOT_FOUND");
   }
 
+  return { ...row, role: row.role };
+}
+
+export async function getTemplate(input: {
+  actorUserId: string;
+  orgId: string;
+  templateId: string;
+}): Promise<TemplateRecord> {
+  requireTemplateId(input.templateId);
+  const row = await readTemplateWithRole(input);
   requirePermission(row.role, "templates.read");
   const { role: _role, ...template } = row;
   return template;
 }
+
+// D1 has no row locks: version-guarded writes retry when a concurrent edit wins.
+const TEMPLATE_WRITE_ATTEMPTS = 5;
 
 export async function updateTemplate(input: {
   actorUserId: string;
@@ -188,32 +185,11 @@ export async function updateTemplate(input: {
   requireTemplateId(input.templateId);
 
   try {
-    return await db.transaction(async (tx) => {
-      const [current] = await tx
-        .select({ ...templateSelection, role: orgMembers.role })
-        .from(emailTemplates)
-        .innerJoin(
-          orgMembers,
-          and(
-            eq(orgMembers.orgId, emailTemplates.orgId),
-            eq(orgMembers.userId, input.actorUserId),
-          ),
-        )
-        .where(
-          and(
-            eq(emailTemplates.id, input.templateId),
-            eq(emailTemplates.orgId, input.orgId),
-          ),
-        )
-        .for("update");
-
-      if (!current || !isOrgRole(current.role)) {
-        throw new TemplateError("TEMPLATE_NOT_FOUND");
-      }
-
+    for (let attempt = 0; attempt < TEMPLATE_WRITE_ATTEMPTS; attempt += 1) {
+      const current = await readTemplateWithRole(input);
       requirePermission(current.role, "templates.update");
       const definition = parseUpdateTemplateInput(input.payload, current);
-      const [updated] = await tx
+      const [updated] = await db
         .update(emailTemplates)
         .set({
           html: definition.html,
@@ -229,16 +205,17 @@ export async function updateTemplate(input: {
           and(
             eq(emailTemplates.id, input.templateId),
             eq(emailTemplates.orgId, input.orgId),
+            eq(emailTemplates.version, current.version),
           ),
         )
         .returning(templateSelection);
 
-      if (!updated) {
-        throw new TemplateError("TEMPLATE_NOT_FOUND");
+      if (updated) {
+        return updated;
       }
+    }
 
-      return updated;
-    });
+    throw new TemplateError("TEMPLATE_NOT_FOUND");
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw new TemplateError("TEMPLATE_EXISTS");
@@ -257,36 +234,15 @@ export async function publishTemplate(input: {
   requireTemplateId(input.templateId);
   const now = input.now ?? new Date();
 
-  return db.transaction(async (tx) => {
-    const [current] = await tx
-      .select({ ...templateSelection, role: orgMembers.role })
-      .from(emailTemplates)
-      .innerJoin(
-        orgMembers,
-        and(
-          eq(orgMembers.orgId, emailTemplates.orgId),
-          eq(orgMembers.userId, input.actorUserId),
-        ),
-      )
-      .where(
-        and(
-          eq(emailTemplates.id, input.templateId),
-          eq(emailTemplates.orgId, input.orgId),
-        ),
-      )
-      .for("update");
-
-    if (!current || !isOrgRole(current.role)) {
-      throw new TemplateError("TEMPLATE_NOT_FOUND");
-    }
-
+  for (let attempt = 0; attempt < TEMPLATE_WRITE_ATTEMPTS; attempt += 1) {
+    const current = await readTemplateWithRole(input);
     requirePermission(current.role, "templates.update");
     const { role: _role, ...template } = current;
     if (template.status === "published") {
       return template;
     }
 
-    const [published] = await tx
+    const [published] = await db
       .update(emailTemplates)
       .set({
         publishedAt: now,
@@ -298,16 +254,18 @@ export async function publishTemplate(input: {
         and(
           eq(emailTemplates.id, input.templateId),
           eq(emailTemplates.orgId, input.orgId),
+          eq(emailTemplates.version, template.version),
+          ne(emailTemplates.status, "published"),
         ),
       )
       .returning(templateSelection);
 
-    if (!published) {
-      throw new TemplateError("TEMPLATE_NOT_FOUND");
+    if (published) {
+      return published;
     }
+  }
 
-    return published;
-  });
+  throw new TemplateError("TEMPLATE_NOT_FOUND");
 }
 
 export async function duplicateTemplate(input: {
@@ -317,61 +275,45 @@ export async function duplicateTemplate(input: {
 }): Promise<TemplateRecord> {
   requireTemplateId(input.templateId);
   const source = await getTemplate(input);
+  await requireOrganizationPermission({
+    ...input,
+    permission: "templates.create",
+  });
 
   try {
-    return await db.transaction(async (tx) => {
-      const [membership] = await tx
-        .select({ role: orgMembers.role })
-        .from(orgMembers)
-        .where(
-          and(
-            eq(orgMembers.orgId, input.orgId),
-            eq(orgMembers.userId, input.actorUserId),
-          ),
-        )
-        .for("update");
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const name =
+        attempt === 0 ? `Copy of ${source.name}` : `Copy ${attempt + 1} of ${source.name}`;
+      try {
+        const [created] = await db
+          .insert(emailTemplates)
+          .values({
+            html: source.html,
+            name: name.slice(0, 120),
+            orgId: input.orgId,
+            react: source.react,
+            requiredVariables: source.requiredVariables,
+            status: "draft",
+            subject: source.subject,
+            textBody: source.text,
+            version: 1,
+          })
+          // Skip occupied copy names without raising before the next attempt.
+          .onConflictDoNothing()
+          .returning(templateSelection);
 
-      if (!membership || !isOrgRole(membership.role)) {
-        throw new TemplateError("MEMBERSHIP_REQUIRED");
-      }
-
-      requirePermission(membership.role, "templates.create");
-
-      for (let attempt = 0; attempt < 10; attempt += 1) {
-        const name =
-          attempt === 0 ? `Copy of ${source.name}` : `Copy ${attempt + 1} of ${source.name}`;
-        try {
-          const [created] = await tx
-            .insert(emailTemplates)
-            .values({
-              html: source.html,
-              name: name.slice(0, 120),
-              orgId: input.orgId,
-              react: source.react,
-              requiredVariables: source.requiredVariables,
-              status: "draft",
-              subject: source.subject,
-              textBody: source.text,
-              version: 1,
-            })
-            // A uniqueness exception aborts a PostgreSQL transaction. Skip
-            // occupied copy names without raising before the next attempt.
-            .onConflictDoNothing()
-            .returning(templateSelection);
-
-          if (!created) {
-            continue;
-          }
-
-          return created;
-        } catch (error) {
-          if (isUniqueViolation(error) && attempt < 9) continue;
-          throw error;
+        if (!created) {
+          continue;
         }
-      }
 
-      throw new TemplateError("TEMPLATE_EXISTS");
-    });
+        return created;
+      } catch (error) {
+        if (isUniqueViolation(error) && attempt < 9) continue;
+        throw error;
+      }
+    }
+
+    throw new TemplateError("TEMPLATE_EXISTS");
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw new TemplateError("TEMPLATE_EXISTS");
@@ -395,45 +337,21 @@ export async function deleteTemplate(input: {
   templateId: string;
 }): Promise<void> {
   requireTemplateId(input.templateId);
+  const current = await readTemplateWithRole(input);
+  requirePermission(current.role, "templates.delete");
+  const deleted = await db
+    .delete(emailTemplates)
+    .where(
+      and(
+        eq(emailTemplates.id, input.templateId),
+        eq(emailTemplates.orgId, input.orgId),
+      ),
+    )
+    .returning({ id: emailTemplates.id });
 
-  await db.transaction(async (tx) => {
-    const [current] = await tx
-      .select({ role: orgMembers.role })
-      .from(emailTemplates)
-      .innerJoin(
-        orgMembers,
-        and(
-          eq(orgMembers.orgId, emailTemplates.orgId),
-          eq(orgMembers.userId, input.actorUserId),
-        ),
-      )
-      .where(
-        and(
-          eq(emailTemplates.id, input.templateId),
-          eq(emailTemplates.orgId, input.orgId),
-        ),
-      )
-      .for("update");
-
-    if (!current || !isOrgRole(current.role)) {
-      throw new TemplateError("TEMPLATE_NOT_FOUND");
-    }
-
-    requirePermission(current.role, "templates.delete");
-    const deleted = await tx
-      .delete(emailTemplates)
-      .where(
-        and(
-          eq(emailTemplates.id, input.templateId),
-          eq(emailTemplates.orgId, input.orgId),
-        ),
-      )
-      .returning({ id: emailTemplates.id });
-
-    if (deleted.length !== 1) {
-      throw new TemplateError("TEMPLATE_NOT_FOUND");
-    }
-  });
+  if (deleted.length !== 1) {
+    throw new TemplateError("TEMPLATE_NOT_FOUND");
+  }
 }
 
 async function renderStoredTemplate(input: {

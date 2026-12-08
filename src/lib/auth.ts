@@ -42,9 +42,15 @@ export const auth = betterAuth({
   appName: "PaperBoy",
   baseURL,
   secret,
+  // D1 is SQLite. The adapter reaches `db` lazily (per query), so the lazy
+  // proxy in src/db/index.ts resolves the Worker binding at request time.
+  // `transaction: false` (also the adapter default) is required: D1 rejects
+  // BEGIN/COMMIT, and the sqlite provider never takes the MySQL-only
+  // db.transaction fallbacks in create/consumeOne/incrementOne.
   database: drizzleAdapter(db, {
-    provider: "pg",
+    provider: "sqlite",
     schema,
+    transaction: false,
     usePlural: true,
   }),
   emailAndPassword: {

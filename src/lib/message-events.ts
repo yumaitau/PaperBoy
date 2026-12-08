@@ -1,10 +1,9 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import {
   events,
   messageAttachments,
   messages,
-  orgs,
   webhookDeliveries,
   webhookEndpoints,
 } from "@/db/schema";
@@ -19,7 +18,6 @@ import {
 } from "@/lib/message-statuses";
 import { MessageStatusError } from "@/lib/message-status-core";
 import { publicMessageContent } from "@/lib/organization-invite-content";
-import { webhookEventBody } from "@/lib/webhook-core";
 
 export type MessageAttachmentMetadata = {
   contentId: string | null;
@@ -63,83 +61,91 @@ function eventFromRow(row: typeof events.$inferSelect): MessageEventRecord {
   };
 }
 
-type MessageEventTransaction = Parameters<
-  Parameters<typeof db.transaction>[0]
->[0];
+type BatchStatement = Parameters<typeof db.batch>[0][number];
 
-export async function insertMessageEvent(
-  tx: MessageEventTransaction,
-  input: {
-    createdAt?: Date;
-    data?: Record<string, unknown>;
-    messageId: string;
-    type: MessageEventType;
-  },
-): Promise<MessageEventRecord> {
-  const [row] = await tx
-    .insert(events)
-    .values({
-      createdAt: input.createdAt,
-      data: input.data ?? {},
-      messageId: input.messageId,
-      type: input.type,
-    })
-    .returning();
+/**
+ * Build the D1 statements that record one message event and fan it out to the
+ * organisation's enabled webhook endpoints. The caller runs them inside its own
+ * `db.batch([...])` so the event, its webhook deliveries and the caller's state
+ * change commit atomically (D1 has no interactive transactions).
+ *
+ * Webhook rows are written with INSERT ... SELECT, so the endpoint set is read
+ * inside the same atomic batch rather than before it.
+ */
+export function messageEventStatements(input: {
+  createdAt?: Date;
+  data?: Record<string, unknown>;
+  eventId?: string;
+  messageId: string;
+  type: MessageEventType;
+  /** Only write when this SQL predicate over `messages` holds (e.g. a status guard). */
+  onlyIf?: SQL;
+}): { eventId: string; createdAt: Date; statements: [BatchStatement, ...BatchStatement[]] } {
+  const eventId = input.eventId ?? crypto.randomUUID();
+  const createdAt = input.createdAt ?? new Date();
+  const data = JSON.stringify(input.data ?? {});
+  const guard = input.onlyIf ? sql`and ${input.onlyIf}` : sql``;
+  const sequence = Date.now() * 1000 + Math.floor(Math.random() * 1000);
 
-  if (!row) {
+  const insertEvent = db.run(sql`
+    insert into ${events} (id, sequence, message_id, type, data, created_at)
+    select ${eventId}, ${sequence}, ${messages.id}, ${input.type}, ${data}, ${createdAt.getTime()}
+    from ${messages}
+    where ${messages.id} = ${input.messageId} ${guard}
+  `);
+
+  const createdIso = createdAt.toISOString();
+  const typeName = `email.${input.type}`;
+  const insertWebhooks = db.run(sql`
+    insert into ${webhookDeliveries}
+      (id, org_id, endpoint_id, event_id, url, encrypted_secret, body, status,
+       attempt_count, next_attempt_at, created_at, updated_at)
+    select lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' ||
+             substr(hex(randomblob(2)), 2) || '-' ||
+             substr('89ab', 1 + (abs(random()) % 4), 1) ||
+             substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))),
+           ${webhookEndpoints.orgId}, ${webhookEndpoints.id}, ${eventId},
+           ${webhookEndpoints.url}, ${webhookEndpoints.encryptedSecret},
+           json_object(
+             'created_at', ${createdIso},
+             'data', json_object(
+               'email_id', ${messages.id},
+               'environment', case when ${messages.environment} = 'live' then 'live' else 'test' end
+             ),
+             'type', ${typeName}
+           ),
+           'queued', 0, ${createdAt.getTime()}, ${createdAt.getTime()}, ${createdAt.getTime()}
+    from ${webhookEndpoints}
+    join ${messages} on ${messages.orgId} = ${webhookEndpoints.orgId}
+    where ${messages.id} = ${input.messageId}
+      and ${webhookEndpoints.enabled} = 1
+      and exists (select 1 from ${events} where ${events.id} = ${eventId})
+  `);
+
+  return { createdAt, eventId, statements: [insertEvent, insertWebhooks] };
+}
+
+/** Load an event written by `messageEventStatements`, or null if its guard skipped it. */
+export async function loadMessageEvent(
+  eventId: string,
+): Promise<MessageEventRecord | null> {
+  const [row] = await db.select().from(events).where(eq(events.id, eventId)).limit(1);
+  return row ? eventFromRow(row) : null;
+}
+
+/** Record one event (and its webhook fan-out) atomically. */
+export async function insertMessageEvent(input: {
+  createdAt?: Date;
+  data?: Record<string, unknown>;
+  messageId: string;
+  type: MessageEventType;
+}): Promise<MessageEventRecord> {
+  const built = messageEventStatements(input);
+  await db.batch(built.statements);
+  const event = await loadMessageEvent(built.eventId);
+  if (!event) {
     throw new Error("Message event insert returned no row.");
   }
-
-  const event = eventFromRow(row);
-  const [message] = await tx
-    .select({
-      environment: messages.environment,
-      orgId: messages.orgId,
-    })
-    .from(messages)
-    .where(eq(messages.id, input.messageId))
-    .limit(1);
-
-  if (message) {
-    await tx
-      .select({ id: orgs.id })
-      .from(orgs)
-      .where(eq(orgs.id, message.orgId))
-      .for("share");
-    const endpoints = await tx
-      .select({
-        encryptedSecret: webhookEndpoints.encryptedSecret,
-        id: webhookEndpoints.id,
-        url: webhookEndpoints.url,
-      })
-      .from(webhookEndpoints)
-      .where(
-        and(
-          eq(webhookEndpoints.orgId, message.orgId),
-          eq(webhookEndpoints.enabled, true),
-        ),
-      );
-
-    for (const endpoint of endpoints) {
-      await tx.insert(webhookDeliveries).values({
-        body: webhookEventBody({
-          createdAt: event.createdAt,
-          environment: message.environment === "live" ? "live" : "test",
-          messageId: event.messageId,
-          type: event.type,
-        }),
-        createdAt: event.createdAt,
-        encryptedSecret: endpoint.encryptedSecret,
-        endpointId: endpoint.id,
-        eventId: event.id,
-        nextAttemptAt: event.createdAt,
-        orgId: message.orgId,
-        updatedAt: event.createdAt,
-        url: endpoint.url,
-      });
-    }
-  }
-
   return event;
 }
 
@@ -220,41 +226,46 @@ export async function recordMessageEvent(input: {
   messageId: string;
   type: MessageEventType;
 }): Promise<MessageEventRecord> {
-  return db.transaction(async (tx) => {
-    const [message] = await tx
-      .select({
-        clickTrackingEnabled: messages.clickTrackingEnabled,
-        openTrackingEnabled: messages.openTrackingEnabled,
-      })
-      .from(messages)
-      .where(eq(messages.id, input.messageId))
-      .limit(1)
-      .for("update");
+  const [message] = await db
+    .select({
+      clickTrackingEnabled: messages.clickTrackingEnabled,
+      openTrackingEnabled: messages.openTrackingEnabled,
+    })
+    .from(messages)
+    .where(eq(messages.id, input.messageId))
+    .limit(1);
 
-    if (!message) {
-      throw new MessageStatusError("MESSAGE_NOT_FOUND");
-    }
+  if (!message) {
+    throw new MessageStatusError("MESSAGE_NOT_FOUND");
+  }
 
-    requireMessageEventAllowed({
-      clickTrackingEnabled: message.clickTrackingEnabled,
-      openTrackingEnabled: message.openTrackingEnabled,
-      type: input.type,
-    });
+  requireMessageEventAllowed({
+    clickTrackingEnabled: message.clickTrackingEnabled,
+    openTrackingEnabled: message.openTrackingEnabled,
+    type: input.type,
+  });
 
-    if (input.type === "opened" || input.type === "clicked") {
-      const [existing] = await tx
+  if (input.type === "opened" || input.type === "clicked") {
+    // The partial unique index events_message_id_{opened,clicked}_unique makes
+    // the insert idempotent under concurrency; a losing writer reads the winner.
+    const existing = async () => {
+      const [row] = await db
         .select()
         .from(events)
-        .where(
-          and(
-            eq(events.messageId, input.messageId),
-            eq(events.type, input.type),
-          ),
-        )
+        .where(and(eq(events.messageId, input.messageId), eq(events.type, input.type)))
         .limit(1);
-      if (existing) return eventFromRow(existing);
+      return row ? eventFromRow(row) : null;
+    };
+    const found = await existing();
+    if (found) return found;
+    try {
+      return await insertMessageEvent(input);
+    } catch (error) {
+      const raced = await existing();
+      if (raced) return raced;
+      throw error;
     }
+  }
 
-    return insertMessageEvent(tx, input);
-  });
+  return insertMessageEvent(input);
 }

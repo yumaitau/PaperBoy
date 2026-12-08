@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { domains, orgMembers, orgs } from "@/db/schema";
 import {
@@ -310,60 +310,79 @@ export async function updateOutboundProviderSettings(input: {
   const changes = parseUpdateOutboundProvidersInput(input.payload);
   const now = input.now ?? new Date();
 
-  await db.transaction(async (tx) => {
-    const [membership] = await tx
-      .select({ role: orgMembers.role })
-      .from(orgMembers)
+  const [membership] = await db
+    .select({ role: orgMembers.role })
+    .from(orgMembers)
+    .where(
+      and(
+        eq(orgMembers.orgId, input.orgId),
+        eq(orgMembers.userId, input.actorUserId),
+      ),
+    )
+    .limit(1);
+  if (!membership || !isOrgRole(membership.role)) {
+    throw new OutboundProviderSettingsError("MEMBERSHIP_REQUIRED");
+  }
+  requirePermission(membership.role, "outboundProviders.manage");
+
+  const domainOverrides = changes.domainOverrides ?? [];
+  const ids = domainOverrides.map((entry) => entry.domainId);
+  if (ids.length > 0) {
+    const owned = await db
+      .select({ id: domains.id })
+      .from(domains)
+      .where(and(eq(domains.orgId, input.orgId), inArray(domains.id, ids)));
+    if (owned.length !== ids.length) {
+      throw new OutboundProviderSettingsError("DOMAIN_NOT_FOUND");
+    }
+  }
+
+  // All overrides and the org default commit together. Each write is guarded
+  // on every overridden domain still belonging to the org, so a domain deleted
+  // after the check above leaves the settings untouched.
+  const allOwned =
+    ids.length > 0
+      ? sql`(select count(*) from ${domains}
+          where ${domains.orgId} = ${input.orgId}
+            and ${inArray(domains.id, ids)}) = ${ids.length}`
+      : sql`1`;
+  const statements = domainOverrides.map((override) =>
+    db
+      .update(domains)
+      .set({ outboundProvider: override.provider, updatedAt: now })
       .where(
         and(
-          eq(orgMembers.orgId, input.orgId),
-          eq(orgMembers.userId, input.actorUserId),
+          eq(domains.id, override.domainId),
+          eq(domains.orgId, input.orgId),
+          allOwned,
         ),
-      )
-      .for("share");
-    if (!membership || !isOrgRole(membership.role)) {
-      throw new OutboundProviderSettingsError("MEMBERSHIP_REQUIRED");
-    }
-    requirePermission(membership.role, "outboundProviders.manage");
-
-    const domainOverrides = changes.domainOverrides ?? [];
-    if (domainOverrides.length > 0) {
-      const ids = domainOverrides.map((entry) => entry.domainId);
-      const owned = await tx
-        .select({ id: domains.id })
-        .from(domains)
-        .where(and(eq(domains.orgId, input.orgId), inArray(domains.id, ids)))
-        .for("update");
-      if (owned.length !== ids.length) {
-        throw new OutboundProviderSettingsError("DOMAIN_NOT_FOUND");
-      }
-      for (const override of domainOverrides) {
-        await tx
-          .update(domains)
-          .set({ outboundProvider: override.provider, updatedAt: now })
-          .where(
-            and(
-              eq(domains.id, override.domainId),
-              eq(domains.orgId, input.orgId),
-            ),
-          );
-      }
-    }
-
-    const [updated] = await tx
-      .update(orgs)
-      .set({
-        ...(changes.defaultProvider === undefined
-          ? {}
-          : { outboundProvider: changes.defaultProvider }),
-        updatedAt: now,
-      })
+      ),
+  );
+  type BatchStatement = Parameters<typeof db.batch>[0][number];
+  // The org update runs last and reports whether the guarded batch applied.
+  const updateOrg = db
+    .update(orgs)
+    .set({
+      ...(changes.defaultProvider === undefined
+        ? {}
+        : { outboundProvider: changes.defaultProvider }),
+      updatedAt: now,
+    })
+    .where(and(eq(orgs.id, input.orgId), allOwned))
+    .returning({ id: orgs.id });
+  const [first, ...rest]: BatchStatement[] = [...statements, updateOrg];
+  const results = (await db.batch([first, ...rest])) as unknown[];
+  const updated = results[results.length - 1] as { id: string }[];
+  if (updated.length !== 1) {
+    const [organization] = await db
+      .select({ id: orgs.id })
+      .from(orgs)
       .where(eq(orgs.id, input.orgId))
-      .returning({ id: orgs.id });
-    if (!updated) {
-      throw new OutboundProviderSettingsError("MEMBERSHIP_REQUIRED");
-    }
-  });
+      .limit(1);
+    throw new OutboundProviderSettingsError(
+      organization ? "DOMAIN_NOT_FOUND" : "MEMBERSHIP_REQUIRED",
+    );
+  }
 
   return readSettings(input);
 }
