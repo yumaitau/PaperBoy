@@ -27,19 +27,19 @@ const ENVIRONMENTS = {
     queue: "paperboy-preview-jobs",
     dlq: "paperboy-preview-jobs-dlq",
     domains: [] as string[],
-    // Preview only sends from the already-onboarded test domain.
-    senderDomains: "yumait.com.au,indigi.link",
+    // Same onboarded sender domains as production.
+    senderDomains:
+      "rangeros.com.au,yumait.au,complianceondemand.com.au,snagspot.app,autmin.net,beta.autmin.net,billing.yumait.com.au,yumait.com.au,grick.au,indigi.link,wildtrack360.com.au,connect.yumait.com.au,upload.yumait.com.au,banksia.yumait.au",
   },
   production: {
     name: "paperboy",
     publicUrl: "https://paperboy.yumait.au",
     rpId: "paperboy.yumait.au",
-    d1: { name: "paperboy" },
+    d1: { id: "26e6f808-e04c-4a1f-b731-9240d30a9d89", name: "paperboy" },
     bucket: "paperboy-attachments",
     queue: "paperboy-jobs",
     dlq: "paperboy-jobs-dlq",
-    // Attached only at cutover; until then production traffic stays on EC2.
-    domains: [] as string[],
+    domains: ["paperboy.yumait.au"] as string[],
     // Every From domain onboarded in Cloudflare Email Sending (see docs/cloudflare-cutover.md).
     senderDomains:
       "rangeros.com.au,yumait.au,complianceondemand.com.au,snagspot.app,autmin.net,beta.autmin.net,billing.yumait.com.au,yumait.com.au,grick.au,indigi.link,wildtrack360.com.au,connect.yumait.com.au,upload.yumait.com.au,banksia.yumait.au",
