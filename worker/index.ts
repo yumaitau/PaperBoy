@@ -14,6 +14,8 @@ import type { JobMessage } from "@/lib/job-queue";
 type Env = Record<string, unknown> & {
   DB: D1Database;
   JOBS: Queue<JobMessage>;
+  EMAIL?: SendEmail;
+  ATTACHMENTS?: R2Bucket;
 };
 
 function bind(env: Env, ctx: ExecutionContext): void {
