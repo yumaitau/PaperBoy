@@ -40,7 +40,7 @@ const fixedNow = new Date("2026-08-24T04:05:11.000Z");
 // Live SMTP credentials so the domain authorizes; nothing is actually sent.
 const providerEnvironment = {
   PAPERBOY_BOUNCE_ADDRESS: "bounces@limits.example",
-  SMTP_URL: "smtp://user:pass@smtp.limits.example:587",
+  SMTP_URL: "smtp://user:secret@smtp.limits.example:587",
 };
 
 async function seed() {

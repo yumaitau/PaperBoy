@@ -32,7 +32,7 @@ let local: LocalDatabase;
 const previousSmtpUrl = process.env.SMTP_URL;
 beforeEach(() => {
   local = installTestDatabase();
-  process.env.SMTP_URL = smtpUrl ?? "smtp://user:pass@smtp.console.example:587";
+  process.env.SMTP_URL = smtpUrl ?? "smtp://user:secret@smtp.console.example:587";
 });
 afterEach(() => {
   local.close();

@@ -39,6 +39,4 @@ test("PHP preserves valid CID Unicode and rejects UTF-8 encodings of surrogate h
 
 test("MCP inline/template lone-surrogate CIDs fail before queue service", () => checkMcpCids(cases));
 
-test("ill-formed CID Unicode fails before storage; distinct valid labels persist without replacement or normalization", {
-  skip: process.env.PAPERBOY_TEST_DATABASE_URL ? false : "PAPERBOY_TEST_DATABASE_URL is not configured",
-}, () => checkQueuedCids(cases, process.env.PAPERBOY_TEST_DATABASE_URL));
+test("ill-formed CID Unicode fails before storage; distinct valid labels persist without replacement or normalization", () => checkQueuedCids(cases));

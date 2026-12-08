@@ -28,6 +28,4 @@ test("CID controls are rejected by PHP constructor validation and setter", () =>
 
 test("MCP inline/template CID controls fail before queue service", () => checkMcpCids(cases));
 
-test("CID controls fail before blob/message storage; valid labels survive queue reconstruction", {
-  skip: process.env.PAPERBOY_TEST_DATABASE_URL ? false : "PAPERBOY_TEST_DATABASE_URL is not configured",
-}, () => checkQueuedCids(cases, process.env.PAPERBOY_TEST_DATABASE_URL));
+test("CID controls fail before blob/message storage; valid labels survive queue reconstruction", () => checkQueuedCids(cases));
