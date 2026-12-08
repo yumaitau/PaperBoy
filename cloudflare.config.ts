@@ -29,7 +29,7 @@ const ENVIRONMENTS = {
     domains: [] as string[],
     // Same onboarded sender domains as production.
     senderDomains:
-      "rangeros.com.au,yumait.au,complianceondemand.com.au,snagspot.app,autmin.net,beta.autmin.net,billing.yumait.com.au,yumait.com.au,grick.au,indigi.link,wildtrack360.com.au,connect.yumait.com.au,upload.yumait.com.au,banksia.yumait.au",
+      "rangeros.com.au,yumait.au,complianceondemand.com.au,snagspot.app,autmin.net,beta.autmin.net,billing.yumait.com.au,yumait.com.au,grick.au,indigi.link,wildtrack360.com.au,connect.yumait.com.au,upload.yumait.com.au,banksia.yumait.au,scopestack.yumait.au",
   },
   production: {
     name: "paperboy",
@@ -42,7 +42,7 @@ const ENVIRONMENTS = {
     domains: ["paperboy.yumait.au"] as string[],
     // Every From domain onboarded in Cloudflare Email Sending (see docs/cloudflare-cutover.md).
     senderDomains:
-      "rangeros.com.au,yumait.au,complianceondemand.com.au,snagspot.app,autmin.net,beta.autmin.net,billing.yumait.com.au,yumait.com.au,grick.au,indigi.link,wildtrack360.com.au,connect.yumait.com.au,upload.yumait.com.au,banksia.yumait.au",
+      "rangeros.com.au,yumait.au,complianceondemand.com.au,snagspot.app,autmin.net,beta.autmin.net,billing.yumait.com.au,yumait.com.au,grick.au,indigi.link,wildtrack360.com.au,connect.yumait.com.au,upload.yumait.com.au,banksia.yumait.au,scopestack.yumait.au",
   },
 } as const;
 

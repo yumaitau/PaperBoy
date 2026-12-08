@@ -18,6 +18,7 @@ verification and Justin's approval**.
 | 10:12 | snagspot.app: SES MX replaced by Email Routing; apex SPF `v=spf1 -all` -> `v=spf1 include:_spf.mx.cloudflare.net ~all`; `hello@` forward rule; catch-all -> Worker `paperboy` |
 | 10:19 | RangerOS, ScopeStack, WildTrack360 confirmed authenticating from their own hosts |
 | 10:3x | Inbound to snagspot.app stored in D1; email.received webhook delivered to app.snagspot.app (204) |
+| 12-08 22:3x | `scopestack.yumait.au` onboarded (15th sender): probe DKIM pass (d=scopestack.yumait.au) + DMARC pass; live API send `sent`. ScopeStack yarn Worker `scopestack-yarndigi` `PAPERBOY_FROM_EMAIL` changed from `@scopestack.yarndigi.com.au` (Yarndigi account, cannot be signed from Yuma) to `ScopeStack <no-reply@scopestack.yumait.au>` |
 
 Fix found during cutover: only formerly-SES orgs move to `cloudflare-email`. The
 empty "Josh Luongo's workspace" was reverted to `smtp`, because two
