@@ -361,7 +361,9 @@ export async function getEmailMetrics(input: {
         )}`
       : sql``;
 
-  const rawRows = await db.all<Record<string, string | number | null>>(sql`
+  // `values()` returns positional rows on both D1 and the local driver
+  // (`all()` on raw SQL returns objects on D1 but arrays locally).
+  const valueRows = await db.values<Array<string | number | null>>(sql`
     SELECT ${sql.join(selects, sql`, `)}
     FROM "messages"
     LEFT JOIN "events" AS "open_events"
@@ -377,6 +379,10 @@ export async function getEmailMetrics(input: {
     WHERE ${where}
     ${groupBy}
   `);
+  const columnNames = [...rawKeys.map(({ alias }) => alias), ...METRIC_COLUMNS];
+  const rawRows = valueRows.map((values) =>
+    Object.fromEntries(columnNames.map((name, index) => [name, values[index] ?? null])),
+  );
 
   const rows = mergeMetricGroups(rawRows, groupColumns, query);
 
@@ -412,6 +418,16 @@ export async function getEmailMetrics(input: {
 
 /** Raw period grouping slot. Every current IANA offset is a multiple of 15 minutes. */
 const PERIOD_SLOT_MS = 15 * 60 * 1000;
+/** Aggregate columns, in SELECT order after the raw grouping keys. */
+const METRIC_COLUMNS = [
+  "sent",
+  "failed",
+  "opened",
+  "clicked",
+  "delivered",
+  "bounced",
+  "complained",
+] as const;
 const METRICS_ROW_LIMIT = 10000;
 
 type MergedMetricGroup = {
