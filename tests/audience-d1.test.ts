@@ -1,0 +1,539 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { and, eq } from "drizzle-orm";
+import type { LocalDatabase } from "../src/db/local";
+import {
+  apiKeys,
+  broadcastRecipients,
+  broadcasts,
+  contacts,
+  emailSuppressions,
+  emailTemplates,
+  messages,
+} from "../src/db/schema";
+import { generateApiKey } from "../src/lib/api-key-crypto";
+import { AudienceError } from "../src/lib/audience-core";
+import {
+  createAudience,
+  createContact,
+  deleteAudience,
+  deleteUnsubscribedContacts,
+  getAudience,
+  importContacts,
+  listAudiences,
+  listContacts,
+} from "../src/lib/audiences";
+import { AuthorizationError } from "../src/lib/authorization";
+import {
+  createBroadcast,
+  getBroadcast,
+  listBroadcasts,
+  processNextScheduledBroadcast,
+  updateScheduledBroadcast,
+} from "../src/lib/broadcasts";
+import { EmailError } from "../src/lib/email-core";
+import { prepareCloudflareEmailMessage } from "../src/lib/email-delivery";
+import { createSuppression } from "../src/lib/suppressions";
+import { unsubscribe, UnsubscribeError } from "../src/lib/unsubscribe";
+import { createUnsubscribeToken, createUnsubscribeUrl } from "../src/lib/unsubscribe-core";
+import {
+  installD1TestDatabase,
+  leaseHonouringQueue,
+  queueEmailRunsOnD1,
+  rejection,
+  seedOrgUsers,
+} from "./d1-test-helpers";
+
+let local: LocalDatabase;
+
+beforeEach(() => {
+  local = installD1TestDatabase();
+});
+afterEach(() => local.close());
+
+const isAudienceError = (error: unknown, code: string) =>
+  error instanceof AudienceError && error.code === code;
+
+test("audiences unsubscribe atomically before SMTP or Cloudflare queueing", async () => {
+  const { db } = local;
+  const firstOrgId = crypto.randomUUID();
+  const secondOrgId = crypto.randomUUID();
+  const adminId = `audience-admin-${crypto.randomUUID()}`;
+  const agencyId = `audience-agency-${crypto.randomUUID()}`;
+  const memberId = `audience-member-${crypto.randomUUID()}`;
+  const apiKeyId = crypto.randomUUID();
+  const generatedKey = generateApiKey("test");
+  const signingKey = Buffer.alloc(32, 23);
+  const fixedNow = new Date("2026-08-24T09:10:11.123Z");
+  const principal = {
+    actorUserId: adminId,
+    apiKeyId,
+    environment: "test" as const,
+    orgId: firstOrgId,
+    scopes: null,
+  };
+  await seedOrgUsers(local, {
+    members: [
+      { orgId: firstOrgId, role: "admin", userId: adminId },
+      { orgId: secondOrgId, role: "admin", userId: adminId },
+      { orgId: firstOrgId, role: "agency", userId: agencyId },
+      { orgId: firstOrgId, role: "member", userId: memberId },
+    ],
+    orgs: [firstOrgId, secondOrgId],
+  });
+  await db.insert(apiKeys).values({
+    createdByUserId: adminId,
+    environment: "test",
+    id: apiKeyId,
+    keyHash: generatedKey.keyHash,
+    keyId: generatedKey.keyId,
+    name: "Audience integration",
+    orgId: firstOrgId,
+  });
+  const unsubscribeUrl = (contactId: string) =>
+    createUnsubscribeUrl({ baseUrl: "https://paperboy.example", contactId, key: signingKey });
+
+  const weekly = await createAudience({
+    actorUserId: adminId,
+    now: fixedNow,
+    orgId: firstOrgId,
+    payload: { name: "Weekly readers" },
+  });
+  const product = await createAudience({
+    actorUserId: adminId,
+    now: fixedNow,
+    orgId: firstOrgId,
+    payload: { name: "Product readers" },
+  });
+  const otherTenant = await createAudience({
+    actorUserId: adminId,
+    now: fixedNow,
+    orgId: secondOrgId,
+    payload: { name: "Weekly readers" },
+  });
+  expect(otherTenant.name).toBe(weekly.name);
+  expect(
+    isAudienceError(
+      await rejection(
+        createAudience({ actorUserId: adminId, orgId: firstOrgId, payload: { name: "weekly READERS" } }),
+      ),
+      "AUDIENCE_EXISTS",
+    ),
+  ).toBe(true);
+
+  const reader = await createContact({
+    actorUserId: adminId,
+    audienceId: weekly.id,
+    now: fixedNow,
+    orgId: firstOrgId,
+    payload: { email: "Reader@Example.NET", name: "Ada" },
+  });
+  const duplicateAudienceContact = await createContact({
+    actorUserId: adminId,
+    audienceId: product.id,
+    now: fixedNow,
+    orgId: firstOrgId,
+    payload: { email: reader.email, name: "Ada duplicate" },
+  });
+  expect(
+    isAudienceError(
+      await rejection(
+        createContact({
+          actorUserId: adminId,
+          audienceId: otherTenant.id,
+          orgId: firstOrgId,
+          payload: { email: "cross@example.net" },
+        }),
+      ),
+      "AUDIENCE_NOT_FOUND",
+    ),
+  ).toBe(true);
+  expect(
+    isAudienceError(
+      await rejection(
+        createContact({
+          actorUserId: adminId,
+          audienceId: weekly.id,
+          orgId: firstOrgId,
+          payload: { email: reader.email },
+        }),
+      ),
+      "CONTACT_EXISTS",
+    ),
+  ).toBe(true);
+  const imported = await importContacts({
+    actorUserId: adminId,
+    audienceId: weekly.id,
+    csv: "email,name\nreader@example.net,Ada Lovelace\nactive@example.net,Grace\nactive@example.net,Grace Hopper\n",
+    now: new Date("2026-08-24T09:11:00.000Z"),
+    orgId: firstOrgId,
+  });
+  expect(imported).toEqual({
+    created: 1,
+    importedAt: new Date("2026-08-24T09:11:00.000Z"),
+    inputRows: 3,
+    unchanged: 0,
+    uniqueRows: 2,
+    updated: 1,
+  });
+  const replay = await importContacts({
+    actorUserId: adminId,
+    audienceId: weekly.id,
+    csv: "email,name\nreader@example.net,Ada Lovelace\nactive@example.net,Grace Hopper\n",
+    orgId: firstOrgId,
+  });
+  expect(replay.created).toBe(0);
+  expect(replay.updated).toBe(0);
+  expect(replay.unchanged).toBe(2);
+  expect(
+    (await getAudience({ actorUserId: memberId, audienceId: weekly.id, orgId: firstOrgId })).contactCount,
+  ).toBe(2);
+  expect(await listAudiences({ actorUserId: memberId, orgId: firstOrgId })).toHaveLength(2);
+  const agencyAudience = await createAudience({
+    actorUserId: agencyId,
+    now: fixedNow,
+    orgId: firstOrgId,
+    payload: { name: "Agency campaign" },
+  });
+  await expect(
+    deleteAudience({ actorUserId: agencyId, audienceId: agencyAudience.id, orgId: firstOrgId }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  const uncapped = await createAudience({
+    actorUserId: adminId,
+    orgId: firstOrgId,
+    payload: { name: "Uncapped readers" },
+  });
+  const uncappedRows = Array.from({ length: 125 }, (_, index) => `reader-${index}@uncapped.example`);
+  const uncappedImport = await importContacts({
+    actorUserId: adminId,
+    audienceId: uncapped.id,
+    csv: `email\n${uncappedRows.join("\n")}`,
+    orgId: firstOrgId,
+  });
+  expect(uncappedImport.created).toBe(125);
+  expect(
+    (await getAudience({ actorUserId: adminId, audienceId: uncapped.id, orgId: firstOrgId })).contactCount,
+  ).toBe(125);
+  expect(
+    isAudienceError(
+      await rejection(getAudience({ actorUserId: adminId, audienceId: weekly.id, orgId: secondOrgId })),
+      "AUDIENCE_NOT_FOUND",
+    ),
+  ).toBe(true);
+
+  const token = createUnsubscribeToken({ contactId: reader.id, key: signingKey });
+  const signatureCharacter = token.at(-1);
+  await expect(
+    unsubscribe({
+      key: signingKey,
+      token: `${token.slice(0, -1)}${signatureCharacter === "A" ? "B" : "A"}`,
+    }),
+  ).rejects.toBeInstanceOf(UnsubscribeError);
+  const readerRow = (await listContacts({ actorUserId: adminId, audienceId: weekly.id, orgId: firstOrgId }))
+    .find((contact) => contact.id === reader.id);
+  expect(readerRow!.unsubscribedAt).toBeNull();
+
+  const unsubscribed = await unsubscribe({ key: signingKey, now: fixedNow, token });
+  expect(unsubscribed).toEqual({ replayed: false, unsubscribedAt: fixedNow });
+  const repeated = await unsubscribe({
+    key: signingKey,
+    now: new Date("2026-08-24T10:00:00.000Z"),
+    token,
+  });
+  expect(repeated.replayed).toBe(true);
+  expect(repeated.unsubscribedAt.toISOString()).toBe(fixedNow.toISOString());
+  const storedContacts = await db
+    .select({ id: contacts.id, unsubscribedAt: contacts.unsubscribedAt })
+    .from(contacts)
+    .where(eq(contacts.email, reader.email));
+  expect(storedContacts.map((row) => row.id).sort()).toEqual(
+    [reader.id, duplicateAudienceContact.id].sort(),
+  );
+  expect(
+    storedContacts.every((row) => row.unsubscribedAt?.toISOString() === fixedNow.toISOString()),
+  ).toBe(true);
+  const suppressionFor = async (email: string) =>
+    (
+      await db
+        .select({ reason: emailSuppressions.reason })
+        .from(emailSuppressions)
+        .where(and(eq(emailSuppressions.orgId, firstOrgId), eq(emailSuppressions.email, email)))
+    )[0];
+  expect((await suppressionFor(reader.email))!.reason).toBe("unsubscribed");
+  const bulkDeleted = await deleteUnsubscribedContacts({
+    actorUserId: adminId,
+    audienceId: weekly.id,
+    orgId: firstOrgId,
+  });
+  expect(bulkDeleted).toEqual({ deleted: 1 });
+  expect(
+    (await listContacts({ actorUserId: adminId, audienceId: weekly.id, orgId: firstOrgId })).map(
+      (contact) => contact.email,
+    ),
+  ).toEqual(["active@example.net"]);
+  expect(
+    (await listContacts({ actorUserId: adminId, audienceId: product.id, orgId: firstOrgId }))[0]!
+      .unsubscribedAt?.toISOString(),
+  ).toBe(fixedNow.toISOString());
+  expect((await suppressionFor(reader.email))!.reason).toBe("unsubscribed");
+
+  // A contact re-added after unsubscribing inherits the suppression.
+  const readded = await createContact({
+    actorUserId: adminId,
+    audienceId: uncapped.id,
+    now: fixedNow,
+    orgId: firstOrgId,
+    payload: { email: reader.email },
+  });
+  expect(readded.unsubscribedAt?.toISOString()).toBe(fixedNow.toISOString());
+
+  await createContact({
+    actorUserId: adminId,
+    audienceId: weekly.id,
+    now: fixedNow,
+    orgId: firstOrgId,
+    payload: { email: "opted-out@example.net", name: "Opted out" },
+  });
+  await createSuppression({
+    actorUserId: adminId,
+    now: fixedNow,
+    orgId: firstOrgId,
+    payload: { email: "opted-out@example.net", reason: "unsubscribed" },
+  });
+
+  if (await queueEmailRunsOnD1()) {
+    const { queueEmail } = await import("../src/lib/messages");
+    const error = await rejection(
+      queueEmail({
+        payload: {
+          from: "sender@example.com",
+          subject: "Must stop before Cloudflare or SMTP",
+          text: "No provider queue row may be inserted.",
+          to: reader.email,
+        },
+        principal,
+      }),
+    );
+    expect(
+      error instanceof EmailError &&
+        error.code === "RECIPIENT_SUPPRESSED" &&
+        error.issues[0]!.message.includes("unsubscribed"),
+    ).toBe(true);
+  }
+  expect(await db.select().from(messages).where(eq(messages.orgId, firstOrgId))).toHaveLength(0);
+
+  const templateId = crypto.randomUUID();
+  await db.insert(emailTemplates).values({
+    id: templateId,
+    name: "Audience welcome",
+    orgId: firstOrgId,
+    publishedAt: fixedNow,
+    publishedVersion: 1,
+    requiredVariables: ["name"],
+    status: "published",
+    subject: "Hello {{name}}",
+    textBody: "Welcome {{name}}",
+  });
+  const queue = leaseHonouringQueue(local);
+  const broadcast = await createBroadcast(
+    {
+      payload: {
+        audience_id: weekly.id,
+        from: "news@example.com",
+        name: "Weekly issue",
+        template_id: templateId,
+      },
+      principal,
+    },
+    { now: () => fixedNow, queue, unsubscribeUrl },
+  );
+  expect(broadcast.sourceAudienceId).toBe(weekly.id);
+  expect(broadcast.progress.total).toBe(1);
+  expect(broadcast.progress.queued).toBe(1);
+  expect(queue.calls).toHaveLength(1);
+  const sent = queue.calls[0]!.payload as {
+    from: string;
+    html?: string;
+    subject: string;
+    text?: string;
+    to: string[];
+  };
+  expect(sent.to).toEqual(["active@example.net"]);
+  expect(sent.text).toMatch(/Welcome Grace Hopper/);
+  expect(sent.text).toMatch(/https:\/\/paperboy\.example\/unsubscribe\?token=/);
+  const cloudflare = prepareCloudflareEmailMessage({
+    attachments: [],
+    from: sent.from,
+    html: sent.html ?? null,
+    subject: sent.subject,
+    text: sent.text ?? null,
+    to: sent.to,
+  });
+  expect(cloudflare.text).toMatch(/Unsubscribe:/);
+  expect("date" in cloudflare).toBe(false);
+  expect("dkim" in cloudflare).toBe(false);
+  const [snapshot] = await db
+    .select({ contactId: broadcastRecipients.contactId, data: broadcastRecipients.data })
+    .from(broadcastRecipients)
+    .where(eq(broadcastRecipients.broadcastId, broadcast.id));
+  expect(snapshot!.contactId).not.toBeNull();
+  expect(snapshot!.data.name).toBe("Grace Hopper");
+  expect(String(snapshot!.data.unsubscribe_url)).toMatch(
+    /^https:\/\/paperboy\.example\/unsubscribe\?token=/,
+  );
+
+  const scheduledFor = new Date(fixedNow.getTime() + 60_000);
+  const scheduled = await createBroadcast(
+    {
+      payload: {
+        audience_id: weekly.id,
+        from: "news@example.com",
+        name: "Scheduled issue",
+        scheduled_for: scheduledFor.toISOString(),
+        template_id: templateId,
+      },
+      principal,
+    },
+    { now: () => fixedNow, queue, unsubscribeUrl },
+  );
+  expect(scheduled.status).toBe("scheduled");
+  expect(scheduled.scheduledFor?.toISOString()).toBe(scheduledFor.toISOString());
+  expect(scheduled.progress.pending).toBe(1);
+
+  expect(
+    await processNextScheduledBroadcast({
+      now: () => new Date(scheduledFor.getTime() + 1_000),
+      queue,
+    }),
+  ).toBe(true);
+  const completedScheduled = await getBroadcast({
+    actorUserId: adminId,
+    broadcastId: scheduled.id,
+    orgId: firstOrgId,
+  });
+  expect(completedScheduled.status).toBe("completed");
+  expect(completedScheduled.progress.queued).toBe(1);
+
+  const unrestrictedSchedule = new Date("2028-01-15T04:00:00.000Z");
+  const unrestricted = await createBroadcast(
+    {
+      payload: {
+        audience_id: weekly.id,
+        from: "news@example.com",
+        name: "Unrestricted scheduled issue",
+        scheduled_for: unrestrictedSchedule.toISOString(),
+        template_id: templateId,
+      },
+      principal,
+    },
+    { now: () => fixedNow, unsubscribeUrl },
+  );
+  expect(unrestricted.progress.total).toBe(1);
+  const movedSchedule = new Date("2029-02-20T03:30:00.000Z");
+  const updatedUnrestricted = await updateScheduledBroadcast(
+    {
+      actorUserId: adminId,
+      broadcastId: unrestricted.id,
+      orgId: firstOrgId,
+      payload: {
+        audience_id: uncapped.id,
+        html: "<p>Updated letter body</p>",
+        name: "All readers",
+        scheduled_for: movedSchedule.toISOString(),
+        subject: "All readers update",
+      },
+    },
+    { now: () => new Date(fixedNow.getTime() + 1), unsubscribeUrl },
+  );
+  expect(updatedUnrestricted.name).toBe("All readers");
+  // 125 imported plus the re-added contact, which is unsubscribed and excluded.
+  expect(updatedUnrestricted.progress.total).toBe(125);
+  expect(updatedUnrestricted.progress.pending).toBe(125);
+  expect(updatedUnrestricted.scheduledFor?.toISOString()).toBe(movedSchedule.toISOString());
+  expect(updatedUnrestricted.sourceAudienceId).toBe(uncapped.id);
+  expect(updatedUnrestricted.templateSubject).toBe("All readers update");
+  expect(updatedUnrestricted.templateHtml ?? "").toMatch(/Updated letter body/);
+
+  const listProof = Array.from({ length: 55 }, (_, index) => ({
+    createdByUserId: adminId,
+    environment: "test" as const,
+    from: "news@example.com",
+    name: `List proof ${index}`,
+    orgId: firstOrgId,
+    sourceTemplateId: templateId,
+    templateName: "Audience welcome",
+    templateRequiredVariables: [],
+    templateSubject: "List proof",
+    templateText: "List proof",
+  }));
+  for (let offset = 0; offset < listProof.length; offset += 8) {
+    await db.insert(broadcasts).values(listProof.slice(offset, offset + 8));
+  }
+  expect(await listBroadcasts({ actorUserId: adminId, orgId: firstOrgId })).toHaveLength(58);
+});
+
+test("audience and contact search filters in the database without rescoping audience counts", async () => {
+  const orgId = crypto.randomUUID();
+  const adminId = `audience-search-admin-${crypto.randomUUID()}`;
+  const now = new Date("2026-08-31T02:03:04.000Z");
+  const emails = (rows: { email: string }[]) => rows.map((row) => row.email).sort();
+  await seedOrgUsers(local, { members: [{ orgId, role: "admin", userId: adminId }], orgs: [orgId] });
+
+  const weekly = await createAudience({ actorUserId: adminId, now, orgId, payload: { name: "Weekly readers" } });
+  await createAudience({ actorUserId: adminId, now, orgId, payload: { name: "Weekly archive" } });
+  await createAudience({ actorUserId: adminId, now, orgId, payload: { name: "Product digest" } });
+
+  const seed = [
+    { email: "ada@example.net", name: "Ada Lovelace" },
+    { email: "grace@example.net", name: "Grace Hopper" },
+    { email: "a_b@example.net", name: "Literal underscore" },
+    { email: "axb@example.net", name: "Wildcard bait" },
+    { email: "gone@example.net", name: "Gone Away" },
+    { email: "left@example.net", name: "Left Early" },
+  ];
+  for (const payload of seed) {
+    await createContact({ actorUserId: adminId, audienceId: weekly.id, now, orgId, payload });
+  }
+  await local.db.update(contacts).set({ unsubscribedAt: now }).where(eq(contacts.email, "gone@example.net"));
+  await local.db.update(contacts).set({ unsubscribedAt: now }).where(eq(contacts.email, "left@example.net"));
+
+  const principal = { actorUserId: adminId, audienceId: weekly.id, orgId };
+  const contactsMatching = (search: string | null) => listContacts({ ...principal, search });
+
+  // Matches email and name, case-insensitively, and nothing else.
+  expect(emails(await contactsMatching("ada"))).toEqual(["ada@example.net"]);
+  expect(emails(await contactsMatching("ADA"))).toEqual(["ada@example.net"]);
+  expect(emails(await contactsMatching("Hopper"))).toEqual(["grace@example.net"]);
+  expect(emails(await contactsMatching("hopper"))).toEqual(["grace@example.net"]);
+  expect(emails(await contactsMatching("no-such-contact"))).toEqual([]);
+
+  // An absent search returns the whole audience.
+  expect(await contactsMatching(null)).toHaveLength(seed.length);
+  expect(await listContacts(principal)).toHaveLength(seed.length);
+
+  // LIKE metacharacters are literal, not wildcards.
+  expect(emails(await contactsMatching("a_b"))).toEqual(["a_b@example.net"]);
+  expect(emails(await contactsMatching("%"))).toEqual([]);
+  expect(emails(await contactsMatching("%@%"))).toEqual([]);
+  expect(emails(await contactsMatching("\\"))).toEqual([]);
+
+  // Audience names filter the same way.
+  const audienceNames = async (search: string | null) =>
+    (await listAudiences({ actorUserId: adminId, orgId, search })).map((record) => record.name).sort();
+  expect(await audienceNames("weekly")).toEqual(["Weekly archive", "Weekly readers"]);
+  expect(await audienceNames("DIGEST")).toEqual(["Product digest"]);
+  expect(await audienceNames("%")).toEqual([]);
+  expect(await audienceNames(null)).toHaveLength(3);
+
+  // A contact search must never rescope the audience's own counts, which are
+  // what the console's "delete all unsubscribed" control is labelled from.
+  expect(await contactsMatching("ada")).toHaveLength(1);
+  const record = await getAudience({ actorUserId: adminId, audienceId: weekly.id, orgId });
+  expect(record.contactCount).toBe(6);
+  expect(record.activeContactCount).toBe(4);
+  expect(record.contactCount - record.activeContactCount).toBe(2);
+
+  // And the bulk delete stays whole-audience regardless of any search.
+  const removed = await deleteUnsubscribedContacts({ actorUserId: adminId, audienceId: weekly.id, orgId });
+  expect(removed.deleted).toBe(2);
+  expect(await listContacts(principal)).toHaveLength(4);
+});
