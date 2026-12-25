@@ -1,6 +1,7 @@
-import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, eq, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { domainDkimKeys, domains, orgMembers } from "@/db/schema";
+import { jsonValues } from "@/lib/d1-bulk";
 import {
   isOrgRole,
   requirePermission,
@@ -143,7 +144,7 @@ export async function dkimKeysByDomainIds(
       updatedAt: domainDkimKeys.updatedAt,
     })
     .from(domainDkimKeys)
-    .where(inArray(domainDkimKeys.domainId, domainIds))
+    .where(sql`${domainDkimKeys.domainId} in ${jsonValues(domainIds)}`)
     .orderBy(asc(domainDkimKeys.createdAt));
 
   for (const row of rows) {

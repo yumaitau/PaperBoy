@@ -9,10 +9,17 @@ import {
   dkimDnsName,
   dkimDnsValue,
   encryptDkimPrivateKey,
+  parseDkimEncryptionKey,
   prepareCloudflareManagedMessage,
   prepareEncryptedDkimKey,
   signRawEmail,
 } from "../src/lib/dkim-core.ts";
+import { parseShareSigningKey, ShareConfigurationError } from "../src/lib/share-links.ts";
+import {
+  parseUnsubscribeSigningKey,
+  UnsubscribeConfigurationError,
+} from "../src/lib/unsubscribe-core.ts";
+import { parseWebhookEncryptionKey, WebhookError } from "../src/lib/webhook-core.ts";
 
 const fixedNow = new Date("2026-08-23T01:02:03.456Z");
 const domainId = "11111111-1111-4111-8111-111111111111";
@@ -178,5 +185,36 @@ test("PaperBoy signing rejects raw messages without every signed header", async 
       }),
     (error) =>
       error instanceof DkimError && error.code === "RAW_MESSAGE_INVALID",
+  );
+});
+
+test("32-byte key parsers decode both standard base64 and base64url and reject mixed alphabets", () => {
+  // Choose raw bytes whose base64 contains '+' and '/' and base64url contains '-' and '_'.
+  const raw = Buffer.from(
+    "fbffeffe0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c",
+    "hex",
+  );
+  const b64 = raw.toString("base64");
+  const b64url = raw.toString("base64url");
+  assert.ok(b64.includes("+") && b64.includes("/"));
+  assert.ok(b64url.includes("-") && b64url.includes("_"));
+
+  assert.deepEqual(parseDkimEncryptionKey(b64), raw);
+  assert.deepEqual(parseDkimEncryptionKey(b64url), raw);
+  assert.deepEqual(parseWebhookEncryptionKey(b64), raw);
+  assert.deepEqual(parseWebhookEncryptionKey(b64url), raw);
+  assert.deepEqual(parseShareSigningKey(b64), raw);
+  assert.deepEqual(parseShareSigningKey(b64url), raw);
+  assert.deepEqual(parseUnsubscribeSigningKey(b64), raw);
+  assert.deepEqual(parseUnsubscribeSigningKey(b64url), raw);
+
+  // Mixed alphabet (+ and _) must be rejected across all key parsers.
+  const mixed = b64.replace("/", "_");
+  assert.throws(() => parseDkimEncryptionKey(mixed), DkimError);
+  assert.throws(() => parseWebhookEncryptionKey(mixed), WebhookError);
+  assert.throws(() => parseShareSigningKey(mixed), ShareConfigurationError);
+  assert.throws(
+    () => parseUnsubscribeSigningKey(mixed),
+    UnsubscribeConfigurationError,
   );
 });

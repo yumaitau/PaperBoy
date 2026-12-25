@@ -19,11 +19,19 @@ export function organizationInviteAcceptUrl(
   }
 
   try {
-    return new URL(
-      organizationInvitePath(invitationToken),
-      raw.endsWith("/") ? raw : `${raw}/`,
-    ).href;
-  } catch {
+    const base = new URL(raw);
+    if (
+      (base.protocol !== "https:" && base.protocol !== "http:") ||
+      base.username ||
+      base.password ||
+      base.search ||
+      base.hash
+    ) {
+      throw new OrganizationInviteEmailError("ACCEPT_URL_UNAVAILABLE");
+    }
+    return new URL(organizationInvitePath(invitationToken), base.origin).href;
+  } catch (error) {
+    if (error instanceof OrganizationInviteEmailError) throw error;
     throw new OrganizationInviteEmailError("ACCEPT_URL_UNAVAILABLE");
   }
 }

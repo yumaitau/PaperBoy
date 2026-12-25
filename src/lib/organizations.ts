@@ -68,7 +68,22 @@ export function normalizeInviteEmail(value: unknown): string | null {
   if (
     email.length === 0 ||
     email.length > 254 ||
+    /[\u0000-\u001f\u007f]/.test(email) ||
     !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+  ) {
+    return null;
+  }
+
+  const [local, domain] = email.split("@");
+  if (
+    !local ||
+    !domain ||
+    local.startsWith(".") ||
+    local.endsWith(".") ||
+    local.includes("..") ||
+    domain.startsWith(".") ||
+    domain.endsWith(".") ||
+    domain.includes("..")
   ) {
     return null;
   }
@@ -315,7 +330,7 @@ export async function listPendingInvitationsForUser(email: string) {
     .innerJoin(orgs, eq(orgs.id, orgInvites.orgId))
     .where(
       and(
-        eq(orgInvites.email, email.toLowerCase()),
+        eq(orgInvites.email, email.trim().toLowerCase()),
         isNull(orgInvites.acceptedAt),
         isNull(orgInvites.revokedAt),
       ),
@@ -422,7 +437,7 @@ export async function inviteOrganizationMember(input: {
         eq(orgMembers.orgId, input.orgId),
       ),
     )
-    .where(eq(users.email, email))
+    .where(sql`lower(${users.email}) = ${email}`)
     .limit(1);
 
   if (existingMember) {
@@ -673,6 +688,11 @@ export async function removeOrganizationMember(input: {
     .where(eq(users.id, target.userId))
     .limit(1);
 
+  const fallbackActiveOrgId =
+    targetUser?.defaultOrgId && targetUser.defaultOrgId !== target.orgId
+      ? targetUser.defaultOrgId
+      : null;
+
   // Every statement is guarded on the membership still existing with the role
   // checked above, so a concurrent promotion to owner (or a second removal)
   // turns the whole batch into a no-op. The delete runs last and reports.
@@ -694,7 +714,7 @@ export async function removeOrganizationMember(input: {
     }),
     db
       .update(users)
-      .set({ activeOrgId: targetUser?.defaultOrgId ?? null })
+      .set({ activeOrgId: fallbackActiveOrgId })
       .where(
         and(
           eq(users.id, target.userId),

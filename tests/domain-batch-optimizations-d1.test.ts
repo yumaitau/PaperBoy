@@ -5,10 +5,14 @@ import {
   broadcastRecipients,
   broadcasts,
   contacts,
+  domainDkimKeys,
+  domains,
   emailSuppressions,
   events,
   messages,
 } from "../src/db/schema";
+import { dkimKeysByDomainIds } from "../src/lib/dkim";
+import { normalizeInviteEmail } from "../src/lib/organizations";
 import { createAudience, createContact, listAudiences } from "../src/lib/audiences";
 import {
   createAutomation,
@@ -319,4 +323,41 @@ test("broadcast recipient bounce filtering excludes non-bounced rows and clicked
       url: "https://example.com/read?a=1&b=2",
     },
   ]);
+});
+
+test("dkimKeysByDomainIds scales past D1 100-parameter limit and normalizeInviteEmail rejects malformed addresses", async () => {
+  const orgId = crypto.randomUUID();
+  const adminId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [{ orgId, role: "admin", userId: adminId }],
+    orgs: [orgId],
+  });
+
+  const domainIds: string[] = [];
+  for (let i = 0; i < 110; i += 1) {
+    const id = crypto.randomUUID();
+    domainIds.push(id);
+    await local.db.insert(domains).values({
+      id,
+      name: `mail${i}.example.com`,
+      orgId,
+    });
+  }
+  await local.db.insert(domainDkimKeys).values({
+    domainId: domainIds[109],
+    encryptedPrivateKey: "v1.stub",
+    publicKey: "pub",
+    selector: "pb20261225aaaa",
+    status: "pending",
+  });
+
+  const map = await dkimKeysByDomainIds(domainIds);
+  expect(map.get(domainIds[109])?.length).toBe(1);
+  expect(map.get(domainIds[0])).toBeUndefined();
+
+  expect(normalizeInviteEmail("Ada@Example.com")).toBe("ada@example.com");
+  expect(normalizeInviteEmail("ada\u0000@example.com")).toBeNull();
+  expect(normalizeInviteEmail("ada..lovelace@example.com")).toBeNull();
+  expect(normalizeInviteEmail(".ada@example.com")).toBeNull();
+  expect(normalizeInviteEmail("ada@.example.com")).toBeNull();
 });

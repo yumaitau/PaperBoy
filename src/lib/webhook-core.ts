@@ -89,17 +89,27 @@ export function parseWebhookEncryptionKey(value: unknown): Buffer {
 
   const encoded = value.trim();
 
-  if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(encoded)) {
+  if (/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+    const key = Buffer.from(encoded, "base64");
+    const canonical = key.toString("base64");
+    if (
+      key.length === 32 &&
+      (encoded === canonical || encoded === canonical.replace(/=+$/, ""))
+    ) {
+      return key;
+    }
     throw new WebhookError("CONFIGURATION_INVALID");
   }
 
-  const key = Buffer.from(encoded, "base64");
-
-  if (key.length !== 32) {
-    throw new WebhookError("CONFIGURATION_INVALID");
+  if (/^[A-Za-z0-9_-]+={0,2}$/.test(encoded)) {
+    const unpadded = encoded.replace(/=+$/, "");
+    const key = Buffer.from(unpadded, "base64url");
+    if (key.length === 32 && key.toString("base64url") === unpadded) {
+      return key;
+    }
   }
 
-  return key;
+  throw new WebhookError("CONFIGURATION_INVALID");
 }
 
 export function configuredWebhookEncryptionKey(): Buffer {

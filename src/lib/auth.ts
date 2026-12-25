@@ -32,7 +32,7 @@ if (!baseURL) {
 // The callback carries an independent emailed token, never the public record ID.
 function signUpInvitationToken(context: unknown): string | null {
   const body = (context as { body?: { callbackURL?: unknown } } | null)?.body;
-  const match = /^\/invite\/([^/?#]+)/.exec(
+  const match = /^\/invite\/([^/?#]+)(?:[?#]|$)/.exec(
     typeof body?.callbackURL === "string" ? body.callbackURL : "",
   );
   return match && isOrganizationInvitationId(match[1]) ? match[1] : null;

@@ -9,6 +9,7 @@ import {
   queueOrganizationInviteEmail,
   selectInviteSendingDomain,
 } from "../src/lib/organization-invite-email.ts";
+import { configuredPasskeys } from "../src/lib/passkey-configuration.ts";
 
 const invitationId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const invitationToken = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -60,6 +61,23 @@ test("invite accept URL is a public invitation link", () => {
     (error) =>
       error instanceof OrganizationInviteEmailError &&
       error.code === "ACCEPT_URL_UNAVAILABLE",
+  );
+  for (const invalidBase of [
+    "ftp://paperboy.example",
+    "javascript:alert(1)",
+    "https://user:pass@paperboy.example",
+    "https://paperboy.example?next=evil",
+  ]) {
+    assert.throws(
+      () => organizationInviteAcceptUrl(invitationId, invalidBase),
+      (error) =>
+        error instanceof OrganizationInviteEmailError &&
+        error.code === "ACCEPT_URL_UNAVAILABLE",
+    );
+  }
+  assert.throws(
+    () => configuredPasskeys({ PAPERBOY_PASSKEY_ORIGIN: "ws://localhost:3000" }),
+    /HTTPS origin/,
   );
 });
 

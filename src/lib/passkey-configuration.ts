@@ -12,11 +12,11 @@ function exactEnvironmentValue(
 
 function passkeyOrigin(value: string): URL {
   const origin = new URL(value);
-  if (
-    origin.origin !== value ||
-    (origin.protocol !== "https:" &&
-      !["localhost", "127.0.0.1"].includes(origin.hostname))
-  ) {
+  const isHttps = origin.protocol === "https:";
+  const isLoopbackHttp =
+    origin.protocol === "http:" &&
+    ["localhost", "127.0.0.1"].includes(origin.hostname);
+  if (origin.origin !== value || (!isHttps && !isLoopbackHttp)) {
     throw new Error(
       "PAPERBOY_PASSKEY_ORIGIN must be an HTTPS origin without a path, except for loopback development.",
     );

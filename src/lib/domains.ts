@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { domainDkimKeys, domains, orgMembers, orgs } from "@/db/schema";
+import { jsonValues } from "@/lib/d1-bulk";
 import type { ApiKeyEnvironment } from "@/lib/api-key-crypto";
 import {
   DEFAULT_SPF_RECORD,
@@ -232,7 +233,7 @@ export function domainDnsRecords(domain: SendingDomainRecord): DomainDnsRecord[]
       }),
     );
   const dmarcIndex = records.findIndex((record) => record.key === "dmarc");
-  records.splice(dmarcIndex, 0, ...extraRecords);
+  records.splice(dmarcIndex >= 0 ? dmarcIndex : records.length, 0, ...extraRecords);
 
   return records;
 }
@@ -518,7 +519,7 @@ export async function verifyDomain(input: {
           : sql`0`}) = ${expectedAfter.length}
     ${keyChecks.size > 0
       ? sql`and (select count(*) from ${domainDkimKeys}
-          where ${inArray(domainDkimKeys.id, [...keyChecks.keys()])}
+          where ${domainDkimKeys.id} in ${jsonValues([...keyChecks.keys()])}
             and ${domainDkimKeys.lastCheckedAt} = ${checkedAt.getTime()}) = ${keyChecks.size}`
       : sql``}`;
 

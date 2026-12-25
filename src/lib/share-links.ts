@@ -18,14 +18,19 @@ export function parseShareSigningKey(
   raw = process.env.PAPERBOY_SHARE_SIGNING_KEY,
 ): Buffer {
   if (!raw) throw new ShareConfigurationError();
-  const key = Buffer.from(raw, "base64");
-  if (
-    key.length !== 32 ||
-    (key.toString("base64") !== raw && key.toString("base64url") !== raw)
-  ) {
-    throw new ShareConfigurationError();
+  if (/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) {
+    const key = Buffer.from(raw, "base64");
+    if (key.length === 32 && key.toString("base64") === raw) {
+      return key;
+    }
   }
-  return key;
+  if (/^[A-Za-z0-9_-]+$/.test(raw)) {
+    const key = Buffer.from(raw, "base64url");
+    if (key.length === 32 && key.toString("base64url") === raw) {
+      return key;
+    }
+  }
+  throw new ShareConfigurationError();
 }
 
 function signature(payload: string, key: Buffer): Buffer {
