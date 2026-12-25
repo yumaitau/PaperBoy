@@ -31,6 +31,7 @@ type Invocation struct {
 	Position    []string
 	Sets        map[string]string
 	Queries     map[string]string
+	queryValues url.Values
 	JSONBody    string
 	BodyFile    string
 	File        string
@@ -107,7 +108,7 @@ func sanitizeMultipartFilename(name string) string {
 		}
 		return r
 	}, name)
-	if cleaned == "" || cleaned == "." || cleaned == ".." {
+	if strings.TrimSpace(cleaned) == "" || cleaned == "." || cleaned == ".." {
 		return "upload"
 	}
 	return cleaned
@@ -118,7 +119,11 @@ func sanitizeMultipartFilename(name string) string {
 // resource and action, remaining non-flag arguments fill positional slots.
 func ParseArgs(args []string) (Config, *Invocation, error) {
 	cfg := Config{Timeout: 30 * time.Second}
-	inv := &Invocation{Sets: map[string]string{}, Queries: map[string]string{}}
+	inv := &Invocation{
+		Sets:        map[string]string{},
+		Queries:     map[string]string{},
+		queryValues: url.Values{},
+	}
 	var position []string
 	helpRequested := false
 	hasEndpoint := false
@@ -206,6 +211,7 @@ func ParseArgs(args []string) (Config, *Invocation, error) {
 				return cfg, nil, &usageError{msg: "--query needs key=value"}
 			}
 			inv.Queries[k] = v
+			inv.queryValues.Add(k, v)
 		case "json":
 			inv.JSONBody = value
 			inv.hasJSON = true
@@ -379,7 +385,9 @@ func (inv *Invocation) RequestURL(endpoint string) (string, error) {
 		return "", &usageError{msg: "not enough positional arguments"}
 	}
 	u := strings.TrimRight(endpoint, "/") + path
-	if len(inv.Queries) > 0 {
+	if len(inv.queryValues) > 0 {
+		u += "?" + inv.queryValues.Encode()
+	} else if len(inv.Queries) > 0 {
 		values := url.Values{}
 		for k, v := range inv.Queries {
 			values.Set(k, v)
@@ -445,7 +453,7 @@ func (inv *Invocation) BuildBody() (body []byte, contentType string, err error) 
 	for k, v := range inv.Sets {
 		merged[k] = coerceValue(v)
 	}
-	if len(merged) == 0 {
+	if len(merged) == 0 && !inv.hasJSON && !inv.hasBodyFile {
 		return nil, "", nil
 	}
 	raw, err := json.Marshal(merged)
@@ -519,6 +527,9 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
 		return fmt.Errorf("refusing redirect to unsupported scheme %s", req.URL.Scheme)
 	}
+	if req.URL.Host == "" || req.URL.Hostname() == "" {
+		return fmt.Errorf("refusing redirect without hostname")
+	}
 	if req.URL.User != nil {
 		return fmt.Errorf("refusing redirect containing embedded credentials")
 	}
@@ -527,7 +538,18 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 	if (initial.URL.Scheme == "https" || prev.URL.Scheme == "https") && req.URL.Scheme != "https" {
 		return fmt.Errorf("refusing redirect from HTTPS to %s", req.URL.Scheme)
 	}
-	if !strings.EqualFold(req.URL.Host, initial.URL.Host) || !strings.EqualFold(req.URL.Scheme, initial.URL.Scheme) {
+	sameOriginChain := strings.EqualFold(req.URL.Host, initial.URL.Host) &&
+		strings.EqualFold(req.URL.Scheme, initial.URL.Scheme)
+	if sameOriginChain {
+		for _, hop := range via[1:] {
+			if !strings.EqualFold(hop.URL.Host, initial.URL.Host) ||
+				!strings.EqualFold(hop.URL.Scheme, initial.URL.Scheme) {
+				sameOriginChain = false
+				break
+			}
+		}
+	}
+	if !sameOriginChain {
 		req.Header.Del("Authorization")
 	}
 	return nil

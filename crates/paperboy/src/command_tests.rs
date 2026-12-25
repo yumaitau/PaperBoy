@@ -327,4 +327,25 @@ fn require_path_segment_rejects_dot_segments() {
         format!("{bad_method_err:#}").contains("control characters"),
         "expected control character method rejection, got: {bad_method_err:#}"
     );
+
+    let bad_ct_cli = Cli::try_parse_from([
+        "paperboy",
+        "--api-key",
+        "test-key",
+        "--base-url",
+        "http://127.0.0.1:1",
+        "api",
+        "POST",
+        "/api/v1/templates",
+        "--body",
+        "{}",
+        "--content-type",
+        "application/json\t",
+    ])
+    .unwrap();
+    let bad_ct_err = dispatch(&client, bad_ct_cli.command).unwrap_err();
+    assert!(
+        format!("{bad_ct_err:#}").contains("Content-Type"),
+        "expected invalid Content-Type rejection, got: {bad_ct_err:#}"
+    );
 }

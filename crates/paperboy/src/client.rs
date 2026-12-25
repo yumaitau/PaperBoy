@@ -30,8 +30,8 @@ fn redirect_policy() -> RedirectPolicy {
             attempt.error("refusing redirect from HTTPS to non-HTTPS URL")
         } else if attempt
             .previous()
-            .first()
-            .is_some_and(|initial| attempt.url().origin() != initial.origin())
+            .iter()
+            .any(|previous| attempt.url().origin() != previous.origin())
         {
             attempt.error("refusing cross-host redirect")
         } else {
@@ -120,11 +120,9 @@ impl PaperBoyClient {
             HeaderValue::from_str(&format!("Bearer {}", self.api_key))
                 .context("PaperBoy API key is not a valid HTTP header value")?,
         );
+        let validated_content_type = validate_content_type(content_type)?;
         if body.is_some() {
-            headers.insert(
-                CONTENT_TYPE,
-                HeaderValue::from_str(content_type).context("Invalid Content-Type")?,
-            );
+            headers.insert(CONTENT_TYPE, validated_content_type);
         }
         if let Some(key) = idempotency_key {
             let validated = require_secret(key, "Idempotency-Key")?;
@@ -185,8 +183,11 @@ impl PaperBoyClient {
     }
 
     fn url(&self, path: &str) -> Result<reqwest::Url> {
-        if path.contains("://")
+        if path.is_empty()
+            || path != path.trim()
+            || path.contains("://")
             || path.starts_with("//")
+            || path.contains('\\')
             || path.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
         {
             return Err(anyhow!("PaperBoy path must be relative to PAPERBOY_BASE_URL"));
@@ -241,6 +242,18 @@ fn require_secret(value: &str, name: &str) -> Result<String> {
         ));
     }
     Ok(value.to_string())
+}
+
+fn validate_content_type(value: &str) -> Result<HeaderValue> {
+    if value.is_empty()
+        || value != value.trim()
+        || value.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
+    {
+        return Err(anyhow!(
+            "Content-Type must be non-empty without leading/trailing whitespace or control characters"
+        ));
+    }
+    HeaderValue::from_str(value).context("Invalid Content-Type")
 }
 
 pub fn json_object(pairs: Vec<(&str, Option<Value>)>) -> Value {
@@ -311,6 +324,9 @@ mod tests {
         assert!(prefixed.url("https://paperboy.example/other").is_err());
         assert!(prefixed.url("//evil.example/steal").is_err());
         assert!(prefixed.url("/api/v1/emails\r\nX-Injected: 1").is_err());
+        assert!(prefixed.url("").is_err());
+        assert!(prefixed.url(" /api/v1/emails").is_err());
+        assert!(prefixed.url("/\\\\evil.example/steal").is_err());
     }
 
     #[test]
@@ -349,5 +365,19 @@ mod tests {
         assert!(client.send_email(&json!({}), Some(&oversized)).is_err());
         assert!(require_secret("pb_test with space", "PAPERBOY_API_KEY").is_err());
         assert!(require_secret("pb_test_café", "PAPERBOY_API_KEY").is_err());
+    }
+
+    #[test]
+    fn exchange_rejects_empty_padded_or_control_content_type() {
+        let client = super::PaperBoyClient::new("https://paperboy.example", "pb_test_x").unwrap();
+        for bad in ["", "   ", " application/json", "application/json\t", "text/csv\r\nX: 1"] {
+            assert!(
+                client
+                    .send_text(reqwest::Method::POST, "/api/v1/suppressions/import", "email\n".to_string(), bad)
+                    .is_err(),
+                "expected invalid content_type {bad:?} to fail"
+            );
+        }
+        assert!(super::validate_content_type("application/json; charset=utf-8").is_ok());
     }
 }

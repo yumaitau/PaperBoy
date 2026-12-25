@@ -87,6 +87,19 @@ func TestRequestURL(t *testing.T) {
 		!strings.Contains(u, "type=opened") || !strings.Contains(u, "limit=10") {
 		t.Fatalf("url: %s", u)
 	}
+
+	// Repeated --query keys preserve all values rather than silently overwriting.
+	_, inv = mustParse(t, []string{
+		"emails", "metrics",
+		"--query", "metrics=sent", "--query", "metrics=bounced",
+	})
+	u, err = inv.RequestURL("http://localhost:3000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u != "http://localhost:3000/api/v1/emails/metrics?metrics=sent&metrics=bounced" {
+		t.Fatalf("repeated query url: %s", u)
+	}
 }
 
 func TestBuildBody(t *testing.T) {
@@ -346,6 +359,13 @@ func TestParseAndBodyHardening(t *testing.T) {
 		t.Fatalf("array --json failed: raw=%q ct=%q err=%v", raw, ct, err)
 	}
 
+	// Explicit empty JSON object --json '{}' is preserved instead of dropped.
+	_, inv = mustParse(t, []string{"templates", "create", "--json", "{}"})
+	raw, ct, err = inv.BuildBody()
+	if err != nil || ct != "application/json" || string(raw) != "{}" {
+		t.Fatalf("empty object --json failed: raw=%q ct=%q err=%v", raw, ct, err)
+	}
+
 	// Upload actions require --file.
 	if _, _, err := ParseArgs([]string{"contacts", "import"}); err == nil {
 		t.Fatal("expected error when --file is omitted on upload action")
@@ -444,6 +464,22 @@ func TestCheckRedirectAndFileBounds(t *testing.T) {
 		t.Fatalf("expected Authorization stripped on 2-hop subdomain redirect, got %q", got)
 	}
 
+	// A -> B -> A redirect chain must not re-attach Authorization after bouncing through another host.
+	returnHome, _ := http.NewRequest("GET", "https://example.com/api/v1/templates", nil)
+	returnHome.Header.Set("Authorization", "Bearer test-key")
+	if err := checkRedirect(returnHome, []*http.Request{initial, hop1}); err != nil {
+		t.Fatalf("unexpected error on A->B->A redirect: %v", err)
+	}
+	if got := returnHome.Header.Get("Authorization"); got != "" {
+		t.Fatalf("expected Authorization stripped on A->B->A redirect, got %q", got)
+	}
+
+	// Redirect without hostname is refused.
+	noHost, _ := http.NewRequest("GET", "https://:443/api/v1/templates", nil)
+	if err := checkRedirect(noHost, []*http.Request{initial}); err == nil {
+		t.Fatal("expected redirect without hostname to be refused")
+	}
+
 	// Downgrade from HTTPS to HTTP is refused even after intermediate hops.
 	downgrade, _ := http.NewRequest("GET", "http://example.com/api/v1/templates", nil)
 	if err := checkRedirect(downgrade, []*http.Request{initial}); err == nil {
@@ -516,6 +552,9 @@ func TestCheckRedirectAndFileBounds(t *testing.T) {
 	}
 	if got := sanitizeMultipartFilename("\r\n"); got != "upload" {
 		t.Fatalf("expected upload fallback, got %q", got)
+	}
+	if got := sanitizeMultipartFilename("   \t  "); got != "upload" {
+		t.Fatalf("expected upload fallback for whitespace-only filename, got %q", got)
 	}
 
 	// Empty-string --json, --body-file, and --file flags are rejected explicitly rather than ignored.
