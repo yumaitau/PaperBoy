@@ -289,6 +289,36 @@ export function parseSendEventInput(value: unknown): {
   return { ...(contactId ? { contactId } : {}), ...(email ? { email } : {}), event, payload };
 }
 
+const EVENT_DATE_PATTERN =
+  /^(\d{4})-(\d{2})-(\d{2})(?:[Tt](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:[Zz]|([+-])(\d{2}):?(\d{2})))?$/;
+
+function isValidEventDate(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const match = EVENT_DATE_PATTERN.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  if (match[4] !== undefined) {
+    const hour = Number(match[4]);
+    const minute = Number(match[5]);
+    const second = match[6] === undefined ? 0 : Number(match[6]);
+    if (hour > 23 || minute > 59 || second > 59) return false;
+    if (match[7] !== undefined) {
+      const offsetHour = Number(match[8]);
+      const offsetMinute = Number(match[9]);
+      if (offsetHour > 23 || offsetMinute > 59) return false;
+    }
+  }
+  const calendar = new Date(Date.UTC(year, month - 1, day));
+  return (
+    calendar.getUTCFullYear() === year &&
+    calendar.getUTCMonth() === month - 1 &&
+    calendar.getUTCDate() === day
+  );
+}
+
 export function validateEventPayload(
   schema: Record<string, "string" | "number" | "boolean" | "date"> | null,
   payload: Record<string, unknown>,
@@ -308,7 +338,7 @@ export function validateEventPayload(
           ? typeof entry === "number" && Number.isFinite(entry)
           : type === "boolean"
             ? typeof entry === "boolean"
-            : typeof entry === "string" && !Number.isNaN(Date.parse(entry));
+            : isValidEventDate(entry);
 
     if (!ok) {
       issues.push(invalid(`payload.${key}`, `Must be a ${type}.`));

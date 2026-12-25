@@ -75,11 +75,11 @@ function unsupportedFields(
 }
 
 function audienceName(value: unknown): string | null {
-  if (typeof value !== "string") return null;
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
+    return null;
+  }
   const name = value.trim();
-  return name.length > 0 &&
-    name.length <= MAX_AUDIENCE_NAME_LENGTH &&
-    !/[\u0000-\u001f\u007f]/.test(name)
+  return name.length > 0 && name.length <= MAX_AUDIENCE_NAME_LENGTH
     ? name
     : null;
 }
@@ -91,13 +91,12 @@ function contactEmail(value: unknown): string | null {
 
 function contactName(value: unknown): string | null | undefined {
   if (value === null || value === "") return null;
-  if (typeof value !== "string") return undefined;
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
+    return undefined;
+  }
   const name = value.trim();
   if (!name) return null;
-  return name.length <= MAX_CONTACT_NAME_LENGTH &&
-    !/[\u0000-\u001f\u007f]/.test(name)
-    ? name
-    : undefined;
+  return name.length <= MAX_CONTACT_NAME_LENGTH ? name : undefined;
 }
 
 /**
@@ -197,7 +196,11 @@ export function parseUpdateContactInput(value: unknown): {
     }
   }
 
-  if (result.email === undefined && result.name === undefined) {
+  if (
+    issues.length === 0 &&
+    result.email === undefined &&
+    result.name === undefined
+  ) {
     issues.push({ field: "body", message: "Provide email or name to update." });
   }
   if (issues.length > 0) throw new AudienceError("VALIDATION_ERROR", issues);

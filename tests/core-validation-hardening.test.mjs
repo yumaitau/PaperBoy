@@ -68,6 +68,36 @@ test("broadcast scheduled_for rejects impossible rollover calendar dates and con
       error instanceof BroadcastError &&
       error.issues.some((issue) => issue.field === "subject"),
   );
+
+  for (const invalidSubject of [
+    "Hello {{{name}}}",
+    "Hello {{__proto__}}",
+    "Hello {{unclosed",
+  ]) {
+    assert.throws(
+      () => parseUpdateBroadcastInput({ subject: invalidSubject }),
+      (error) =>
+        error instanceof BroadcastError &&
+        error.issues.some((issue) => issue.field === "subject"),
+      invalidSubject,
+    );
+  }
+
+  assert.throws(
+    () =>
+      parseUpdateBroadcastInput({
+        html: "<p>{{contact.name}}</p>",
+        subject: "Hi {{contact}}",
+      }),
+    (error) =>
+      error instanceof BroadcastError &&
+      error.issues.some((issue) => issue.field === "html"),
+  );
+
+  assert.equal(
+    parseUpdateBroadcastInput({ subject: "Hi {{contact.name}}" }).subject,
+    "Hi {{contact.name}}",
+  );
 });
 
 test("custom event validation rejects unsupported update fields, control chars, and non-finite numbers", () => {
@@ -116,6 +146,39 @@ test("custom event validation rejects unsupported update fields, control chars, 
     validateEventPayload({ amount: "number" }, { amount: 42 }),
     [],
   );
+
+  for (const validDate of [
+    "2026-10-05",
+    "2028-02-29",
+    "2026-10-05T08:30:00Z",
+    "2026-10-05T08:30:00.123+11:00",
+  ]) {
+    assert.deepEqual(
+      validateEventPayload({ happened_at: "date" }, { happened_at: validDate }),
+      [],
+      validDate,
+    );
+  }
+
+  for (const invalidDate of [
+    "1",
+    "hello 1",
+    "2026-02-29",
+    "2026-02-31",
+    "2026-05-01T25:00:00Z",
+    "2026-05-01T10:00:00+25:00",
+    "2026-05-01 10:00:00",
+    123456,
+  ]) {
+    assert.deepEqual(
+      validateEventPayload(
+        { happened_at: "date" },
+        { happened_at: invalidDate },
+      ),
+      [{ field: "payload.happened_at", message: "Must be a date." }],
+      String(invalidDate),
+    );
+  }
 });
 
 test("automation validation rejects unsupported update fields, huge connection lists, and control-char triggers", () => {

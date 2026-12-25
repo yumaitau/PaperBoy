@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { and, asc, eq, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   apiKeys,
@@ -69,13 +69,11 @@ export function normalizeInviteEmail(value: unknown): string | null {
 }
 
 export function normalizeOrganizationName(value: unknown): string | null {
-  if (typeof value !== "string") return null;
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
+    return null;
+  }
   const name = value.trim();
-  return name.length >= 1 &&
-    name.length <= 120 &&
-    !/[\u0000-\u001f\u007f]/.test(name)
-    ? name
-    : null;
+  return name.length >= 1 && name.length <= 120 ? name : null;
 }
 
 export async function ensureDefaultOrganization(user: UserOrganizationSeed) {
@@ -194,11 +192,21 @@ export async function getActiveOrganizationContext(
   const [user] = await db
     .select({
       activeOrgId: users.activeOrgId,
+      activeOrgName: orgs.name,
+      activeOrgRole: orgMembers.role,
       defaultOrgId: users.defaultOrgId,
       id: users.id,
       name: users.name,
     })
     .from(users)
+    .leftJoin(
+      orgMembers,
+      and(
+        eq(orgMembers.userId, users.id),
+        eq(orgMembers.orgId, users.activeOrgId),
+      ),
+    )
+    .leftJoin(orgs, eq(orgs.id, orgMembers.orgId))
     .where(eq(users.id, userId))
     .limit(1);
 
@@ -206,8 +214,34 @@ export async function getActiveOrganizationContext(
     throw new OrganizationError("USER_NOT_FOUND");
   }
 
+  if (
+    user.defaultOrgId &&
+    user.activeOrgId &&
+    user.activeOrgName &&
+    user.activeOrgRole &&
+    isOrgRole(user.activeOrgRole)
+  ) {
+    return {
+      id: user.activeOrgId,
+      name: user.activeOrgName,
+      role: user.activeOrgRole,
+      userId,
+    };
+  }
+
   const ids = await ensureDefaultOrganization(user);
-  const active = await findOrganizationContext(userId, ids.activeOrgId);
+  const active =
+    ids.activeOrgId === user.activeOrgId &&
+    user.activeOrgName &&
+    user.activeOrgRole &&
+    isOrgRole(user.activeOrgRole)
+      ? {
+          id: ids.activeOrgId,
+          name: user.activeOrgName,
+          role: user.activeOrgRole,
+          userId,
+        }
+      : await findOrganizationContext(userId, ids.activeOrgId);
 
   if (active) {
     return active;
@@ -580,16 +614,25 @@ export async function switchActiveOrganization(input: {
   orgId: string;
   userId: string;
 }) {
-  const membership = await findOrganizationContext(input.userId, input.orgId);
-
-  if (!membership) {
-    throw new OrganizationError("MEMBERSHIP_REQUIRED");
-  }
-
-  await db
+  const membershipCondition = and(
+    eq(orgMembers.userId, input.userId),
+    eq(orgMembers.orgId, input.orgId),
+    inArray(orgMembers.role, ["owner", "admin", "agency", "member"]),
+  );
+  const [updated] = await db
     .update(users)
     .set({ activeOrgId: input.orgId })
-    .where(eq(users.id, input.userId));
+    .where(
+      and(
+        eq(users.id, input.userId),
+        sql`exists (select 1 from ${orgMembers} where ${membershipCondition})`,
+      ),
+    )
+    .returning({ id: users.id });
+
+  if (!updated) {
+    throw new OrganizationError("MEMBERSHIP_REQUIRED");
+  }
 }
 
 export async function renameOrganization(input: {

@@ -39,6 +39,36 @@ test("audience and contact input normalize bounded names and plain addresses", (
     { email: "reader@example.net", name: "Ada" },
   );
   assert.deepEqual(parseUpdateContactInput({ name: "" }), { name: null });
+  assert.throws(
+    () => parseUpdateContactInput({ email: "not-an-email" }),
+    (error) =>
+      error instanceof AudienceError &&
+      error.issues.length === 1 &&
+      error.issues[0].field === "email",
+  );
+  assert.throws(
+    () => parseUpdateContactInput({}),
+    (error) =>
+      error instanceof AudienceError &&
+      error.issues.length === 1 &&
+      error.issues[0].field === "body",
+  );
+  assert.throws(
+    () => parseCreateAudienceInput({ name: "\nWeekly\r\n" }),
+    (error) =>
+      error instanceof AudienceError &&
+      error.issues.some((issue) => issue.field === "name"),
+  );
+  assert.throws(
+    () =>
+      parseCreateContactInput({
+        email: "reader@example.net",
+        name: "\nAda\r\n",
+      }),
+    (error) =>
+      error instanceof AudienceError &&
+      error.issues.some((issue) => issue.field === "name"),
+  );
 });
 
 test("contact CSV validates atomically, supports quotes, and deduplicates by normalized email", () => {

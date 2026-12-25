@@ -90,6 +90,10 @@ function parseHeaderBlocks(content: Buffer, headersOnly = false): HeaderFields[]
     }
 
     currentName = line.slice(0, separator).trim().toLowerCase();
+    if (!currentName) {
+      currentName = null;
+      continue;
+    }
     pushField(current, currentName, line.slice(separator + 1));
   }
 

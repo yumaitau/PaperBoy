@@ -98,44 +98,27 @@ function boundedLimit(limit?: number): number {
     : 100;
 }
 
-async function resolveDefinition(
-  orgId: string,
-  identifier: string,
-): Promise<EventDefinitionRecord> {
-  if (UUID_PATTERN.test(identifier)) {
-    const [row] = await db
-      .select(definitionSelection)
-      .from(customEvents)
-      .where(and(eq(customEvents.id, identifier), eq(customEvents.orgId, orgId)))
-      .limit(1);
-
-    if (!row) {
-      throw new CustomEventError("EVENT_NOT_FOUND");
-    }
-
-    return toDefinition(row);
-  }
-
+function definitionLookupQuery(orgId: string, identifier: string) {
+  const isUuid = UUID_PATTERN.test(identifier);
   const name = identifier.trim();
-  if (!name) {
-    throw new CustomEventError("EVENT_NOT_FOUND");
+  if (!isUuid && !name) {
+    return null;
   }
-  const [row] = await db
+  return db
     .select(definitionSelection)
     .from(customEvents)
     .where(
-      and(
-        eq(customEvents.orgId, orgId),
-        sql`lower(${customEvents.name}) = lower(${name})`,
-      ),
+      isUuid
+        ? and(
+            eq(customEvents.id, identifier),
+            eq(customEvents.orgId, orgId),
+          )
+        : and(
+            eq(customEvents.orgId, orgId),
+            sql`lower(${customEvents.name}) = lower(${name})`,
+          ),
     )
     .limit(1);
-
-  if (!row) {
-    throw new CustomEventError("EVENT_NOT_FOUND");
-  }
-
-  return toDefinition(row);
 }
 
 export async function createEvent(input: {
@@ -197,29 +180,14 @@ export async function getEvent(input: {
   if (!input.actorUserId) {
     throw new CustomEventError("MEMBERSHIP_REQUIRED");
   }
-  const isUuid = UUID_PATTERN.test(input.identifier);
-  const name = input.identifier.trim();
-  if (!isUuid && !name) {
+  const lookup = definitionLookupQuery(input.orgId, input.identifier);
+  if (!lookup) {
     await requireEventsPermission({ ...input, permission: "events.read" });
     throw new CustomEventError("EVENT_NOT_FOUND");
   }
   const [[membership], [row]] = await db.batch([
     eventMembershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
-    db
-      .select(definitionSelection)
-      .from(customEvents)
-      .where(
-        isUuid
-          ? and(
-              eq(customEvents.id, input.identifier),
-              eq(customEvents.orgId, input.orgId),
-            )
-          : and(
-              eq(customEvents.orgId, input.orgId),
-              sql`lower(${customEvents.name}) = lower(${name})`,
-            ),
-      )
-      .limit(1),
+    lookup,
   ]);
   assertEventPermission(membership, "events.read");
   if (!row) {
@@ -234,8 +202,22 @@ export async function updateEvent(input: {
   orgId: string;
   payload: unknown;
 }): Promise<EventDefinitionRecord> {
-  await requireEventsPermission({ ...input, permission: "events.manage" });
-  const resolved = await resolveDefinition(input.orgId, input.identifier);
+  if (!input.actorUserId) {
+    throw new CustomEventError("MEMBERSHIP_REQUIRED");
+  }
+  const lookup = definitionLookupQuery(input.orgId, input.identifier);
+  if (!lookup) {
+    await requireEventsPermission({ ...input, permission: "events.manage" });
+    throw new CustomEventError("EVENT_NOT_FOUND");
+  }
+  const [[membership], [resolved]] = await db.batch([
+    eventMembershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    lookup,
+  ]);
+  assertEventPermission(membership, "events.manage");
+  if (!resolved) {
+    throw new CustomEventError("EVENT_NOT_FOUND");
+  }
   const definition = parseUpdateEventInput(input.payload);
 
   try {
@@ -299,12 +281,25 @@ export async function sendCustomEvent(input: {
   orgId: string;
   payload: unknown;
 }): Promise<EventOccurrenceRecord> {
-  await requireEventsPermission({ ...input, permission: "events.manage" });
-  const definition = parseSendEventInput(input.payload);
+  if (!input.actorUserId) {
+    throw new CustomEventError("MEMBERSHIP_REQUIRED");
+  }
+
+  let definition: ReturnType<typeof parseSendEventInput>;
+  try {
+    definition = parseSendEventInput(input.payload);
+  } catch (error) {
+    await requireEventsPermission({ ...input, permission: "events.manage" });
+    throw error;
+  }
   const now = input.now ?? new Date();
 
   let contactEmail: string | null = null;
 
+  const membershipLookup = eventMembershipQuery({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+  });
   const existingQuery = db
     .select({ id: customEvents.id, name: customEvents.name, schema: customEvents.schema })
     .from(customEvents)
@@ -325,7 +320,8 @@ export async function sendCustomEvent(input: {
     | undefined;
 
   if (definition.contactId) {
-    const [[contact], [foundEvent]] = await db.batch([
+    const [[membership], [contact], [foundEvent]] = await db.batch([
+      membershipLookup,
       db
         .select({ email: contacts.email })
         .from(contacts)
@@ -336,6 +332,8 @@ export async function sendCustomEvent(input: {
       existingQuery,
     ]);
 
+    assertEventPermission(membership, "events.manage");
+
     if (!contact) {
       throw new CustomEventError("VALIDATION_ERROR", [
         { field: "contact_id", message: "No contact with that ID exists in this organization." },
@@ -345,10 +343,15 @@ export async function sendCustomEvent(input: {
     contactEmail = contact.email;
     existing = foundEvent;
   } else {
+    const [[membership], [foundEvent]] = await db.batch([
+      membershipLookup,
+      existingQuery,
+    ]);
+    assertEventPermission(membership, "events.manage");
     if (definition.email) {
       contactEmail = definition.email;
     }
-    [existing] = await existingQuery;
+    existing = foundEvent;
   }
 
   if (existing) {

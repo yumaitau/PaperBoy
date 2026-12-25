@@ -258,7 +258,31 @@ export function parseUpdateBroadcastInput(value: unknown): UpdateBroadcastInput 
         message: `Enter a single-line subject of at most ${MAX_TEMPLATE_SUBJECT_LENGTH} characters.`,
       });
     } else {
-      result.subject = subject;
+      try {
+        previewTemplate(
+          { html: null, subject, text: "Broadcast" },
+          {},
+        );
+        result.subject = subject;
+      } catch (error) {
+        if (error instanceof TemplateError) {
+          const subjectIssues = error.issues.filter(
+            (issue) => issue.field === "subject" || issue.field === "body",
+          );
+          if (subjectIssues.length > 0) {
+            subjectIssues.forEach((issue) => {
+              issues.push({ field: "subject", message: issue.message });
+            });
+          } else {
+            issues.push({
+              field: "subject",
+              message: "Enter a valid broadcast subject template.",
+            });
+          }
+        } else {
+          throw error;
+        }
+      }
     }
   }
 
@@ -278,7 +302,7 @@ export function parseUpdateBroadcastInput(value: unknown): UpdateBroadcastInput 
     } else {
       try {
         previewTemplate(
-          { html: value.html, subject: "Broadcast", text: null },
+          { html: value.html, subject: result.subject ?? "Broadcast", text: null },
           {},
         );
         result.html = value.html;

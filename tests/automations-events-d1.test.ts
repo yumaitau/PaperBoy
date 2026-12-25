@@ -189,15 +189,17 @@ test("custom events trigger enabled automations atomically on D1 with tenant iso
 
 test("organization invite, rename, and remove enforce authorization before validation or target lookup", async () => {
   const orgId = crypto.randomUUID();
+  const secondOrgId = crypto.randomUUID();
   const memberId = crypto.randomUUID();
   const adminId = crypto.randomUUID();
   const outsiderId = crypto.randomUUID();
   await seedOrgUsers(local, {
     members: [
       { orgId, role: "admin", userId: adminId },
+      { orgId: secondOrgId, role: "owner", userId: adminId },
       { orgId, role: "member", userId: memberId },
     ],
-    orgs: [orgId],
+    orgs: [orgId, secondOrgId],
   });
 
   // Member/outsider fail auth before email/role/name validation.
@@ -239,6 +241,50 @@ test("organization invite, rename, and remove enforce authorization before valid
       }),
     ),
   ).toBeInstanceOf(AuthorizationError);
+
+  // Leading/trailing control characters are rejected on organization names.
+  expect(organizations.normalizeOrganizationName("\nWorkspace\r\n")).toBeNull();
+
+  // sendCustomEvent checks authorization before validating an invalid payload.
+  expect(
+    await rejection(
+      sendCustomEvent({
+        actorUserId: memberId,
+        orgId,
+        payload: { event: "" },
+      }),
+    ),
+  ).toBeInstanceOf(AuthorizationError);
+  await expect(
+    sendCustomEvent({
+      actorUserId: outsiderId,
+      orgId,
+      payload: { event: "" },
+    }),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+
+  // getActiveOrganizationContext resolves a provisioned user in a single query,
+  // and switchActiveOrganization enforces membership atomically.
+  await organizations.ensureDefaultOrganization({ id: adminId, name: "Admin" });
+  await organizations.switchActiveOrganization({ orgId: secondOrgId, userId: adminId });
+  await expect(
+    organizations.switchActiveOrganization({ orgId: secondOrgId, userId: outsiderId }),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+
+  let selectCount = 0;
+  const originalSelect = local.db.select.bind(local.db);
+  (local.db as { select: unknown }).select = (...args: Parameters<typeof originalSelect>) => {
+    selectCount += 1;
+    return originalSelect(...args);
+  };
+  try {
+    const context = await organizations.getActiveOrganizationContext(adminId);
+    expect(context.id).toBe(secondOrgId);
+    expect(context.role).toBe("owner");
+    expect(selectCount).toBe(1);
+  } finally {
+    (local.db as { select: unknown }).select = originalSelect;
+  }
 });
 
 test("outbound and received attachment listings sign URLs in constant D1 queries without N+1 lookups", async () => {

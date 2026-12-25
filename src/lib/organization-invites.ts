@@ -15,11 +15,7 @@ import {
 import { findOrganizationById } from "@/lib/organization-reader";
 import { getOutboundProviderSettings } from "@/lib/outbound-providers";
 import { readySenderDomains } from "@/lib/provider-sender-identities";
-import {
-  isOrgRole,
-  requirePermission,
-  type OrgPermission,
-} from "@/lib/authorization";
+import { isOrgRole, requirePermission } from "@/lib/authorization";
 
 export type OrganizationInvitationRecord = {
   createdAt: Date;
@@ -33,34 +29,6 @@ export type OrganizationInviteResult = {
   invitation: OrganizationInvitationRecord;
   queuedId: string | null;
 };
-
-async function requireOrganizationActor(input: {
-  actorUserId: string | null;
-  orgId: string;
-  permission: OrgPermission;
-}): Promise<string> {
-  if (!input.actorUserId) {
-    throw new OrganizationError("MEMBERSHIP_REQUIRED");
-  }
-
-  const [membership] = await db
-    .select({ role: orgMembers.role })
-    .from(orgMembers)
-    .where(
-      and(
-        eq(orgMembers.orgId, input.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
-    .limit(1);
-
-  if (!membership || !isOrgRole(membership.role)) {
-    throw new OrganizationError("MEMBERSHIP_REQUIRED");
-  }
-
-  requirePermission(membership.role, input.permission);
-  return input.actorUserId;
-}
 
 export async function listOrganizationInvitationsForActor(input: {
   actorUserId: string | null;
@@ -111,11 +79,10 @@ export async function inviteAndEmailOrganizationMember(input: {
   orgName?: string;
   role: unknown;
 }): Promise<OrganizationInviteResult> {
-  const actorUserId = await requireOrganizationActor({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "members.invite",
-  });
+  if (!input.actorUserId) {
+    throw new OrganizationError("MEMBERSHIP_REQUIRED");
+  }
+  const actorUserId = input.actorUserId;
   const { invitation, invitationToken } = await inviteOrganizationMember({
     actorUserId,
     email: input.email,
