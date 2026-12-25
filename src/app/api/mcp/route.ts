@@ -36,7 +36,11 @@ function rejectsOrigin(request: Request): boolean {
   }
 
   try {
-    return new URL(origin).origin !== new URL(request.url).origin;
+    const parsedOrigin = new URL(origin);
+    if (parsedOrigin.origin !== origin) {
+      return true;
+    }
+    return parsedOrigin.origin !== new URL(request.url).origin;
   } catch {
     return true;
   }
@@ -61,7 +65,26 @@ async function handleMcpRequest(request: Request) {
     );
   }
 
-  const rawLength = request.headers.get("content-length")?.trim();
+  const rawLengthHeader = request.headers.get("content-length");
+  if (rawLengthHeader !== null && /[\u0000-\u001f\u007f]/.test(rawLengthHeader)) {
+    await request.body?.cancel().catch(() => undefined);
+    return Response.json(
+      {
+        error: {
+          code: "invalid_request",
+          message: "Request headers are invalid.",
+        },
+      },
+      {
+        headers: {
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+        },
+        status: 400,
+      },
+    );
+  }
+  const rawLength = rawLengthHeader?.trim();
   if (rawLength && /^\d+$/.test(rawLength)) {
     const declared = Number(rawLength);
     if (!Number.isFinite(declared) || declared > MAX_EMAIL_JSON_BYTES) {
@@ -91,7 +114,7 @@ async function handleMcpRequest(request: Request) {
   }
 
   let forwardedRequest = request;
-  if (request.method === "POST" && request.body) {
+  if ((request.method === "POST" || request.method === "DELETE") && request.body) {
     let bodyBytes: Uint8Array<ArrayBuffer>;
     try {
       bodyBytes = await readBoundedBytes(request, {

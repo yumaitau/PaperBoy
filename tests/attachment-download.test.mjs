@@ -36,3 +36,28 @@ test("ASCII downloads retain a readable fallback name and sanitize slashes", () 
     );
   }
 });
+
+test("attachment download suppresses referer and sanitizes control-char or oversized media types", () => {
+  const valid = attachmentDownloadResponse({
+    bytes: new Uint8Array(),
+    contentType: "text/plain; charset=utf-8",
+    filename: "note.txt",
+  });
+  assert.equal(valid.headers.get("Content-Type"), "text/plain; charset=utf-8");
+  assert.equal(valid.headers.get("Referrer-Policy"), "no-referrer");
+
+  for (const badType of [
+    "text/plain\r\n; charset=utf-8",
+    "text/plain\n; charset=utf-8",
+    "text/plain\u0000",
+    `text/plain; p=${"a".repeat(260)}`,
+  ]) {
+    const res = attachmentDownloadResponse({
+      bytes: new Uint8Array(),
+      contentType: badType,
+      filename: "note.txt",
+    });
+    assert.equal(res.headers.get("Content-Type"), "application/octet-stream");
+    assert.equal(res.headers.get("Referrer-Policy"), "no-referrer");
+  }
+});

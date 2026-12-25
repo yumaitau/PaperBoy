@@ -46,7 +46,11 @@ export async function runJob(job: JobMessage): Promise<void> {
             workerId: workerId("message"),
           });
           if (result.state === "retry") {
-            await enqueuePendingMessage(result.messageId);
+            await enqueuePendingMessage(result.messageId).catch(() => {
+              console.error(
+                `PaperBoy could not re-enqueue retry for message ${result.messageId}; the cron reconcile will retry it.`,
+              );
+            });
           }
           // "idle" means the row is not due yet or was claimed elsewhere; the
           // claim guard and the cron reconcile make re-dispatch unnecessary.
@@ -72,7 +76,11 @@ export async function runJob(job: JobMessage): Promise<void> {
           workerId: workerId("webhook"),
         });
         if (result.state === "retry") {
-          await enqueuePendingWebhook(result.deliveryId);
+          await enqueuePendingWebhook(result.deliveryId).catch(() => {
+            console.error(
+              `PaperBoy could not re-enqueue retry for webhook ${result.deliveryId}; the cron reconcile will retry it.`,
+            );
+          });
         }
         return;
       }

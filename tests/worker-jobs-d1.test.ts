@@ -138,3 +138,80 @@ test("worker runJob delivers test-sink messages and reconcile dispatches due job
     .where(eq(messages.id, unrelated.id));
   expect(stillQueued?.status).toBe("queued");
 });
+
+test("worker runJob does not throw if queue re-enqueue fails after persisting retry state", async () => {
+  const { orgs, webhookDeliveries, webhookEndpoints } = await import("../src/db/schema");
+  const { createWebhookSigningSecret, encryptWebhookSigningSecret } = await import(
+    "../src/lib/webhook-core"
+  );
+  const orgId = crypto.randomUUID();
+  const endpointId = crypto.randomUUID();
+  const messageId = crypto.randomUUID();
+  const eventId = crypto.randomUUID();
+  const deliveryId = crypto.randomUUID();
+  const key = Buffer.alloc(32, 5);
+  process.env.PAPERBOY_WEBHOOK_ENCRYPTION_KEY = key.toString("base64");
+
+  await local.db.insert(orgs).values({ id: orgId, name: "Webhook retry org" });
+  await local.db.insert(messages).values({
+    from: "sender@example.com",
+    id: messageId,
+    orgId,
+    sentAt: new Date(),
+    status: "sent",
+    subject: "Webhook retry",
+    textBody: "Body",
+    to: ["reader@example.net"],
+  });
+  await local.db.insert(events).values({
+    data: {},
+    id: eventId,
+    messageId,
+    type: "delivered",
+  });
+  const encryptedSecret = encryptWebhookSigningSecret({
+    context: { endpointId, orgId },
+    encryptionKey: key,
+    secret: createWebhookSigningSecret(),
+  });
+  await local.db.insert(webhookEndpoints).values({
+    enabled: true,
+    encryptedSecret,
+    id: endpointId,
+    orgId,
+    url: "http://127.0.0.1:1/unreachable",
+  });
+  await local.db.insert(webhookDeliveries).values({
+    body: JSON.stringify({
+      created_at: new Date().toISOString(),
+      data: { email_id: messageId, environment: "test" },
+      type: "email.delivered",
+    }),
+    encryptedSecret,
+    endpointId,
+    eventId,
+    id: deliveryId,
+    nextAttemptAt: new Date(Date.now() - 1_000),
+    orgId,
+    status: "queued",
+    url: "http://127.0.0.1:1/unreachable",
+  });
+
+  // Producer throws on send (simulating transient Cloudflare Queue error).
+  setJobQueueProducer({
+    async send() {
+      throw new Error("queue temporarily unavailable");
+    },
+  });
+
+  await expect(
+    runJob({ deliveryId, kind: "webhook" }),
+  ).resolves.toBeUndefined();
+
+  const [retried] = await local.db
+    .select({ attemptCount: webhookDeliveries.attemptCount, status: webhookDeliveries.status })
+    .from(webhookDeliveries)
+    .where(eq(webhookDeliveries.id, deliveryId));
+  expect(retried?.status).toBe("queued");
+  expect(retried?.attemptCount).toBe(1);
+});

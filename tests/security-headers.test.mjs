@@ -76,6 +76,41 @@ test("withSecurityHeaders handles null-body and WebSocket responses safely", () 
   );
 });
 
+test("withSecurityHeaders enforces Referrer-Policy: no-referrer on token-bearing public paths", () => {
+  for (const path of [
+    "/share/pbshare_v1.tok.sig",
+    "/invite/11111111-1111-4111-8111-111111111111",
+    "/unsubscribe?token=secret",
+    "/api/v1/attachments/download?token=secret",
+    "/api/v1/shared/pbshare_v1.tok.sig",
+    "/o/11111111-1111-4111-8111-111111111111/sig.gif",
+    "/c/11111111-1111-4111-8111-111111111111/sig?u=https://example.com",
+  ]) {
+    const response = withSecurityHeaders(
+      new Request(`https://paperboy.example${path}`),
+      new Response("ok", { status: 200 }),
+    );
+    assert.equal(
+      response.headers.get("referrer-policy"),
+      "no-referrer",
+      `expected no-referrer for ${path}`,
+    );
+  }
+
+  // Unrelated paths keep the baseline referrer policy.
+  for (const path of ["/app", "/api/v1/emails", "/shared-notes", "/unsubscribed"]) {
+    const response = withSecurityHeaders(
+      new Request(`https://paperboy.example${path}`),
+      new Response("ok", { status: 200 }),
+    );
+    assert.equal(
+      response.headers.get("referrer-policy"),
+      "strict-origin-when-cross-origin",
+      `expected baseline policy for ${path}`,
+    );
+  }
+});
+
 test("worker fetch handler applies withSecurityHeaders to all HTTP responses", async () => {
   const source = await readFile(
     new URL("../worker/index.ts", import.meta.url),

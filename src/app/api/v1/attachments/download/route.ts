@@ -7,6 +7,7 @@ import {
 
 const ERROR_HEADERS = {
   "Cache-Control": "no-store",
+  "Referrer-Policy": "no-referrer",
   "X-Content-Type-Options": "nosniff",
 } as const;
 
