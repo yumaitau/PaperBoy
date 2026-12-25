@@ -47,8 +47,11 @@ export const postgresAwsSesQuotaGuard: AwsSesQuotaGuard = {
       ),
     ]);
 
+    const startedAtMs = Date.now();
     for (let attempt = 0; attempt < MAX_RESERVE_ATTEMPTS; attempt += 1) {
-      const databaseNow = new Date();
+      const databaseNow = new Date(
+        input.now.getTime() + Math.max(0, Date.now() - startedAtMs),
+      );
       const observationBoundary = new Date(
         Math.min(input.snapshot.observedAt.getTime(), databaseNow.getTime()),
       );

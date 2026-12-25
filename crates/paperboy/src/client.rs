@@ -25,6 +25,12 @@ fn redirect_policy() -> RedirectPolicy {
             && attempt.url().scheme() != "https"
         {
             attempt.error("refusing redirect from HTTPS to non-HTTPS URL")
+        } else if attempt
+            .previous()
+            .first()
+            .is_some_and(|initial| attempt.url().host_str() != initial.host_str())
+        {
+            attempt.error("refusing cross-host redirect")
         } else {
             attempt.follow()
         }
@@ -184,9 +190,20 @@ impl PaperBoyClient {
 }
 
 pub fn endpoint_base(value: &str) -> Result<String> {
+    if value.is_empty()
+        || value != value.trim()
+        || value.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
+    {
+        return Err(anyhow!(
+            "PAPERBOY_BASE_URL must not contain leading/trailing whitespace or control characters"
+        ));
+    }
     let url = reqwest::Url::parse(value).context("PAPERBOY_BASE_URL must be an absolute HTTP(S) URL")?;
     if url.scheme() != "http" && url.scheme() != "https" {
         return Err(anyhow!("PAPERBOY_BASE_URL must be HTTP or HTTPS"));
+    }
+    if url.host_str().is_none_or(str::is_empty) {
+        return Err(anyhow!("PAPERBOY_BASE_URL must include a hostname"));
     }
     if !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some()
     {
@@ -234,6 +251,9 @@ mod tests {
         );
         assert!(endpoint_base("https://user:secret@paperboy.example").is_err());
         assert!(endpoint_base("file:///tmp").is_err());
+        assert!(endpoint_base(" https://paperboy.example").is_err());
+        assert!(endpoint_base("https://paperboy.example\r\n").is_err());
+        assert!(endpoint_base("https://:443").is_err());
     }
 
     #[test]

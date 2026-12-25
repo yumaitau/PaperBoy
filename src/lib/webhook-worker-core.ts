@@ -125,7 +125,9 @@ type DohAnswer = { data?: unknown; type?: unknown };
 type DohResponse = { Answer?: DohAnswer[]; Status?: unknown };
 
 async function readBoundedDohJson(response: Response): Promise<unknown> {
-  const contentLength = Number(response.headers.get("content-length"));
+  const rawLength = response.headers.get("content-length")?.trim();
+  const contentLength =
+    rawLength && /^\d+$/.test(rawLength) ? Number(rawLength) : Number.NaN;
   if (
     Number.isFinite(contentLength) &&
     contentLength > MAX_DOH_RESPONSE_BYTES
@@ -166,7 +168,9 @@ async function readBoundedDohJson(response: Response): Promise<unknown> {
     combined.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return JSON.parse(new TextDecoder().decode(combined)) as unknown;
+  return JSON.parse(
+    new TextDecoder("utf-8", { fatal: true }).decode(combined),
+  ) as unknown;
 }
 
 /**

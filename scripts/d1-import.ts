@@ -31,6 +31,7 @@ async function call(body: Record<string, unknown>) {
     body: JSON.stringify(body),
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     method: "POST",
+    redirect: "error",
     signal: AbortSignal.timeout(API_TIMEOUT_MS),
   });
   const text = await response.text();
@@ -63,9 +64,19 @@ if (typeof init.filename !== "string" || !init.filename) {
   throw new Error("D1 import init did not return a filename.");
 }
 if (typeof init.upload_url === "string") {
-  const upload = await fetch(init.upload_url, {
+  let uploadUrl: URL;
+  try {
+    uploadUrl = new URL(init.upload_url);
+  } catch {
+    throw new Error("D1 import init returned an invalid upload URL.");
+  }
+  if (uploadUrl.protocol !== "https:" || uploadUrl.username || uploadUrl.password) {
+    throw new Error("D1 import init returned an unsafe upload URL.");
+  }
+  const upload = await fetch(uploadUrl.toString(), {
     body: sql,
     method: "PUT",
+    redirect: "error",
     signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
   });
   if (!upload.ok) throw new Error(`upload failed: HTTP ${upload.status}`);

@@ -194,3 +194,33 @@ fn empty_or_control_path_ids_and_invalid_timeouts_are_rejected() {
 
     assert!(read_bounded_text_file(Path::new(".")).is_err());
 }
+
+#[test]
+fn client_refuses_cross_host_redirects() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut headers = Vec::new();
+        let mut byte = [0];
+        while !headers.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut byte).unwrap();
+            headers.push(byte[0]);
+        }
+        stream
+            .write_all(
+                b"HTTP/1.1 302 Found\r\nLocation: https://evil.example/steal\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+            .unwrap();
+    });
+    let client = PaperBoyClient::new(&endpoint, "test-key").unwrap();
+    let err = client.get("/api/v1/templates").unwrap_err();
+    assert!(
+        format!("{err:#}").contains("cross-host redirect"),
+        "unexpected error: {err:#}"
+    );
+    server.join().unwrap();
+}

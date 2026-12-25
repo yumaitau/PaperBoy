@@ -98,4 +98,10 @@ test("worker runJob delivers test-sink messages and reconcile dispatches due job
   await expect(
     runJob({ deliveryId: crypto.randomUUID(), kind: "webhook" }),
   ).resolves.toBeUndefined();
+
+  // Poison-pill non-object or unknown job payloads exit safely without throwing.
+  await expect(runJob(null as unknown as JobMessage)).resolves.toBeUndefined();
+  await expect(
+    runJob({ kind: "unknown" } as unknown as JobMessage),
+  ).resolves.toBeUndefined();
 });

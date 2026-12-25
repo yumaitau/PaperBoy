@@ -70,11 +70,6 @@ async function readBoundedText(
 export async function handleInboundEmail(
   message: InboundEmailMessage,
 ): Promise<void> {
-  if (message.rawSize > MAX_INBOUND_RAW_BYTES) {
-    message.setReject("Message exceeds the PaperBoy inbound size limit.");
-    return;
-  }
-
   const parsedTo = parseEmailAddressField(message.to);
   const recipientDomain = parsedTo?.domain ?? "?";
   // Outcome log: recipient domain and result only, never addresses or content.
@@ -82,6 +77,12 @@ export async function handleInboundEmail(
     console.log(
       JSON.stringify({ inbound: result, domain: recipientDomain, ...(detail ? { detail } : {}) }),
     );
+
+  if (message.rawSize > MAX_INBOUND_RAW_BYTES) {
+    outcome("rejected", "message exceeds inbound size limit");
+    message.setReject("Message exceeds the PaperBoy inbound size limit.");
+    return;
+  }
 
   if (!parsedTo) {
     outcome("rejected", "invalid envelope recipient");

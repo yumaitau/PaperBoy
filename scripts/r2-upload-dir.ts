@@ -18,7 +18,13 @@ if (!bucket || !root || !token || !account) {
   console.error("usage: cf-vault bun scripts/r2-upload-dir.ts <bucket> <local-dir>");
   process.exit(64);
 }
-if (!lstatSync(root).isDirectory()) {
+let isDirectory = false;
+try {
+  isDirectory = lstatSync(root).isDirectory();
+} catch {
+  isDirectory = false;
+}
+if (!isDirectory) {
   console.error(`local-dir must be an existing directory: ${root}`);
   process.exit(64);
 }
@@ -52,6 +58,7 @@ for (const path of walk(root)) {
       "content-type": "application/octet-stream",
     },
     method: "PUT",
+    redirect: "error",
     signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
   });
   const json = (await response.json().catch(() => ({}))) as {

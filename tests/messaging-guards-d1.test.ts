@@ -405,4 +405,24 @@ describe("Amazon SES quota guard", () => {
     ).toBe(true);
     expect(capped.filter((result) => "scheduledAt" in result).length).toBeGreaterThan(0);
   });
+
+  test("reservations anchor slot timing to caller-supplied now", async () => {
+    const fixedNow = new Date("2026-09-15T12:00:00.000Z");
+    const fixedScope = "b".repeat(64);
+    const result = await postgresAwsSesQuotaGuard.reserve({
+      now: fixedNow,
+      recipientCount: 8,
+      reservationKey: keyOf("anchored-clock"),
+      scopeHash: fixedScope,
+      snapshot: {
+        max24HourSend: 1_000,
+        maxSendRate: 10,
+        observedAt: new Date(fixedNow.getTime() - 1_000),
+        sentLast24Hours: 0,
+      },
+    });
+    expect("scheduledAt" in result).toBe(true);
+    const scheduled = (result as { scheduledAt: Date }).scheduledAt.getTime();
+    expect(Math.abs(scheduled - fixedNow.getTime())).toBeLessThan(5_000);
+  });
 });
