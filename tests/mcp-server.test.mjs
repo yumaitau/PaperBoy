@@ -3582,6 +3582,9 @@ test("MCP tools enforce scope before base64 decode and map domain/audience error
         queue: async () => {
           throw new DomainError("MEMBERSHIP_REQUIRED");
         },
+        queueBatch: async () => {
+          throw new TemplateError("MEMBERSHIP_REQUIRED");
+        },
       }),
     }),
     async (client) => {
@@ -3606,6 +3609,26 @@ test("MCP tools enforce scope before base64 decode and map domain/audience error
       assert.equal(sendMembershipError.isError, true);
       assert.match(
         sendMembershipError.content[0].text,
+        /current organization member/i,
+      );
+
+      // TemplateError MEMBERSHIP_REQUIRED does not fall through to validation_error.
+      const batchTemplateMembershipError = await client.callTool({
+        arguments: {
+          emails: [
+            {
+              from: "sender@example.com",
+              subject: "Hello",
+              text: "Hi",
+              to: "reader@example.net",
+            },
+          ],
+        },
+        name: "paperboy_send_email_batch",
+      });
+      assert.equal(batchTemplateMembershipError.isError, true);
+      assert.match(
+        batchTemplateMembershipError.content[0].text,
         /current organization member/i,
       );
 

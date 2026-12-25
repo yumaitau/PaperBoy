@@ -104,26 +104,35 @@ function validTemplateSyntax(source: string): boolean {
   }
 
   let cursor = 0;
-  const matcher = /{{([\s\S]*?)}}/g;
 
-  for (const match of source.matchAll(matcher)) {
-    const index = match.index;
-    const between = source.slice(cursor, index);
-    const path = match[1].trim();
+  while (cursor < source.length) {
+    const open = source.indexOf("{{", cursor);
+    const strayClose = source.indexOf("}}", cursor);
 
-    if (
-      between.includes("{{") ||
-      between.includes("}}") ||
-      !validVariablePath(path)
-    ) {
+    if (open === -1) {
+      return strayClose === -1;
+    }
+
+    if (strayClose !== -1 && strayClose < open) {
       return false;
     }
 
-    cursor = index + match[0].length;
+    const close = source.indexOf("}}", open + 2);
+
+    if (close === -1) {
+      return false;
+    }
+
+    const inner = source.slice(open + 2, close);
+
+    if (inner.includes("{{") || !validVariablePath(inner.trim())) {
+      return false;
+    }
+
+    cursor = close + 2;
   }
 
-  const tail = source.slice(cursor);
-  return !tail.includes("{{") && !tail.includes("}}");
+  return true;
 }
 
 function variablePathsFromSources(sources: Array<string | null>): string[] {
@@ -301,7 +310,15 @@ function parseBody(
     return null;
   }
 
-  if (value.trim().length === 0 || value.length > MAX_TEMPLATE_BODY_LENGTH) {
+  if (value.length > MAX_TEMPLATE_BODY_LENGTH) {
+    issues.push({
+      field,
+      message: "Must be non-empty and no larger than 2 MiB.",
+    });
+    return value;
+  }
+
+  if (value.trim().length === 0) {
     issues.push({
       field,
       message: "Must be non-empty and no larger than 2 MiB.",
@@ -364,9 +381,15 @@ function definitionFromValues(input: {
   }
 
   const variables = variablePathsFromSources([
-    definition.subject,
-    definition.html,
-    definition.text,
+    definition.subject.length <= MAX_TEMPLATE_SUBJECT_LENGTH
+      ? definition.subject
+      : null,
+    definition.html && definition.html.length <= MAX_TEMPLATE_BODY_LENGTH
+      ? definition.html
+      : null,
+    definition.text && definition.text.length <= MAX_TEMPLATE_BODY_LENGTH
+      ? definition.text
+      : null,
   ]);
   validateVariableRelationships(
     variables,
@@ -494,9 +517,11 @@ function validateTemplateData(data: unknown): Record<string, unknown> {
   const issues: TemplateValidationIssue[] = [];
   const seen = new WeakSet<object>();
   let nodes = 0;
+  let rawChars = 0;
+  let exceedsDataLimit = false;
 
   function visit(value: unknown, path: string, depth: number): void {
-    if (issues.length >= 25) {
+    if (issues.length >= 25 || exceedsDataLimit) {
       return;
     }
 
@@ -515,6 +540,10 @@ function validateTemplateData(data: unknown): Record<string, unknown> {
     }
 
     if (typeof value === "string") {
+      rawChars += value.length;
+      if (rawChars > MAX_TEMPLATE_DATA_BYTES) {
+        exceedsDataLimit = true;
+      }
       return;
     }
 
@@ -564,6 +593,12 @@ function validateTemplateData(data: unknown): Record<string, unknown> {
         continue;
       }
 
+      rawChars += key.length;
+      if (rawChars > MAX_TEMPLATE_DATA_BYTES) {
+        exceedsDataLimit = true;
+        break;
+      }
+
       visit(child, childPath, depth + 1);
     }
 
@@ -574,7 +609,8 @@ function validateTemplateData(data: unknown): Record<string, unknown> {
 
   if (
     issues.length === 0 &&
-    Buffer.byteLength(JSON.stringify(data), "utf8") > MAX_TEMPLATE_DATA_BYTES
+    (exceedsDataLimit ||
+      Buffer.byteLength(JSON.stringify(data), "utf8") > MAX_TEMPLATE_DATA_BYTES)
   ) {
     issues.push({
       field: "data",

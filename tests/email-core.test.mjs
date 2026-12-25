@@ -473,3 +473,39 @@ test("oversized to arrays cap per-recipient validation issues at 50 entries", ()
       error.issues.length <= 51,
   );
 });
+
+test("attachment aggregate byte cap is enforced even when filename metadata is invalid", () => {
+  const chunk = Buffer.alloc(6 * 1024 * 1024, 0x61).toString("base64");
+  assert.throws(
+    () =>
+      parseSendEmailInput({
+        attachments: [
+          { content: chunk, content_type: "application/octet-stream", filename: null },
+          { content: chunk, content_type: "application/octet-stream", filename: null },
+        ],
+        from: "sender@example.com",
+        subject: "Hello",
+        text: "Body",
+        to: "reader@example.com",
+      }),
+    (error) =>
+      error instanceof EmailError && error.code === "ATTACHMENTS_TOO_LARGE",
+  );
+
+  assert.throws(
+    () =>
+      parseSendEmailInput({
+        attachments: [
+          { content: "abc", content_type: "text/plain", filename: "note.txt" },
+        ],
+        from: "sender@example.com",
+        subject: "Hello",
+        text: "Body",
+        to: "reader@example.com",
+      }),
+    (error) =>
+      error instanceof EmailError &&
+      error.code === "VALIDATION_ERROR" &&
+      error.issues.some((issue) => issue.field === "attachments.0.content"),
+  );
+});

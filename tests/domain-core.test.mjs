@@ -21,6 +21,11 @@ test("sending domains are canonical ASCII hostnames", () => {
   assert.equal(normalizeSendingDomain("bad_label.example"), null);
   assert.equal(normalizeSendingDomain("example.com\r\n"), null);
   assert.equal(normalizeSendingDomain("example.com\t"), null);
+  // IDN labels that are <= 253 UTF-16 chars but expand past 253 ASCII chars in Punycode must be rejected.
+  const longUnicodeLabel = "ä".repeat(20); // expands to 28 ASCII chars ("xn--" + 20 + "-...")
+  const expandedOver253 = `${Array.from({ length: 10 }, () => longUnicodeLabel).join(".")}.com`;
+  assert.ok(expandedOver253.length <= 253);
+  assert.equal(normalizeSendingDomain(expandedOver253), null);
 });
 
 test("DNS instructions are deterministic and do not fake DKIM material", () => {

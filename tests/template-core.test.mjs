@@ -305,3 +305,39 @@ test("rejects control characters in template subjects and rendered subject varia
       error.issues.some((issue) => issue.field === "required_variables.0"),
   );
 });
+
+test("template syntax validation rejects stray braces and runs in linear time on pathological unclosed tokens", () => {
+  for (const bad of ["Hello }} world", "{{reader.name}} }}", "{{a {{b}}"]) {
+    assert.throws(
+      () =>
+        parseCreateTemplateInput({
+          name: "Stray braces",
+          subject: "Hi",
+          text: bad,
+        }),
+      (error) =>
+        error instanceof TemplateError &&
+        error.code === "VALIDATION_ERROR" &&
+        error.issues.some((issue) => issue.field === "text"),
+    );
+  }
+
+  const pathological = "{{".repeat(100_000);
+  const startedAt = performance.now();
+  assert.throws(
+    () =>
+      parseCreateTemplateInput({
+        name: "Pathological braces",
+        subject: "Hi",
+        text: pathological,
+      }),
+    (error) =>
+      error instanceof TemplateError &&
+      error.code === "VALIDATION_ERROR" &&
+      error.issues.some((issue) => issue.field === "text"),
+  );
+  assert.ok(
+    performance.now() - startedAt < 500,
+    "validTemplateSyntax must stay linear on repeated unclosed tokens",
+  );
+});

@@ -95,7 +95,7 @@ export function normalizeSendingDomain(value: unknown): string | null {
 
   const ascii = domainToASCII(input);
 
-  if (!ascii || isIP(ascii) !== 0) {
+  if (!ascii || ascii.length > 253 || isIP(ascii) !== 0) {
     return null;
   }
 

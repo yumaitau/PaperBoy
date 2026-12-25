@@ -564,6 +564,11 @@ function parseAttachments(
       });
     } else if (content.length > MAX_ATTACHMENT_BASE64_LENGTH) {
       throw new EmailError("ATTACHMENTS_TOO_LARGE");
+    } else if (content.length % 4 !== 0) {
+      issues.push({
+        field: `attachments.${index}.content`,
+        message: "Provide canonical Base64 file content.",
+      });
     } else {
       decoded = Buffer.from(content, "base64");
 
@@ -576,6 +581,11 @@ function parseAttachments(
           message: "Provide canonical Base64 file content.",
         });
         decoded = null;
+      } else {
+        totalBytes += decoded.length;
+        if (totalBytes > MAX_ATTACHMENT_BYTES) {
+          throw new EmailError("ATTACHMENTS_TOO_LARGE");
+        }
       }
     }
 
@@ -629,12 +639,6 @@ function parseAttachments(
       typeof filename === "string" &&
       typeof contentType === "string"
     ) {
-      totalBytes += decoded.length;
-
-      if (totalBytes > MAX_ATTACHMENT_BYTES) {
-        throw new EmailError("ATTACHMENTS_TOO_LARGE");
-      }
-
       attachments.push({
         content: decoded,
         contentId: normalizedContentId,

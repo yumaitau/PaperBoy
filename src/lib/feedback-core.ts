@@ -10,6 +10,8 @@ import { normalizeEmailAddress } from "@/lib/email-core";
 export const MAX_FEEDBACK_REPORT_BYTES = 10 * 1024 * 1024;
 export const MAX_FEEDBACK_REPORT_BASE64_LENGTH =
   Math.ceil(MAX_FEEDBACK_REPORT_BYTES / 3) * 4;
+const MAX_ORIGINAL_HEADERS_BYTES = 64 * 1024;
+const MAX_ORIGINAL_MESSAGE_PARTS = 10;
 
 export const FEEDBACK_CLASSIFICATIONS = [
   "hard_bounce",
@@ -58,10 +60,30 @@ function pushField(fields: HeaderFields, name: string, value: string): void {
   }
 }
 
+function headerBlockBuffer(content: Buffer, maxBytes: number): Buffer {
+  const limit = Math.min(content.length, maxBytes);
+  let lineStart = 0;
+
+  for (let index = 0; index < limit; index += 1) {
+    if (content[index] !== 0x0a) continue;
+    const lineEnd =
+      index > lineStart && content[index - 1] === 0x0d ? index - 1 : index;
+    if (lineEnd === lineStart) {
+      return content.subarray(0, lineStart);
+    }
+    lineStart = index + 1;
+  }
+
+  return content.subarray(0, limit);
+}
+
 function parseHeaderBlocks(content: Buffer, headersOnly = false): HeaderFields[] {
   const blocks: HeaderFields[] = [];
   let current = new Map<string, string[]>();
   let currentName: string | null = null;
+  const source = headersOnly
+    ? headerBlockBuffer(content, MAX_ORIGINAL_HEADERS_BYTES)
+    : content;
 
   const finish = () => {
     if (current.size > 0) {
@@ -71,7 +93,7 @@ function parseHeaderBlocks(content: Buffer, headersOnly = false): HeaderFields[]
     currentName = null;
   };
 
-  for (const line of content.toString("utf8").split(/\r?\n/)) {
+  for (const line of source.toString("utf8").split(/\r?\n/)) {
     if (line.length === 0) {
       finish();
       if (headersOnly) break;
@@ -139,9 +161,10 @@ async function originalMessageMetadata(mail: ParsedMail): Promise<{
 }> {
   const messageIds: string[] = [];
   const recipients: string[] = [];
+  let originalParts = 0;
   const parserOptions = {
     keepDeliveryStatus: true,
-    maxHtmlLengthToParse: MAX_FEEDBACK_REPORT_BYTES,
+    maxHtmlLengthToParse: MAX_ORIGINAL_HEADERS_BYTES,
     skipHtmlToText: true,
     skipImageLinks: true,
     skipTextLinks: true,
@@ -168,9 +191,21 @@ async function originalMessageMetadata(mail: ParsedMail): Promise<{
       continue;
     }
 
-    messageIds.push(...correlationMessageIds(parseHeaderBlocks(attachment.content, true)));
+    originalParts += 1;
+    if (originalParts > MAX_ORIGINAL_MESSAGE_PARTS) {
+      throw new FeedbackError("INVALID_REPORT");
+    }
+
+    const headerSlice = headerBlockBuffer(
+      attachment.content,
+      MAX_ORIGINAL_HEADERS_BYTES,
+    );
+    messageIds.push(...correlationMessageIds(parseHeaderBlocks(headerSlice, true)));
     try {
-      const original = await simpleParser(attachment.content, parserOptions);
+      const original = await simpleParser(
+        Buffer.concat([headerSlice, Buffer.from("\r\n\r\n", "ascii")]),
+        parserOptions,
+      );
       recipients.push(
         ...[
           ...addressValues(original.to),

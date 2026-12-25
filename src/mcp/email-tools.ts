@@ -497,7 +497,12 @@ function errorDetails(error: unknown) {
             message: "Correct the invalid email fields and try again.",
         };
   } else if (error instanceof TemplateError) {
-    if (error.code === "TEMPLATE_NOT_FOUND") {
+    if (error.code === "MEMBERSHIP_REQUIRED") {
+      details = {
+        code: "membership_required",
+        message: "Create a new API key from a current organization member.",
+      };
+    } else if (error.code === "TEMPLATE_NOT_FOUND") {
       details = {
         code: "template_not_found",
         message: "No template with that ID exists in this organization.",

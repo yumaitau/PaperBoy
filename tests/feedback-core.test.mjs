@@ -200,3 +200,33 @@ test("DSN Action: delayed stays soft_bounce even with 5.x status and UUIDv7 corr
     (error) => error instanceof FeedbackError && error.code === "INVALID_REPORT",
   );
 });
+
+test("feedback reports reject excessive embedded original-message parts and ignore huge embedded bodies", async () => {
+  const raw = (await fixture("complaint")).toString("utf8");
+  const expected = (await parseFeedbackReport(Buffer.from(raw))).outcomes;
+
+  const hugeBody = `${"Line of embedded message body text.\r\n".repeat(40_000)}`;
+  const withHugeBody = raw.replace("Example body.", hugeBody);
+  const parsed = await parseFeedbackReport(Buffer.from(withHugeBody));
+  assert.deepEqual(parsed.outcomes, expected);
+
+  const manyOriginals = Array.from(
+    { length: 12 },
+    () =>
+      [
+        "--arf-boundary",
+        "Content-Type: message/rfc822",
+        "",
+        "From: sender@example.com",
+        "To: complaint@example.net",
+        "Message-ID: <33333333-3333-4333-8333-333333333333@example.com>",
+        "",
+        "Body",
+      ].join("\r\n"),
+  ).join("\r\n");
+  const overOriginalLimit = raw.replace("--arf-boundary--", `${manyOriginals}\r\n--arf-boundary--`);
+  await assert.rejects(
+    () => parseFeedbackReport(Buffer.from(overOriginalLimit)),
+    (error) => error instanceof FeedbackError && error.code === "INVALID_REPORT",
+  );
+});

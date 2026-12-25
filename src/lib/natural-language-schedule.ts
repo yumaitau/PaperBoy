@@ -163,6 +163,8 @@ export function parseNaturalLanguageSchedule(
     Date.UTC(localParts.year, localParts.month - 1, localParts.day),
   );
   if (
+    localParts.year < 1970 ||
+    localParts.year > 9999 ||
     calendarCheck.getUTCFullYear() !== localParts.year ||
     calendarCheck.getUTCMonth() !== localParts.month - 1 ||
     calendarCheck.getUTCDate() !== localParts.day ||
