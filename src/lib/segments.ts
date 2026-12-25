@@ -2174,6 +2174,9 @@ export async function createContactImport(input: {
     throw error;
   }
   const now = input.now ?? new Date();
+  if (!Number.isFinite(now.getTime())) {
+    throw new RangeError("Contact import timestamp must be a valid date.");
+  }
   const importId = crypto.randomUUID();
   const actorCanManage = actorHasSegmentPermission(input, "audiences.manage");
 
@@ -2293,7 +2296,14 @@ export async function createContactImport(input: {
       l: string | null;
       u: number | null;
     }> = [];
-    const statements: BatchStatement[] = [];
+    const updates: Array<{
+      f: string | null;
+      i: string;
+      l: string | null;
+      u: number | null;
+    }> = [];
+    const hasFirstName = Object.hasOwn(columnMap, "first_name");
+    const hasLastName = Object.hasOwn(columnMap, "last_name");
     const touched: string[] = [];
     for (const row of rows) {
       const emailKey = row.email.toLowerCase();
@@ -2315,29 +2325,30 @@ export async function createContactImport(input: {
       } else if (definition.onConflict === "skip") {
         skipped += 1;
       } else {
-        statements.push(
-          db
-            .update(contacts)
-            .set({
-              ...(Object.hasOwn(columnMap, "first_name") ? { firstName: row.firstName } : {}),
-              ...(Object.hasOwn(columnMap, "last_name") ? { lastName: row.lastName } : {}),
-              ...(isUnsubscribed && !existing.unsubscribedAt
-                ? { unsubscribedAt: now }
-                : {}),
-              updatedAt: now,
-            })
-            .where(
-              and(
-                eq(contacts.id, existing.id),
-                eq(contacts.orgId, input.orgId),
-                actorCanManage,
-              ),
-            ),
-        );
+        updates.push({
+          f: hasFirstName ? row.firstName : null,
+          i: existing.id,
+          l: hasLastName ? row.lastName : null,
+          u: isUnsubscribed && !existing.unsubscribedAt ? now.getTime() : null,
+        });
         touched.push(existing.id);
         updated += 1;
       }
     }
+
+    const updateStatements: BatchStatement[] = jsonChunks(updates).map((chunk) =>
+      db.run(sql`
+        update ${contacts}
+        set first_name = case when ${hasFirstName ? 1 : 0} = 1 then json_extract(src.value, '$.f') else ${contacts.firstName} end,
+            last_name = case when ${hasLastName ? 1 : 0} = 1 then json_extract(src.value, '$.l') else ${contacts.lastName} end,
+            unsubscribed_at = coalesce(${contacts.unsubscribedAt}, json_extract(src.value, '$.u')),
+            updated_at = ${now.getTime()}
+        from json_each(${chunk}) as src
+        where ${contacts.id} = json_extract(src.value, '$.i')
+          and ${contacts.orgId} = ${input.orgId}
+          and ${actorCanManage}
+      `),
+    );
 
     // Re-check actor permission atomically with contacts, links, and import counts.
     const writeBatch: BatchStatement[] = [
@@ -2373,7 +2384,7 @@ export async function createContactImport(input: {
           where ${actorCanManage}
         `),
       ),
-      ...statements,
+      ...updateStatements,
       ...attachStatements(
         input.orgId,
         touched,

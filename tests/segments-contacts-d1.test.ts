@@ -679,3 +679,75 @@ test("contact property, top-level contact, and membership removals fail closed o
     "trimmed@example.net",
   ]);
 });
+
+test("createContactImport bulk-updates >100 existing contacts in constant statements while preserving unmapped columns", async () => {
+  const initialCsv = [
+    "email,first_name,last_name",
+    ...Array.from({ length: 110 }, (_, i) => `segbulk-${i}@example.net,Old${i},KeepLast${i}`),
+  ].join("\n");
+  await createContactImport({
+    actorUserId: adminId,
+    now: new Date("2026-10-01T00:00:00.000Z"),
+    orgId,
+    payload: { csv: initialCsv },
+  });
+
+  // Second import maps only email + first_name + unsubscribed; last_name must stay untouched.
+  const updateCsv = [
+    "email,first_name,unsubscribed",
+    ...Array.from({ length: 110 }, (_, i) =>
+      `segbulk-${i}@example.net,New${i},${i === 0 ? "true" : "false"}`,
+    ),
+  ].join("\n");
+
+  const batchStatementCounts: number[] = [];
+  const originalBatch = local.db.batch.bind(local.db);
+  (local.db as unknown as { batch: typeof local.db.batch }).batch = (async (
+    statements: Parameters<typeof local.db.batch>[0],
+  ) => {
+    batchStatementCounts.push(statements.length);
+    return originalBatch(statements);
+  }) as unknown as typeof local.db.batch;
+
+  try {
+    const updatedImport = await createContactImport({
+      actorUserId: adminId,
+      now: new Date("2026-10-02T00:00:00.000Z"),
+      orgId,
+      payload: { csv: updateCsv, on_conflict: "upsert" },
+    });
+    expect(updatedImport.status).toBe("completed");
+    expect(updatedImport.updatedRows).toBe(110);
+    // Write batch must use chunked bulk UPDATE, not 110 individual statements.
+    expect(Math.max(...batchStatementCounts)).toBeLessThanOrEqual(10);
+  } finally {
+    (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
+  }
+
+  const first = await getTopLevelContact({
+    actorUserId: adminId,
+    contactId: "segbulk-0@example.net",
+    orgId,
+  });
+  expect(first.firstName).toBe("New0");
+  expect(first.lastName).toBe("KeepLast0");
+  expect(first.unsubscribedAt?.toISOString()).toBe("2026-10-02T00:00:00.000Z");
+
+  const last = await getTopLevelContact({
+    actorUserId: adminId,
+    contactId: "segbulk-109@example.net",
+    orgId,
+  });
+  expect(last.firstName).toBe("New109");
+  expect(last.lastName).toBe("KeepLast109");
+  expect(last.unsubscribedAt).toBeNull();
+
+  await expect(
+    createContactImport({
+      actorUserId: adminId,
+      now: new Date("invalid"),
+      orgId,
+      payload: { csv: "email\nx@example.net\n" },
+    }),
+  ).rejects.toBeInstanceOf(RangeError);
+});

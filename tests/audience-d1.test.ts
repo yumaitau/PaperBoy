@@ -663,3 +663,106 @@ test("createContact and updateContact commit in a single guarded D1 batch", asyn
     .where(eq(contacts.audienceId, audience.id));
   expect(afterRace).toEqual([{ email: "batched@example.net", name: "Ada Lovelace" }]);
 });
+
+test("importContacts updates >100 existing contacts in bulk statements and preserves earlier opt-outs", async () => {
+  const orgId = crypto.randomUUID();
+  const adminId = `bulk-update-admin-${crypto.randomUUID()}`;
+  await seedOrgUsers(local, {
+    members: [{ orgId, role: "admin", userId: adminId }],
+    orgs: [orgId],
+  });
+  const audience = await createAudience({
+    actorUserId: adminId,
+    orgId,
+    payload: { name: "Bulk update audience" },
+  });
+
+  const initialCsv = [
+    "email,name",
+    ...Array.from({ length: 120 }, (_, i) => `member-${i}@bulk.example,Old ${i}`),
+  ].join("\n");
+  const t1 = new Date("2026-09-01T00:00:00.000Z");
+  await importContacts({
+    actorUserId: adminId,
+    audienceId: audience.id,
+    csv: initialCsv,
+    now: t1,
+    orgId,
+  });
+
+  // Suppress member-0 before re-import so bulk update applies unsubscribed_at.
+  await createSuppression({
+    actorUserId: adminId,
+    now: t1,
+    orgId,
+    payload: { email: "member-0@bulk.example", reason: "unsubscribed" },
+  });
+  // Also mark member-1 unsubscribed with an earlier timestamp that must be preserved.
+  const earlierUnsub = new Date("2026-08-01T00:00:00.000Z");
+  await local.db
+    .update(contacts)
+    .set({ unsubscribedAt: earlierUnsub })
+    .where(and(eq(contacts.audienceId, audience.id), eq(contacts.email, "member-1@bulk.example")));
+
+  // Re-import updating all 120 rows (setting member-2 name to empty/null).
+  const updateCsv = [
+    "email,name",
+    ...Array.from({ length: 120 }, (_, i) =>
+      i === 2 ? `member-${i}@bulk.example,` : `member-${i}@bulk.example,New ${i}`,
+    ),
+  ].join("\n");
+
+  const batchStatementCounts: number[] = [];
+  const originalBatch = local.db.batch.bind(local.db);
+  (local.db as unknown as { batch: typeof local.db.batch }).batch = (async (
+    statements: Parameters<typeof local.db.batch>[0],
+  ) => {
+    batchStatementCounts.push(statements.length);
+    return originalBatch(statements);
+  }) as unknown as typeof local.db.batch;
+
+  const t2 = new Date("2026-09-02T00:00:00.000Z");
+  try {
+    const result = await importContacts({
+      actorUserId: adminId,
+      audienceId: audience.id,
+      csv: updateCsv,
+      now: t2,
+      orgId,
+    });
+    expect(result.updated).toBe(120);
+    expect(result.created).toBe(0);
+    // Bulk json_each UPDATE: read batch + write batch each use O(1) statements, not 120!
+    expect(batchStatementCounts).toHaveLength(2);
+    expect(batchStatementCounts[1]).toBeLessThanOrEqual(5);
+  } finally {
+    (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
+  }
+
+  const allContacts = await listContacts({
+    actorUserId: adminId,
+    audienceId: audience.id,
+    orgId,
+  });
+  const byEmail = new Map(allContacts.map((c) => [c.email, c]));
+  expect(byEmail.get("member-0@bulk.example")?.name).toBe("New 0");
+  expect(byEmail.get("member-0@bulk.example")?.unsubscribedAt?.toISOString()).toBe(
+    t1.toISOString(),
+  );
+  expect(byEmail.get("member-1@bulk.example")?.name).toBe("New 1");
+  expect(byEmail.get("member-1@bulk.example")?.unsubscribedAt?.toISOString()).toBe(
+    earlierUnsub.toISOString(),
+  );
+  expect(byEmail.get("member-2@bulk.example")?.name).toBeNull();
+  expect(byEmail.get("member-119@bulk.example")?.name).toBe("New 119");
+
+  await expect(
+    importContacts({
+      actorUserId: adminId,
+      audienceId: audience.id,
+      csv: "email\nx@bulk.example\n",
+      now: new Date("invalid"),
+      orgId,
+    }),
+  ).rejects.toBeInstanceOf(RangeError);
+});

@@ -230,3 +230,52 @@ test("feedback reports reject excessive embedded original-message parts and igno
     (error) => error instanceof FeedbackError && error.code === "INVALID_REPORT",
   );
 });
+
+test("feedback reports reject oversized or excessive delivery-status parts and header blocks", async () => {
+  const raw = (await fixture("hard-bounce")).toString("utf8");
+
+  // >200 header blocks inside message/delivery-status is rejected cleanly.
+  const manyBlocks = Array.from(
+    { length: 205 },
+    (_, i) => `Diagnostic-Code: x-${i}`,
+  ).join("\r\n\r\n");
+  const overBlocks = raw.replace(
+    "Status: 5.1.1",
+    `Status: 5.1.1\r\n\r\n${manyBlocks}`,
+  );
+  await assert.rejects(
+    () => parseFeedbackReport(Buffer.from(overBlocks)),
+    (error) => error instanceof FeedbackError && error.code === "INVALID_REPORT",
+  );
+
+  // >256 KiB message/delivery-status part is rejected cleanly.
+  const hugeStatus = `X-Padding: ${"a".repeat(270 * 1024)}`;
+  const overPartSize = raw.replace(
+    "Status: 5.1.1",
+    `Status: 5.1.1\r\n${hugeStatus}`,
+  );
+  await assert.rejects(
+    () => parseFeedbackReport(Buffer.from(overPartSize)),
+    (error) => error instanceof FeedbackError && error.code === "INVALID_REPORT",
+  );
+
+  // >10 message/delivery-status parts is rejected cleanly.
+  const manyStatusParts = Array.from(
+    { length: 11 },
+    () =>
+      [
+        "--hard-boundary",
+        "Content-Type: message/delivery-status",
+        "",
+        "Reporting-MTA: dns; mx.example.net",
+      ].join("\r\n"),
+  ).join("\r\n");
+  const overPartCount = raw.replace(
+    "--hard-boundary--",
+    `${manyStatusParts}\r\n--hard-boundary--`,
+  );
+  await assert.rejects(
+    () => parseFeedbackReport(Buffer.from(overPartCount)),
+    (error) => error instanceof FeedbackError && error.code === "INVALID_REPORT",
+  );
+});

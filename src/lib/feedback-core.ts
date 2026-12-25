@@ -12,6 +12,9 @@ export const MAX_FEEDBACK_REPORT_BASE64_LENGTH =
   Math.ceil(MAX_FEEDBACK_REPORT_BYTES / 3) * 4;
 const MAX_ORIGINAL_HEADERS_BYTES = 64 * 1024;
 const MAX_ORIGINAL_MESSAGE_PARTS = 10;
+const MAX_REPORT_STATUS_PART_BYTES = 256 * 1024;
+const MAX_REPORT_STATUS_PARTS = 10;
+const MAX_HEADER_BLOCKS = 200;
 
 export const FEEDBACK_CLASSIFICATIONS = [
   "hard_bounce",
@@ -78,6 +81,9 @@ function headerBlockBuffer(content: Buffer, maxBytes: number): Buffer {
 }
 
 function parseHeaderBlocks(content: Buffer, headersOnly = false): HeaderFields[] {
+  if (!headersOnly && content.length > MAX_REPORT_STATUS_PART_BYTES) {
+    throw new FeedbackError("INVALID_REPORT");
+  }
   const blocks: HeaderFields[] = [];
   let current = new Map<string, string[]>();
   let currentName: string | null = null;
@@ -87,6 +93,9 @@ function parseHeaderBlocks(content: Buffer, headersOnly = false): HeaderFields[]
 
   const finish = () => {
     if (current.size > 0) {
+      if (blocks.length >= MAX_HEADER_BLOCKS) {
+        throw new FeedbackError("INVALID_REPORT");
+      }
       blocks.push(current);
     }
     current = new Map<string, string[]>();
@@ -156,12 +165,17 @@ function addressValues(value: AddressObject | AddressObject[] | undefined) {
 }
 
 async function originalMessageMetadata(mail: ParsedMail): Promise<{
+  deliveryStatusBlocks: HeaderFields[];
+  feedbackReportBlocks: HeaderFields[];
   messageIds: string[];
   recipients: string[];
 }> {
+  const deliveryStatusBlocks: HeaderFields[] = [];
+  const feedbackReportBlocks: HeaderFields[] = [];
   const messageIds: string[] = [];
   const recipients: string[] = [];
   let originalParts = 0;
+  let statusParts = 0;
   const parserOptions = {
     keepDeliveryStatus: true,
     maxHtmlLengthToParse: MAX_ORIGINAL_HEADERS_BYTES,
@@ -180,7 +194,23 @@ async function originalMessageMetadata(mail: ParsedMail): Promise<{
       attachmentType === "message/delivery-status" ||
       attachmentType === "message/feedback-report"
     ) {
-      messageIds.push(...correlationMessageIds(parseHeaderBlocks(attachment.content)));
+      statusParts += 1;
+      if (statusParts > MAX_REPORT_STATUS_PARTS) {
+        throw new FeedbackError("INVALID_REPORT");
+      }
+      const blocks = parseHeaderBlocks(attachment.content);
+      if (
+        deliveryStatusBlocks.length + feedbackReportBlocks.length + blocks.length >
+        MAX_HEADER_BLOCKS
+      ) {
+        throw new FeedbackError("INVALID_REPORT");
+      }
+      if (attachmentType === "message/delivery-status") {
+        deliveryStatusBlocks.push(...blocks);
+      } else {
+        feedbackReportBlocks.push(...blocks);
+      }
+      messageIds.push(...correlationMessageIds(blocks));
       continue;
     }
 
@@ -219,6 +249,8 @@ async function originalMessageMetadata(mail: ParsedMail): Promise<{
   }
 
   return {
+    deliveryStatusBlocks,
+    feedbackReportBlocks,
     messageIds: [...new Set(messageIds)],
     recipients: [...new Set(recipients)],
   };
@@ -264,14 +296,9 @@ function uniqueMessageId(ids: string[]): string {
 }
 
 function parseDsn(
-  mail: ParsedMail,
+  blocks: HeaderFields[],
   messageIds: string[],
 ): ParsedFeedbackOutcome[] {
-  const deliveryParts = mail.attachments.filter(
-    (attachment) =>
-      attachment.contentType.toLowerCase() === "message/delivery-status",
-  );
-  const blocks = deliveryParts.flatMap((part) => parseHeaderBlocks(part.content));
   const ids = [
     ...messageIds,
     ...blocks.flatMap((block) => uuidFrom(firstField(block, "original-envelope-id")) ?? []),
@@ -309,15 +336,10 @@ function parseDsn(
 }
 
 function parseArf(
-  mail: ParsedMail,
+  blocks: HeaderFields[],
   messageIds: string[],
   originalRecipients: string[],
 ): ParsedFeedbackOutcome[] {
-  const feedbackParts = mail.attachments.filter(
-    (attachment) =>
-      attachment.contentType.toLowerCase() === "message/feedback-report",
-  );
-  const blocks = feedbackParts.flatMap((part) => parseHeaderBlocks(part.content));
   const feedbackTypes = blocks.flatMap(
     (block) => firstField(block, "feedback-type")?.toLowerCase() ?? [],
   );
@@ -424,9 +446,13 @@ export async function parseFeedbackReport(
   let outcomes: ParsedFeedbackOutcome[];
 
   if (type.reportType === "delivery-status") {
-    outcomes = parseDsn(mail, original.messageIds);
+    outcomes = parseDsn(original.deliveryStatusBlocks, original.messageIds);
   } else if (type.reportType === "feedback-report") {
-    outcomes = parseArf(mail, original.messageIds, original.recipients);
+    outcomes = parseArf(
+      original.feedbackReportBlocks,
+      original.messageIds,
+      original.recipients,
+    );
   } else {
     throw new FeedbackError("INVALID_REPORT");
   }

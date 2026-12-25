@@ -90,6 +90,9 @@ export async function ingestFeedbackReport(input: {
 
   const parsed = await parseFeedbackReport(input.raw);
   const now = input.now ?? new Date();
+  if (!Number.isFinite(now.getTime())) {
+    throw new RangeError("Feedback timestamp must be a valid date.");
+  }
 
   // D1 has no interactive transactions or row locks. Reads happen first; then
   // every new outcome's event (+ webhook fan-out), suppression and ingestion

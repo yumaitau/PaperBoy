@@ -626,24 +626,42 @@ export async function importContacts(input: {
   requireId(input.audienceId, "AUDIENCE_NOT_FOUND");
   const parsed = parseContactCsv(input.csv);
   const now = input.now ?? new Date();
+  if (!Number.isFinite(now.getTime())) {
+    throw new RangeError("Contact import timestamp must be a valid date.");
+  }
 
-  const existingQuery = db
-    .select(contactSelection)
-    .from(contacts)
-    .where(
-      and(
-        eq(contacts.audienceId, input.audienceId),
-        eq(contacts.orgId, input.orgId),
-      ),
-    );
   let audienceRow: { id: string } | undefined;
-  let existing: Awaited<typeof existingQuery>;
+  let existing: Array<{
+    email: string;
+    id: string;
+    name: string | null;
+    unsubscribedAt: Date | null;
+  }> = [];
   let suppressedRows: Array<{ email: string }> = [];
   if (parsed.rows.length > 0) {
     const emailChunks = jsonChunks(parsed.rows.map((row) => row.email));
     const readBatch: BatchStatement[] = [
       audienceExistsQuery(input),
-      existingQuery,
+      ...emailChunks.map((chunk) =>
+        db
+          .select({
+            email: contacts.email,
+            id: contacts.id,
+            name: contacts.name,
+            unsubscribedAt: contacts.unsubscribedAt,
+          })
+          .from(contacts)
+          .where(
+            and(
+              eq(contacts.audienceId, input.audienceId),
+              eq(contacts.orgId, input.orgId),
+              inArray(
+                contacts.email,
+                sql`(select value from json_each(${chunk}))`,
+              ),
+            ),
+          ),
+      ),
       ...emailChunks.map((chunk) =>
         db
           .select({ email: emailSuppressions.email })
@@ -664,17 +682,23 @@ export async function importContacts(input: {
       readBatch as [BatchStatement, ...BatchStatement[]],
     );
     audienceRow = (readResults[0] as Array<{ id: string }>)[0];
-    existing = readResults[1] as Awaited<typeof existingQuery>;
+    existing = readResults
+      .slice(1, 1 + emailChunks.length)
+      .flatMap(
+        (rows) =>
+          rows as Array<{
+            email: string;
+            id: string;
+            name: string | null;
+            unsubscribedAt: Date | null;
+          }>,
+      );
     suppressedRows = readResults
-      .slice(2)
+      .slice(1 + emailChunks.length)
       .flatMap((rows) => rows as Array<{ email: string }>);
   } else {
-    const [audienceRows, existingRows] = await db.batch([
-      audienceExistsQuery(input),
-      existingQuery,
-    ]);
+    const [audienceRows] = await db.batch([audienceExistsQuery(input)]);
     audienceRow = audienceRows[0];
-    existing = existingRows;
   }
   if (!audienceRow) throw new AudienceError("AUDIENCE_NOT_FOUND");
   const existingByEmail = new Map(existing.map((contact) => [contact.email, contact]));
@@ -685,6 +709,7 @@ export async function importContacts(input: {
   let updated = 0;
   let unchanged = 0;
   const inserts: Array<{ e: string; i: string; n: string | null; u: number | null }> = [];
+  const updates: Array<{ i: string; n: string | null; u: number | null }> = [];
   const mutationStatements: BatchStatement[] = [];
   for (const row of parsed.rows) {
     const current = existingByEmail.get(row.email);
@@ -701,27 +726,31 @@ export async function importContacts(input: {
       current.name !== row.name ||
       (unsubscribedAt && !current.unsubscribedAt)
     ) {
-      mutationStatements.push(
-        db
-          .update(contacts)
-          .set({
-            ...(current.name !== row.name ? { name: row.name } : {}),
-            ...(unsubscribedAt && !current.unsubscribedAt
-              ? { unsubscribedAt }
-              : {}),
-            updatedAt: now,
-          })
-          .where(
-            and(
-              eq(contacts.id, current.id),
-              eq(contacts.orgId, input.orgId),
-              eq(contacts.audienceId, input.audienceId),
-              actorCanManage,
-            ),
-          ),
-      );
+      updates.push({
+        i: current.id,
+        n: row.name,
+        u:
+          unsubscribedAt && !current.unsubscribedAt
+            ? unsubscribedAt.getTime()
+            : null,
+      });
       updated += 1;
     } else unchanged += 1;
+  }
+  for (const chunk of jsonChunks(updates)) {
+    mutationStatements.push(
+      db.run(sql`
+        update ${contacts}
+        set name = json_extract(src.value, '$.n'),
+            unsubscribed_at = coalesce(${contacts.unsubscribedAt}, json_extract(src.value, '$.u')),
+            updated_at = ${now.getTime()}
+        from json_each(${chunk}) as src
+        where ${contacts.id} = json_extract(src.value, '$.i')
+          and ${contacts.orgId} = ${input.orgId}
+          and ${contacts.audienceId} = ${input.audienceId}
+          and ${actorCanManage}
+      `),
+    );
   }
   for (const chunk of jsonChunks(inserts)) {
     mutationStatements.push(
