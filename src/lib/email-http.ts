@@ -46,7 +46,11 @@ export function emailJson(
   headers?: HeadersInit,
 ) {
   return Response.json(data, {
-    headers: { "Cache-Control": "no-store", ...headers },
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
     status,
   });
 }

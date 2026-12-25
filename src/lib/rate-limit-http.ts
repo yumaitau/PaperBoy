@@ -25,7 +25,11 @@ export type RateLimitHttpDependencies = {
 
 function json(data: unknown, status: number, headers?: HeadersInit): Response {
   return Response.json(data, {
-    headers: { "Cache-Control": "no-store", ...headers },
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
     status,
   });
 }
@@ -134,6 +138,7 @@ export async function handleGetRateLimitsRequest(
   const authenticated = await principal(request, dependencies);
   if (authenticated instanceof Response) return authenticated;
   try {
+    requireKeyScope(authenticated.scopes, "rateLimits.read");
     return json(serialize(await dependencies.services.get(authenticated)), 200);
   } catch (error) {
     return failure(error);

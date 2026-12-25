@@ -164,7 +164,11 @@ export type SegmentHttpDependencies = {
 
 function json(data: unknown, status: number, headers?: HeadersInit): Response {
   return Response.json(data, {
-    headers: { "Cache-Control": "no-store", ...headers },
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
     status,
   });
 }
@@ -690,6 +694,7 @@ export async function handleListSegmentsRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "segments.read");
     const segments = await dependencies.services.listSegments(principal);
     return json({ data: segments.map(serializeSegment) }, 200);
   } catch (error) {
@@ -732,6 +737,7 @@ export async function handleGetSegmentRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "segments.read");
     return json(
       serializeSegment(await dependencies.services.getSegment(principal, segmentId)),
       200,
@@ -779,6 +785,7 @@ export async function handleDeleteSegmentRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "segments.delete");
     await dependencies.services.deleteSegment(principal, segmentId);
     return json({ deleted: true, id: segmentId }, 200);
   } catch (error) {
@@ -793,6 +800,7 @@ export async function handleListTopicsRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "topics.read");
     const topics = await dependencies.services.listTopics(principal);
     return json({ data: topics.map(serializeTopic) }, 200);
   } catch (error) {
@@ -835,6 +843,7 @@ export async function handleGetTopicRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "topics.read");
     return json(
       serializeTopic(await dependencies.services.getTopic(principal, topicId)),
       200,
@@ -882,6 +891,7 @@ export async function handleDeleteTopicRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "topics.delete");
     await dependencies.services.deleteTopic(principal, topicId);
     return json({ deleted: true, id: topicId }, 200);
   } catch (error) {
@@ -896,6 +906,7 @@ export async function handleListContactPropertiesRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "contactProperties.read");
     const properties = await dependencies.services.listContactProperties(principal);
     return json({ data: properties.map(serializeProperty) }, 200);
   } catch (error) {
@@ -940,6 +951,7 @@ export async function handleGetContactPropertyRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "contactProperties.read");
     return json(
       serializeProperty(
         await dependencies.services.getContactProperty(principal, propertyId),
@@ -993,6 +1005,7 @@ export async function handleDeleteContactPropertyRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "contactProperties.delete");
     await dependencies.services.deleteContactProperty(principal, propertyId);
     return json({ deleted: true, id: propertyId }, 200);
   } catch (error) {
@@ -1007,6 +1020,7 @@ export async function handleListContactsRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.read");
     const contacts = await dependencies.services.listContacts(
       principal,
       contactFilter(request.url),
@@ -1052,6 +1066,7 @@ export async function handleGetContactRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.read");
     return json(
       serializeContact(await dependencies.services.getContact(principal, contactId)),
       200,
@@ -1099,6 +1114,7 @@ export async function handleDeleteContactRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.delete");
     await dependencies.services.deleteContact(principal, contactId);
     return json({ deleted: true, id: contactId }, 200);
   } catch (error) {
@@ -1115,6 +1131,7 @@ export async function handleAddContactToSegmentRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.manage");
     return json(
       serializeContact(
         await dependencies.services.addContactToSegment(
@@ -1139,6 +1156,7 @@ export async function handleRemoveContactFromSegmentRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.manage");
     return json(
       serializeContact(
         await dependencies.services.removeContactFromSegment(
@@ -1199,6 +1217,7 @@ export async function handleRemoveContactTopicRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.manage");
     return json(
       serializeContact(
         await dependencies.services.removeContactTopic(
@@ -1264,6 +1283,7 @@ export async function handleListContactImportsRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.read");
     const imports = await dependencies.services.listContactImports(principal);
     return json({ data: imports.map(serializeImport) }, 200);
   } catch (error) {
@@ -1279,6 +1299,7 @@ export async function handleGetContactImportRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.read");
     return json(
       serializeImport(
         await dependencies.services.getContactImport(principal, importId),
@@ -1298,6 +1319,7 @@ export async function handleListContactSegmentsRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.read");
     const contact = await dependencies.services.getContact(
       principal,
       contactId,
@@ -1316,6 +1338,7 @@ export async function handleListContactTopicsRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.read");
     const contact = await dependencies.services.getContact(
       principal,
       contactId,

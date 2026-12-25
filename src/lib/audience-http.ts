@@ -34,7 +34,11 @@ export type AudienceHttpDependencies = {
 
 function json(data: unknown, status: number, headers?: HeadersInit): Response {
   return Response.json(data, {
-    headers: { "Cache-Control": "no-store", ...headers },
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
     status,
   });
 }
@@ -171,6 +175,7 @@ export async function handleListAudiencesRequest(request: Request, dependencies:
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.read");
     const records = await dependencies.services.listAudiences(principal);
     return json({ data: records.map(serializeAudience), protocol_time_zone: "UTC" }, 200);
   } catch (error) {
@@ -193,6 +198,7 @@ export async function handleGetAudienceRequest(request: Request, audienceId: str
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.read");
     return json(serializeAudience(await dependencies.services.getAudience(principal, audienceId)), 200);
   } catch (error) { return failure(error); }
 }
@@ -212,6 +218,7 @@ export async function handleDeleteAudienceRequest(request: Request, audienceId: 
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.delete");
     await dependencies.services.deleteAudience(principal, audienceId);
     return json({ deleted: true, id: audienceId }, 200);
   } catch (error) { return failure(error); }
@@ -221,6 +228,7 @@ export async function handleListContactsRequest(request: Request, audienceId: st
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.read");
     const records = await dependencies.services.listContacts(principal, audienceId);
     return json({ data: records.map(serializeContact), protocol_time_zone: "UTC" }, 200);
   } catch (error) { return failure(error); }
@@ -241,6 +249,7 @@ export async function handleGetContactRequest(request: Request, audienceId: stri
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.read");
     return json(serializeContact(await dependencies.services.getContact(principal, audienceId, contactId)), 200);
   } catch (error) { return failure(error); }
 }
@@ -260,6 +269,7 @@ export async function handleDeleteContactRequest(request: Request, audienceId: s
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.delete");
     await dependencies.services.deleteContact(principal, audienceId, contactId);
     return json({ deleted: true, id: contactId }, 200);
   } catch (error) { return failure(error); }

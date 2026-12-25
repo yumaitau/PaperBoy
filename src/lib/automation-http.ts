@@ -65,7 +65,11 @@ export type AutomationHttpDependencies = {
 
 function json(data: unknown, status: number, headers?: HeadersInit): Response {
   return Response.json(data, {
-    headers: { "Cache-Control": "no-store", ...headers },
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
     status,
   });
 }
@@ -280,6 +284,7 @@ export async function handleListAutomationsRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "automations.read");
     const status = new URL(request.url).searchParams.get("status") ?? undefined;
     const automations = await dependencies.services.list(principal, {
       ...(status ? { status } : {}),
@@ -326,6 +331,7 @@ export async function handleGetAutomationRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "automations.read");
     const automation = await dependencies.services.get(
       principal,
       automationId,
@@ -374,6 +380,7 @@ export async function handleDeleteAutomationRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "automations.delete");
     await dependencies.services.delete(principal, automationId);
     return json({ deleted: true, id: automationId }, 200);
   } catch (error) {
@@ -389,6 +396,7 @@ export async function handleDuplicateAutomationRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "automations.manage");
     const duplicated = await dependencies.services.duplicate(
       principal,
       automationId,
@@ -407,6 +415,7 @@ export async function handleStopAutomationRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "automations.manage");
     const stopped = await dependencies.services.stop(
       principal,
       automationId,
@@ -425,6 +434,7 @@ export async function handleListAutomationRunsRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "automations.read");
     const runs = await dependencies.services.listRuns(
       principal,
       automationId,
@@ -444,6 +454,7 @@ export async function handleGetAutomationRunRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "automations.read");
     const run = await dependencies.services.getRun(
       principal,
       automationId,

@@ -72,7 +72,10 @@ type BroadcastHttpDependencies = {
 
 function json(body: unknown, status: number): Response {
   return Response.json(body, {
-    headers: { "Cache-Control": "no-store" },
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
     status,
   });
 }
@@ -89,6 +92,7 @@ function unauthorized(): Response {
       headers: {
         "Cache-Control": "no-store",
         "WWW-Authenticate": 'Bearer realm="PaperBoy"',
+        "X-Content-Type-Options": "nosniff",
       },
       status: 401,
     },
@@ -252,6 +256,7 @@ export async function handleListBroadcastsRequest(
   }
 
   try {
+    requireKeyScope(principal.scopes, "broadcasts.read");
     const records = await dependencies.services.list(principal);
     return json({ data: records.map(serializeBroadcast) }, 200);
   } catch (error) {
@@ -271,6 +276,7 @@ export async function handleGetBroadcastRequest(
   }
 
   try {
+    requireKeyScope(principal.scopes, "broadcasts.read");
     const record = await dependencies.services.get(principal, broadcastId);
     return json({ data: serializeBroadcast(record) }, 200);
   } catch (error) {
@@ -324,6 +330,7 @@ async function handleControlBroadcastRequest(
   }
 
   try {
+    requireKeyScope(principal.scopes, "broadcasts.control");
     const record = await dependencies.services[operation](
       principal,
       broadcastId,
@@ -395,6 +402,7 @@ export async function handleDeleteBroadcastRequest(
   }
 
   try {
+    requireKeyScope(principal.scopes, "broadcasts.delete");
     await dependencies.services.delete(principal, broadcastId);
     return json({ data: { deleted: true, id: broadcastId } }, 200);
   } catch (error) {
@@ -450,11 +458,11 @@ export async function handleListBroadcastRecipientsRequest(
     return principal;
   }
 
-  const query = new URL(request.url).searchParams;
-  const rawLimit = query.get("limit")?.trim() ?? "";
-  const limit = /^\d+$/.test(rawLimit) ? Number(rawLimit) : Number.NaN;
-
   try {
+    requireKeyScope(principal.scopes, "broadcasts.read");
+    const query = new URL(request.url).searchParams;
+    const rawLimit = query.get("limit")?.trim() ?? "";
+    const limit = /^\d+$/.test(rawLimit) ? Number(rawLimit) : Number.NaN;
     const recipients = await dependencies.services.listRecipients(
       principal,
       broadcastId,
@@ -488,6 +496,7 @@ export async function handleListBroadcastClickedLinksRequest(
   }
 
   try {
+    requireKeyScope(principal.scopes, "broadcasts.read");
     const links = await dependencies.services.listClickedLinks(
       principal,
       broadcastId,

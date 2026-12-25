@@ -63,7 +63,11 @@ type WebhookHttpDependencies = {
 
 function json(body: unknown, status: number, headers?: HeadersInit): Response {
   return Response.json(body, {
-    headers: { "Cache-Control": "no-store", ...headers },
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
     status,
   });
 }
@@ -240,6 +244,7 @@ export async function handleGetWebhookRequest(
   }
 
   try {
+    requireKeyScope(authenticated.scopes, "webhooks.read");
     const endpoint = await dependencies.services.get(authenticated);
     return json({ data: endpoint ? serialize(endpoint) : null }, 200);
   } catch (error) {
@@ -310,6 +315,7 @@ export async function handleListWebhooksRequest(
   }
 
   try {
+    requireKeyScope(authenticated.scopes, "webhooks.read");
     const endpoints = await dependencies.services.list(authenticated);
     return json({ data: endpoints.map(serialize) }, 200);
   } catch (error) {
@@ -367,6 +373,7 @@ export async function handleGetWebhookByIdRequest(
   }
 
   try {
+    requireKeyScope(authenticated.scopes, "webhooks.read");
     return json(
       serialize(await dependencies.services.getWebhook(authenticated, webhookId)),
       200,
@@ -431,6 +438,7 @@ export async function handleDeleteWebhookRequest(
   }
 
   try {
+    requireKeyScope(authenticated.scopes, "webhooks.delete");
     await dependencies.services.delete(authenticated, webhookId);
     return json({ deleted: true, id: webhookId }, 200);
   } catch (error) {
@@ -450,6 +458,7 @@ export async function handleListWebhookEventsRequest(
   }
 
   try {
+    requireKeyScope(authenticated.scopes, "webhooks.read");
     const events = await dependencies.services.listEvents(authenticated, webhookId);
     return json({ data: events.map(serializeEvent) }, 200);
   } catch (error) {
@@ -470,6 +479,7 @@ export async function handleGetWebhookEventRequest(
   }
 
   try {
+    requireKeyScope(authenticated.scopes, "webhooks.read");
     return json(
       serializeEvent(
         await dependencies.services.getEvent(authenticated, webhookId, eventId),
@@ -494,6 +504,7 @@ export async function handleReplayWebhookEventRequest(
   }
 
   try {
+    requireKeyScope(authenticated.scopes, "webhooks.manage");
     return json(
       serializeEvent(
         await dependencies.services.replayEvent(authenticated, webhookId, eventId),
@@ -518,6 +529,7 @@ export async function handleListWebhookEventAttemptsRequest(
   }
 
   try {
+    requireKeyScope(authenticated.scopes, "webhooks.read");
     const attempts = await dependencies.services.listEventAttempts(
       authenticated,
       webhookId,

@@ -85,7 +85,11 @@ type MessageHttpDependencies = {
 
 function json(body: unknown, status: number, headers?: HeadersInit): Response {
   return Response.json(body, {
-    headers: { "Cache-Control": "no-store", ...headers },
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
     status,
   });
 }
@@ -369,6 +373,7 @@ export async function handleGetMessageRequest(
   }
 
   try {
+    requireKeyScope(authenticated.scopes, "messages.read");
     return json(
       serializeMessage(await dependencies.services.get(authenticated, messageId)),
       200,
@@ -389,6 +394,7 @@ export async function handleListMessagesRequest(
   }
 
   try {
+    requireKeyScope(authenticated.scopes, "messages.read");
     const url = new URL(request.url);
     const result = await dependencies.services.list(authenticated, {
       limit: url.searchParams.get("limit"),
@@ -463,6 +469,7 @@ export async function handleCancelMessageRequest(
   }
 
   try {
+    requireKeyScope(authenticated.scopes, "messages.send");
     return json(
       serializeMessage(
         await dependencies.services.cancel(authenticated, messageId),
@@ -485,6 +492,7 @@ export async function handleListMessageEventsRequest(
   }
 
   try {
+    requireKeyScope(authenticated.scopes, "messages.read");
     const events = await dependencies.services.listEvents(
       authenticated,
       messageId,
@@ -591,6 +599,7 @@ export async function handleListMessageAttachmentsRequest(
   }
 
   try {
+    requireKeyScope(authenticated.scopes, "messages.read");
     const origin = new URL(request.url).origin;
     const attachments = await dependencies.services.listAttachments(
       authenticated,
@@ -632,6 +641,7 @@ export async function handleGetMessageAttachmentRequest(
   }
 
   try {
+    requireKeyScope(authenticated.scopes, "messages.read");
     const origin = new URL(request.url).origin;
     const attachment = await dependencies.services.getAttachment(
       authenticated,
@@ -698,6 +708,7 @@ export async function handleGetEmailMetricsRequest(
   }
 
   try {
+    requireKeyScope(authenticated.scopes, "emails.metrics");
     const query = metricsQueryParams(request.url);
     const result = await dependencies.services.metrics(authenticated, query);
     return json(

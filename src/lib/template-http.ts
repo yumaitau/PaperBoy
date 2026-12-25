@@ -52,7 +52,11 @@ export type TemplateHttpDependencies = {
 
 function json(data: unknown, status: number, headers?: HeadersInit): Response {
   return Response.json(data, {
-    headers: { "Cache-Control": "no-store", ...headers },
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
     status,
   });
 }
@@ -214,6 +218,7 @@ export async function handleListTemplatesRequest(
   }
 
   try {
+    requireKeyScope(principal.scopes, "templates.read");
     const templates = await dependencies.services.list(principal);
     return json({ data: templates.map(serialize) }, 200);
   } catch (error) {
@@ -265,6 +270,7 @@ export async function handleGetTemplateRequest(
   }
 
   try {
+    requireKeyScope(principal.scopes, "templates.read");
     const template = await dependencies.services.get(principal, templateId);
     return json(serialize(template), 200);
   } catch (error) {
@@ -321,6 +327,7 @@ export async function handleDeleteTemplateRequest(
   }
 
   try {
+    requireKeyScope(principal.scopes, "templates.delete");
     await dependencies.services.delete(principal, templateId);
     return json({ deleted: true, id: templateId }, 200);
   } catch (error) {
@@ -386,6 +393,7 @@ export async function handlePublishTemplateRequest(
   }
 
   try {
+    requireKeyScope(principal.scopes, "templates.update");
     const template = await dependencies.services.publish(
       principal,
       templateId,
@@ -408,6 +416,7 @@ export async function handleDuplicateTemplateRequest(
   }
 
   try {
+    requireKeyScope(principal.scopes, "templates.create");
     return json(
       serialize(await dependencies.services.duplicate(principal, templateId)),
       201,

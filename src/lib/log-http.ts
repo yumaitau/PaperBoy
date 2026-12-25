@@ -25,7 +25,11 @@ export type LogHttpDependencies = {
 
 function json(data: unknown, status: number, headers?: HeadersInit): Response {
   return Response.json(data, {
-    headers: { "Cache-Control": "no-store", ...headers },
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
     status,
   });
 }
@@ -177,6 +181,7 @@ export async function handleListLogsRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "logs.read");
     const query = new URL(request.url).searchParams;
     const rawLimit = query.get("limit")?.trim() ?? "";
     const limit = /^\d+$/.test(rawLimit) ? Number(rawLimit) : Number.NaN;
@@ -201,6 +206,7 @@ export async function handleGetLogRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "logs.read");
     const log = (await dependencies.services.get(
       principal,
       logId,

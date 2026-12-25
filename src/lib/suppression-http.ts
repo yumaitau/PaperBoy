@@ -47,7 +47,11 @@ export type SuppressionHttpDependencies = {
 
 function json(data: unknown, status: number, headers?: HeadersInit): Response {
   return Response.json(data, {
-    headers: { "Cache-Control": "no-store", ...headers },
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
     status,
   });
 }
@@ -224,9 +228,10 @@ export async function handleListSuppressionsRequest(
 ): Promise<Response> {
   const principal = await dependencies.authenticate(request);
   if (!principal) return unauthorized();
-  const query = new URL(request.url).searchParams;
 
   try {
+    requireKeyScope(principal.scopes, "suppressions.read");
+    const query = new URL(request.url).searchParams;
     const suppressions = await dependencies.services.list(principal, {
       limit: query.get("limit") ?? undefined,
       query: query.get("query") ?? undefined,
@@ -279,6 +284,7 @@ export async function handleGetSuppressionRequest(
   if (!principal) return unauthorized();
 
   try {
+    requireKeyScope(principal.scopes, "suppressions.read");
     return json(serialize(await dependencies.services.get(principal, suppressionId)), 200);
   } catch (error) {
     return failure(error);
@@ -326,6 +332,7 @@ export async function handleDeleteSuppressionRequest(
   if (!principal) return unauthorized();
 
   try {
+    requireKeyScope(principal.scopes, "suppressions.delete");
     await dependencies.services.delete(principal, suppressionId);
     return json({ deleted: true, id: suppressionId }, 200);
   } catch (error) {

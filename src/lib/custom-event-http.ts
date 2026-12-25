@@ -47,7 +47,11 @@ export type CustomEventHttpDependencies = {
 
 function json(data: unknown, status: number, headers?: HeadersInit): Response {
   return Response.json(data, {
-    headers: { "Cache-Control": "no-store", ...headers },
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
     status,
   });
 }
@@ -243,6 +247,7 @@ export async function handleListEventsRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "events.read");
     const events = await dependencies.services.list(principal);
     return json({ data: events.map(serializeDefinition) }, 200);
   } catch (error) {
@@ -283,6 +288,7 @@ export async function handleGetEventRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "events.read");
     const event = await dependencies.services.get(principal, identifier);
     return json(serializeDefinition(event), 200);
   } catch (error) {
@@ -328,6 +334,7 @@ export async function handleDeleteEventRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "events.delete");
     await dependencies.services.delete(principal, identifier);
     return json({ deleted: true, id: identifier }, 200);
   } catch (error) {

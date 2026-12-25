@@ -4,6 +4,9 @@ import test from "node:test";
 import {
   apiKeyApiServices,
   handleCreateApiKeyRequest,
+  handleGetApiKeyRequest,
+  handleListApiKeysRequest,
+  handleRevokeApiKeyRequest,
   handleUpdateApiKeyRequest,
 } from "../src/lib/api-key-http.ts";
 import { attachmentDownloadResponse } from "../src/lib/attachment-download.ts";
@@ -11,23 +14,47 @@ import { AudienceError } from "../src/lib/audience-core.ts";
 import {
   handleCreateAudienceRequest,
   handleCreateContactRequest as handleCreateAudienceContactRequest,
+  handleDeleteAudienceRequest,
+  handleDeleteContactRequest as handleDeleteAudienceContactRequest,
+  handleGetAudienceRequest,
+  handleGetContactRequest as handleGetAudienceContactRequest,
   handleImportContactsRequest,
+  handleListAudiencesRequest,
+  handleListContactsRequest as handleListAudienceContactsRequest,
   handleUpdateAudienceRequest,
   handleUpdateContactRequest as handleUpdateAudienceContactRequest,
 } from "../src/lib/audience-http.ts";
 import {
   handleCreateAutomationRequest,
+  handleDeleteAutomationRequest,
+  handleDuplicateAutomationRequest,
+  handleGetAutomationRequest,
+  handleGetAutomationRunRequest,
+  handleListAutomationRunsRequest,
+  handleListAutomationsRequest,
+  handleStopAutomationRequest,
   handleUpdateAutomationRequest,
 } from "../src/lib/automation-http.ts";
 import { AuthorizationError } from "../src/lib/authorization.ts";
 import {
+  handleCancelBroadcastRequest,
   handleCreateBroadcastRequest,
+  handleDeleteBroadcastRequest,
+  handleGetBroadcastRequest,
+  handleListBroadcastClickedLinksRequest,
+  handleListBroadcastRecipientsRequest,
+  handleListBroadcastsRequest,
+  handlePauseBroadcastRequest,
+  handleResumeBroadcastRequest,
   handleSendBroadcastRequest,
   handleUpdateBroadcastRequest,
 } from "../src/lib/broadcast-http.ts";
 import { handleClickTrackingRedirectRequest } from "../src/lib/click-tracking-http.ts";
 import {
   handleCreateEventRequest,
+  handleDeleteEventRequest,
+  handleGetEventRequest,
+  handleListEventsRequest,
   handleSendEventRequest,
   handleUpdateEventRequest,
 } from "../src/lib/custom-event-http.ts";
@@ -37,25 +64,61 @@ import {
   handleListReceivedEmailAttachmentsRequest,
 } from "../src/lib/inbound-http.ts";
 import {
+  handleGetLogRequest,
+  handleListLogsRequest,
+} from "../src/lib/log-http.ts";
+import {
+  handleCancelMessageRequest,
   handleGetEmailMetricsRequest,
+  handleGetMessageAttachmentRequest,
+  handleGetMessageRequest,
   handleGetSharedEmailRequest,
+  handleListMessageAttachmentsRequest,
+  handleListMessageEventsRequest,
+  handleListMessagesRequest,
   handleRescheduleMessageRequest,
   handleShareEmailRequest,
 } from "../src/lib/message-http.ts";
 import { MessageStatusError } from "../src/lib/message-status-core.ts";
-import { handleUpdateOpenTrackingRequest } from "../src/lib/open-tracking-http.ts";
 import {
+  handleGetOpenTrackingRequest,
+  handleUpdateOpenTrackingRequest,
+} from "../src/lib/open-tracking-http.ts";
+import {
+  handleGetOutboundProvidersRequest,
   handleTestOutboundProviderRequest,
   handleUpdateOutboundProvidersRequest,
 } from "../src/lib/outbound-provider-http.ts";
-import { handleUpdateRateLimitsRequest } from "../src/lib/rate-limit-http.ts";
+import {
+  handleGetRateLimitsRequest,
+  handleUpdateRateLimitsRequest,
+} from "../src/lib/rate-limit-http.ts";
 import { MAX_CONTACT_CSV_BYTES, SegmentError } from "../src/lib/segment-core.ts";
 import {
+  handleAddContactToSegmentRequest,
   handleCreateContactImportRequest,
   handleCreateContactPropertyRequest,
   handleCreateContactRequest,
   handleCreateSegmentRequest,
   handleCreateTopicRequest,
+  handleDeleteContactPropertyRequest,
+  handleDeleteContactRequest,
+  handleDeleteSegmentRequest,
+  handleDeleteTopicRequest,
+  handleGetContactImportRequest,
+  handleGetContactPropertyRequest,
+  handleGetContactRequest,
+  handleGetSegmentRequest,
+  handleGetTopicRequest,
+  handleListContactImportsRequest,
+  handleListContactPropertiesRequest,
+  handleListContactSegmentsRequest,
+  handleListContactTopicsRequest,
+  handleListContactsRequest,
+  handleListSegmentsRequest,
+  handleListTopicsRequest,
+  handleRemoveContactFromSegmentRequest,
+  handleRemoveContactTopicRequest,
   handleSetContactTopicRequest,
   handleUpdateContactPropertyRequest,
   handleUpdateContactRequest,
@@ -66,12 +129,30 @@ import {
 import { ShareConfigurationError } from "../src/lib/share-links.ts";
 import {
   handleCreateSuppressionRequest,
+  handleDeleteSuppressionRequest,
+  handleGetSuppressionRequest,
   handleImportSuppressionsRequest,
+  handleListSuppressionsRequest,
   handleUpdateSuppressionRequest,
 } from "../src/lib/suppression-http.ts";
 import {
+  handleDeleteTemplateRequest,
+  handleDuplicateTemplateRequest,
+  handleGetTemplateRequest,
+  handleListTemplatesRequest,
+  handlePublishTemplateRequest,
+} from "../src/lib/template-http.ts";
+import {
   handleConfigureWebhookRequest,
   handleCreateWebhookRequest,
+  handleDeleteWebhookRequest,
+  handleGetWebhookByIdRequest,
+  handleGetWebhookEventRequest,
+  handleGetWebhookRequest,
+  handleListWebhookEventAttemptsRequest,
+  handleListWebhookEventsRequest,
+  handleListWebhooksRequest,
+  handleReplayWebhookEventRequest,
   handleUpdateWebhookRequest,
 } from "../src/lib/webhook-http.ts";
 
@@ -506,6 +587,122 @@ test("JSON write handlers enforce API key scope before buffering request bodies"
   for (const [label, invoke] of checks) {
     const response = await invoke();
     assert.equal(response.status, 403, `${label} should fail with 403 before parsing JSON`);
+    assert.equal(response.headers.get("cache-control"), "no-store", `${label} cache-control`);
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff", `${label} nosniff`);
     assert.equal((await response.json()).error.code, "forbidden", `${label} error code`);
   }
+});
+
+test("read, delete, and action HTTP handlers enforce API key scopes before calling services and set nosniff", async () => {
+  const id = "33333333-3333-4333-8333-333333333333";
+  const ungrantedPrincipal = { ...principal, scopes: [] };
+  const unreachableServices = new Proxy(
+    {},
+    {
+      get() {
+        return async () => {
+          assert.fail("service must not run when API key scope is denied");
+        };
+      },
+    },
+  );
+  const deps = {
+    authenticate: async () => ungrantedPrincipal,
+    services: unreachableServices,
+  };
+  const req = (method = "GET") =>
+    new Request(`https://paperboy.test/api/v1/resource/${id}`, { method });
+
+  const checks = [
+    ["apiKeys.list", () => handleListApiKeysRequest(req("GET"), deps)],
+    ["apiKeys.get", () => handleGetApiKeyRequest(req("GET"), id, deps)],
+    ["apiKeys.revoke", () => handleRevokeApiKeyRequest(req("DELETE"), id, deps)],
+    ["audiences.list", () => handleListAudiencesRequest(req("GET"), deps)],
+    ["audiences.get", () => handleGetAudienceRequest(req("GET"), id, deps)],
+    ["audiences.delete", () => handleDeleteAudienceRequest(req("DELETE"), id, deps)],
+    ["audiences.listContacts", () => handleListAudienceContactsRequest(req("GET"), id, deps)],
+    ["audiences.getContact", () => handleGetAudienceContactRequest(req("GET"), id, id, deps)],
+    ["audiences.deleteContact", () => handleDeleteAudienceContactRequest(req("DELETE"), id, id, deps)],
+    ["automations.list", () => handleListAutomationsRequest(req("GET"), deps)],
+    ["automations.get", () => handleGetAutomationRequest(req("GET"), id, deps)],
+    ["automations.delete", () => handleDeleteAutomationRequest(req("DELETE"), id, deps)],
+    ["automations.duplicate", () => handleDuplicateAutomationRequest(req("POST"), id, deps)],
+    ["automations.stop", () => handleStopAutomationRequest(req("POST"), id, deps)],
+    ["automations.listRuns", () => handleListAutomationRunsRequest(req("GET"), id, deps)],
+    ["automations.getRun", () => handleGetAutomationRunRequest(req("GET"), id, id, deps)],
+    ["broadcasts.list", () => handleListBroadcastsRequest(req("GET"), deps)],
+    ["broadcasts.get", () => handleGetBroadcastRequest(req("GET"), id, deps)],
+    ["broadcasts.pause", () => handlePauseBroadcastRequest(req("POST"), id, deps)],
+    ["broadcasts.resume", () => handleResumeBroadcastRequest(req("POST"), id, deps)],
+    ["broadcasts.cancel", () => handleCancelBroadcastRequest(req("POST"), id, deps)],
+    ["broadcasts.delete", () => handleDeleteBroadcastRequest(req("DELETE"), id, deps)],
+    ["broadcasts.listRecipients", () => handleListBroadcastRecipientsRequest(req("GET"), id, deps)],
+    ["broadcasts.listClickedLinks", () => handleListBroadcastClickedLinksRequest(req("GET"), id, deps)],
+    ["events.list", () => handleListEventsRequest(req("GET"), deps)],
+    ["events.get", () => handleGetEventRequest(req("GET"), id, deps)],
+    ["events.delete", () => handleDeleteEventRequest(req("DELETE"), id, deps)],
+    ["logs.list", () => handleListLogsRequest(req("GET"), deps)],
+    ["logs.get", () => handleGetLogRequest(req("GET"), id, deps)],
+    ["messages.get", () => handleGetMessageRequest(req("GET"), id, deps)],
+    ["messages.list", () => handleListMessagesRequest(req("GET"), deps)],
+    ["messages.cancel", () => handleCancelMessageRequest(req("POST"), id, deps)],
+    ["messages.listEvents", () => handleListMessageEventsRequest(req("GET"), id, deps)],
+    ["messages.listAttachments", () => handleListMessageAttachmentsRequest(req("GET"), id, deps)],
+    ["messages.getAttachment", () => handleGetMessageAttachmentRequest(req("GET"), id, id, deps)],
+    ["messages.metrics", () => handleGetEmailMetricsRequest(req("GET"), deps)],
+    ["openTracking.get", () => handleGetOpenTrackingRequest(req("GET"), deps)],
+    ["outboundProviders.get", () => handleGetOutboundProvidersRequest(req("GET"), deps)],
+    ["rateLimits.get", () => handleGetRateLimitsRequest(req("GET"), deps)],
+    ["segments.list", () => handleListSegmentsRequest(req("GET"), deps)],
+    ["segments.get", () => handleGetSegmentRequest(req("GET"), id, deps)],
+    ["segments.delete", () => handleDeleteSegmentRequest(req("DELETE"), id, deps)],
+    ["topics.list", () => handleListTopicsRequest(req("GET"), deps)],
+    ["topics.get", () => handleGetTopicRequest(req("GET"), id, deps)],
+    ["topics.delete", () => handleDeleteTopicRequest(req("DELETE"), id, deps)],
+    ["contactProperties.list", () => handleListContactPropertiesRequest(req("GET"), deps)],
+    ["contactProperties.get", () => handleGetContactPropertyRequest(req("GET"), id, deps)],
+    ["contactProperties.delete", () => handleDeleteContactPropertyRequest(req("DELETE"), id, deps)],
+    ["contacts.list", () => handleListContactsRequest(req("GET"), deps)],
+    ["contacts.get", () => handleGetContactRequest(req("GET"), id, deps)],
+    ["contacts.delete", () => handleDeleteContactRequest(req("DELETE"), id, deps)],
+    ["contacts.addToSegment", () => handleAddContactToSegmentRequest(req("POST"), id, id, deps)],
+    ["contacts.removeFromSegment", () => handleRemoveContactFromSegmentRequest(req("DELETE"), id, id, deps)],
+    ["contacts.removeTopic", () => handleRemoveContactTopicRequest(req("DELETE"), id, id, deps)],
+    ["contacts.listImports", () => handleListContactImportsRequest(req("GET"), deps)],
+    ["contacts.getImport", () => handleGetContactImportRequest(req("GET"), id, deps)],
+    ["contacts.listSegments", () => handleListContactSegmentsRequest(req("GET"), id, deps)],
+    ["contacts.listTopics", () => handleListContactTopicsRequest(req("GET"), id, deps)],
+    ["suppressions.list", () => handleListSuppressionsRequest(req("GET"), deps)],
+    ["suppressions.get", () => handleGetSuppressionRequest(req("GET"), id, deps)],
+    ["suppressions.delete", () => handleDeleteSuppressionRequest(req("DELETE"), id, deps)],
+    ["templates.list", () => handleListTemplatesRequest(req("GET"), deps)],
+    ["templates.get", () => handleGetTemplateRequest(req("GET"), id, deps)],
+    ["templates.delete", () => handleDeleteTemplateRequest(req("DELETE"), id, deps)],
+    ["templates.publish", () => handlePublishTemplateRequest(req("POST"), id, deps)],
+    ["templates.duplicate", () => handleDuplicateTemplateRequest(req("POST"), id, deps)],
+    ["webhooks.get", () => handleGetWebhookRequest(req("GET"), deps)],
+    ["webhooks.list", () => handleListWebhooksRequest(req("GET"), deps)],
+    ["webhooks.getById", () => handleGetWebhookByIdRequest(req("GET"), id, deps)],
+    ["webhooks.delete", () => handleDeleteWebhookRequest(req("DELETE"), id, deps)],
+    ["webhooks.listEvents", () => handleListWebhookEventsRequest(req("GET"), id, deps)],
+    ["webhooks.getEvent", () => handleGetWebhookEventRequest(req("GET"), id, id, deps)],
+    ["webhooks.replayEvent", () => handleReplayWebhookEventRequest(req("POST"), id, id, deps)],
+    ["webhooks.listEventAttempts", () => handleListWebhookEventAttemptsRequest(req("GET"), id, id, deps)],
+  ];
+
+  for (const [label, invoke] of checks) {
+    const response = await invoke();
+    assert.equal(response.status, 403, `${label} should fail with 403 when scope is missing`);
+    assert.equal(response.headers.get("cache-control"), "no-store", `${label} cache-control`);
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff", `${label} nosniff`);
+    assert.equal((await response.json()).error.code, "forbidden", `${label} error code`);
+  }
+
+  const unauthBroadcast = await handleListBroadcastsRequest(req("GET"), {
+    authenticate: async () => null,
+    services: unreachableServices,
+  });
+  assert.equal(unauthBroadcast.status, 401);
+  assert.equal(unauthBroadcast.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(unauthBroadcast.headers.get("cache-control"), "no-store");
 });
