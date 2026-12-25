@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import {
   contactImports,
@@ -18,7 +18,7 @@ import {
   type OrgPermission,
 } from "@/lib/authorization";
 import { AudienceError, parseCsvTable } from "@/lib/audience-core";
-import { jsonValues } from "@/lib/d1-bulk";
+import { jsonChunks, jsonValues } from "@/lib/d1-bulk";
 import {
   MAX_CONTACT_TOPIC_REFS,
   SegmentError,
@@ -157,17 +157,6 @@ function segmentContactCountQuery(segmentId: string) {
 
 type BatchStatement = Parameters<typeof db.batch>[0][number];
 
-// D1 caps bound parameters at 100 per statement (11 columns per contact row).
-const CONTACT_ROWS_PER_INSERT = 8;
-
-function chunks<T>(items: T[], size: number): T[][] {
-  const out: T[][] = [];
-  for (let offset = 0; offset < items.length; offset += size) {
-    out.push(items.slice(offset, offset + size));
-  }
-  return out;
-}
-
 function toSegmentRecord(
   row: { createdAt: Date; id: string; name: string; updatedAt: Date },
   contactCount: number,
@@ -278,62 +267,6 @@ async function membershipsForContacts(
     });
   }
   return result;
-}
-
-async function segmentContactRecord(
-  contactId: string,
-  orgId: string,
-): Promise<SegmentContactRecord> {
-  const [[row], segmentRows, topicRows] = await db.batch([
-    db
-      .select(contactSelection)
-      .from(contacts)
-      .where(and(eq(contacts.id, contactId), eq(contacts.orgId, orgId)))
-      .limit(1),
-    db
-      .select({
-        id: segments.id,
-        name: segments.name,
-      })
-      .from(contactSegments)
-      .innerJoin(segments, eq(segments.id, contactSegments.segmentId))
-      .where(
-        and(
-          eq(contactSegments.contactId, contactId),
-          eq(segments.orgId, orgId),
-        ),
-      )
-      .orderBy(asc(segments.name), asc(segments.id)),
-    db
-      .select({
-        id: topics.id,
-        name: topics.name,
-        subscription: contactTopics.subscription,
-      })
-      .from(contactTopics)
-      .innerJoin(topics, eq(topics.id, contactTopics.topicId))
-      .where(
-        and(
-          eq(contactTopics.contactId, contactId),
-          eq(topics.orgId, orgId),
-        ),
-      )
-      .orderBy(asc(topics.name), asc(topics.id)),
-  ]);
-
-  if (!row) {
-    throw new SegmentError("CONTACT_NOT_FOUND");
-  }
-
-  return {
-    ...row,
-    segments: segmentRows.map((entry) => ({ id: entry.id, name: entry.name })),
-    topics: topicRows.map((entry) => ({
-      id: entry.id,
-      name: entry.name,
-      subscription: entry.subscription as "opt_in" | "opt_out",
-    })),
-  };
 }
 
 async function resolveContactId(
@@ -500,18 +433,20 @@ function attachSegmentStatements(
   contactIds: string[],
   segmentId: string,
   now: Date,
+  onlyIf?: SQL,
 ): BatchStatement[] {
   if (contactIds.length === 0) return [];
-  return [
+  return jsonChunks(contactIds).map((chunk) =>
     db.run(sql`
       insert into ${contactSegments} (contact_id, segment_id, created_at)
       select ${contacts.id}, ${segments.id}, ${now.getTime()}
       from ${contacts} join ${segments} on ${segments.orgId} = ${contacts.orgId}
       where ${segments.id} = ${segmentId} and ${segments.orgId} = ${orgId}
-        and ${inArray(contacts.id, jsonValues(contactIds))}
+        and ${inArray(contacts.id, sql`(select value from json_each(${chunk}))`)}
+        ${onlyIf ? sql`and ${onlyIf}` : sql``}
       on conflict (contact_id, segment_id) do nothing
     `),
-  ];
+  );
 }
 
 function attachTopicStatements(
@@ -519,19 +454,21 @@ function attachTopicStatements(
   contactIds: string[],
   ref: { id: string; subscription: "opt_in" | "opt_out" },
   now: Date,
+  onlyIf?: SQL,
 ): BatchStatement[] {
   if (contactIds.length === 0) return [];
-  return [
+  return jsonChunks(contactIds).map((chunk) =>
     db.run(sql`
       insert into ${contactTopics} (contact_id, topic_id, subscription, created_at, updated_at)
       select ${contacts.id}, ${topics.id}, ${ref.subscription}, ${now.getTime()}, ${now.getTime()}
       from ${contacts} join ${topics} on ${topics.orgId} = ${contacts.orgId}
       where ${topics.id} = ${ref.id} and ${topics.orgId} = ${orgId}
-        and ${inArray(contacts.id, jsonValues(contactIds))}
+        and ${inArray(contacts.id, sql`(select value from json_each(${chunk}))`)}
+        ${onlyIf ? sql`and ${onlyIf}` : sql``}
       on conflict (contact_id, topic_id) do update
         set subscription = excluded.subscription, updated_at = excluded.updated_at
     `),
-  ];
+  );
 }
 
 function attachStatements(
@@ -540,19 +477,17 @@ function attachStatements(
   segmentRefs: { id: string }[],
   topicRefs: { id: string; subscription: "opt_in" | "opt_out" }[],
   now: Date,
+  onlyIf?: SQL,
 ): BatchStatement[] {
   if (contactIds.length === 0) return [];
   return [
     ...segmentRefs.flatMap((segment) =>
-      attachSegmentStatements(orgId, contactIds, segment.id, now),
+      attachSegmentStatements(orgId, contactIds, segment.id, now, onlyIf),
     ),
-    ...topicRefs.flatMap((ref) => attachTopicStatements(orgId, contactIds, ref, now)),
+    ...topicRefs.flatMap((ref) =>
+      attachTopicStatements(orgId, contactIds, ref, now, onlyIf),
+    ),
   ];
-}
-
-async function runBatch(statements: BatchStatement[]): Promise<void> {
-  if (statements.length === 0) return;
-  await db.batch(statements as [BatchStatement, ...BatchStatement[]]);
 }
 
 export async function createSegment(input: {
@@ -560,17 +495,37 @@ export async function createSegment(input: {
   orgId: string;
   payload: unknown;
 }): Promise<SegmentRecord> {
-  await requireOrganizationPermission({
-    ...input,
-    permission: "segments.manage",
-  });
-  const definition = parseCreateSegmentInput(input.payload);
+  let definition: ReturnType<typeof parseCreateSegmentInput>;
+  try {
+    definition = parseCreateSegmentInput(input.payload);
+  } catch (error) {
+    await requireOrganizationPermission({
+      ...input,
+      permission: "segments.manage",
+    });
+    throw error;
+  }
+
+  const id = crypto.randomUUID();
+  const now = new Date();
+  const actorCanManage = actorHasSegmentPermission(input, "segments.manage");
 
   try {
-    const [created] = await db
-      .insert(segments)
-      .values({ name: definition.name, orgId: input.orgId })
-      .returning(segmentSelection);
+    const [[membership], , [created]] = await db.batch([
+      segmentMembershipQuery(input),
+      db.run(sql`
+        insert into ${segments}
+          (id, org_id, name, created_at, updated_at)
+        select ${id}, ${input.orgId}, ${definition.name}, ${now.getTime()}, ${now.getTime()}
+        where ${actorCanManage}
+      `),
+      db
+        .select(segmentSelection)
+        .from(segments)
+        .where(eq(segments.id, id))
+        .limit(1),
+    ]);
+    assertSegmentPermission(membership, "segments.manage");
 
     if (!created) {
       throw new SegmentError("SEGMENT_NOT_FOUND");
@@ -742,23 +697,39 @@ export async function createTopic(input: {
   orgId: string;
   payload: unknown;
 }): Promise<TopicRecord> {
-  await requireOrganizationPermission({
-    ...input,
-    permission: "topics.manage",
-  });
-  const definition = parseCreateTopicInput(input.payload);
+  let definition: ReturnType<typeof parseCreateTopicInput>;
+  try {
+    definition = parseCreateTopicInput(input.payload);
+  } catch (error) {
+    await requireOrganizationPermission({
+      ...input,
+      permission: "topics.manage",
+    });
+    throw error;
+  }
+
+  const id = crypto.randomUUID();
+  const now = new Date();
+  const actorCanManage = actorHasSegmentPermission(input, "topics.manage");
 
   try {
-    const [created] = await db
-      .insert(topics)
-      .values({
-        defaultSubscription: definition.defaultSubscription,
-        description: definition.description,
-        name: definition.name,
-        orgId: input.orgId,
-        visibility: definition.visibility,
-      })
-      .returning(topicSelection);
+    const [[membership], , [created]] = await db.batch([
+      segmentMembershipQuery(input),
+      db.run(sql`
+        insert into ${topics}
+          (id, org_id, name, default_subscription, description, visibility, created_at, updated_at)
+        select ${id}, ${input.orgId}, ${definition.name}, ${definition.defaultSubscription},
+               ${definition.description}, ${definition.visibility},
+               ${now.getTime()}, ${now.getTime()}
+        where ${actorCanManage}
+      `),
+      db
+        .select(topicSelection)
+        .from(topics)
+        .where(eq(topics.id, id))
+        .limit(1),
+    ]);
+    assertSegmentPermission(membership, "topics.manage");
 
     if (!created) {
       throw new SegmentError("TOPIC_NOT_FOUND");
@@ -911,22 +882,41 @@ export async function createContactProperty(input: {
   orgId: string;
   payload: unknown;
 }): Promise<ContactPropertyRecord> {
-  await requireOrganizationPermission({
-    ...input,
-    permission: "contactProperties.manage",
-  });
-  const definition = parseCreateContactPropertyInput(input.payload);
+  let definition: ReturnType<typeof parseCreateContactPropertyInput>;
+  try {
+    definition = parseCreateContactPropertyInput(input.payload);
+  } catch (error) {
+    await requireOrganizationPermission({
+      ...input,
+      permission: "contactProperties.manage",
+    });
+    throw error;
+  }
+
+  const id = crypto.randomUUID();
+  const now = new Date();
+  const actorCanManage = actorHasSegmentPermission(
+    input,
+    "contactProperties.manage",
+  );
 
   try {
-    const [created] = await db
-      .insert(contactProperties)
-      .values({
-        fallbackValue: definition.fallbackValue,
-        key: definition.key,
-        orgId: input.orgId,
-        type: definition.type,
-      })
-      .returning(propertySelection);
+    const [[membership], , [created]] = await db.batch([
+      segmentMembershipQuery(input),
+      db.run(sql`
+        insert into ${contactProperties}
+          (id, org_id, key, type, fallback_value, created_at, updated_at)
+        select ${id}, ${input.orgId}, ${definition.key}, ${definition.type},
+               ${definition.fallbackValue}, ${now.getTime()}, ${now.getTime()}
+        where ${actorCanManage}
+      `),
+      db
+        .select(propertySelection)
+        .from(contactProperties)
+        .where(eq(contactProperties.id, id))
+        .limit(1),
+    ]);
+    assertSegmentPermission(membership, "contactProperties.manage");
 
     if (!created) {
       throw new SegmentError("CONTACT_PROPERTY_NOT_FOUND");
@@ -1116,21 +1106,29 @@ export async function createTopLevelContact(input: {
 
   try {
     const contactId = crypto.randomUUID();
-    // Contact, unsubscribe state, segment and topic links commit together.
-    await runBatch([
-      db.insert(contacts).values({
-        audienceId: null,
-        createdAt: now,
-        email: definition.email,
-        firstName: definition.firstName,
-        id: contactId,
-        lastName: definition.lastName,
-        name: null,
-        orgId: input.orgId,
-        properties: definition.properties,
-        unsubscribedAt: definition.unsubscribed ? now : null,
-        updatedAt: now,
-      }),
+    const actorCanManage = actorHasSegmentPermission(input, "audiences.manage");
+    const attachments = attachStatements(
+      input.orgId,
+      [contactId],
+      uniqueSegmentRefs,
+      uniqueTopicRefs,
+      now,
+      actorCanManage,
+    );
+    // Membership check, contact insert, unsubscribe state, segment/topic links,
+    // and readback commit in one atomic batch.
+    const writeBatch: BatchStatement[] = [
+      segmentMembershipQuery(input),
+      db.run(sql`
+        insert into ${contacts}
+          (id, org_id, audience_id, email, name, first_name, last_name, properties, unsubscribed_at, created_at, updated_at)
+        select ${contactId}, ${input.orgId}, null, ${definition.email}, null,
+               ${definition.firstName}, ${definition.lastName},
+               ${JSON.stringify(definition.properties)},
+               ${definition.unsubscribed ? now.getTime() : null},
+               ${now.getTime()}, ${now.getTime()}
+        where ${actorCanManage}
+      `),
       db
         .update(contacts)
         .set({ unsubscribedAt: now })
@@ -1138,19 +1136,73 @@ export async function createTopLevelContact(input: {
           and(
             eq(contacts.id, contactId),
             isNull(contacts.unsubscribedAt),
+            actorCanManage,
             sql`exists (select 1 from ${emailSuppressions} where ${emailSuppressions.orgId} = ${input.orgId} and ${emailSuppressions.email} = ${definition.email} and ${emailSuppressions.reason} = 'unsubscribed')`,
           ),
         ),
-      ...attachStatements(
-        input.orgId,
-        [contactId],
-        uniqueSegmentRefs,
-        uniqueTopicRefs,
-        now,
-      ),
-    ]);
+      ...attachments,
+      db
+        .select(contactSelection)
+        .from(contacts)
+        .where(and(eq(contacts.id, contactId), eq(contacts.orgId, input.orgId)))
+        .limit(1),
+      db
+        .select({ id: segments.id, name: segments.name })
+        .from(contactSegments)
+        .innerJoin(segments, eq(segments.id, contactSegments.segmentId))
+        .where(
+          and(
+            eq(contactSegments.contactId, contactId),
+            eq(segments.orgId, input.orgId),
+          ),
+        )
+        .orderBy(asc(segments.name), asc(segments.id)),
+      db
+        .select({
+          id: topics.id,
+          name: topics.name,
+          subscription: contactTopics.subscription,
+        })
+        .from(contactTopics)
+        .innerJoin(topics, eq(topics.id, contactTopics.topicId))
+        .where(
+          and(
+            eq(contactTopics.contactId, contactId),
+            eq(topics.orgId, input.orgId),
+          ),
+        )
+        .orderBy(asc(topics.name), asc(topics.id)),
+    ];
+    const results = await db.batch(
+      writeBatch as [BatchStatement, ...BatchStatement[]],
+    );
+    const [writeMembership] = results[0] as Array<{ role: string }>;
+    assertSegmentPermission(writeMembership, "audiences.manage");
+    const [row] = results[results.length - 3] as Array<
+      Omit<SegmentContactRecord, "segments" | "topics">
+    >;
+    const segmentRows = results[results.length - 2] as Array<{
+      id: string;
+      name: string;
+    }>;
+    const topicRows = results[results.length - 1] as Array<{
+      id: string;
+      name: string;
+      subscription: string;
+    }>;
+    if (!row) {
+      throw new SegmentError("CONTACT_NOT_FOUND");
+    }
 
-    return await segmentContactRecord(contactId, input.orgId);
+    return {
+      ...row,
+      segments: segmentRows.map((entry) => ({ id: entry.id, name: entry.name })),
+      topics: topicRows.map((entry) => ({
+        id: entry.id,
+        name: entry.name,
+        subscription: entry.subscription as "opt_in" | "opt_out",
+      })),
+    };
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw new SegmentError("CONTACT_EXISTS");
@@ -1526,9 +1578,70 @@ export async function addContactToSegment(input: {
   const id = await resolveContactId(input.orgId, input.contactId);
 
   await requireSegment(input.orgId, input.segmentId);
-  await runBatch(attachSegmentStatements(input.orgId, [id], input.segmentId, new Date()));
+  const actorCanManage = actorHasSegmentPermission(input, "audiences.manage");
+  const writeBatch: BatchStatement[] = [
+    segmentMembershipQuery(input),
+    ...attachSegmentStatements(
+      input.orgId,
+      [id],
+      input.segmentId,
+      new Date(),
+      actorCanManage,
+    ),
+    db
+      .select(contactSelection)
+      .from(contacts)
+      .where(and(eq(contacts.id, id), eq(contacts.orgId, input.orgId)))
+      .limit(1),
+    db
+      .select({ id: segments.id, name: segments.name })
+      .from(contactSegments)
+      .innerJoin(segments, eq(segments.id, contactSegments.segmentId))
+      .where(
+        and(eq(contactSegments.contactId, id), eq(segments.orgId, input.orgId)),
+      )
+      .orderBy(asc(segments.name), asc(segments.id)),
+    db
+      .select({
+        id: topics.id,
+        name: topics.name,
+        subscription: contactTopics.subscription,
+      })
+      .from(contactTopics)
+      .innerJoin(topics, eq(topics.id, contactTopics.topicId))
+      .where(and(eq(contactTopics.contactId, id), eq(topics.orgId, input.orgId)))
+      .orderBy(asc(topics.name), asc(topics.id)),
+  ];
+  const results = await db.batch(
+    writeBatch as [BatchStatement, ...BatchStatement[]],
+  );
+  const [writeMembership] = results[0] as Array<{ role: string }>;
+  assertSegmentPermission(writeMembership, "audiences.manage");
+  const [row] = results[results.length - 3] as Array<
+    Omit<SegmentContactRecord, "segments" | "topics">
+  >;
+  const segmentRows = results[results.length - 2] as Array<{
+    id: string;
+    name: string;
+  }>;
+  const topicRows = results[results.length - 1] as Array<{
+    id: string;
+    name: string;
+    subscription: string;
+  }>;
+  if (!row) {
+    throw new SegmentError("CONTACT_NOT_FOUND");
+  }
 
-  return segmentContactRecord(id, input.orgId);
+  return {
+    ...row,
+    segments: segmentRows.map((entry) => ({ id: entry.id, name: entry.name })),
+    topics: topicRows.map((entry) => ({
+      id: entry.id,
+      name: entry.name,
+      subscription: entry.subscription as "opt_in" | "opt_out",
+    })),
+  };
 }
 
 export async function removeContactFromSegment(input: {
@@ -1631,16 +1744,70 @@ export async function setContactTopic(input: {
   }
 
   await requireTopic(input.orgId, input.topicId);
-  await runBatch(
-    attachTopicStatements(
+  const actorCanManage = actorHasSegmentPermission(input, "audiences.manage");
+  const writeBatch: BatchStatement[] = [
+    segmentMembershipQuery(input),
+    ...attachTopicStatements(
       input.orgId,
       [id],
       { id: input.topicId, subscription },
       new Date(),
+      actorCanManage,
     ),
+    db
+      .select(contactSelection)
+      .from(contacts)
+      .where(and(eq(contacts.id, id), eq(contacts.orgId, input.orgId)))
+      .limit(1),
+    db
+      .select({ id: segments.id, name: segments.name })
+      .from(contactSegments)
+      .innerJoin(segments, eq(segments.id, contactSegments.segmentId))
+      .where(
+        and(eq(contactSegments.contactId, id), eq(segments.orgId, input.orgId)),
+      )
+      .orderBy(asc(segments.name), asc(segments.id)),
+    db
+      .select({
+        id: topics.id,
+        name: topics.name,
+        subscription: contactTopics.subscription,
+      })
+      .from(contactTopics)
+      .innerJoin(topics, eq(topics.id, contactTopics.topicId))
+      .where(and(eq(contactTopics.contactId, id), eq(topics.orgId, input.orgId)))
+      .orderBy(asc(topics.name), asc(topics.id)),
+  ];
+  const results = await db.batch(
+    writeBatch as [BatchStatement, ...BatchStatement[]],
   );
+  const [writeMembership] = results[0] as Array<{ role: string }>;
+  assertSegmentPermission(writeMembership, "audiences.manage");
+  const [row] = results[results.length - 3] as Array<
+    Omit<SegmentContactRecord, "segments" | "topics">
+  >;
+  const segmentRows = results[results.length - 2] as Array<{
+    id: string;
+    name: string;
+  }>;
+  const topicRows = results[results.length - 1] as Array<{
+    id: string;
+    name: string;
+    subscription: string;
+  }>;
+  if (!row) {
+    throw new SegmentError("CONTACT_NOT_FOUND");
+  }
 
-  return segmentContactRecord(id, input.orgId);
+  return {
+    ...row,
+    segments: segmentRows.map((entry) => ({ id: entry.id, name: entry.name })),
+    topics: topicRows.map((entry) => ({
+      id: entry.id,
+      name: entry.name,
+      subscription: entry.subscription as "opt_in" | "opt_out",
+    })),
+  };
 }
 
 export async function updateContactTopics(input: {
@@ -1724,10 +1891,72 @@ export async function updateContactTopics(input: {
     input.orgId,
     validRefs.map((ref) => ref.id),
   );
-  // Apply every topic change or none.
-  await runBatch(attachStatements(input.orgId, [id], [], validRefs, new Date()));
+  const actorCanManage = actorHasSegmentPermission(input, "audiences.manage");
+  // Re-check actor permission and apply every topic change or none.
+  const writeBatch: BatchStatement[] = [
+    segmentMembershipQuery(input),
+    ...attachStatements(
+      input.orgId,
+      [id],
+      [],
+      validRefs,
+      new Date(),
+      actorCanManage,
+    ),
+    db
+      .select(contactSelection)
+      .from(contacts)
+      .where(and(eq(contacts.id, id), eq(contacts.orgId, input.orgId)))
+      .limit(1),
+    db
+      .select({ id: segments.id, name: segments.name })
+      .from(contactSegments)
+      .innerJoin(segments, eq(segments.id, contactSegments.segmentId))
+      .where(
+        and(eq(contactSegments.contactId, id), eq(segments.orgId, input.orgId)),
+      )
+      .orderBy(asc(segments.name), asc(segments.id)),
+    db
+      .select({
+        id: topics.id,
+        name: topics.name,
+        subscription: contactTopics.subscription,
+      })
+      .from(contactTopics)
+      .innerJoin(topics, eq(topics.id, contactTopics.topicId))
+      .where(and(eq(contactTopics.contactId, id), eq(topics.orgId, input.orgId)))
+      .orderBy(asc(topics.name), asc(topics.id)),
+  ];
+  const results = await db.batch(
+    writeBatch as [BatchStatement, ...BatchStatement[]],
+  );
+  const [writeMembership] = results[0] as Array<{ role: string }>;
+  assertSegmentPermission(writeMembership, "audiences.manage");
+  const [row] = results[results.length - 3] as Array<
+    Omit<SegmentContactRecord, "segments" | "topics">
+  >;
+  const segmentRows = results[results.length - 2] as Array<{
+    id: string;
+    name: string;
+  }>;
+  const topicRows = results[results.length - 1] as Array<{
+    id: string;
+    name: string;
+    subscription: string;
+  }>;
+  if (!row) {
+    throw new SegmentError("CONTACT_NOT_FOUND");
+  }
 
-  return segmentContactRecord(id, input.orgId);
+  return {
+    ...row,
+    segments: segmentRows.map((entry) => ({ id: entry.id, name: entry.name })),
+    topics: topicRows.map((entry) => ({
+      id: entry.id,
+      name: entry.name,
+      subscription: entry.subscription as "opt_in" | "opt_out",
+    })),
+  };
 }
 
 function isRecordPayload(value: unknown): value is Record<string, unknown> {
@@ -1934,23 +2163,36 @@ export async function createContactImport(input: {
   orgId: string;
   payload: unknown;
 }): Promise<ContactImportRecord> {
-  await requireOrganizationPermission({
-    ...input,
-    permission: "audiences.manage",
-  });
-  const definition = parseContactImportInput(input.payload);
+  let definition: ReturnType<typeof parseContactImportInput>;
+  try {
+    definition = parseContactImportInput(input.payload);
+  } catch (error) {
+    await requireOrganizationPermission({
+      ...input,
+      permission: "audiences.manage",
+    });
+    throw error;
+  }
   const now = input.now ?? new Date();
+  const importId = crypto.randomUUID();
+  const actorCanManage = actorHasSegmentPermission(input, "audiences.manage");
 
-  const [record] = await db
-    .insert(contactImports)
-    .values({
-      createdAt: now,
-      fileName: definition.fileName,
-      orgId: input.orgId,
-      status: "in_progress",
-      updatedAt: now,
-    })
-    .returning(importSelection);
+  const [[initialMembership], , [record]] = await db.batch([
+    segmentMembershipQuery(input),
+    db.run(sql`
+      insert into ${contactImports}
+        (id, org_id, status, file_name, total_rows, created_rows, updated_rows, skipped_rows, created_at, updated_at)
+      select ${importId}, ${input.orgId}, 'in_progress', ${definition.fileName},
+             0, 0, 0, 0, ${now.getTime()}, ${now.getTime()}
+      where ${actorCanManage}
+    `),
+    db
+      .select(importSelection)
+      .from(contactImports)
+      .where(eq(contactImports.id, importId))
+      .limit(1),
+  ]);
+  assertSegmentPermission(initialMembership, "audiences.manage");
 
   if (!record) {
     throw new SegmentError("CONTACT_IMPORT_NOT_FOUND");
@@ -1982,32 +2224,59 @@ export async function createContactImport(input: {
     const suppressedUnsubscribed = new Set<string>();
     const importEmails = rows.map((row) => row.email.toLowerCase());
     if (importEmails.length > 0) {
-      const [found, suppressed] = await db.batch([
-        db
-          .select({
-            email: contacts.email,
-            id: contacts.id,
-            unsubscribedAt: contacts.unsubscribedAt,
-          })
-          .from(contacts)
-          .where(
-            and(
-              eq(contacts.orgId, input.orgId),
-              isNull(contacts.audienceId),
-              inArray(sql`lower(${contacts.email})`, jsonValues(importEmails)),
+      const emailChunks = jsonChunks(importEmails);
+      const readBatch: BatchStatement[] = [
+        ...emailChunks.map((chunk) =>
+          db
+            .select({
+              email: contacts.email,
+              id: contacts.id,
+              unsubscribedAt: contacts.unsubscribedAt,
+            })
+            .from(contacts)
+            .where(
+              and(
+                eq(contacts.orgId, input.orgId),
+                isNull(contacts.audienceId),
+                inArray(
+                  sql`lower(${contacts.email})`,
+                  sql`(select value from json_each(${chunk}))`,
+                ),
+              ),
             ),
-          ),
-        db
-          .select({ email: emailSuppressions.email })
-          .from(emailSuppressions)
-          .where(
-            and(
-              eq(emailSuppressions.orgId, input.orgId),
-              eq(emailSuppressions.reason, "unsubscribed"),
-              inArray(emailSuppressions.email, jsonValues(importEmails)),
+        ),
+        ...emailChunks.map((chunk) =>
+          db
+            .select({ email: emailSuppressions.email })
+            .from(emailSuppressions)
+            .where(
+              and(
+                eq(emailSuppressions.orgId, input.orgId),
+                eq(emailSuppressions.reason, "unsubscribed"),
+                inArray(
+                  emailSuppressions.email,
+                  sql`(select value from json_each(${chunk}))`,
+                ),
+              ),
             ),
-          ),
-      ]);
+        ),
+      ];
+      const readResults = await db.batch(
+        readBatch as [BatchStatement, ...BatchStatement[]],
+      );
+      const found = readResults
+        .slice(0, emailChunks.length)
+        .flatMap(
+          (chunkRows) =>
+            chunkRows as Array<{
+              email: string;
+              id: string;
+              unsubscribedAt: Date | null;
+            }>,
+        );
+      const suppressed = readResults
+        .slice(emailChunks.length)
+        .flatMap((chunkRows) => chunkRows as Array<{ email: string }>);
       for (const contact of found) {
         const key = contact.email.toLowerCase();
         if (!existingByEmail.has(key)) existingByEmail.set(key, contact);
@@ -2017,7 +2286,13 @@ export async function createContactImport(input: {
       }
     }
 
-    const inserts: (typeof contacts.$inferInsert)[] = [];
+    const inserts: Array<{
+      e: string;
+      f: string | null;
+      i: string;
+      l: string | null;
+      u: number | null;
+    }> = [];
     const statements: BatchStatement[] = [];
     const touched: string[] = [];
     for (const row of rows) {
@@ -2029,17 +2304,11 @@ export async function createContactImport(input: {
       if (!existing) {
         const id = crypto.randomUUID();
         inserts.push({
-          audienceId: null,
-          createdAt: now,
-          email: row.email,
-          firstName: row.firstName,
-          id,
-          lastName: row.lastName,
-          name: null,
-          orgId: input.orgId,
-          properties: {},
-          unsubscribedAt: isUnsubscribed ? now : null,
-          updatedAt: now,
+          e: row.email,
+          f: row.firstName,
+          i: id,
+          l: row.lastName,
+          u: isUnsubscribed ? now.getTime() : null,
         });
         touched.push(id);
         created += 1;
@@ -2058,7 +2327,11 @@ export async function createContactImport(input: {
               updatedAt: now,
             })
             .where(
-              and(eq(contacts.id, existing.id), eq(contacts.orgId, input.orgId)),
+              and(
+                eq(contacts.id, existing.id),
+                eq(contacts.orgId, input.orgId),
+                actorCanManage,
+              ),
             ),
         );
         touched.push(existing.id);
@@ -2066,8 +2339,9 @@ export async function createContactImport(input: {
       }
     }
 
-    // Contacts, links and the import counts commit together.
-    const [completedRows] = await db.batch([
+    // Re-check actor permission atomically with contacts, links, and import counts.
+    const writeBatch: BatchStatement[] = [
+      segmentMembershipQuery(input),
       db
         .update(contactImports)
         .set({
@@ -2082,11 +2356,22 @@ export async function createContactImport(input: {
           and(
             eq(contactImports.id, record.id),
             eq(contactImports.orgId, input.orgId),
+            actorCanManage,
           ),
         )
         .returning(importSelection),
-      ...chunks(inserts, CONTACT_ROWS_PER_INSERT).map((group) =>
-        db.insert(contacts).values(group),
+      ...jsonChunks(inserts).map((chunk) =>
+        db.run(sql`
+          insert into ${contacts}
+            (id, org_id, audience_id, email, name, first_name, last_name, properties, unsubscribed_at, created_at, updated_at)
+          select json_extract(value, '$.i'), ${input.orgId}, null,
+                 json_extract(value, '$.e'), null,
+                 json_extract(value, '$.f'), json_extract(value, '$.l'),
+                 '{}', json_extract(value, '$.u'),
+                 ${now.getTime()}, ${now.getTime()}
+          from json_each(${chunk})
+          where ${actorCanManage}
+        `),
       ),
       ...statements,
       ...attachStatements(
@@ -2095,9 +2380,17 @@ export async function createContactImport(input: {
         uniqueSegmentRefs,
         uniqueTopicRefs,
         now,
+        actorCanManage,
       ),
-    ]);
-    const [completed] = completedRows;
+    ];
+    const writeResults = await db.batch(
+      writeBatch as [BatchStatement, ...BatchStatement[]],
+    );
+    const [writeMembership] = writeResults[0] as Array<{ role: string }>;
+    assertSegmentPermission(writeMembership, "audiences.manage");
+    const [completed] = writeResults[1] as Array<
+      Parameters<typeof toImportRecord>[0]
+    >;
 
     if (!completed) {
       throw new SegmentError("CONTACT_IMPORT_NOT_FOUND");

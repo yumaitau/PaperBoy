@@ -96,27 +96,40 @@ export async function createTemplate(input: {
   orgId: string;
   payload: unknown;
 }): Promise<TemplateRecord> {
-  await requireOrganizationPermission({
-    ...input,
-    permission: "templates.create",
-  });
-  const definition = parseCreateTemplateInput(input.payload);
+  let definition: ReturnType<typeof parseCreateTemplateInput>;
+  try {
+    definition = parseCreateTemplateInput(input.payload);
+  } catch (error) {
+    await requireOrganizationPermission({
+      ...input,
+      permission: "templates.create",
+    });
+    throw error;
+  }
+
+  const id = crypto.randomUUID();
+  const now = new Date();
+  const actorCanCreate = actorHasTemplatePermission(input, "templates.create");
 
   try {
-    const [created] = await db
-      .insert(emailTemplates)
-      .values({
-        html: definition.html,
-        name: definition.name,
-        orgId: input.orgId,
-        react: definition.react,
-        requiredVariables: definition.requiredVariables,
-        status: "draft",
-        subject: definition.subject,
-        textBody: definition.text,
-        version: 1,
-      })
-      .returning(templateSelection);
+    const [[membership], , [created]] = await db.batch([
+      membershipQuery(input),
+      db.run(sql`
+        insert into ${emailTemplates}
+          (id, org_id, name, required_variables, subject, html, text, react, status, version, created_at, updated_at)
+        select ${id}, ${input.orgId}, ${definition.name},
+               ${JSON.stringify(definition.requiredVariables)},
+               ${definition.subject}, ${definition.html}, ${definition.text},
+               ${definition.react}, 'draft', 1, ${now.getTime()}, ${now.getTime()}
+        where ${actorCanCreate}
+      `),
+      db
+        .select(templateSelection)
+        .from(emailTemplates)
+        .where(eq(emailTemplates.id, id))
+        .limit(1),
+    ]);
+    assertOrganizationPermission(membership, "templates.create");
 
     if (!created) {
       throw new TemplateError("TEMPLATE_NOT_FOUND");

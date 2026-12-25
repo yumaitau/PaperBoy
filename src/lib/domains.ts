@@ -308,52 +308,49 @@ export async function createDomain(input: {
   }
 
   const domainId = randomUUID();
+  const verificationToken = randomUUID();
   const preparedKey = await prepareEncryptedDkimKey({ domainId });
+  const now = new Date();
+  const actorCanCreate = sql`exists (select 1 from ${orgMembers}
+    where ${orgMembers.orgId} = ${input.orgId}
+      and ${orgMembers.userId} = ${input.actorUserId}
+      and ${inArray(orgMembers.role, rolesWithPermission("domains.create"))})`;
 
   try {
-    // The domain and its first (pending) DKIM key commit together. The
-    // permission was checked just above; a membership revoked in between is
-    // an accepted race (see docs/d1-port-guide.md).
-    const [[created], [createdKey]] = await db.batch([
+    // Re-check actor permission atomically with both inserts so a membership
+    // change during RSA key generation cannot create an unauthorised domain.
+    const [[membership], , , [created], [createdKey]] = await db.batch([
+      membershipQuery(input),
+      db.run(sql`
+        insert into ${domains}
+          (id, org_id, name, status, verification_token, click_tracking_enabled, created_at, updated_at)
+        select ${domainId}, ${input.orgId}, ${name}, 'pending', ${verificationToken}, 0,
+               ${now.getTime()}, ${now.getTime()}
+        where ${actorCanCreate}
+      `),
+      db.run(sql`
+        insert into ${domainDkimKeys}
+          (id, domain_id, selector, public_key, encrypted_private_key, status, dns_status, created_at, updated_at)
+        select ${preparedKey.id}, ${domains.id}, ${preparedKey.selector}, ${preparedKey.publicKey},
+               ${preparedKey.encryptedPrivateKey}, 'pending', 'unchecked',
+               ${now.getTime()}, ${now.getTime()}
+        from ${domains}
+        where ${domains.id} = ${domainId}
+          and ${domains.orgId} = ${input.orgId}
+          and ${actorCanCreate}
+      `),
       db
-        .insert(domains)
-        .values({ id: domainId, name, orgId: input.orgId })
-        .returning({
-          clickTrackingEnabled: domains.clickTrackingEnabled,
-          clickTrackingSubdomain: domains.clickTrackingSubdomain,
-          createdAt: domains.createdAt,
-          dnsChecks: domains.dnsChecks,
-          id: domains.id,
-          lastCheckedAt: domains.lastCheckedAt,
-          name: domains.name,
-          status: domains.status,
-          updatedAt: domains.updatedAt,
-          verificationToken: domains.verificationToken,
-          verifiedAt: domains.verifiedAt,
-        }),
+        .select(domainSelection)
+        .from(domains)
+        .where(eq(domains.id, domainId))
+        .limit(1),
       db
-        .insert(domainDkimKeys)
-        .values({
-          domainId,
-          encryptedPrivateKey: preparedKey.encryptedPrivateKey,
-          id: preparedKey.id,
-          publicKey: preparedKey.publicKey,
-          selector: preparedKey.selector,
-          status: "pending",
-        })
-        .returning({
-          activatedAt: domainDkimKeys.activatedAt,
-          createdAt: domainDkimKeys.createdAt,
-          dnsStatus: domainDkimKeys.dnsStatus,
-          id: domainDkimKeys.id,
-          lastCheckedAt: domainDkimKeys.lastCheckedAt,
-          publicKey: domainDkimKeys.publicKey,
-          retiredAt: domainDkimKeys.retiredAt,
-          selector: domainDkimKeys.selector,
-          status: domainDkimKeys.status,
-          updatedAt: domainDkimKeys.updatedAt,
-        }),
+        .select(dkimKeySelection)
+        .from(domainDkimKeys)
+        .where(eq(domainDkimKeys.id, preparedKey.id))
+        .limit(1),
     ]);
+    assertOrganizationRole(membership, "domains.create");
 
     if (!created) {
       throw new DomainError("DOMAIN_NOT_FOUND");

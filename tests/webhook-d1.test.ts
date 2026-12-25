@@ -533,4 +533,57 @@ test("configureWebhookEndpoint and replayWebhookEvent fail closed if actor is co
     .from(webhookDeliveries)
     .where(eq(webhookDeliveries.id, delivery!.id));
   expect(stillFailed?.status).toBe("failed");
+
+  // Demoted member cannot createWebhook and writes nothing.
+  await expect(
+    createWebhook({
+      actorUserId: userId,
+      encryptionKey,
+      orgId,
+      payload: { url: "https://hooks.example.com/denied" },
+    }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  expect(
+    await db.select().from(webhookEndpoints).where(eq(webhookEndpoints.orgId, orgId)),
+  ).toHaveLength(1);
+
+  // Authorized createWebhook commits in a single guarded D1 batch.
+  await db
+    .update(orgMembers)
+    .set({ role: "admin" })
+    .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, userId)));
+  let batchCalls = 0;
+  let standaloneStatements = 0;
+  let insideBatch = false;
+  const originalBatch = local.db.batch.bind(local.db);
+  const originalQuery = local.sqlite.query.bind(local.sqlite);
+  (local.db as unknown as { batch: typeof local.db.batch }).batch = (async (
+    statements: Parameters<typeof local.db.batch>[0],
+  ) => {
+    batchCalls += 1;
+    insideBatch = true;
+    try {
+      return await originalBatch(statements);
+    } finally {
+      insideBatch = false;
+    }
+  }) as unknown as typeof local.db.batch;
+  local.sqlite.query = ((...args: Parameters<typeof local.sqlite.query>) => {
+    if (!insideBatch) standaloneStatements += 1;
+    return originalQuery(...args);
+  }) as typeof local.sqlite.query;
+  try {
+    const created = await createWebhook({
+      actorUserId: userId,
+      encryptionKey,
+      orgId,
+      payload: { url: "https://hooks.example.com/single-batch" },
+    });
+    expect(created.endpoint.url).toBe("https://hooks.example.com/single-batch");
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+  } finally {
+    (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
+    local.sqlite.query = originalQuery;
+  }
 });

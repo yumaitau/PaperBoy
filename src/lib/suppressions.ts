@@ -9,7 +9,7 @@ import {
   requireKeyScope,
   type KeyScopes,
 } from "@/lib/authorization";
-import { jsonValues } from "@/lib/d1-bulk";
+import { jsonChunks } from "@/lib/d1-bulk";
 import {
   parseCreateSuppressionInput,
   parseSuppressionCsv,
@@ -69,17 +69,6 @@ async function requireOrganizationPermission(input: {
 
 type BatchStatement = Parameters<typeof db.batch>[0][number];
 
-// D1 caps bound parameters per statement at 100.
-const SUPPRESSION_ROWS_PER_INSERT = 12;
-
-function chunks<T>(items: T[], size: number): T[][] {
-  const out: T[][] = [];
-  for (let offset = 0; offset < items.length; offset += size) {
-    out.push(items.slice(offset, offset + size));
-  }
-  return out;
-}
-
 /**
  * Statements that mark all of the organisation's contacts (both audience-scoped
  * and top-level) for `emails` unsubscribed. Run them in the same `db.batch` as
@@ -93,7 +82,7 @@ function markContactsUnsubscribedStatements(
 ): BatchStatement[] {
   if (emails.length === 0) return [];
   const unique = [...new Set(emails)];
-  return [
+  return jsonChunks(unique).map((chunk) =>
     db
       .update(contacts)
       .set({
@@ -103,11 +92,11 @@ function markContactsUnsubscribedStatements(
       .where(
         and(
           eq(contacts.orgId, orgId),
-          inArray(contacts.email, jsonValues(unique)),
+          inArray(contacts.email, sql`(select value from json_each(${chunk}))`),
           ...(onlyIf ? [onlyIf] : []),
         ),
       ),
-  ];
+  );
 }
 
 function reasonRank(reason: SuppressionReason): number {
@@ -491,23 +480,32 @@ export async function importSuppressions(input: {
 
   let existing: Array<{ email: string; reason: SuppressionReason }>;
   if (parsed.rows.length > 0) {
-    const [[membership], existingRows] = await db.batch([
+    const emailChunks = jsonChunks(parsed.rows.map((row) => row.email));
+    const readBatch: BatchStatement[] = [
       suppressionMembershipQuery(input),
-      db
-        .select({ email: emailSuppressions.email, reason: emailSuppressions.reason })
-        .from(emailSuppressions)
-        .where(
-          and(
-            eq(emailSuppressions.orgId, input.orgId),
-            inArray(
-              emailSuppressions.email,
-              jsonValues(parsed.rows.map((row) => row.email)),
+      ...emailChunks.map((chunk) =>
+        db
+          .select({ email: emailSuppressions.email, reason: emailSuppressions.reason })
+          .from(emailSuppressions)
+          .where(
+            and(
+              eq(emailSuppressions.orgId, input.orgId),
+              inArray(
+                emailSuppressions.email,
+                sql`(select value from json_each(${chunk}))`,
+              ),
             ),
           ),
-        ),
-    ]);
+      ),
+    ];
+    const readResults = await db.batch(
+      readBatch as [BatchStatement, ...BatchStatement[]],
+    );
+    const [membership] = readResults[0] as Array<{ role: string }>;
     assertSuppressionPermission(membership, "suppressions.manage");
-    existing = existingRows;
+    existing = readResults
+      .slice(1)
+      .flatMap((rows) => rows as Array<{ email: string; reason: SuppressionReason }>);
   } else {
     await requireOrganizationPermission({
       actorUserId: input.actorUserId,
@@ -522,38 +520,43 @@ export async function importSuppressions(input: {
     const current = existingByEmail.get(row.email);
     return current !== undefined && reasonRank(row.reason) > reasonRank(current);
   }).length;
-
-  const upserts = chunks(parsed.rows, SUPPRESSION_ROWS_PER_INSERT).map((group) =>
-    db
-      .insert(emailSuppressions)
-      .values(
-        group.map((row) => ({
-          ...row,
-          createdAt: now,
-          orgId: input.orgId,
-          updatedAt: now,
-        })),
-      )
-      .onConflictDoUpdate({
-        set: {
-          reason: sql`case
-            when ${emailSuppressions.reason} = 'complained' or excluded.reason = 'complained' then 'complained'
-            when ${emailSuppressions.reason} = 'bounced' or excluded.reason = 'bounced' then 'bounced'
-            when ${emailSuppressions.reason} = 'unsubscribed' or excluded.reason = 'unsubscribed' then 'unsubscribed'
-            else 'manual'
-          end`,
-          updatedAt: sql`case
-            when (${emailSuppressions.reason} = 'manual' and excluded.reason in ('unsubscribed', 'bounced', 'complained'))
-              or (${emailSuppressions.reason} = 'unsubscribed' and excluded.reason in ('bounced', 'complained'))
-              or (${emailSuppressions.reason} = 'bounced' and excluded.reason = 'complained')
-            then ${now.getTime()}
-            else ${emailSuppressions.updatedAt}
-          end`,
-        },
-        target: [emailSuppressions.orgId, emailSuppressions.email],
-      }),
+  const actorCanManage = actorHasSuppressionPermission(
+    input,
+    "suppressions.manage",
   );
-  const statements: BatchStatement[] = [
+
+  const upserts = jsonChunks(
+    parsed.rows.map((row) => ({
+      e: row.email,
+      i: crypto.randomUUID(),
+      r: row.reason,
+    })),
+  ).map((chunk) =>
+    db.run(sql`
+      insert into ${emailSuppressions}
+        (id, org_id, email, reason, created_at, updated_at)
+      select json_extract(value, '$.i'), ${input.orgId},
+             json_extract(value, '$.e'), json_extract(value, '$.r'),
+             ${now.getTime()}, ${now.getTime()}
+      from json_each(${chunk})
+      where ${actorCanManage}
+      on conflict (org_id, email) do update set
+        reason = case
+          when ${emailSuppressions.reason} = 'complained' or excluded.reason = 'complained' then 'complained'
+          when ${emailSuppressions.reason} = 'bounced' or excluded.reason = 'bounced' then 'bounced'
+          when ${emailSuppressions.reason} = 'unsubscribed' or excluded.reason = 'unsubscribed' then 'unsubscribed'
+          else 'manual'
+        end,
+        updated_at = case
+          when (${emailSuppressions.reason} = 'manual' and excluded.reason in ('unsubscribed', 'bounced', 'complained'))
+            or (${emailSuppressions.reason} = 'unsubscribed' and excluded.reason in ('bounced', 'complained'))
+            or (${emailSuppressions.reason} = 'bounced' and excluded.reason = 'complained')
+          then ${now.getTime()}
+          else ${emailSuppressions.updatedAt}
+        end
+    `),
+  );
+  const mutationStatements: BatchStatement[] = [
     ...upserts,
     ...markContactsUnsubscribedStatements(
       input.orgId,
@@ -561,11 +564,21 @@ export async function importSuppressions(input: {
         .filter((row) => row.reason === "unsubscribed")
         .map((row) => row.email),
       now,
+      actorCanManage,
     ),
   ];
-  if (statements.length > 0) {
-    // One atomic batch: every suppression and contact unsubscribe, or none.
-    await db.batch(statements as [BatchStatement, ...BatchStatement[]]);
+  if (mutationStatements.length > 0) {
+    // One atomic batch: re-check actor permission together with every
+    // suppression upsert and contact unsubscribe, or commit none.
+    const writeBatch: BatchStatement[] = [
+      suppressionMembershipQuery(input),
+      ...mutationStatements,
+    ];
+    const writeResults = await db.batch(
+      writeBatch as [BatchStatement, ...BatchStatement[]],
+    );
+    const [writeMembership] = writeResults[0] as Array<{ role: string }>;
+    assertSuppressionPermission(writeMembership, "suppressions.manage");
   }
 
   return {

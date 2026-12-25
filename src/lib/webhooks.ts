@@ -291,46 +291,62 @@ export async function createWebhook(input: {
   if (!input.actorUserId) {
     throw new WebhookError("MEMBERSHIP_REQUIRED");
   }
+  const actorUserId = input.actorUserId;
 
-  await requireWebhookPermission({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "webhooks.manage",
-  });
+  let url: string;
+  let enabled: boolean;
+  let id: string;
+  let signingSecret: string;
+  let encryptedSecret: string;
+  try {
+    if (!isPlainObject(input.payload)) {
+      throw new WebhookError("INVALID_INPUT");
+    }
 
-  if (!isPlainObject(input.payload)) {
-    throw new WebhookError("INVALID_INPUT");
+    const body = input.payload;
+    requireKnownWebhookFields(body);
+    ({ url } = parseWebhookConfigurationInput(
+      { url: body["url"] },
+      { allowInsecureLoopback: process.env.NODE_ENV !== "production" },
+    ));
+    enabled = parseEnabled(body["enabled"]) ?? true;
+    id = crypto.randomUUID();
+    signingSecret = createWebhookSigningSecret();
+    encryptedSecret = encryptWebhookSigningSecret({
+      context: { endpointId: id, orgId: input.orgId },
+      encryptionKey: input.encryptionKey ?? configuredWebhookEncryptionKey(),
+      secret: signingSecret,
+    });
+  } catch (error) {
+    await requireWebhookPermission({
+      actorUserId,
+      orgId: input.orgId,
+      permission: "webhooks.manage",
+    });
+    throw error;
   }
 
-  const body = input.payload;
-  requireKnownWebhookFields(body);
-  const { url } = parseWebhookConfigurationInput(
-    { url: body["url"] },
-    { allowInsecureLoopback: process.env.NODE_ENV !== "production" },
-  );
-  const enabled = parseEnabled(body["enabled"]) ?? true;
   const now = input.now ?? new Date();
-  const id = crypto.randomUUID();
-  const signingSecret = createWebhookSigningSecret();
-  const encryptedSecret = encryptWebhookSigningSecret({
-    context: { endpointId: id, orgId: input.orgId },
-    encryptionKey: input.encryptionKey ?? configuredWebhookEncryptionKey(),
-    secret: signingSecret,
-  });
-
-  const [created] = await db
-    .insert(webhookEndpoints)
-    .values({
-      createdAt: now,
-      createdByUserId: input.actorUserId,
-      enabled,
-      encryptedSecret,
-      id,
-      orgId: input.orgId,
-      updatedAt: now,
-      url,
-    })
-    .returning();
+  const actorAuthorized = actorHasWebhookPermission(
+    { actorUserId, orgId: input.orgId },
+    "webhooks.manage",
+  );
+  const [[membership], , [created]] = await db.batch([
+    membershipQuery({ actorUserId, orgId: input.orgId }),
+    db.run(sql`
+      insert into ${webhookEndpoints}
+        (id, org_id, created_by_user_id, url, enabled, encrypted_secret, created_at, updated_at)
+      select ${id}, ${input.orgId}, ${actorUserId}, ${url}, ${enabled ? 1 : 0},
+             ${encryptedSecret}, ${now.getTime()}, ${now.getTime()}
+      where ${actorAuthorized}
+    `),
+    db
+      .select()
+      .from(webhookEndpoints)
+      .where(eq(webhookEndpoints.id, id))
+      .limit(1),
+  ]);
+  assertWebhookPermission(membership, "webhooks.manage");
 
   if (!created) {
     throw new Error("Webhook endpoint insert returned no row.");

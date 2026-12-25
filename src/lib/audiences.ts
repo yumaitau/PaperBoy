@@ -17,7 +17,7 @@ import {
   rolesWithPermission,
   type OrgPermission,
 } from "@/lib/authorization";
-import { jsonValues } from "@/lib/d1-bulk";
+import { jsonChunks } from "@/lib/d1-bulk";
 import { isPostgresErrorCode } from "@/lib/postgres-errors";
 import { containsInsensitive } from "@/lib/postgres-search";
 
@@ -41,9 +41,6 @@ const contactSelection = {
 };
 
 type BatchStatement = Parameters<typeof db.batch>[0][number];
-
-// D1 caps bound parameters at 100 per statement.
-const CONTACT_ROWS_PER_INSERT = 8; // 11 columns per row
 
 export type ContactImportResult = {
   created: number;
@@ -216,14 +213,32 @@ export async function createAudience(input: {
   orgId: string;
   payload: unknown;
 }): Promise<AudienceRecord> {
-  await requireOrganizationPermission({ ...input, permission: "audiences.manage" });
-  const definition = parseCreateAudienceInput(input.payload);
-  const now = input.now ?? new Date();
+  let definition: ReturnType<typeof parseCreateAudienceInput>;
   try {
-    const [created] = await db
-      .insert(audiences)
-      .values({ ...definition, createdAt: now, orgId: input.orgId, updatedAt: now })
-      .returning(audienceSelection);
+    definition = parseCreateAudienceInput(input.payload);
+  } catch (error) {
+    await requireOrganizationPermission({ ...input, permission: "audiences.manage" });
+    throw error;
+  }
+  const now = input.now ?? new Date();
+  const id = crypto.randomUUID();
+  const actorCanManage = actorHasAudiencePermission(input, "audiences.manage");
+  try {
+    const [[membership], , [created]] = await db.batch([
+      audienceMembershipQuery(input),
+      db.run(sql`
+        insert into ${audiences}
+          (id, org_id, name, created_at, updated_at)
+        select ${id}, ${input.orgId}, ${definition.name}, ${now.getTime()}, ${now.getTime()}
+        where ${actorCanManage}
+      `),
+      db
+        .select(audienceSelection)
+        .from(audiences)
+        .where(eq(audiences.id, id))
+        .limit(1),
+    ]);
+    assertAudiencePermission(membership, "audiences.manage");
     if (!created) throw new AudienceError("AUDIENCE_NOT_FOUND");
     return audienceRecord(created, { activeContactCount: 0, contactCount: 0 });
   } catch (error) {
@@ -625,25 +640,34 @@ export async function importContacts(input: {
   let existing: Awaited<typeof existingQuery>;
   let suppressedRows: Array<{ email: string }> = [];
   if (parsed.rows.length > 0) {
-    let audienceRows: Array<{ id: string }>;
-    [audienceRows, existing, suppressedRows] = await db.batch([
+    const emailChunks = jsonChunks(parsed.rows.map((row) => row.email));
+    const readBatch: BatchStatement[] = [
       audienceExistsQuery(input),
       existingQuery,
-      db
-        .select({ email: emailSuppressions.email })
-        .from(emailSuppressions)
-        .where(
-          and(
-            eq(emailSuppressions.orgId, input.orgId),
-            eq(emailSuppressions.reason, "unsubscribed"),
-            inArray(
-              emailSuppressions.email,
-              jsonValues(parsed.rows.map((row) => row.email)),
+      ...emailChunks.map((chunk) =>
+        db
+          .select({ email: emailSuppressions.email })
+          .from(emailSuppressions)
+          .where(
+            and(
+              eq(emailSuppressions.orgId, input.orgId),
+              eq(emailSuppressions.reason, "unsubscribed"),
+              inArray(
+                emailSuppressions.email,
+                sql`(select value from json_each(${chunk}))`,
+              ),
             ),
           ),
-        ),
-    ]);
-    audienceRow = audienceRows[0];
+      ),
+    ];
+    const readResults = await db.batch(
+      readBatch as [BatchStatement, ...BatchStatement[]],
+    );
+    audienceRow = (readResults[0] as Array<{ id: string }>)[0];
+    existing = readResults[1] as Awaited<typeof existingQuery>;
+    suppressedRows = readResults
+      .slice(2)
+      .flatMap((rows) => rows as Array<{ email: string }>);
   } else {
     const [audienceRows, existingRows] = await db.batch([
       audienceExistsQuery(input),
@@ -655,31 +679,29 @@ export async function importContacts(input: {
   if (!audienceRow) throw new AudienceError("AUDIENCE_NOT_FOUND");
   const existingByEmail = new Map(existing.map((contact) => [contact.email, contact]));
   const suppressedUnsubscribed = new Set(suppressedRows.map((row) => row.email));
+  const actorCanManage = actorHasAudiencePermission(input, "audiences.manage");
 
   let created = 0;
   let updated = 0;
   let unchanged = 0;
-  const inserts: (typeof contacts.$inferInsert)[] = [];
-  const statements: BatchStatement[] = [];
+  const inserts: Array<{ e: string; i: string; n: string | null; u: number | null }> = [];
+  const mutationStatements: BatchStatement[] = [];
   for (const row of parsed.rows) {
     const current = existingByEmail.get(row.email);
     const unsubscribedAt = suppressedUnsubscribed.has(row.email) ? now : null;
     if (!current) {
       inserts.push({
-        ...row,
-        audienceId: input.audienceId,
-        createdAt: now,
-        id: crypto.randomUUID(),
-        orgId: input.orgId,
-        unsubscribedAt,
-        updatedAt: now,
+        e: row.email,
+        i: crypto.randomUUID(),
+        n: row.name,
+        u: unsubscribedAt ? unsubscribedAt.getTime() : null,
       });
       created += 1;
     } else if (
       current.name !== row.name ||
       (unsubscribedAt && !current.unsubscribedAt)
     ) {
-      statements.push(
+      mutationStatements.push(
         db
           .update(contacts)
           .set({
@@ -689,21 +711,49 @@ export async function importContacts(input: {
               : {}),
             updatedAt: now,
           })
-          .where(and(eq(contacts.id, current.id), eq(contacts.orgId, input.orgId))),
+          .where(
+            and(
+              eq(contacts.id, current.id),
+              eq(contacts.orgId, input.orgId),
+              eq(contacts.audienceId, input.audienceId),
+              actorCanManage,
+            ),
+          ),
       );
       updated += 1;
     } else unchanged += 1;
   }
-  for (let offset = 0; offset < inserts.length; offset += CONTACT_ROWS_PER_INSERT) {
-    statements.push(
-      db.insert(contacts).values(inserts.slice(offset, offset + CONTACT_ROWS_PER_INSERT)),
+  for (const chunk of jsonChunks(inserts)) {
+    mutationStatements.push(
+      db.run(sql`
+        insert into ${contacts}
+          (id, org_id, audience_id, email, name, unsubscribed_at, created_at, updated_at)
+        select json_extract(value, '$.i'), ${input.orgId}, ${audiences.id},
+               json_extract(value, '$.e'), json_extract(value, '$.n'),
+               json_extract(value, '$.u'), ${now.getTime()}, ${now.getTime()}
+        from ${audiences}, json_each(${chunk})
+        where ${audiences.id} = ${input.audienceId}
+          and ${audiences.orgId} = ${input.orgId}
+          and ${actorCanManage}
+      `),
     );
   }
 
-  if (statements.length > 0) {
-    // All rows commit together; a concurrent insert of the same email fails
-    // the whole batch with a unique violation, as the transaction did.
-    await db.batch(statements as [BatchStatement, ...BatchStatement[]]);
+  if (mutationStatements.length > 0) {
+    // Re-check membership and audience existence atomically with all writes:
+    // if the actor was demoted or the audience deleted, zero rows commit.
+    const writeBatch: BatchStatement[] = [
+      audienceMembershipQuery(input),
+      audienceExistsQuery(input),
+      ...mutationStatements,
+    ];
+    const writeResults = await db.batch(
+      writeBatch as [BatchStatement, ...BatchStatement[]],
+    );
+    const [writeMembership] = writeResults[0] as Array<{ role: string }>;
+    const [writeAudience] = writeResults[1] as Array<{ id: string }>;
+    assertAudiencePermission(writeMembership, "audiences.manage");
+    if (!writeAudience) throw new AudienceError("AUDIENCE_NOT_FOUND");
   }
 
   return {

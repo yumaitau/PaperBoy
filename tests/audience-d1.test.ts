@@ -3,12 +3,14 @@ import { and, eq } from "drizzle-orm";
 import type { LocalDatabase } from "../src/db/local";
 import {
   apiKeys,
+  audiences,
   broadcastRecipients,
   broadcasts,
   contacts,
   emailSuppressions,
   emailTemplates,
   messages,
+  orgMembers,
 } from "../src/db/schema";
 import { generateApiKey } from "../src/lib/api-key-crypto";
 import { AudienceError } from "../src/lib/audience-core";
@@ -38,6 +40,7 @@ import { unsubscribe, UnsubscribeError } from "../src/lib/unsubscribe";
 import { createUnsubscribeToken, createUnsubscribeUrl } from "../src/lib/unsubscribe-core";
 import {
   installD1TestDatabase,
+  interleaveBeforeNextBatch,
   leaseHonouringQueue,
   rejection,
   seedOrgUsers,
@@ -608,8 +611,55 @@ test("createContact and updateContact commit in a single guarded D1 batch", asyn
     expect(updated.name).toBe("Ada Lovelace");
     expect(batchCalls).toBe(1);
     expect(standaloneStatements).toBe(0);
+
+    batchCalls = 0;
+    standaloneStatements = 0;
+    const secondAudience = await createAudience({
+      actorUserId: adminId,
+      orgId,
+      payload: { name: "Atomic Audience" },
+    });
+    expect(secondAudience.name).toBe("Atomic Audience");
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
   } finally {
     (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
     local.sqlite.query = originalQuery;
   }
+
+  // Member cannot create an audience and writes nothing.
+  await expect(
+    createAudience({
+      actorUserId: memberId,
+      orgId,
+      payload: { name: "Denied Audience" },
+    }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  expect(await local.db.select().from(audiences).where(eq(audiences.orgId, orgId))).toHaveLength(2);
+
+  // Concurrent demotion before importContacts write batch commits zero updates or inserts.
+  const importRace = interleaveBeforeNextBatch(local, async () => {
+    await local.db
+      .update(orgMembers)
+      .set({ role: "member" })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+  });
+  try {
+    await expect(
+      importContacts({
+        actorUserId: adminId,
+        audienceId: audience.id,
+        csv: "email,name\nbatched@example.net,Mutated\nnewcomer@example.net,New\n",
+        orgId,
+      }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+    expect(importRace.fired()).toBe(true);
+  } finally {
+    importRace.restore();
+  }
+  const afterRace = await local.db
+    .select({ email: contacts.email, name: contacts.name })
+    .from(contacts)
+    .where(eq(contacts.audienceId, audience.id));
+  expect(afterRace).toEqual([{ email: "batched@example.net", name: "Ada Lovelace" }]);
 });

@@ -223,4 +223,50 @@ test("updateTemplate, publishTemplate, and duplicateTemplate fail closed if acto
   const unchanged = rows.find((row) => row.id === source.id)!;
   expect(unchanged.subject).toBe("Initial");
   expect(unchanged.status).toBe("draft");
+
+  // createTemplate commits in a single guarded D1 batch and writes nothing when demoted.
+  await demoteAdmin();
+  await expect(
+    createTemplate({
+      actorUserId,
+      orgId,
+      payload: { name: "Blocked", subject: "Nope", text: "Body" },
+    }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  expect(await local.db.select().from(emailTemplates)).toHaveLength(2);
+
+  await restoreAdmin();
+  let batchCalls = 0;
+  let standaloneStatements = 0;
+  let insideBatch = false;
+  const originalBatch = local.db.batch.bind(local.db);
+  const originalQuery = local.sqlite.query.bind(local.sqlite);
+  (local.db as unknown as { batch: typeof local.db.batch }).batch = (async (
+    statements: Parameters<typeof local.db.batch>[0],
+  ) => {
+    batchCalls += 1;
+    insideBatch = true;
+    try {
+      return await originalBatch(statements);
+    } finally {
+      insideBatch = false;
+    }
+  }) as unknown as typeof local.db.batch;
+  local.sqlite.query = ((...args: Parameters<typeof local.sqlite.query>) => {
+    if (!insideBatch) standaloneStatements += 1;
+    return originalQuery(...args);
+  }) as typeof local.sqlite.query;
+  try {
+    const created = await createTemplate({
+      actorUserId,
+      orgId,
+      payload: { name: "Atomic Create", subject: "Hi", text: "Body" },
+    });
+    expect(created.name).toBe("Atomic Create");
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+  } finally {
+    (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
+    local.sqlite.query = originalQuery;
+  }
 });

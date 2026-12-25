@@ -94,21 +94,28 @@ function queuedMessageQuery(principal: ApiKeyPrincipal, messageId: string) {
 }
 
 /**
- * Load the caller's message and require it to still be queued. Throws
- * MESSAGE_NOT_FOUND outside the principal's org/environment, else `notQueued`.
+ * Re-check caller permission and current message state in one atomic D1 batch
+ * after a guarded lifecycle update matched zero rows, then throw the most
+ * accurate error (membership/permission -> MESSAGE_NOT_FOUND -> `notQueued`).
  */
-async function readQueuedMessage(
+async function throwLifecycleMiss(
   principal: ApiKeyPrincipal,
   messageId: string,
   notQueued: "NOT_CANCELLABLE" | "NOT_RESCHEDULABLE",
-) {
-  if (!UUID_PATTERN.test(messageId)) {
-    throw new MessageLifecycleError("MESSAGE_NOT_FOUND");
+): Promise<never> {
+  if (!principal.actorUserId) {
+    throw new MessageLifecycleError("MEMBERSHIP_REQUIRED");
   }
-  const [row] = await queuedMessageQuery(principal, messageId);
+  const [[membership], [row]] = await db.batch([
+    membershipQuery({
+      actorUserId: principal.actorUserId,
+      orgId: principal.orgId,
+    }),
+    queuedMessageQuery(principal, messageId),
+  ]);
+  assertSendPermission(membership);
   if (!row) throw new MessageLifecycleError("MESSAGE_NOT_FOUND");
-  if (row.status !== "queued") throw new MessageLifecycleError(notQueued);
-  return row;
+  throw new MessageLifecycleError(notQueued);
 }
 
 const SEND_ROLES = rolesWithPermission("messages.send");
@@ -212,9 +219,7 @@ export async function rescheduleEmail(input: {
     attachmentsQuery(row.id),
   ]);
   if (!updated) {
-    await requireSendPermission(input.principal);
-    await readQueuedMessage(input.principal, input.messageId, "NOT_RESCHEDULABLE");
-    throw new MessageLifecycleError("NOT_RESCHEDULABLE");
+    await throwLifecycleMiss(input.principal, input.messageId, "NOT_RESCHEDULABLE");
   }
   const locked = { attemptCount: row.attemptCount, nextAttemptAt: row.nextAttemptAt };
 
@@ -304,9 +309,7 @@ export async function cancelEmail(input: {
     typeof messageDetailFromRows
   >[1];
   if (cancelled.length !== 1) {
-    await requireSendPermission(input.principal);
-    await readQueuedMessage(input.principal, input.messageId, "NOT_CANCELLABLE");
-    throw new MessageLifecycleError("NOT_CANCELLABLE");
+    await throwLifecycleMiss(input.principal, input.messageId, "NOT_CANCELLABLE");
   }
   const locked = { attemptCount: row.attemptCount, nextAttemptAt: row.nextAttemptAt };
 

@@ -404,4 +404,53 @@ test("createSuppression runs in one batch and updateSuppression blocks concurren
     .from(emailSuppressions)
     .where(eq(emailSuppressions.id, created.id));
   expect(stillProtected?.email).toBe("protected@example.net");
+
+  // Restore admin, create an audience contact, then demote before importSuppressions write batch.
+  await local.db
+    .update(orgMembers)
+    .set({ role: "admin" })
+    .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+  const audience = await createAudience({
+    actorUserId: adminId,
+    orgId,
+    payload: { name: "Import Race" },
+  });
+  const contact = await createContact({
+    actorUserId: adminId,
+    audienceId: audience.id,
+    orgId,
+    payload: { email: "untouched@example.net", name: "Untouched" },
+  });
+
+  const importRace = interleaveBeforeNextBatch(local, async () => {
+    await local.db
+      .update(orgMembers)
+      .set({ role: "member" })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+  });
+  try {
+    await expect(
+      importSuppressions({
+        actorUserId: adminId,
+        csv: "email,reason\nuntouched@example.net,unsubscribed\nprotected@example.net,complained\n",
+        orgId,
+      }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+    expect(importRace.fired()).toBe(true);
+  } finally {
+    importRace.restore();
+  }
+
+  const remainingSuppressions = await local.db
+    .select({ email: emailSuppressions.email, reason: emailSuppressions.reason })
+    .from(emailSuppressions)
+    .where(eq(emailSuppressions.orgId, orgId));
+  expect(remainingSuppressions).toEqual([
+    { email: "protected@example.net", reason: "manual" },
+  ]);
+  const [stillSubscribed] = await local.db
+    .select({ unsubscribedAt: contacts.unsubscribedAt })
+    .from(contacts)
+    .where(eq(contacts.id, contact.id));
+  expect(stillSubscribed?.unsubscribedAt).toBeNull();
 });

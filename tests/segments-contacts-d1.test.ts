@@ -543,4 +543,139 @@ test("contact property, top-level contact, and membership removals fail closed o
   expect(unchangedContact.firstName).toBe("Original");
   expect(unchangedContact.segments.map((s) => s.id)).toEqual([seg.id]);
   expect(unchangedContact.topics.map((t) => t.id)).toEqual([topic.id]);
+
+  // Also test concurrent actor demotion on creates, attachments, and contact imports.
+  const seg2 = await createSegment({ actorUserId: adminId, orgId, payload: { name: "Race Seg 2" } });
+  const topic2 = await createTopic({
+    actorUserId: adminId,
+    orgId,
+    payload: { default_subscription: "opt_in", name: "Race Topic 2" },
+  });
+
+  for (const run of [
+    () =>
+      createTopLevelContact({
+        actorUserId: adminId,
+        orgId,
+        payload: {
+          email: "raced-new@example.net",
+          segments: [{ id: seg2.id }],
+          topics: [{ id: topic2.id, subscription: "opt_in" }],
+        },
+      }),
+    () =>
+      addContactToSegment({
+        actorUserId: adminId,
+        contactId: contact.id,
+        orgId,
+        segmentId: seg2.id,
+      }),
+    () =>
+      setContactTopic({
+        actorUserId: adminId,
+        contactId: contact.id,
+        orgId,
+        payload: { subscription: "opt_out" },
+        topicId: topic2.id,
+      }),
+    () =>
+      updateContactTopics({
+        actorUserId: adminId,
+        contactId: contact.id,
+        orgId,
+        payload: { topics: [{ id: topic2.id, subscription: "opt_out" }] },
+      }),
+    () =>
+      createContactImport({
+        actorUserId: adminId,
+        orgId,
+        payload: {
+          csv: "email,first_name\nguarded@example.net,Mutated\nraced-import@example.net,New\n",
+          segments: [{ id: seg2.id }],
+        },
+      }),
+  ]) {
+    await restoreAdmin();
+    const race = interleaveBeforeNextBatch(local, demoteAdmin);
+    try {
+      await expect(run()).rejects.toBeInstanceOf(AuthorizationError);
+      expect(race.fired()).toBe(true);
+    } finally {
+      race.restore();
+    }
+  }
+
+  // Also verify demotion mid-import (before the completion batch) commits zero contacts
+  // and marks the in-progress import record failed.
+  await restoreAdmin();
+  let mutatingBatches = 0;
+  const originalBatch = local.db.batch.bind(local.db);
+  (local.db as unknown as { batch: typeof local.db.batch }).batch = (async (
+    statements: Parameters<typeof local.db.batch>[0],
+  ) => {
+    const isMutating = statements.some((statement) => {
+      const query = statement as { toSQL?: () => { sql: string } };
+      return typeof query.toSQL !== "function" || !/^\s*select\b/i.test(query.toSQL().sql);
+    });
+    if (isMutating) {
+      mutatingBatches += 1;
+      if (mutatingBatches === 2) {
+        await demoteAdmin();
+      }
+    }
+    return originalBatch(statements);
+  }) as unknown as typeof local.db.batch;
+  try {
+    await expect(
+      createContactImport({
+        actorUserId: adminId,
+        orgId,
+        payload: {
+          csv: "email,first_name\nguarded@example.net,Mutated2\nraced-mid-import@example.net,New2\n",
+          segments: [{ id: seg2.id }],
+        },
+      }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+    expect(mutatingBatches).toBe(2);
+  } finally {
+    (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
+  }
+
+  // Demoted member also cannot create segments, topics, or contact properties.
+  await demoteAdmin();
+  await expect(
+    createSegment({ actorUserId: adminId, orgId, payload: { name: "Denied Seg" } }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  await expect(
+    createTopic({
+      actorUserId: adminId,
+      orgId,
+      payload: { default_subscription: "opt_in", name: "Denied Topic" },
+    }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  await expect(
+    createContactProperty({
+      actorUserId: adminId,
+      orgId,
+      payload: { key: "denied_prop", type: "string" },
+    }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+
+  await restoreAdmin();
+  const stillUnchanged = await getTopLevelContact({
+    actorUserId: adminId,
+    contactId: contact.id,
+    orgId,
+  });
+  expect(stillUnchanged.firstName).toBe("Original");
+  expect(stillUnchanged.segments.map((s) => s.id)).toEqual([seg.id]);
+  expect(stillUnchanged.topics.map((t) => t.id)).toEqual([topic.id]);
+  const orgContacts = await local.db
+    .select({ email: contacts.email })
+    .from(contacts)
+    .where(eq(contacts.orgId, orgId));
+  expect(orgContacts.map((c) => c.email).sort()).toEqual([
+    "guarded@example.net",
+    "trimmed@example.net",
+  ]);
 });

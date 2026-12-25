@@ -2,6 +2,7 @@ import "./support/d1-test-env";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { installTestDatabase, type LocalDatabase } from "../src/db/local";
+import { interleaveBeforeNextBatch } from "./d1-test-helpers";
 import { domainDkimKeys, domains, orgMembers, orgs, users } from "../src/db/schema";
 import { dkimDnsValue } from "../src/lib/dkim-core";
 import {
@@ -337,4 +338,30 @@ test("verifyDomain guards against concurrent actor demotion and finalizeDomainDk
     (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
     local.sqlite.query = originalQuery;
   }
+});
+
+test("createDomain fails closed and writes no domain or DKIM key if actor is demoted during RSA keygen", async () => {
+  const { AuthorizationError } = await import("../src/lib/authorization");
+  const { orgId } = await seed();
+  const adminId = crypto.randomUUID();
+  await local.db.insert(users).values({ email: `${adminId}@example.com`, id: adminId, name: "Admin" });
+  await local.db.insert(orgMembers).values({ orgId, role: "admin", userId: adminId });
+
+  const race = interleaveBeforeNextBatch(local, async () => {
+    await local.db
+      .update(orgMembers)
+      .set({ role: "member" })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+  });
+  try {
+    await expect(
+      createDomain({ actorUserId: adminId, name: "raced-create.example.com", orgId }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+    expect(race.fired()).toBe(true);
+  } finally {
+    race.restore();
+  }
+
+  expect(await local.db.select().from(domains).where(eq(domains.orgId, orgId))).toHaveLength(0);
+  expect(await local.db.select().from(domainDkimKeys)).toHaveLength(0);
 });
