@@ -233,4 +233,41 @@ test("API key operations enforce membership and permissions before validation or
   await expect(
     deleteApiKey({ actorUserId: adminId, apiKeyId: "not-a-uuid", orgId }),
   ).rejects.toMatchObject({ code: "KEY_NOT_FOUND" });
+
+  // REST apiKeyApiServices also checks org membership/role before payload or ID validation.
+  const { apiKeyApiServices } = await import("../src/lib/api-key-http");
+  const outsiderPrincipal = {
+    actorUserId: outsiderId,
+    apiKeyId: crypto.randomUUID(),
+    environment: "live" as const,
+    orgId,
+    scopes: null,
+  };
+  await expect(
+    apiKeyApiServices.create(outsiderPrincipal, { unknown_field: true }),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+  await expect(
+    apiKeyApiServices.get(outsiderPrincipal, "not-a-uuid"),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+  await expect(
+    apiKeyApiServices.update(outsiderPrincipal, "not-a-uuid", { unknown_field: true }),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+  await expect(
+    apiKeyApiServices.revoke(outsiderPrincipal, "not-a-uuid"),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+
+  // Authorized admin still gets INVALID_INPUT for unknown fields on create/update.
+  const adminPrincipal = { ...outsiderPrincipal, actorUserId: adminId };
+  await expect(
+    apiKeyApiServices.create(adminPrincipal, {
+      name: "CI",
+      scope: ["messages.send"],
+    }),
+  ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+  await expect(
+    apiKeyApiServices.update(adminPrincipal, missingKeyId, {
+      expires_at: "2028-01-01T00:00:00Z",
+      name: "CI",
+    }),
+  ).rejects.toMatchObject({ code: "INVALID_INPUT" });
 });

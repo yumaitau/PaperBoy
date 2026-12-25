@@ -60,8 +60,21 @@ const SENSITIVE_QUERY_KEYS = new Set([
   "token",
 ]);
 
+function boundedText(value: string, maxLength: number): string {
+  let truncated = value.toWellFormed().slice(0, maxLength);
+  if (/[\ud800-\udbff]$/.test(truncated)) {
+    truncated = truncated.slice(0, -1);
+  }
+  return truncated;
+}
+
 function sanitizedLogPath(rawUrl: string): string {
-  const url = new URL(rawUrl);
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return boundedText(rawUrl || "/", 2048) || "/";
+  }
   let hasSensitive = false;
   for (const key of url.searchParams.keys()) {
     if (SENSITIVE_QUERY_KEYS.has(key.toLowerCase())) {
@@ -78,9 +91,35 @@ function sanitizedLogPath(rawUrl: string): string {
       );
     }
     const qs = redacted.toString();
-    return `${url.pathname}${qs ? `?${qs}` : ""}`.slice(0, 2048) || "/";
+    return boundedText(`${url.pathname}${qs ? `?${qs}` : ""}`, 2048) || "/";
   }
-  return `${url.pathname}${url.search}`.slice(0, 2048) || "/";
+  return boundedText(`${url.pathname}${url.search}`, 2048) || "/";
+}
+
+async function requireLogsRead(input: {
+  actorUserId: string | null;
+  orgId: string;
+}): Promise<void> {
+  if (!input.actorUserId) {
+    throw new RequestLogError("MEMBERSHIP_REQUIRED");
+  }
+
+  const [membership] = await db
+    .select({ role: orgMembers.role })
+    .from(orgMembers)
+    .where(
+      and(
+        eq(orgMembers.orgId, input.orgId),
+        eq(orgMembers.userId, input.actorUserId),
+      ),
+    )
+    .limit(1);
+
+  if (!membership || !isOrgRole(membership.role)) {
+    throw new RequestLogError("MEMBERSHIP_REQUIRED");
+  }
+
+  requirePermission(membership.role, "logs.read");
 }
 
 export async function recordApiLog(input: {
@@ -105,9 +144,9 @@ export async function recordApiLog(input: {
       environment: input.environment ?? null,
       method,
       orgId: input.orgId ?? null,
-      path: (input.path || "/").slice(0, 2048),
+      path: boundedText(input.path || "/", 2048) || "/",
       status: input.status,
-      userAgent: (input.userAgent ?? null)?.slice(0, 256) ?? null,
+      userAgent: input.userAgent ? boundedText(input.userAgent, 256) : null,
     });
   } catch {
     return;
@@ -170,26 +209,7 @@ export async function listRequestLogs(input: {
   limit?: number;
   orgId: string;
 }): Promise<RequestLogRecord[]> {
-  if (!input.actorUserId) {
-    throw new RequestLogError("MEMBERSHIP_REQUIRED");
-  }
-
-  const [membership] = await db
-    .select({ role: orgMembers.role })
-    .from(orgMembers)
-    .where(
-      and(
-        eq(orgMembers.orgId, input.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
-    .limit(1);
-
-  if (!membership || !isOrgRole(membership.role)) {
-    throw new RequestLogError("MEMBERSHIP_REQUIRED");
-  }
-
-  requirePermission(membership.role, "logs.read");
+  await requireLogsRead(input);
   const limit = Number.isSafeInteger(input.limit)
     ? Math.max(1, Math.min(input.limit as number, 100))
     : 25;
@@ -254,26 +274,7 @@ export async function getRequestLog(input: {
   logId: string;
   orgId: string;
 }): Promise<RequestLogRecord> {
-  if (!input.actorUserId) {
-    throw new RequestLogError("MEMBERSHIP_REQUIRED");
-  }
-
-  const [membership] = await db
-    .select({ role: orgMembers.role })
-    .from(orgMembers)
-    .where(
-      and(
-        eq(orgMembers.orgId, input.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
-    .limit(1);
-
-  if (!membership || !isOrgRole(membership.role)) {
-    throw new RequestLogError("MEMBERSHIP_REQUIRED");
-  }
-
-  requirePermission(membership.role, "logs.read");
+  await requireLogsRead(input);
 
   if (!UUID_PATTERN.test(input.logId)) {
     throw new RequestLogError("LOG_NOT_FOUND");

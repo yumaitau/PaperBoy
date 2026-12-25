@@ -333,6 +333,7 @@ export async function getMessageDeliveryOverview(input: {
   createdAtFrom?: Date;
   domainId?: string;
   environment?: "live" | "test";
+  includeCounts?: boolean;
   limit?: number;
   offset?: number;
   orgId: string;
@@ -348,7 +349,7 @@ export async function getMessageDeliveryOverview(input: {
   await requireMessageRead(input);
   const [rows, groupedCounts, total] = await Promise.all([
     listOverviewRows(input.orgId, input.limit, input),
-    countRows(input.orgId),
+    input.includeCounts === false ? Promise.resolve([]) : countRows(input.orgId),
     countMatchingRows(input.orgId, input),
   ]);
   const counts: MessageDeliveryCounts = {

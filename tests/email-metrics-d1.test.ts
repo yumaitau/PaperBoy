@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { installTestDatabase, type LocalDatabase } from "../src/db/local";
 import { domains, events, messages, orgMembers, orgs, users } from "../src/db/schema";
 import { getEmailMetrics, parseMetricsQuery, senderDomain } from "../src/lib/email-metrics";
+import { messageApiServices } from "../src/lib/message-api-services";
 
 let local: LocalDatabase;
 beforeEach(() => {
@@ -278,7 +279,24 @@ test("100-UUID ID filters stay within D1's 100-parameter limit and reject non-st
   expect(() => parseMetricsQuery({ start_date: "2026-02-30" })).toThrow("VALIDATION_ERROR");
   expect(() => parseMetricsQuery({ end_date: "2026-02-30T10:00:00Z" })).toThrow("VALIDATION_ERROR");
   expect(() => parseMetricsQuery({ timezone: " UTC " })).toThrow("VALIDATION_ERROR");
+  expect(() =>
+    parseMetricsQuery({ metrics: Array.from({ length: 101 }, () => "sent").join(",") }),
+  ).toThrow("VALIDATION_ERROR");
   expect(parseMetricsQuery({ start_date: "2026-10-01", end_date: "2026-10-02" }).startDate.toISOString()).toBe(
     "2026-10-01T00:00:00.000Z",
   );
+
+  // messageApiServices.metrics authorizes org membership before validating query params.
+  await expect(
+    messageApiServices.metrics(
+      {
+        actorUserId: randomUUID(),
+        apiKeyId: randomUUID(),
+        environment: "test",
+        orgId,
+        scopes: null,
+      },
+      { granularity: "bogus" },
+    ),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
 });

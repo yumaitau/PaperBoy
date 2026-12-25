@@ -357,6 +357,7 @@ export async function createApiKey(input: {
   callingKey?: CallingApiKey;
   environment: unknown;
   expiresAt?: unknown;
+  invalidInput?: boolean;
   name: unknown;
   orgId: string;
   scopes?: unknown;
@@ -366,6 +367,10 @@ export async function createApiKey(input: {
     orgId: input.orgId,
     permission: "apiKeys.create",
   });
+
+  if (input.invalidInput) {
+    throw new ApiKeyError("INVALID_INPUT");
+  }
 
   const name = normalizeKeyName(input.name);
   const environment = input.environment;
@@ -443,22 +448,11 @@ export async function listApiKeys(input: {
   actorUserId: string;
   orgId: string;
 }) {
-  const [membership] = await db
-    .select({ role: orgMembers.role })
-    .from(orgMembers)
-    .where(
-      and(
-        eq(orgMembers.orgId, input.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
-    .limit(1);
-
-  if (!membership || !isOrgRole(membership.role)) {
-    throw new ApiKeyError("MEMBERSHIP_REQUIRED");
-  }
-
-  requirePermission(membership.role, "apiKeys.read");
+  await requireApiKeyRole({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+    permission: "apiKeys.read",
+  });
 
   return db
     .select({
@@ -482,22 +476,11 @@ export async function getApiKey(input: {
   apiKeyId: string;
   orgId: string;
 }) {
-  const [membership] = await db
-    .select({ role: orgMembers.role })
-    .from(orgMembers)
-    .where(
-      and(
-        eq(orgMembers.orgId, input.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
-    .limit(1);
-
-  if (!membership || !isOrgRole(membership.role)) {
-    throw new ApiKeyError("MEMBERSHIP_REQUIRED");
-  }
-
-  requirePermission(membership.role, "apiKeys.read");
+  await requireApiKeyRole({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+    permission: "apiKeys.read",
+  });
 
   if (!UUID_PATTERN.test(input.apiKeyId)) {
     throw new ApiKeyError("KEY_NOT_FOUND");
@@ -577,6 +560,7 @@ export async function updateApiKey(input: {
   actorUserId: string;
   apiKeyId: string;
   callingKey?: CallingApiKey;
+  invalidInput?: boolean;
   name?: unknown;
   orgId: string;
   scopes?: unknown;
@@ -595,6 +579,10 @@ async function tryUpdateApiKey(input: Parameters<typeof updateApiKey>[0]) {
     orgId: input.orgId,
     permission: "apiKeys.update",
   });
+
+  if (input.invalidInput) {
+    throw new ApiKeyError("INVALID_INPUT");
+  }
 
   if (!UUID_PATTERN.test(input.apiKeyId)) {
     throw new ApiKeyError("KEY_NOT_FOUND");

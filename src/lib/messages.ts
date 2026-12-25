@@ -541,6 +541,7 @@ async function persistQueuedMessage(input: {
     type: "queued",
   });
   const eventIds = [queuedEvent.eventId];
+  const messageStatementIndex = statements.length;
   statements.push(
     guardedInsert(
       messages,
@@ -572,7 +573,7 @@ async function persistQueuedMessage(input: {
         updatedAt: createdAt,
       },
       insertGuard,
-    ),
+    ).returning(createdSelection),
     window.consume(messageExists),
     ...queuedEvent.statements,
   );
@@ -636,13 +637,11 @@ async function persistQueuedMessage(input: {
     );
   }
 
-  await db.batch(statements as [BatchStatement, ...BatchStatement[]]);
+  const batchResults = await db.batch(
+    statements as [BatchStatement, ...BatchStatement[]],
+  );
 
-  const [inserted] = await db
-    .select(createdSelection)
-    .from(messages)
-    .where(eq(messages.id, messageId))
-    .limit(1);
+  const [inserted] = batchResults[messageStatementIndex] as QueuedMessageRow[];
   if (inserted) return { ...inserted, eventIds, replayed: false };
 
   // The guarded insert skipped: a concurrent writer changed state between the
@@ -684,6 +683,20 @@ export async function queueEmail(input: {
   rateLimitNow?: Date;
 }): Promise<QueuedMessageRecord> {
   await requireApiKeyCreatorCanSend(input.principal);
+  return queueAuthorizedEmail(input);
+}
+
+async function queueAuthorizedEmail(input: {
+  allowAttachments?: boolean;
+  attachmentStore?: AttachmentStore;
+  broadcastRecipient?: BroadcastRecipientLease;
+  idempotencyKey?: unknown;
+  payload: unknown;
+  principal: MessageQueuePrincipal;
+  providerEnvironment?: Readonly<Record<string, string | undefined>>;
+  providerSenderDomains?: typeof providerVerifiedSenderDomains;
+  rateLimitNow?: Date;
+}): Promise<QueuedMessageRecord> {
   const payload = await materializeTemplateSendPayload({
     orgId: input.principal.orgId,
     payload: input.payload,
@@ -856,11 +869,12 @@ export async function queueEmailBatch(input: {
   providerEnvironment?: Readonly<Record<string, string | undefined>>;
   rateLimitNow?: Date;
 }): Promise<QueuedMessageBatchItem[]> {
+  await requireApiKeyCreatorCanSend(input.principal);
   return Promise.all(
     input.payloads.map(async (payload) => {
       try {
         return {
-          message: await queueEmail({
+          message: await queueAuthorizedEmail({
             allowAttachments: false,
             payload,
             principal: input.principal,

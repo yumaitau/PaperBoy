@@ -43,7 +43,7 @@ export async function loadMessageAttachments(input: {
     })
     .from(messageAttachments)
     .where(eq(messageAttachments.messageId, input.messageId))
-    .orderBy(asc(messageAttachments.position));
+    .orderBy(asc(messageAttachments.position), asc(messageAttachments.id));
 
   return Promise.all(
     rows.map(async (row) => {

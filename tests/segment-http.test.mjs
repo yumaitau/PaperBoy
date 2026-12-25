@@ -299,6 +299,45 @@ test("contact imports accept JSON and multipart CSV uploads", async () => {
   assert.equal((await multipartResponse.json()).file_name, "contacts.csv");
   assert.equal(calls.length, 2);
   assert.equal(calls[1].file_name, "contacts.csv");
+
+  // Chunked oversized multipart upload fails with 413 without reading past cap.
+  let chunksPulled = 0;
+  const oversizedStream = new ReadableStream({
+    pull(controller) {
+      chunksPulled += 1;
+      controller.enqueue(new Uint8Array(256 * 1024));
+    },
+  });
+  const oversizedResponse = await handleCreateContactImportRequest(
+    new Request(contactsUrl + "/imports", {
+      body: oversizedStream,
+      duplex: "half",
+      headers: {
+        Authorization: "Bearer valid",
+        "Content-Type": "multipart/form-data; boundary=----testbound",
+      },
+      method: "POST",
+    }),
+    deps,
+  );
+  assert.equal(oversizedResponse.status, 413);
+  assert.equal((await oversizedResponse.json()).error.code, "csv_too_large");
+  assert.ok(chunksPulled <= 8, `expected early abort, got ${chunksPulled} chunks`);
+
+  // Malformed multipart payload returns 400 invalid_multipart.
+  const badMultipartResponse = await handleCreateContactImportRequest(
+    new Request(contactsUrl + "/imports", {
+      body: "not-a-valid-multipart-body",
+      headers: {
+        Authorization: "Bearer valid",
+        "Content-Type": "multipart/form-data; boundary=----missing",
+      },
+      method: "POST",
+    }),
+    deps,
+  );
+  assert.equal(badMultipartResponse.status, 400);
+  assert.equal((await badMultipartResponse.json()).error.code, "invalid_multipart");
 });
 
 test("PHP contact updates encode empty maps as objects and preserve lists", async () => {

@@ -152,10 +152,16 @@ function parseList(
     ]);
   }
 
+  if (items.length > 100) {
+    throw new EmailMetricsError("VALIDATION_ERROR", [
+      { field, message: "Provide at most 100 values." },
+    ]);
+  }
+
   const unknown = items.filter((item) => !allowed.includes(item));
   if (unknown.length > 0) {
     throw new EmailMetricsError("VALIDATION_ERROR", [
-      { field, message: `Unknown values: ${unknown.join(", ")}.` },
+      { field, message: `Unknown values: ${unknown.slice(0, 10).join(", ")}.` },
     ]);
   }
 
@@ -208,7 +214,7 @@ export type MetricsQuery = {
   timezone: string;
 };
 
-export function parseMetricsQuery(value: {
+export type RawMetricsQueryInput = {
   broadcast_id?: unknown;
   dimensions?: unknown;
   domain_id?: unknown;
@@ -218,7 +224,9 @@ export function parseMetricsQuery(value: {
   metrics?: unknown;
   start_date?: unknown;
   timezone?: unknown;
-}): MetricsQuery {
+};
+
+export function parseMetricsQuery(value: RawMetricsQueryInput): MetricsQuery {
   const now = new Date();
   const endDate = parseDate(value.end_date, "end_date") ?? now;
   const defaultStart = new Date(endDate.getTime() - 6 * 24 * 60 * 60 * 1000);
@@ -320,12 +328,16 @@ export function parseMetricsQuery(value: {
   };
 }
 
-export async function getEmailMetrics(input: {
-  actorUserId: string | null;
-  environment: ApiKeyEnvironment;
-  orgId: string;
-  query: MetricsQuery;
-}): Promise<EmailMetricsResult & { data: MetricsRow[] }> {
+export async function getEmailMetrics(
+  input: {
+    actorUserId: string | null;
+    environment: ApiKeyEnvironment;
+    orgId: string;
+  } & (
+    | { query: MetricsQuery; rawQuery?: never }
+    | { query?: never; rawQuery: RawMetricsQueryInput }
+  ),
+): Promise<EmailMetricsResult & { data: MetricsRow[] }> {
   if (!input.actorUserId) {
     throw new EmailMetricsError("MEMBERSHIP_REQUIRED");
   }
@@ -347,7 +359,7 @@ export async function getEmailMetrics(input: {
 
   requirePermission(membership.role, "emails.metrics");
 
-  const { query } = input;
+  const query = input.query ?? parseMetricsQuery(input.rawQuery);
 
   const conditions = [
     sql`"messages"."org_id" = ${input.orgId}`,

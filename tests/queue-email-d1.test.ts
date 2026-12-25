@@ -4,10 +4,11 @@ import type { LocalDatabase } from "../src/db/local";
 import { apiKeys, domains, messageAttachments, messages, orgs } from "../src/db/schema";
 import { generateApiKey } from "../src/lib/api-key-crypto";
 import type { AttachmentStore } from "../src/lib/attachment-storage";
+import { AuthorizationError } from "../src/lib/authorization";
 import { verifyClickTrackingSignature } from "../src/lib/click-tracking-core";
 import { EmailError } from "../src/lib/email-core";
 import { flushJobDispatches, waitUntilBackground } from "../src/lib/job-queue";
-import { queueEmail } from "../src/lib/messages";
+import { queueEmail, queueEmailBatch } from "../src/lib/messages";
 import { installD1TestDatabase, rejection, seedOrgUsers } from "./d1-test-helpers";
 import { seedVerifiedDomain } from "./helpers/d1-seed";
 
@@ -327,4 +328,26 @@ test("flushJobDispatches drains cascading dispatches and absorbs rejections clea
 
   await flushJobDispatches();
   expect(order).toEqual(["outer", "nested"]);
+});
+
+test("queueEmailBatch authorizes API-key creator once up front and fails fast for removed members", async () => {
+  const { orgId, principal } = await seedPrincipal("test");
+  await expect(
+    queueEmailBatch({
+      payloads: [
+        { from: "sender@example.com", subject: "One", text: "Hi", to: "a@example.net" },
+        { from: "sender@example.com", subject: "Two", text: "Hi", to: "b@example.net" },
+      ],
+      principal: { ...principal, actorUserId: crypto.randomUUID(), orgId },
+    }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+
+  const ok = await queueEmailBatch({
+    payloads: [
+      { from: "sender@example.com", subject: "One", text: "Hi", to: "a@example.net" },
+      { from: "sender@example.com", subject: "Two", text: "Hi", to: "b@example.net" },
+    ],
+    principal,
+  });
+  expect(ok.every((item) => item.ok)).toBe(true);
 });

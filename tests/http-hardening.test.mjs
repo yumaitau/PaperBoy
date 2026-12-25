@@ -354,20 +354,20 @@ test("inbound, broadcast, api-key, and attachment download edge cases fail safel
 
   assert.throws(
     () =>
-      apiKeyApiServices.create(principal, {
-        name: "CI",
-        scope: ["messages.send"],
-      }),
-    (error) => error?.code === "INVALID_INPUT",
+      apiKeyApiServices.create(
+        { ...principal, scopes: ["messages.read"] },
+        { name: "CI", scope: ["messages.send"] },
+      ),
+    (error) => error instanceof AuthorizationError,
   );
   assert.throws(
     () =>
       apiKeyApiServices.update(
-        principal,
+        { ...principal, scopes: ["messages.read"] },
         "33333333-3333-4333-8333-333333333333",
         { name: "CI", expires_at: "2028-01-01T00:00:00Z" },
       ),
-    (error) => error?.code === "INVALID_INPUT",
+    (error) => error instanceof AuthorizationError,
   );
 
   const sanitizedDownload = attachmentDownloadResponse({

@@ -1,6 +1,6 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { requireKeyScope } from "@/lib/authorization";
-import { parseMetricsQuery, getEmailMetrics } from "@/lib/email-metrics";
+import { getEmailMetrics } from "@/lib/email-metrics";
 import type { MessageHttpServices } from "@/lib/message-http";
 import {
   getMessageDetail,
@@ -74,6 +74,7 @@ export const messageApiServices: MessageHttpServices = {
     const overview = await getMessageDeliveryOverview({
       actorUserId: principal.actorUserId,
       environment: principal.environment,
+      includeCounts: false,
       limit,
       offset: (page - 1) * limit,
       orgId: principal.orgId,
@@ -128,7 +129,7 @@ export const messageApiServices: MessageHttpServices = {
       actorUserId: principal.actorUserId,
       environment: principal.environment,
       orgId: principal.orgId,
-      query: parseMetricsQuery({
+      rawQuery: {
         broadcast_id: query["broadcast_id"],
         dimensions: query["dimensions"],
         domain_id: query["domain_id"],
@@ -138,7 +139,7 @@ export const messageApiServices: MessageHttpServices = {
         metrics: query["metrics"],
         start_date: query["start_date"],
         timezone: query["timezone"],
-      }),
+      },
     });
   },
   reschedule: (principal, messageId, payload) => {

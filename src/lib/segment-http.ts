@@ -361,21 +361,66 @@ function invalidJson(): Response {
 }
 
 const MAX_MULTIPART_IMPORT_OVERHEAD = 256 * 1024;
+const MAX_MULTIPART_IMPORT_BYTES =
+  MAX_CONTACT_CSV_BYTES + MAX_MULTIPART_IMPORT_OVERHEAD;
+
+class InvalidMultipartError extends Error {
+  constructor() {
+    super("INVALID_MULTIPART");
+    this.name = "InvalidMultipartError";
+  }
+}
+
+async function readBoundedBytes(
+  request: Request,
+  maxBytes: number,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const length = request.headers.get("content-length");
+  if (length && /^\d+$/.test(length) && Number(length) > maxBytes) {
+    await request.body?.cancel().catch(() => undefined);
+    throw new SegmentError("CSV_TOO_LARGE");
+  }
+  if (!request.body) return new Uint8Array(0);
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const result = await reader.read();
+      if (result.done) break;
+      total += result.value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new SegmentError("CSV_TOO_LARGE");
+      }
+      chunks.push(result.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return combined;
+}
 
 async function importPayload(request: Request): Promise<unknown> {
-  const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
+  const rawContentType = request.headers.get("content-type") ?? "";
+  const mediaType = rawContentType.split(";", 1)[0].trim().toLowerCase();
 
-  if (contentType.includes("multipart/form-data")) {
-    const length = request.headers.get("content-length");
-    if (
-      length &&
-      /^\d+$/.test(length) &&
-      Number(length) > MAX_CONTACT_CSV_BYTES + MAX_MULTIPART_IMPORT_OVERHEAD
-    ) {
-      await request.body?.cancel().catch(() => undefined);
-      throw new SegmentError("CSV_TOO_LARGE");
+  if (mediaType === "multipart/form-data") {
+    const rawBody = await readBoundedBytes(request, MAX_MULTIPART_IMPORT_BYTES);
+    let form: FormData;
+    try {
+      form = await new Response(rawBody, {
+        headers: { "content-type": rawContentType },
+      }).formData();
+    } catch {
+      throw new InvalidMultipartError();
     }
-    const form = await request.formData();
     const file = form.get("file");
     const payload: Record<string, unknown> = {};
 
@@ -1128,6 +1173,17 @@ export async function handleCreateContactImportRequest(
   } catch (error) {
     if (error instanceof SegmentError) {
       return failure(error);
+    }
+    if (error instanceof InvalidMultipartError) {
+      return json(
+        {
+          error: {
+            code: "invalid_multipart",
+            message: "Provide a valid multipart/form-data request body.",
+          },
+        },
+        400,
+      );
     }
     return invalidJson();
   }
