@@ -337,6 +337,23 @@ test("TypeScript SDK enforces streaming response size bounds without Content-Len
   });
 
   assert.throws(() => client.send(new Date()), TypeError);
+  assert.throws(
+    () => new PaperBoy({ apiKey: "pb_test_ok", baseUrl: " https://paperboy.test" }),
+    TypeError,
+  );
+  assert.throws(
+    () => new PaperBoy({ apiKey: "pb_test_ok", baseUrl: "https://paperboy.test\r\n" }),
+    TypeError,
+  );
+  assert.throws(
+    () =>
+      client.send(
+        { from: "a@example.com", subject: "Hi", text: "Hi", to: "b@example.net" },
+        null,
+      ),
+    TypeError,
+  );
+  assert.throws(() => client.get("chunked-ok", null), TypeError);
 
   const ok = await client.get("chunked-ok");
   assert.equal(ok.id, messageId);

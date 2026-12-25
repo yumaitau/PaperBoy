@@ -107,6 +107,9 @@ export function queueDelaySeconds(
   runAt: Date,
   now = new Date(),
 ): number | null {
+  if (Number.isNaN(now.getTime())) {
+    throw new Error("Current time must be a valid date.");
+  }
   const seconds = Math.max(
     0,
     Math.ceil((validRunAt(runAt).getTime() - now.getTime()) / 1000),

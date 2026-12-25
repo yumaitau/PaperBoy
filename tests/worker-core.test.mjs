@@ -345,3 +345,22 @@ test("DeliveryProviderError TOO_MANY_RECIPIENTS maps to a distinct permanent fai
   assert.equal(failed.code, "too_many_recipients");
   assert.match(failed.reason, /recipient count/i);
 });
+
+test("nextRetryAt and queueDelaySeconds reject invalid dates and clamp non-finite attempt counts", async () => {
+  const { nextRetryAt, RETRY_DELAYS_MS } = await import("../src/lib/worker-core.ts");
+  const { queueDelaySeconds } = await import("../src/lib/job-queue.ts");
+
+  assert.equal(
+    nextRetryAt(Number.NaN, fixedNow).getTime(),
+    fixedNow.getTime() + RETRY_DELAYS_MS[0],
+  );
+  assert.equal(
+    nextRetryAt(Number.POSITIVE_INFINITY, fixedNow).getTime(),
+    fixedNow.getTime() + RETRY_DELAYS_MS[0],
+  );
+  assert.throws(() => nextRetryAt(1, new Date("not-a-date")), RangeError);
+  assert.throws(
+    () => queueDelaySeconds(fixedNow, new Date("not-a-date")),
+    /valid date/i,
+  );
+});

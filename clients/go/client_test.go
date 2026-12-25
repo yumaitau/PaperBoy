@@ -456,6 +456,12 @@ func TestCheckRedirectAndFileBounds(t *testing.T) {
 		t.Fatal("expected non-HTTP(S) redirect to be refused")
 	}
 
+	// Redirects carrying embedded credentials are refused.
+	withCreds, _ := http.NewRequest("GET", "https://user:secret@example.com/api/v1/templates", nil)
+	if err := checkRedirect(withCreds, []*http.Request{initial}); err == nil {
+		t.Fatal("expected redirect with embedded credentials to be refused")
+	}
+
 	// readBoundedFile rejects directories and files exceeding the cap.
 	dir := t.TempDir()
 	if _, err := readBoundedFile(dir, 1024); err == nil {

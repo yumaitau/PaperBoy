@@ -53,7 +53,10 @@ export default {
             `PaperBoy ${kind} job failed; retrying.`,
             error instanceof Error ? error.name : "unknown error",
           );
-          message.retry({ delaySeconds: Math.min(300, 2 ** message.attempts) });
+          const attempts = Number.isFinite(message.attempts)
+            ? Math.max(0, Math.min(10, Math.floor(message.attempts)))
+            : 1;
+          message.retry({ delaySeconds: Math.min(300, 2 ** attempts) });
         }
       }
     });

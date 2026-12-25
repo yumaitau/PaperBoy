@@ -172,6 +172,17 @@ function object(value: unknown): value is Record<string, unknown> {
 }
 
 function endpointBase(value: string): string {
+  if (
+    typeof value !== "string" ||
+    !value ||
+    value.trim() !== value ||
+    hasControlChars(value)
+  ) {
+    throw new TypeError(
+      "PaperBoy baseUrl must be an unpadded HTTP(S) URL without control characters.",
+    );
+  }
+
   let url: URL;
 
   try {
@@ -430,6 +441,13 @@ export class PaperBoy {
     if (!object(input)) {
       throw new TypeError("PaperBoy email payload must be a JSON object.");
     }
+    if (
+      options === null ||
+      typeof options !== "object" ||
+      Array.isArray(options)
+    ) {
+      throw new TypeError("PaperBoy send options must be an object.");
+    }
     if (options.idempotencyKey !== undefined) {
       if (
         typeof options.idempotencyKey !== "string" ||
@@ -457,6 +475,13 @@ export class PaperBoy {
   }
 
   get(id: string, options: GetEmailOptions = {}): Promise<Email> {
+    if (
+      options === null ||
+      typeof options !== "object" ||
+      Array.isArray(options)
+    ) {
+      throw new TypeError("PaperBoy get options must be an object.");
+    }
     if (
       typeof id !== "string" ||
       id.length === 0 ||

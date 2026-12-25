@@ -181,7 +181,16 @@ function deliveryFailure(error: unknown): DeliveryFailure {
 }
 
 export function nextRetryAt(attemptCount: number, now: Date): Date {
-  const index = Math.max(0, Math.min(attemptCount - 1, RETRY_DELAYS_MS.length - 1));
+  if (!Number.isFinite(now.getTime())) {
+    throw new RangeError("Retry base time must be a valid date.");
+  }
+  const safeAttempt = Number.isFinite(attemptCount)
+    ? Math.floor(attemptCount)
+    : 1;
+  const index = Math.max(
+    0,
+    Math.min(safeAttempt - 1, RETRY_DELAYS_MS.length - 1),
+  );
   return new Date(now.getTime() + RETRY_DELAYS_MS[index]);
 }
 

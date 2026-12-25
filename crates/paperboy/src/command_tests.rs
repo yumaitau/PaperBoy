@@ -224,3 +224,34 @@ fn client_refuses_cross_host_redirects() {
     );
     server.join().unwrap();
 }
+
+#[test]
+fn client_refuses_cross_port_redirects_on_same_host() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let other_port_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let other_addr = other_port_listener.local_addr().unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut headers = Vec::new();
+        let mut byte = [0];
+        while !headers.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut byte).unwrap();
+            headers.push(byte[0]);
+        }
+        let response = format!(
+            "HTTP/1.1 302 Found\r\nLocation: http://{other_addr}/steal\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(response.as_bytes()).unwrap();
+    });
+    let client = PaperBoyClient::new(&endpoint, "test-key").unwrap();
+    let err = client.get("/api/v1/templates").unwrap_err();
+    assert!(
+        format!("{err:#}").contains("cross-host redirect"),
+        "unexpected error: {err:#}"
+    );
+    server.join().unwrap();
+}

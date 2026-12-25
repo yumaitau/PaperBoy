@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -404,8 +405,13 @@ func (inv *Invocation) buildFileBody() ([]byte, string, error) {
 	case "form":
 		var buf bytes.Buffer
 		writer := multipart.NewWriter(&buf)
-		for k, v := range inv.Sets {
-			if err := writer.WriteField(k, v); err != nil {
+		keys := make([]string, 0, len(inv.Sets))
+		for k := range inv.Sets {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		for _, k := range keys {
+			if err := writer.WriteField(k, inv.Sets[k]); err != nil {
 				return nil, "", err
 			}
 		}
@@ -444,6 +450,9 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 	}
 	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
 		return fmt.Errorf("refusing redirect to unsupported scheme %s", req.URL.Scheme)
+	}
+	if req.URL.User != nil {
+		return fmt.Errorf("refusing redirect containing embedded credentials")
 	}
 	initial := via[0]
 	prev := via[len(via)-1]

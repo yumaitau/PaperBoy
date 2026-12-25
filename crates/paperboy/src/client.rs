@@ -28,7 +28,7 @@ fn redirect_policy() -> RedirectPolicy {
         } else if attempt
             .previous()
             .first()
-            .is_some_and(|initial| attempt.url().host_str() != initial.host_str())
+            .is_some_and(|initial| attempt.url().origin() != initial.origin())
         {
             attempt.error("refusing cross-host redirect")
         } else {
