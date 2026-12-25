@@ -543,3 +543,45 @@ test("SMTP adapter rejects test-sink messages", async () => {
   );
   assert.equal(fake.calls.length, 0);
 });
+
+test("SMTP adapter validates From even with bounce address and guards malformed transport results", async () => {
+  const fake = fakeTransport();
+  const bounceAdapter = createSmtpAdapter({
+    environment: {
+      PAPERBOY_BOUNCE_ADDRESS: "bounce@bounces.example",
+      SMTP_TLS_MODE: "disabled",
+      SMTP_URL: "smtp://127.0.0.1:1025",
+    },
+    transportFactory: () => fake.client,
+  });
+
+  await assert.rejects(
+    bounceAdapter.send(message({ from: "not-a-valid-sender" })),
+    (error) =>
+      error instanceof OutboundDeliveryError &&
+      error.code === "invalid_envelope" &&
+      error.retryable === false,
+  );
+  assert.equal(fake.calls.length, 0);
+
+  const malformedResultFake = fakeTransport({
+    async sendMail() {
+      return { messageId: "mid-1" };
+    },
+  });
+  const malformedAdapter = createSmtpAdapter({
+    environment: {
+      SMTP_TLS_MODE: "disabled",
+      SMTP_URL: "smtp://127.0.0.1:1025",
+    },
+    transportFactory: () => malformedResultFake.client,
+  });
+
+  await assert.rejects(
+    malformedAdapter.send(message()),
+    (error) =>
+      error instanceof OutboundDeliveryError &&
+      error.code === "smtp_recipient_rejected" &&
+      error.retryable === false,
+  );
+});

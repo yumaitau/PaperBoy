@@ -20,6 +20,7 @@ test("queued dispatch goes to the jobs queue instead of the web process", async 
   // The queue consumer retries via the queue; idle claims are left to the cron.
   assert.match(jobs, /result.state === "retry"/);
   assert.match(jobs, /enqueuePendingMessage\(result.messageId\)/);
+  assert.match(jobs, /awsSesQuotaGuard:\s*postgresAwsSesQuotaGuard/);
   // Work beyond the Queues delay cap is dispatched by the per-minute reconcile.
   assert.match(queue, /MAX_QUEUE_DELAY_SECONDS/);
   assert.match(queue, /reconcilePendingJobs/);

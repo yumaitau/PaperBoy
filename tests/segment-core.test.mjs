@@ -198,4 +198,49 @@ test("contact imports accept JSON and string-encoded references", () => {
       (error) => error instanceof SegmentError && error.code === "VALIDATION_ERROR",
     );
   }
+
+  // Segment and topic reference objects reject unknown keys and cap array size.
+  assert.throws(
+    () =>
+      parseTopLevelCreateContactInput({
+        email: "reader@example.net",
+        segments: [{ extra: true, id: "33333333-3333-4333-8333-333333333333" }],
+      }),
+    (error) => error instanceof SegmentError && error.code === "VALIDATION_ERROR",
+  );
+  assert.throws(
+    () =>
+      parseTopLevelCreateContactInput({
+        email: "reader@example.net",
+        topics: [
+          {
+            extra: 1,
+            id: "44444444-4444-4434-8344-444444444444",
+            subscription: "opt_in",
+          },
+        ],
+      }),
+    (error) => error instanceof SegmentError && error.code === "VALIDATION_ERROR",
+  );
+  assert.throws(
+    () =>
+      parseTopLevelCreateContactInput({
+        email: "reader@example.net",
+        segments: Array.from({ length: 201 }, () => ({
+          id: "33333333-3333-4333-8333-333333333333",
+        })),
+      }),
+    (error) => error instanceof SegmentError && error.code === "VALIDATION_ERROR",
+  );
+  assert.throws(
+    () =>
+      parseContactImportInput({
+        csv: "email\nreader@example.net\n",
+        topics: Array.from({ length: 201 }, () => ({
+          id: "44444444-4444-4434-8344-444444444444",
+          subscription: "opt_in",
+        })),
+      }),
+    (error) => error instanceof SegmentError && error.code === "VALIDATION_ERROR",
+  );
 });

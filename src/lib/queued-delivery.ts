@@ -32,24 +32,29 @@ export async function dispatchQueuedOrganizationMessages(input: {
     .orderBy(asc(messages.nextAttemptAt), asc(messages.createdAt), asc(messages.id))
     .limit(limit);
 
-  if (rows.length > 0) {
-    await db
-      .update(messages)
-      .set({ nextAttemptAt: now, updatedAt: now })
-      .where(
-        and(
-          dueCondition,
-          inArray(
-            messages.id,
-            rows.map((row) => row.id),
-          ),
-        ),
-      );
+  if (rows.length === 0) {
+    return { dispatched: 0, remaining: 0 };
   }
+
+  const updated = await db
+    .update(messages)
+    .set({ nextAttemptAt: now, updatedAt: now })
+    .where(
+      and(
+        dueCondition,
+        inArray(
+          messages.id,
+          rows.map((row) => row.id),
+        ),
+      ),
+    )
+    .returning({ id: messages.id });
+  const updatedIds = new Set(updated.map((row) => row.id));
 
   const enqueue = input.enqueue ?? enqueuePendingMessage;
   let dispatched = 0;
   for (const row of rows) {
+    if (!updatedIds.has(row.id)) continue;
     await enqueue(row.id);
     dispatched += 1;
   }

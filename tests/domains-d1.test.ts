@@ -196,4 +196,20 @@ test("domain and DKIM operations enforce membership and permissions before valid
   await expect(
     finalizeDomainDkimRotation({ actorUserId: memberId, domainId: missingDomainId, orgId }),
   ).rejects.toBeInstanceOf(AuthorizationError);
+
+  // Authorized callers with non-UUID domain IDs get DOMAIN_NOT_FOUND cleanly.
+  const { ownerId } = await seed();
+  const [ownerOrg] = await local.db
+    .select({ orgId: orgMembers.orgId })
+    .from(orgMembers)
+    .where(eq(orgMembers.userId, ownerId));
+  await expect(
+    getDomain({ actorUserId: ownerId, domainId: "not-a-uuid", orgId: ownerOrg!.orgId }),
+  ).rejects.toMatchObject({ code: "DOMAIN_NOT_FOUND" });
+  await expect(
+    deleteDomain({ actorUserId: ownerId, domainId: "not-a-uuid", orgId: ownerOrg!.orgId }),
+  ).rejects.toMatchObject({ code: "DOMAIN_NOT_FOUND" });
+  await expect(
+    rotateDomainDkim({ actorUserId: ownerId, domainId: "not-a-uuid", orgId: ownerOrg!.orgId }),
+  ).rejects.toMatchObject({ code: "DOMAIN_NOT_FOUND" });
 });

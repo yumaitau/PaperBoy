@@ -19,6 +19,7 @@ import {
 import { AudienceError, parseCsvTable } from "@/lib/audience-core";
 import { jsonValues } from "@/lib/d1-bulk";
 import {
+  MAX_CONTACT_TOPIC_REFS,
   SegmentError,
   contactEmail,
   parseContactImportInput,
@@ -153,9 +154,8 @@ async function contactCountForSegment(segmentId: string): Promise<number> {
 
 type BatchStatement = Parameters<typeof db.batch>[0][number];
 
-// D1 caps bound parameters at 100 per statement.
-const IDS_PER_STATEMENT = 80;
-const CONTACT_ROWS_PER_INSERT = 8; // 11 columns per row
+// D1 caps bound parameters at 100 per statement (11 columns per contact row).
+const CONTACT_ROWS_PER_INSERT = 8;
 
 function chunks<T>(items: T[], size: number): T[][] {
   const out: T[][] = [];
@@ -440,16 +440,17 @@ function attachSegmentStatements(
   segmentId: string,
   now: Date,
 ): BatchStatement[] {
-  return chunks(contactIds, IDS_PER_STATEMENT).map((group) =>
+  if (contactIds.length === 0) return [];
+  return [
     db.run(sql`
       insert into ${contactSegments} (contact_id, segment_id, created_at)
       select ${contacts.id}, ${segments.id}, ${now.getTime()}
       from ${contacts} join ${segments} on ${segments.orgId} = ${contacts.orgId}
       where ${segments.id} = ${segmentId} and ${segments.orgId} = ${orgId}
-        and ${inArray(contacts.id, group)}
+        and ${inArray(contacts.id, jsonValues(contactIds))}
       on conflict (contact_id, segment_id) do nothing
     `),
-  );
+  ];
 }
 
 function attachTopicStatements(
@@ -458,17 +459,18 @@ function attachTopicStatements(
   ref: { id: string; subscription: "opt_in" | "opt_out" },
   now: Date,
 ): BatchStatement[] {
-  return chunks(contactIds, IDS_PER_STATEMENT).map((group) =>
+  if (contactIds.length === 0) return [];
+  return [
     db.run(sql`
       insert into ${contactTopics} (contact_id, topic_id, subscription, created_at, updated_at)
       select ${contacts.id}, ${topics.id}, ${ref.subscription}, ${now.getTime()}, ${now.getTime()}
       from ${contacts} join ${topics} on ${topics.orgId} = ${contacts.orgId}
       where ${topics.id} = ${ref.id} and ${topics.orgId} = ${orgId}
-        and ${inArray(contacts.id, group)}
+        and ${inArray(contacts.id, jsonValues(contactIds))}
       on conflict (contact_id, topic_id) do update
         set subscription = excluded.subscription, updated_at = excluded.updated_at
     `),
-  );
+  ];
 }
 
 function attachStatements(
@@ -814,7 +816,7 @@ export async function listContactProperties(input: {
     .select(propertySelection)
     .from(contactProperties)
     .where(eq(contactProperties.orgId, input.orgId))
-    .orderBy(asc(contactProperties.key));
+    .orderBy(asc(contactProperties.key), asc(contactProperties.id));
 
   return rows.map(toPropertyRecord);
 }
@@ -892,6 +894,7 @@ export async function updateContactProperty(input: {
       and(
         eq(contactProperties.id, input.propertyId),
         eq(contactProperties.orgId, input.orgId),
+        eq(contactProperties.type, existing.type),
       ),
     )
     .returning(propertySelection);
@@ -1302,8 +1305,22 @@ export async function updateContactTopics(input: {
     ]);
   }
 
-  const refs = (input.payload["topics"] as unknown[]).map((entry) => {
-    if (!isRecordPayload(entry) || typeof entry["id"] !== "string") {
+  const rawTopics = input.payload["topics"] as unknown[];
+  if (rawTopics.length > MAX_CONTACT_TOPIC_REFS) {
+    throw new SegmentError("VALIDATION_ERROR", [
+      {
+        field: "topics",
+        message: `Provide at most ${MAX_CONTACT_TOPIC_REFS} topics.`,
+      },
+    ]);
+  }
+
+  const refs = rawTopics.map((entry) => {
+    if (
+      !isRecordPayload(entry) ||
+      typeof entry["id"] !== "string" ||
+      Object.keys(entry).some((field) => field !== "id" && field !== "subscription")
+    ) {
       return null;
     }
 
@@ -1559,7 +1576,8 @@ export async function createContactImport(input: {
       { id: string; unsubscribedAt: Date | null }
     >();
     const suppressedUnsubscribed = new Set<string>();
-    for (const group of chunks(rows.map((row) => row.email), IDS_PER_STATEMENT)) {
+    const importEmails = rows.map((row) => row.email.toLowerCase());
+    if (importEmails.length > 0) {
       const [found, suppressed] = await Promise.all([
         db
           .select({
@@ -1572,7 +1590,7 @@ export async function createContactImport(input: {
             and(
               eq(contacts.orgId, input.orgId),
               isNull(contacts.audienceId),
-              inArray(sql`lower(${contacts.email})`, group),
+              inArray(sql`lower(${contacts.email})`, jsonValues(importEmails)),
             ),
           ),
         db
@@ -1582,7 +1600,7 @@ export async function createContactImport(input: {
             and(
               eq(emailSuppressions.orgId, input.orgId),
               eq(emailSuppressions.reason, "unsubscribed"),
-              inArray(emailSuppressions.email, group),
+              inArray(emailSuppressions.email, jsonValues(importEmails)),
             ),
           ),
       ]);
@@ -1656,7 +1674,12 @@ export async function createContactImport(input: {
           updatedAt: now,
           updatedRows: updated,
         })
-        .where(eq(contactImports.id, record.id))
+        .where(
+          and(
+            eq(contactImports.id, record.id),
+            eq(contactImports.orgId, input.orgId),
+          ),
+        )
         .returning(importSelection),
       ...chunks(inserts, CONTACT_ROWS_PER_INSERT).map((group) =>
         db.insert(contacts).values(group),
@@ -1688,7 +1711,12 @@ export async function createContactImport(input: {
     await db
       .update(contactImports)
       .set({ error: message, status: "failed", updatedAt: new Date() })
-      .where(eq(contactImports.id, record.id));
+      .where(
+        and(
+          eq(contactImports.id, record.id),
+          eq(contactImports.orgId, input.orgId),
+        ),
+      );
 
     throw error;
   }

@@ -22,6 +22,9 @@ import {
   type DnsCheckStatus,
 } from "@/lib/domain-core";
 
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 export type DkimKeyRecord = {
   activatedAt: Date | null;
   createdAt: Date;
@@ -35,7 +38,7 @@ export type DkimKeyRecord = {
   updatedAt: Date;
 };
 
-function normalizeDkimKeyRow(row: {
+export function normalizeDkimKeyRow(row: {
   activatedAt: Date | null;
   createdAt: Date;
   dnsStatus: string;
@@ -75,6 +78,10 @@ async function requireDkimRole(input: {
   }
 
   requirePermission(membership.role, "domains.manageDkim");
+
+  if (!UUID_PATTERN.test(input.domainId)) {
+    throw new DomainError("DOMAIN_NOT_FOUND");
+  }
 
   const [domain] = await db
     .select({ id: domains.id })
@@ -118,7 +125,7 @@ function insertPendingKeyStatement(input: {
         where ${domainDkimKeys.domainId} = ${input.domainId}
           and ${domainDkimKeys.status} <> 'retired')`;
   return db
-    .run(sql`
+    .values<[string]>(sql`
       insert into ${domainDkimKeys}
         (id, domain_id, selector, public_key, encrypted_private_key, status,
          dns_status, created_at, updated_at)
@@ -126,6 +133,7 @@ function insertPendingKeyStatement(input: {
         ${input.prepared.publicKey}, ${input.prepared.encryptedPrivateKey},
         'pending', 'unchecked', ${now}, ${now}
       where ${domainInOrg(input)} ${activeGuard}
+      returning ${domainDkimKeys.id}
     `);
 }
 
@@ -154,7 +162,7 @@ export async function dkimKeysByDomainIds(
     })
     .from(domainDkimKeys)
     .where(sql`${domainDkimKeys.domainId} in ${jsonValues(domainIds)}`)
-    .orderBy(asc(domainDkimKeys.createdAt));
+    .orderBy(asc(domainDkimKeys.createdAt), asc(domainDkimKeys.id));
 
   for (const row of rows) {
     const normalized = normalizeDkimKeyRow(row);
@@ -242,18 +250,13 @@ export async function rotateDomainDkim(input: {
   // pending or retiring key), so a concurrent rotation cannot add a second
   // pending key. Report the reason if the guard rejected it.
   await requireDkimRole(input);
-  await insertPendingKeyStatement({
+  const inserted = await insertPendingKeyStatement({
     domainId: input.domainId,
     orgId: input.orgId,
     prepared,
     requireActive: true,
   });
-  const [inserted] = await db
-    .select({ id: domainDkimKeys.id })
-    .from(domainDkimKeys)
-    .where(eq(domainDkimKeys.id, prepared.id))
-    .limit(1);
-  if (inserted) return;
+  if (inserted.length > 0) return;
 
   const keys = await db
     .select({ status: domainDkimKeys.status })

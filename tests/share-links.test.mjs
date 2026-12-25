@@ -67,6 +67,19 @@ test("share attachment tokens carry the attachment subject", () => {
     verified && "attachmentId" in verified && verified.attachmentId,
     "33333333-3333-4333-8333-333333333333",
   );
+  assert.equal(verifyShareToken({ key, now, token: null }), null);
+  assert.equal(verifyShareToken({ key, now, token: 123 }), null);
+  assert.throws(() =>
+    createShareToken({
+      key,
+      now,
+      subject: {
+        attachmentId: "33333333-3333-4333-8333-333333333333",
+        messageId: "22222222-2222-4222-8222-222222222222",
+        receivedEmailId: "44444444-4444-4444-8444-444444444444",
+      },
+    }),
+  );
 });
 
 test("share expiry parsing caps at 48 hours", () => {

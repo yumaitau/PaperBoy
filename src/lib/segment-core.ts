@@ -8,6 +8,8 @@ export const MAX_TOPIC_NAME_LENGTH = 50;
 export const MAX_TOPIC_DESCRIPTION_LENGTH = 200;
 export const MAX_CONTACT_PROPERTY_KEY_LENGTH = 50;
 export const MAX_CONTACT_PROPERTY_COUNT = 100;
+export const MAX_CONTACT_SEGMENT_REFS = 200;
+export const MAX_CONTACT_TOPIC_REFS = 200;
 
 export type SegmentValidationIssue = {
   field: string;
@@ -463,7 +465,13 @@ export function parseContactProperties(
 function parseSegmentRef(
   value: unknown,
 ): { id: string } | null {
-  if (!isRecord(value) || typeof value.id !== "string") return null;
+  if (
+    !isRecord(value) ||
+    typeof value.id !== "string" ||
+    Object.keys(value).some((field) => field !== "id")
+  ) {
+    return null;
+  }
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
     value.id,
   )
@@ -474,9 +482,22 @@ function parseSegmentRef(
 function parseTopicRef(
   value: unknown,
 ): { id: string; subscription: "opt_in" | "opt_out" } | null {
-  if (!isRecord(value) || typeof value.id !== "string") return null;
+  if (
+    !isRecord(value) ||
+    typeof value.id !== "string" ||
+    Object.keys(value).some((field) => field !== "id" && field !== "subscription")
+  ) {
+    return null;
+  }
   const subscription = parseTopicSubscription(value.subscription);
-  if (!parseSegmentRef(value) || !subscription) return null;
+  if (
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      value.id,
+    ) ||
+    !subscription
+  ) {
+    return null;
+  }
   return { id: value.id, subscription };
 }
 
@@ -543,6 +564,13 @@ export function parseTopLevelCreateContactInput(value: unknown): {
   if (value.segments !== undefined) {
     if (!Array.isArray(value.segments)) {
       issues.push(invalid("segments", "Must be an array of segment IDs."));
+    } else if (value.segments.length > MAX_CONTACT_SEGMENT_REFS) {
+      issues.push(
+        invalid(
+          "segments",
+          `Provide at most ${MAX_CONTACT_SEGMENT_REFS} segments.`,
+        ),
+      );
     } else {
       const parsed = value.segments.map(parseSegmentRef);
       if (parsed.some((entry) => !entry)) {
@@ -557,6 +585,10 @@ export function parseTopLevelCreateContactInput(value: unknown): {
   if (value.topics !== undefined) {
     if (!Array.isArray(value.topics)) {
       issues.push(invalid("topics", "Must be an array of topic subscriptions."));
+    } else if (value.topics.length > MAX_CONTACT_TOPIC_REFS) {
+      issues.push(
+        invalid("topics", `Provide at most ${MAX_CONTACT_TOPIC_REFS} topics.`),
+      );
     } else {
       const parsed = value.topics.map(parseTopicRef);
       if (parsed.some((entry) => !entry)) {
@@ -756,11 +788,20 @@ export function parseContactImportInput(value: unknown): {
         parsed = null;
       }
     }
-    const mapped = Array.isArray(parsed) ? parsed.map(parseSegmentRef) : null;
-    if (!mapped || mapped.some((entry) => !entry)) {
-      issues.push(invalid("segments", "Each entry needs a valid segment ID."));
+    if (Array.isArray(parsed) && parsed.length > MAX_CONTACT_SEGMENT_REFS) {
+      issues.push(
+        invalid(
+          "segments",
+          `Provide at most ${MAX_CONTACT_SEGMENT_REFS} segments.`,
+        ),
+      );
     } else {
-      segments = mapped as { id: string }[];
+      const mapped = Array.isArray(parsed) ? parsed.map(parseSegmentRef) : null;
+      if (!mapped || mapped.some((entry) => !entry)) {
+        issues.push(invalid("segments", "Each entry needs a valid segment ID."));
+      } else {
+        segments = mapped as { id: string }[];
+      }
     }
   }
 
@@ -774,19 +815,25 @@ export function parseContactImportInput(value: unknown): {
         parsed = null;
       }
     }
-    const mapped = Array.isArray(parsed) ? parsed.map(parseTopicRef) : null;
-    if (!mapped || mapped.some((entry) => !entry)) {
+    if (Array.isArray(parsed) && parsed.length > MAX_CONTACT_TOPIC_REFS) {
       issues.push(
-        invalid(
-          "topics",
-          "Each entry needs a valid topic ID and an opt_in or opt_out subscription.",
-        ),
+        invalid("topics", `Provide at most ${MAX_CONTACT_TOPIC_REFS} topics.`),
       );
     } else {
-      topics = mapped as {
-        id: string;
-        subscription: "opt_in" | "opt_out";
-      }[];
+      const mapped = Array.isArray(parsed) ? parsed.map(parseTopicRef) : null;
+      if (!mapped || mapped.some((entry) => !entry)) {
+        issues.push(
+          invalid(
+            "topics",
+            "Each entry needs a valid topic ID and an opt_in or opt_out subscription.",
+          ),
+        );
+      } else {
+        topics = mapped as {
+          id: string;
+          subscription: "opt_in" | "opt_out";
+        }[];
+      }
     }
   }
 
@@ -797,10 +844,11 @@ export function parseContactImportInput(value: unknown): {
       .replace(/[\u0000-\u001f\u007f]+/g, " ")
       .trim();
     if (cleaned) {
-      fileName = cleaned.slice(0, 254);
-      if (/[\ud800-\udbff]$/.test(fileName)) {
-        fileName = fileName.slice(0, -1);
+      let bounded = cleaned.slice(0, 254);
+      if (/[\ud800-\udbff]$/.test(bounded)) {
+        bounded = bounded.slice(0, -1);
       }
+      fileName = bounded || null;
     }
   }
 

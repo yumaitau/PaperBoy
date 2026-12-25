@@ -27,6 +27,7 @@ import {
 } from "@/lib/dkim-core";
 import {
   dkimKeysByDomainIds,
+  normalizeDkimKeyRow,
   type DkimKeyRecord,
 } from "@/lib/dkim";
 import {
@@ -62,6 +63,9 @@ export type SendingDomainRecord = {
   verificationToken: string;
   verifiedAt: Date | null;
 };
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 type DomainAccess = SendingDomainRecord & { role: OrgRole };
 
@@ -144,6 +148,10 @@ async function getDomainAccess(input: {
     orgId: input.orgId,
     permission: input.permission,
   });
+
+  if (!UUID_PATTERN.test(input.domainId)) {
+    throw new DomainError("DOMAIN_NOT_FOUND");
+  }
 
   const [row] = await db
     .select({
@@ -258,7 +266,7 @@ export async function createDomain(input: {
     // The domain and its first (pending) DKIM key commit together. The
     // permission was checked just above; a membership revoked in between is
     // an accepted race (see docs/d1-port-guide.md).
-    const [[created]] = await db.batch([
+    const [[created], [createdKey]] = await db.batch([
       db
         .insert(domains)
         .values({ id: domainId, name, orgId: input.orgId })
@@ -275,21 +283,37 @@ export async function createDomain(input: {
           verificationToken: domains.verificationToken,
           verifiedAt: domains.verifiedAt,
         }),
-      db.insert(domainDkimKeys).values({
-        domainId,
-        encryptedPrivateKey: preparedKey.encryptedPrivateKey,
-        id: preparedKey.id,
-        publicKey: preparedKey.publicKey,
-        selector: preparedKey.selector,
-        status: "pending",
-      }),
+      db
+        .insert(domainDkimKeys)
+        .values({
+          domainId,
+          encryptedPrivateKey: preparedKey.encryptedPrivateKey,
+          id: preparedKey.id,
+          publicKey: preparedKey.publicKey,
+          selector: preparedKey.selector,
+          status: "pending",
+        })
+        .returning({
+          activatedAt: domainDkimKeys.activatedAt,
+          createdAt: domainDkimKeys.createdAt,
+          dnsStatus: domainDkimKeys.dnsStatus,
+          id: domainDkimKeys.id,
+          lastCheckedAt: domainDkimKeys.lastCheckedAt,
+          publicKey: domainDkimKeys.publicKey,
+          retiredAt: domainDkimKeys.retiredAt,
+          selector: domainDkimKeys.selector,
+          status: domainDkimKeys.status,
+          updatedAt: domainDkimKeys.updatedAt,
+        }),
     ]);
 
     if (!created) {
       throw new DomainError("DOMAIN_NOT_FOUND");
     }
-    const keys = await dkimKeysByDomainIds([created.id]);
-    return normalizeDomainRow(created, keys.get(created.id) ?? []);
+    return normalizeDomainRow(
+      created,
+      createdKey ? [normalizeDkimKeyRow(createdKey)] : [],
+    );
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw new DomainError("DOMAIN_EXISTS");
@@ -325,7 +349,7 @@ export async function listDomains(input: {
     })
     .from(domains)
     .where(eq(domains.orgId, input.orgId))
-    .orderBy(asc(domains.name));
+    .orderBy(asc(domains.name), asc(domains.id));
 
   const keys = await dkimKeysByDomainIds(rows.map((row) => row.id));
   return rows.map((row) => normalizeDomainRow(row, keys.get(row.id) ?? []));
@@ -587,6 +611,10 @@ export async function deleteDomain(input: {
     orgId: input.orgId,
     permission: "domains.delete",
   });
+
+  if (!UUID_PATTERN.test(input.domainId)) {
+    throw new DomainError("DOMAIN_NOT_FOUND");
+  }
 
   const [deleted] = await db
     .delete(domains)

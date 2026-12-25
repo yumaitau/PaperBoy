@@ -84,6 +84,10 @@ export function createShareToken(input: {
     throw new TypeError("A valid attachment UUID is required.");
   }
 
+  if ("messageId" in subject && "receivedEmailId" in subject) {
+    throw new TypeError("Share subject must target either a sent or received message.");
+  }
+
   if (!("messageId" in subject || "receivedEmailId" in subject)) {
     throw new TypeError("A valid message UUID is required.");
   }
@@ -100,7 +104,7 @@ export function verifyShareToken(input: {
   now?: Date;
   token: string;
 }): (ShareTokenSubject & { expiresAt: Date }) | null {
-  if (input.token.length > 1024) return null;
+  if (typeof input.token !== "string" || input.token.length > 1024) return null;
   const parts = input.token.split(".");
   if (parts.length !== 3) return null;
   const [prefix, payload, encodedSignature] = parts;
@@ -141,7 +145,9 @@ export function verifyShareToken(input: {
       typeof decoded?.exp !== "number" ||
       !Number.isSafeInteger(decoded.exp) ||
       decoded.exp <= now ||
-      !decoded?.sub
+      !decoded?.sub ||
+      typeof decoded.sub !== "object" ||
+      Array.isArray(decoded.sub)
     ) {
       return null;
     }
@@ -151,6 +157,10 @@ export function verifyShareToken(input: {
       messageId?: unknown;
       receivedEmailId?: unknown;
     };
+
+    if (sub.messageId !== undefined && sub.receivedEmailId !== undefined) {
+      return null;
+    }
 
     if (
       sub.attachmentId !== undefined &&

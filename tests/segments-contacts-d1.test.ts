@@ -296,3 +296,75 @@ test("malformed CSV in contact imports throws SegmentError VALIDATION_ERROR and 
   const body = (await response.json()) as { error: { code: string } };
   expect(body.error.code).toBe("validation_error");
 });
+
+test("contact imports scale past D1's 100-parameter limit and updateContactTopics rejects extra keys and oversized arrays", async () => {
+  const seg = await createSegment({
+    actorUserId: adminId,
+    orgId,
+    payload: { name: "Bulk Import" },
+  });
+  const topic = await createTopic({
+    actorUserId: adminId,
+    orgId,
+    payload: { default_subscription: "opt_in", name: "Bulk Digest" },
+  });
+
+  const csvRows = [
+    "email,first_name",
+    ...Array.from({ length: 115 }, (_, index) => `bulk${index}@example.net,Reader ${index}`),
+  ].join("\n");
+
+  const imported = await createContactImport({
+    actorUserId: adminId,
+    orgId,
+    payload: {
+      csv: csvRows,
+      segments: [{ id: seg.id }],
+      topics: [{ id: topic.id, subscription: "opt_in" }],
+    },
+  });
+  expect(imported.status).toBe("completed");
+  expect(imported.createdRows).toBe(115);
+  expect(imported.totalRows).toBe(115);
+
+  const fetchedSegment = await getSegment({
+    actorUserId: adminId,
+    orgId,
+    segmentId: seg.id,
+  });
+  expect(fetchedSegment.contactCount).toBe(115);
+
+  const sampleContact = await getTopLevelContact({
+    actorUserId: adminId,
+    contactId: "bulk0@example.net",
+    orgId,
+  });
+  expect(sampleContact.topics).toEqual([
+    { id: topic.id, name: "Bulk Digest", subscription: "opt_in" },
+  ]);
+
+  await expect(
+    updateContactTopics({
+      actorUserId: adminId,
+      contactId: sampleContact.id,
+      orgId,
+      payload: {
+        topics: [{ extra: true, id: topic.id, subscription: "opt_out" }],
+      },
+    }),
+  ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+
+  await expect(
+    updateContactTopics({
+      actorUserId: adminId,
+      contactId: sampleContact.id,
+      orgId,
+      payload: {
+        topics: Array.from({ length: 201 }, () => ({
+          id: topic.id,
+          subscription: "opt_out",
+        })),
+      },
+    }),
+  ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+});

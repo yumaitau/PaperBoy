@@ -8,6 +8,7 @@ import {
 } from "@/lib/job-queue";
 import { touchJobHeartbeat } from "@/lib/job-heartbeat";
 import { createEnvironmentOutboundRouter } from "@/lib/outbound-provider-runtime";
+import { postgresAwsSesQuotaGuard } from "@/lib/postgres-aws-ses-quota-guard";
 import { postgresWebhookStore as webhookStore } from "@/lib/postgres-webhook-store";
 import { postgresWorkerStore as workerStore } from "@/lib/postgres-worker-store";
 import { configuredWebhookEncryptionKey } from "@/lib/webhook-core";
@@ -24,6 +25,7 @@ export async function runJob(job: JobMessage): Promise<void> {
     switch (job.kind) {
       case "message": {
         const adapter = createEnvironmentOutboundRouter({
+          awsSesQuotaGuard: postgresAwsSesQuotaGuard,
           environment: process.env,
         });
         try {

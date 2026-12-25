@@ -214,7 +214,7 @@ function orderColumns(
         desc(messages.id),
       ];
     default:
-      return [direction(messages.createdAt), desc(messages.id)];
+      return [direction(messages.createdAt), direction(messages.id)];
   }
 }
 

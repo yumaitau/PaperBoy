@@ -374,8 +374,8 @@ export function createSmtpAdapter(
         });
       }
 
-      const envelopeFrom =
-        bounceAddress ?? normalizeEmailAddress(message.from);
+      const normalizedFrom = normalizeEmailAddress(message.from);
+      const envelopeFrom = bounceAddress ?? normalizedFrom;
       // Nodemailer deduplicates the envelope before issuing RCPT TO. Compare
       // acceptance with that same set while preserving the original MIME fields.
       const envelopeTo = [
@@ -387,6 +387,7 @@ export function createSmtpAdapter(
       ];
 
       if (
+        !normalizedFrom ||
         !envelopeFrom ||
         envelopeTo.length === 0 ||
         envelopeTo.some((address) => !address)
@@ -432,10 +433,9 @@ export function createSmtpAdapter(
           raw,
         });
 
-        if (
-          result.rejected.length > 0 ||
-          result.accepted.length !== envelopeTo.length
-        ) {
+        const accepted = Array.isArray(result.accepted) ? result.accepted : [];
+        const rejected = Array.isArray(result.rejected) ? result.rejected : [];
+        if (rejected.length > 0 || accepted.length !== envelopeTo.length) {
           throw new OutboundDeliveryError({
             code: "smtp_recipient_rejected",
             reason: "SMTP rejected one or more recipients after accepting the message transaction.",
