@@ -7,6 +7,7 @@ import { providerManagesSenderIdentity } from "@/lib/outbound-provider-configura
 import { testConfiguredOutboundProvider } from "@/lib/outbound-provider-runtime";
 
 const CACHE_TTL_MS = 60_000;
+const MAX_CACHE_ENTRIES = 500;
 
 type ConnectionTest = (input: {
   environment?: Readonly<Record<string, string | undefined>>;
@@ -20,6 +21,19 @@ type CachedIdentities = {
 };
 
 const cache = new Map<string, CachedIdentities>();
+
+function pruneCache(now: number): void {
+  for (const [entryKey, entry] of cache) {
+    if (entry.expiresAt <= now) {
+      cache.delete(entryKey);
+    }
+  }
+  while (cache.size >= MAX_CACHE_ENTRIES) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
 
 function normalizedVerifiedDomains(
   details: OutboundProviderConnectionDetails | null,
@@ -44,7 +58,10 @@ export async function providerVerifiedSenderDomains(input: {
 }): Promise<string[]> {
   const testConnection = input.testConnection ?? testConfiguredOutboundProvider;
 
-  if (input.testConnection) {
+  if (
+    input.testConnection ||
+    (input.environment !== undefined && input.environment !== process.env)
+  ) {
     return normalizedVerifiedDomains(await testConnection(input));
   }
 
@@ -53,6 +70,7 @@ export async function providerVerifiedSenderDomains(input: {
   const cached = cache.get(key);
   if (cached && cached.expiresAt > now) return cached.value;
 
+  pruneCache(now);
   const value = testConnection(input).then(normalizedVerifiedDomains);
   cache.set(key, { expiresAt: now + CACHE_TTL_MS, value });
 

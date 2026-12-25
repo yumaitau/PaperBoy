@@ -106,7 +106,13 @@ export function createEnvironmentOutboundRouter(input: {
   return {
     name: "environment-outbound-provider-router",
     close() {
-      for (const adapter of adapters.values()) adapter.close?.();
+      for (const adapter of adapters.values()) {
+        try {
+          adapter.close?.();
+        } catch {
+          // Best-effort cleanup across cached adapters.
+        }
+      }
       adapters.clear();
     },
     async send(message) {

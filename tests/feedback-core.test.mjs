@@ -160,3 +160,22 @@ test("folded original headers and delivery-status recipient blocks still correla
     .replace("Final-Recipient:", `Original-Envelope-Id:\n ${originalId}\nFinal-Recipient:`);
   assert.deepEqual((await parseFeedbackReport(Buffer.from(statusOnly))).outcomes, expected);
 });
+
+test("DSN Action: delayed stays soft_bounce even with 5.x status and UUIDv7 correlates", async () => {
+  const raw = (await fixture("hard-bounce")).toString("utf8");
+  const delayed = raw
+    .replace("Action: failed", "Action: delayed")
+    .replaceAll(
+      "11111111-1111-4111-8111-111111111111",
+      "0195a0b0-1234-7abc-8def-111111111111",
+    );
+  const parsed = await parseFeedbackReport(Buffer.from(delayed));
+  assert.deepEqual(parsed.outcomes, [
+    {
+      classification: "soft_bounce",
+      messageId: "0195a0b0-1234-7abc-8def-111111111111",
+      recipient: "hard-bounce@example.net",
+      status: "5.1.1",
+    },
+  ]);
+});

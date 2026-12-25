@@ -11,6 +11,7 @@ import {
 import {
   OutboundProviderConfigurationError,
   organizationAwsSesVariable,
+  providerAwsSesConfiguration,
 } from "../src/lib/outbound-provider-configuration";
 
 const { authorizeSendingDomain } = await import("../src/lib/domains");
@@ -222,4 +223,44 @@ test("cloudflare-email on the Workers binding authorizes onboarded sender domain
   } finally {
     delete (globalThis as { __PAPERBOY_ENV__?: unknown }).__PAPERBOY_ENV__;
   }
+});
+
+test("updating >100 domain provider overrides works on D1 and explicit undefined env keys fall back", async () => {
+  const { orgId, userId } = await seed();
+  const bulkDomains: Array<{ id: string; name: string; orgId: string }> = [];
+  for (let i = 0; i < 105; i += 1) {
+    bulkDomains.push({
+      id: crypto.randomUUID(),
+      name: `bulk-${i}.example.com`,
+      orgId,
+    });
+  }
+  for (let i = 0; i < bulkDomains.length; i += 5) {
+    await local.db.insert(domains).values(bulkDomains.slice(i, i + 5));
+  }
+
+  const updated = await updateOutboundProviderSettings({
+    actorUserId: userId,
+    orgId,
+    payload: {
+      domain_overrides: bulkDomains.map((d) => ({
+        domain_id: d.id,
+        provider: "aws-ses",
+      })),
+    },
+  });
+  expect(
+    updated.domains.filter((d) => d.overrideProvider === "aws-ses").length,
+  ).toBe(105);
+
+  const sesConfig = providerAwsSesConfiguration({
+    environment: {
+      AWS_ACCESS_KEY_ID: "TESTSESACCESSKEY99",
+      AWS_REGION: "ap-southeast-2",
+      AWS_SECRET_ACCESS_KEY: "fixture-secret-access-key",
+      AWS_SES_REGION: undefined,
+    },
+    orgId,
+  });
+  expect(sesConfig?.region).toBe("ap-southeast-2");
 });

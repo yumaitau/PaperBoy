@@ -103,7 +103,7 @@ function firstField(fields: HeaderFields, name: string): string | null {
 
 function uuidFrom(value: string | null): string | null {
   if (!value) return null;
-  const match = /(?:^|[^0-9a-f])([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})(?:[^0-9a-f]|$)/i.exec(
+  const match = /(?:^|[^0-9a-f])([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})(?:[^0-9a-f]|$)/i.exec(
     value,
   );
   return match?.[1]?.toLowerCase() ?? null;
@@ -139,20 +139,21 @@ async function originalMessageMetadata(mail: ParsedMail): Promise<{
   } as SimpleParserOptions & { keepDeliveryStatus: boolean };
 
   for (const attachment of mail.attachments) {
+    const attachmentType = attachment.contentType.toLowerCase();
     // DSN/ARF parts contain structured fields across multiple blocks. Original
     // messages contribute only their first header block, never body text or
     // unrelated attachments, even when those contain header-looking lines.
     if (
-      attachment.contentType === "message/delivery-status" ||
-      attachment.contentType === "message/feedback-report"
+      attachmentType === "message/delivery-status" ||
+      attachmentType === "message/feedback-report"
     ) {
       messageIds.push(...correlationMessageIds(parseHeaderBlocks(attachment.content)));
       continue;
     }
 
     if (
-      attachment.contentType !== "message/rfc822" &&
-      attachment.contentType !== "text/rfc822-headers"
+      attachmentType !== "message/rfc822" &&
+      attachmentType !== "text/rfc822-headers"
     ) {
       continue;
     }
@@ -161,9 +162,11 @@ async function originalMessageMetadata(mail: ParsedMail): Promise<{
     try {
       const original = await simpleParser(attachment.content, parserOptions);
       recipients.push(
-        ...addressValues(original.to).flatMap(
-          (value) => normalizeEmailAddress(value) ?? [],
-        ),
+        ...[
+          ...addressValues(original.to),
+          ...addressValues(original.cc),
+          ...addressValues(original.bcc),
+        ].flatMap((value) => normalizeEmailAddress(value) ?? []),
       );
     } catch {
       // Explicit header scanning above remains available for truncated reports.
@@ -220,7 +223,8 @@ function parseDsn(
   messageIds: string[],
 ): ParsedFeedbackOutcome[] {
   const deliveryParts = mail.attachments.filter(
-    (attachment) => attachment.contentType === "message/delivery-status",
+    (attachment) =>
+      attachment.contentType.toLowerCase() === "message/delivery-status",
   );
   const blocks = deliveryParts.flatMap((part) => parseHeaderBlocks(part.content));
   const ids = [
@@ -246,7 +250,10 @@ function parseDsn(
     }
 
     outcomes.push({
-      classification: status.startsWith("5.") ? "hard_bounce" : "soft_bounce",
+      classification:
+        action === "failed" && status.startsWith("5.")
+          ? "hard_bounce"
+          : "soft_bounce",
       messageId,
       recipient,
       status,
@@ -262,7 +269,8 @@ function parseArf(
   originalRecipients: string[],
 ): ParsedFeedbackOutcome[] {
   const feedbackParts = mail.attachments.filter(
-    (attachment) => attachment.contentType === "message/feedback-report",
+    (attachment) =>
+      attachment.contentType.toLowerCase() === "message/feedback-report",
   );
   const blocks = feedbackParts.flatMap((part) => parseHeaderBlocks(part.content));
   const feedbackTypes = blocks.flatMap(

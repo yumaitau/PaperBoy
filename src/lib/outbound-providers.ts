@@ -1,6 +1,7 @@
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { domains, orgMembers, orgs } from "@/db/schema";
+import { jsonValues } from "@/lib/d1-bulk";
 import {
   isOrgRole,
   requirePermission,
@@ -331,7 +332,9 @@ export async function updateOutboundProviderSettings(input: {
     const owned = await db
       .select({ id: domains.id })
       .from(domains)
-      .where(and(eq(domains.orgId, input.orgId), inArray(domains.id, ids)));
+      .where(
+        and(eq(domains.orgId, input.orgId), sql`${domains.id} in ${jsonValues(ids)}`),
+      );
     if (owned.length !== ids.length) {
       throw new OutboundProviderSettingsError("DOMAIN_NOT_FOUND");
     }
@@ -344,7 +347,7 @@ export async function updateOutboundProviderSettings(input: {
     ids.length > 0
       ? sql`(select count(*) from ${domains}
           where ${domains.orgId} = ${input.orgId}
-            and ${inArray(domains.id, ids)}) = ${ids.length}`
+            and ${domains.id} in ${jsonValues(ids)}) = ${ids.length}`
       : sql`1`;
   const statements = domainOverrides.map((override) =>
     db

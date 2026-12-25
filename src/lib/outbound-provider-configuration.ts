@@ -158,7 +158,10 @@ function firstDefined(
   names: string[],
 ): { name: string; value: string | undefined } | null {
   for (const name of names) {
-    if (Object.prototype.hasOwnProperty.call(environment, name)) {
+    if (
+      Object.prototype.hasOwnProperty.call(environment, name) &&
+      environment[name] !== undefined
+    ) {
       return { name, value: environment[name] };
     }
   }

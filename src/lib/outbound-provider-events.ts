@@ -165,9 +165,15 @@ async function ingestMapped(
 
   const results: OutboundProviderEventIngestionResult[] = [];
   const newEventIds: string[] = [];
+  const seenProviderEventIds = new Map<string, OutboundProviderEventIngestionResult>();
   for (const [index, providerEvent] of mapped.entries()) {
     const providerEventId =
       providerEvent.providerEventId ?? `${payloadSha256}:${index}`;
+    const alreadyQueued = seenProviderEventIds.get(providerEventId);
+    if (alreadyQueued) {
+      results.push({ ...alreadyQueued, replayed: true });
+      continue;
+    }
     const [existing] = await db
       .select({
         createdAt: providerEventIngestions.createdAt,
@@ -311,7 +317,7 @@ async function ingestMapped(
         suppressionCount: suppressions.length,
       }),
     );
-    results.push({
+    const createdResult: OutboundProviderEventIngestionResult = {
       createdAt: receivedAt,
       eventId: event.eventId,
       messageId: message.id,
@@ -320,7 +326,9 @@ async function ingestMapped(
       replayed: false,
       suppressionCount: suppressions.length,
       type: providerEvent.type,
-    });
+    };
+    seenProviderEventIds.set(providerEventId, createdResult);
+    results.push(createdResult);
   }
   if (statements.length > 0) {
     await db.batch(statements as [BatchStatement, ...BatchStatement[]]);
