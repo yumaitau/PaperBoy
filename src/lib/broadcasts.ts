@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, exists, inArray, isNotNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, inArray, isNotNull, lte, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import {
   apiKeys,
@@ -330,83 +330,110 @@ function failureCode(error: unknown): string {
 const runningBroadcast = (broadcastId: string) =>
   sql`exists (select 1 from ${broadcasts} where ${broadcasts.id} = ${broadcastId} and ${broadcasts.status} = 'running')`;
 
-async function broadcastCreatorMaySend(
-  broadcast: {
-    apiKeyId: string | null;
-    createdByUserId: string | null;
-    environment: "live" | "test";
-    orgId: string;
-  },
+/**
+ * The credential a broadcast sends with. API-key broadcasts act for the key's
+ * creator; console broadcasts act for the user who created them.
+ */
+function broadcastSenderQuery(input: { broadcastId: string; orgId: string }) {
+  return db
+    .select({
+      deletedAt: apiKeys.deletedAt,
+      environment: apiKeys.environment,
+      expiresAt: apiKeys.expiresAt,
+      keyId: apiKeys.id,
+      revokedAt: apiKeys.revokedAt,
+      role: orgMembers.role,
+      scopes: apiKeys.scopes,
+    })
+    .from(broadcasts)
+    .leftJoin(
+      apiKeys,
+      and(
+        eq(apiKeys.id, broadcasts.apiKeyId),
+        eq(apiKeys.orgId, broadcasts.orgId),
+      ),
+    )
+    .leftJoin(
+      orgMembers,
+      and(
+        eq(orgMembers.orgId, broadcasts.orgId),
+        eq(
+          orgMembers.userId,
+          sql`case when ${broadcasts.apiKeyId} is null then ${broadcasts.createdByUserId} else ${apiKeys.createdByUserId} end`,
+        ),
+      ),
+    )
+    .where(
+      and(
+        eq(broadcasts.id, input.broadcastId),
+        eq(broadcasts.orgId, input.orgId),
+      ),
+    )
+    .limit(1);
+}
+
+/** The key, its scopes and environment, and the member's role must still allow sending. */
+function senderMaySend(
+  broadcast: { apiKeyId: string | null; environment: "live" | "test" },
+  sender: Awaited<ReturnType<typeof broadcastSenderQuery>>[number] | undefined,
   now: Date,
-): Promise<boolean> {
-  // API-key broadcasts act for the key's creator, so the key, its scopes,
-  // environment, and the creator's current membership must still allow sending.
+): boolean {
+  if (!sender) return false;
   if (broadcast.apiKeyId) {
-    const [credential] = await db
-      .select({
-        deletedAt: apiKeys.deletedAt,
-        environment: apiKeys.environment,
-        expiresAt: apiKeys.expiresAt,
-        revokedAt: apiKeys.revokedAt,
-        role: orgMembers.role,
-        scopes: apiKeys.scopes,
-      })
-      .from(apiKeys)
-      .leftJoin(
-        orgMembers,
-        and(
-          eq(orgMembers.orgId, apiKeys.orgId),
-          eq(orgMembers.userId, apiKeys.createdByUserId),
-        ),
-      )
-      .where(
-        and(
-          eq(apiKeys.id, broadcast.apiKeyId),
-          eq(apiKeys.orgId, broadcast.orgId),
-        ),
-      )
-      .limit(1);
     if (
-      !credential ||
-      credential.deletedAt ||
-      credential.revokedAt ||
-      (credential.expiresAt && credential.expiresAt <= now) ||
-      credential.environment !== broadcast.environment
+      !sender.keyId ||
+      sender.deletedAt ||
+      sender.revokedAt ||
+      (sender.expiresAt && sender.expiresAt <= now) ||
+      sender.environment !== broadcast.environment
     ) {
       return false;
     }
     const scopes: KeyScopes =
-      credential.scopes === null || credential.scopes === undefined
+      sender.scopes === null || sender.scopes === undefined
         ? null
-        : Array.isArray(credential.scopes)
-          ? (credential.scopes as KeyScopes)
+        : Array.isArray(sender.scopes)
+          ? (sender.scopes as KeyScopes)
           : [];
-    if (!isKeyScopeGranted(scopes, "broadcasts.create")) {
-      return false;
-    }
-    return Boolean(
-      credential.role &&
-        isOrgRole(credential.role) &&
-        can(credential.role, "broadcasts.create"),
-    );
+    if (!isKeyScopeGranted(scopes, "broadcasts.create")) return false;
   }
-  if (!broadcast.createdByUserId) return false;
-
-  const [membership] = await db
-    .select({ role: orgMembers.role })
-    .from(orgMembers)
-    .where(
-      and(
-        eq(orgMembers.orgId, broadcast.orgId),
-        eq(orgMembers.userId, broadcast.createdByUserId),
-      ),
-    )
-    .limit(1);
   return Boolean(
-    membership &&
-      isOrgRole(membership.role) &&
-      can(membership.role, "broadcasts.create"),
+    sender.role &&
+      isOrgRole(sender.role) &&
+      can(sender.role, "broadcasts.create"),
   );
+}
+
+const recipientSelection = {
+  data: broadcastRecipients.data,
+  email: broadcastRecipients.email,
+  id: broadcastRecipients.id,
+  messageId: broadcastRecipients.messageId,
+  position: broadcastRecipients.position,
+  status: broadcastRecipients.status,
+};
+
+/**
+ * The next pending recipient and the next expired lease. These are two lookups
+ * because one query with `status = 'pending' or (...)` cannot use the status
+ * index: SQLite walks the position index instead, past every recipient already
+ * sent, which makes a large broadcast quadratic in rows read.
+ */
+function claimableRecipientQueries(broadcastId: string, staleBefore: Date) {
+  const next = (...conditions: SQL[]) =>
+    db
+      .select(recipientSelection)
+      .from(broadcastRecipients)
+      .where(and(eq(broadcastRecipients.broadcastId, broadcastId), ...conditions))
+      .orderBy(asc(broadcastRecipients.position))
+      .limit(1);
+  return [
+    next(eq(broadcastRecipients.status, "pending")),
+    next(
+      eq(broadcastRecipients.status, "processing"),
+      lte(broadcastRecipients.updatedAt, staleBefore),
+    ),
+  ] as const;
 }
 
 /**
@@ -420,16 +447,22 @@ async function claimRecipient(input: {
   now: Date;
 }) {
   requireBroadcastId(input.broadcastId);
-  const [broadcast] = await db
-    .select(broadcastSelection)
-    .from(broadcasts)
-    .where(
-      and(
-        eq(broadcasts.id, input.broadcastId),
-        eq(broadcasts.orgId, input.orgId),
-      ),
-    )
-    .limit(1);
+  const staleBefore = new Date(input.now.getTime() - RECIPIENT_LEASE_MS);
+  const candidateQueries = claimableRecipientQueries(input.broadcastId, staleBefore);
+  const [[broadcast], [sender], ...candidates] = await db.batch([
+    db
+      .select(broadcastSelection)
+      .from(broadcasts)
+      .where(
+        and(
+          eq(broadcasts.id, input.broadcastId),
+          eq(broadcasts.orgId, input.orgId),
+        ),
+      )
+      .limit(1),
+    broadcastSenderQuery(input),
+    ...candidateQueries,
+  ]);
 
   if (!broadcast) {
     throw new BroadcastError("BROADCAST_NOT_FOUND");
@@ -439,7 +472,7 @@ async function claimRecipient(input: {
     return null;
   }
 
-  if (!(await broadcastCreatorMaySend(broadcast, input.now))) {
+  if (!senderMaySend(broadcast, sender, input.now)) {
     await db
       .update(broadcasts)
       .set({ pausedAt: input.now, status: "paused", updatedAt: input.now })
@@ -449,7 +482,6 @@ async function claimRecipient(input: {
     return null;
   }
 
-  const staleBefore = new Date(input.now.getTime() - RECIPIENT_LEASE_MS);
   const claimable = or(
     eq(broadcastRecipients.status, "pending"),
     and(
@@ -459,18 +491,10 @@ async function claimRecipient(input: {
   );
 
   for (let attempt = 0; attempt < CLAIM_ATTEMPTS; attempt += 1) {
-    const [recipient] = await db
-      .select({
-        data: broadcastRecipients.data,
-        email: broadcastRecipients.email,
-        id: broadcastRecipients.id,
-        messageId: broadcastRecipients.messageId,
-        status: broadcastRecipients.status,
-      })
-      .from(broadcastRecipients)
-      .where(and(eq(broadcastRecipients.broadcastId, broadcast.id), claimable))
-      .orderBy(asc(broadcastRecipients.position))
-      .limit(1);
+    const [[pending], [stale]] =
+      attempt === 0 ? candidates : await db.batch(candidateQueries);
+    const recipient =
+      stale && (!pending || stale.position < pending.position) ? stale : pending;
 
     if (!recipient) {
       // Complete only when nothing is pending or still leased.
@@ -510,20 +534,37 @@ async function claimRecipient(input: {
       recipient.messageId = existing?.id ?? null;
     }
 
-    const claimed = await db
-      .update(broadcastRecipients)
-      .set({ messageId: recipient.messageId, status: "processing", updatedAt: input.now })
-      .where(
-        and(
-          eq(broadcastRecipients.id, recipient.id),
-          claimable,
-          runningBroadcast(broadcast.id),
-        ),
-      )
-      .returning({ id: broadcastRecipients.id });
+    const [claimed, suppressions] = await db.batch([
+      db
+        .update(broadcastRecipients)
+        .set({ messageId: recipient.messageId, status: "processing", updatedAt: input.now })
+        .where(
+          and(
+            eq(broadcastRecipients.id, recipient.id),
+            claimable,
+            runningBroadcast(broadcast.id),
+          ),
+        )
+        .returning({ id: broadcastRecipients.id }),
+      db
+        .select({ id: emailSuppressions.id })
+        .from(emailSuppressions)
+        .where(
+          and(
+            eq(emailSuppressions.orgId, broadcast.orgId),
+            eq(emailSuppressions.email, recipient.email),
+          ),
+        )
+        .limit(1),
+    ]);
 
     if (claimed.length === 1) {
-      return { broadcast, recipient, claimedAt: input.now };
+      return {
+        broadcast,
+        claimedAt: input.now,
+        recipient,
+        suppressed: suppressions.length > 0,
+      };
     }
   }
 
@@ -639,7 +680,18 @@ export async function processBroadcast(
     if (handled >= limit || Date.now() - startedAt > RUN_TIME_BUDGET_MS) {
       // Bounded slice: continue in a fresh queue job (the per-minute reconcile
       // also re-dispatches running broadcasts if this hint is lost).
-      requestBroadcastJob({ ...input, runAt: now() });
+      const sliceEnd = now();
+      await db
+        .update(broadcasts)
+        .set({ updatedAt: sliceEnd })
+        .where(
+          and(
+            eq(broadcasts.id, input.broadcastId),
+            eq(broadcasts.orgId, input.orgId),
+            eq(broadcasts.status, "running"),
+          ),
+        );
+      requestBroadcastJob({ ...input, runAt: sliceEnd });
       return;
     }
     const claimed = await claimRecipient({ ...input, now: now() });
@@ -648,7 +700,7 @@ export async function processBroadcast(
       return;
     }
 
-    const { broadcast, recipient, claimedAt } = claimed;
+    const { broadcast, claimedAt, recipient, suppressed } = claimed;
     if (recipient.messageId) {
       await finishRecipient({
         broadcastId: broadcast.id,
@@ -660,18 +712,7 @@ export async function processBroadcast(
       });
       continue;
     }
-    const [suppression] = await db
-      .select({ id: emailSuppressions.id })
-      .from(emailSuppressions)
-      .where(
-        and(
-          eq(emailSuppressions.orgId, broadcast.orgId),
-          eq(emailSuppressions.email, recipient.email),
-        ),
-      )
-      .limit(1);
-
-    if (suppression) {
+    if (suppressed) {
       await finishRecipient({
         broadcastId: broadcast.id,
         claimedAt,
@@ -716,14 +757,18 @@ export async function processBroadcast(
         },
       });
 
-      await finishRecipient({
-        broadcastId: broadcast.id,
-        claimedAt,
-        messageId: message.id,
-        now: now(),
-        recipientId: recipient.id,
-        status: "queued",
-      });
+      // A new message links and completes its recipient in the same batch. A
+      // replay found an earlier message, so its recipient still needs closing.
+      if (message.replayed) {
+        await finishRecipient({
+          broadcastId: broadcast.id,
+          claimedAt,
+          messageId: message.id,
+          now: now(),
+          recipientId: recipient.id,
+          status: "queued",
+        });
+      }
     } catch (error) {
       if (error instanceof RateLimitError) {
         await deferRateLimitedBroadcast({

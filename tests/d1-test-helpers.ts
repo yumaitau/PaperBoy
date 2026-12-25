@@ -11,27 +11,8 @@ import {
 } from "../src/db/schema";
 import type { BroadcastQueue } from "../src/lib/broadcasts";
 
-/** D1 rejects statements with more than 100 bound parameters. */
-export const D1_MAX_BOUND_PARAMETERS = 100;
-
-/**
- * A migrated in-memory database that also enforces D1's bound-parameter cap,
- * which bun:sqlite does not, so chunking regressions fail locally.
- */
-export function installD1TestDatabase(): LocalDatabase {
-  const local = installTestDatabase();
-  const query = local.sqlite.query.bind(local.sqlite);
-  local.sqlite.query = ((source: string) => {
-    const statement = query(source);
-    if (statement.paramsCount > D1_MAX_BOUND_PARAMETERS) {
-      throw new Error(
-        `D1 limit: statement binds ${statement.paramsCount} parameters (max ${D1_MAX_BOUND_PARAMETERS}).`,
-      );
-    }
-    return statement;
-  }) as typeof local.sqlite.query;
-  return local;
-}
+/** A migrated in-memory database that enforces D1's limits (see src/db/sqlite-d1.ts). */
+export const installD1TestDatabase = installTestDatabase;
 
 export async function seedOrgUsers(
   local: LocalDatabase,

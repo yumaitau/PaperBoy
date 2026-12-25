@@ -118,7 +118,7 @@ for (const api of [false, true]) {
   const kind = api ? "API-key" : "console";
 
   describe(kind, () => {
-    test("suppression lookup failure recovers after its lease expires", async () => {
+    test("a failed suppression lookup leaves the recipient free to retry at once", async () => {
       const f = await fixture(api);
       const select = local.db.select;
       let injected = false;
@@ -144,9 +144,28 @@ for (const api of [false, true]) {
       } finally {
         (local.db as { select: unknown }).select = select;
       }
+      // The claim commits with the lookup, so a failure cannot strand a lease.
+      expect((await f.read()).status).toBe("pending");
+      await Promise.all([
+        f.process({ now: () => start }),
+        f.process({ now: () => start }),
+      ]);
+      await f.assertComplete();
+    });
+
+    test("an active claim is not stolen, and is recovered once its lease expires", async () => {
+      const f = await fixture(api);
+      await expect(
+        f.process({
+          now: () => start,
+          queue: async () => {
+            throw new Error("injected queue failure");
+          },
+        }),
+      ).rejects.toThrow(/injected queue failure/);
       expect((await f.read()).status).toBe("processing");
       await f.process({ now: () => new Date(start.getTime() + 60_000) });
-      expect(await f.queued()).toHaveLength(0); // an active claim must not be stolen
+      expect(await f.queued()).toHaveLength(0);
       await Promise.all([
         f.process({ now: () => expired }),
         f.process({ now: () => expired }),
@@ -426,4 +445,58 @@ test("narrowing an API key's scopes to remove broadcasts.create pauses an in-fli
 
   await f.process({ now: () => start });
   await f.assertComplete();
+});
+
+test("claiming a recipient stays indexed and cheap however many were already sent", async () => {
+  const f = await fixture(true);
+  const [{ broadcastId: id }] = await local.db
+    .select({ broadcastId: broadcastRecipients.broadcastId })
+    .from(broadcastRecipients);
+  await local.seed.insert(broadcastRecipients).values(
+    Array.from({ length: 40 }, (_, index) => ({
+      broadcastId: id,
+      data: {},
+      email: `later-${index}@example.net`,
+      position: index + 1,
+    })),
+  );
+
+  const statements: string[] = [];
+  let roundTrips = 0;
+  const query = local.sqlite.query.bind(local.sqlite);
+  local.sqlite.query = ((source: string) => {
+    statements.push(source);
+    return query(source);
+  }) as typeof local.sqlite.query;
+  const batch = local.db.batch.bind(local.db);
+  local.db.batch = (async (items: Parameters<typeof batch>[0]) => {
+    roundTrips += 1;
+    const before = statements.length;
+    const results = await batch(items);
+    batched += statements.length - before;
+    return results;
+  }) as unknown as typeof local.db.batch;
+  let batched = 0;
+
+  await processBroadcastJob(
+    { broadcastId: f.broadcastId, orgId: f.orgId },
+    { maxRecipientsPerRun: 20, now: () => start },
+  );
+  expect(await f.queued()).toHaveLength(20);
+  const perRecipient = (roundTrips + statements.length - batched) / 20;
+  // Claim read, claim, pre-checks, insert, and the webhook lookup.
+  expect(perRecipient).toBeLessThanOrEqual(5.5);
+
+  // An index on (broadcast, status, position) finds the next recipient directly;
+  // the position index would walk every recipient already sent.
+  const lookups = [...new Set(statements)].filter((source) =>
+    source.includes('order by "broadcast_recipients"."position"'),
+  );
+  expect(lookups).toHaveLength(2);
+  for (const lookup of lookups) {
+    const plan = query(`explain query plan ${lookup}`).all() as { detail: string }[];
+    expect(plan.map((step) => step.detail).join("; ")).toContain(
+      "broadcast_recipients_broadcast_id_status_position_idx (broadcast_id=? AND status=?",
+    );
+  }
 });

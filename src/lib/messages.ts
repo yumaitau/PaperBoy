@@ -393,16 +393,11 @@ type QueuedMessageRow = {
   status: string;
 };
 
-/**
- * Read the broadcast recipient for this lease. A recipient already linked to a
- * message replays that message (reclaims never enqueue a second send); a stale
- * or missing lease throws.
- */
-async function readBroadcastLease(
+function broadcastLeaseQuery(
   lease: BroadcastRecipientLease,
   principal: MessageQueuePrincipal,
-): Promise<BroadcastLeaseState> {
-  const [recipient] = await db
+) {
+  return db
     .select({
       messageId: broadcastRecipients.messageId,
       status: broadcastRecipients.status,
@@ -419,6 +414,17 @@ async function readBroadcastLease(
       ),
     )
     .limit(1);
+}
+
+/**
+ * Interpret the recipient row read for this lease. A recipient already linked to
+ * a message replays that message (reclaims never enqueue a second send); a stale
+ * or missing lease throws.
+ */
+async function broadcastLeaseState(
+  lease: BroadcastRecipientLease,
+  recipient: Awaited<ReturnType<typeof broadcastLeaseQuery>>[number] | undefined,
+): Promise<BroadcastLeaseState> {
   if (!recipient) throw new Error("Broadcast recipient is unavailable.");
   if (recipient.messageId) {
     const [existing] = await db
@@ -491,75 +497,54 @@ async function persistQueuedMessage(input: {
   const { email, messageId, principal } = input;
   const recipients = { bcc: email.bcc, cc: email.cc, to: email.to };
 
-  // Pre-checks, in the order the transactional version applied them.
+  // Pre-checks run in one round trip and are evaluated in the order the
+  // transactional version applied them.
+  const preChecks = [
+    db
+      .select({
+        liveRateLimitPerMinute: orgs.liveRateLimitPerMinute,
+        openTrackingEnabled: orgs.openTrackingEnabled,
+        testRateLimitPerMinute: orgs.testRateLimitPerMinute,
+      })
+      .from(orgs)
+      .where(eq(orgs.id, principal.orgId))
+      .limit(1),
+    db
+      .select({
+        acceptedCount: sendRateLimitWindows.acceptedCount,
+        windowStartedAt: sendRateLimitWindows.windowStartedAt,
+      })
+      .from(sendRateLimitWindows)
+      .where(
+        and(
+          eq(sendRateLimitWindows.orgId, principal.orgId),
+          eq(sendRateLimitWindows.environment, principal.environment),
+        ),
+      )
+      .limit(1),
+    recipientSuppressionsQuery(principal.orgId, input.normalizedRecipients),
+    db
+      .select({
+        clickTrackingSubdomain: domains.clickTrackingSubdomain,
+        enabled: domains.clickTrackingEnabled,
+      })
+      .from(domains)
+      // Test sends and provider-verified senders have no domain row.
+      .where(eq(domains.id, input.domain.domainId ?? ""))
+      .limit(1),
+  ] as const;
+  const [orgRows, rateLimitRows, suppressions, domainRows, leaseRows] =
+    input.broadcastRecipient
+      ? await db.batch([
+          ...preChecks,
+          broadcastLeaseQuery(input.broadcastRecipient, principal),
+        ])
+      : [...(await db.batch(preChecks)), []];
   if (input.broadcastRecipient) {
-    const lease = await readBroadcastLease(input.broadcastRecipient, principal);
+    const lease = await broadcastLeaseState(input.broadcastRecipient, leaseRows[0]);
     if (lease.kind === "linked") {
       return { ...lease.message, eventIds: [], replayed: true };
     }
-  }
-  const orgQuery = db
-    .select({
-      liveRateLimitPerMinute: orgs.liveRateLimitPerMinute,
-      openTrackingEnabled: orgs.openTrackingEnabled,
-      testRateLimitPerMinute: orgs.testRateLimitPerMinute,
-    })
-    .from(orgs)
-    .where(eq(orgs.id, principal.orgId))
-    .limit(1);
-  const rateLimitRowQuery = db
-    .select({
-      acceptedCount: sendRateLimitWindows.acceptedCount,
-      windowStartedAt: sendRateLimitWindows.windowStartedAt,
-    })
-    .from(sendRateLimitWindows)
-    .where(
-      and(
-        eq(sendRateLimitWindows.orgId, principal.orgId),
-        eq(sendRateLimitWindows.environment, principal.environment),
-      ),
-    )
-    .limit(1);
-  const suppressionQuery =
-    input.normalizedRecipients.length > 0
-      ? recipientSuppressionsQuery(principal.orgId, input.normalizedRecipients)
-      : null;
-  const domainQuery = input.domain.domainId
-    ? db
-        .select({
-          clickTrackingSubdomain: domains.clickTrackingSubdomain,
-          enabled: domains.clickTrackingEnabled,
-        })
-        .from(domains)
-        .where(eq(domains.id, input.domain.domainId))
-        .limit(1)
-    : null;
-
-  let suppressions: Awaited<ReturnType<typeof recipientSuppressionsQuery>> = [];
-  let orgRows: Awaited<typeof orgQuery>;
-  let rateLimitRows: Awaited<typeof rateLimitRowQuery>;
-  let domainRows: Awaited<NonNullable<typeof domainQuery>> = [];
-  if (suppressionQuery && domainQuery) {
-    [orgRows, rateLimitRows, suppressions, domainRows] = await db.batch([
-      orgQuery,
-      rateLimitRowQuery,
-      suppressionQuery,
-      domainQuery,
-    ]);
-  } else if (suppressionQuery) {
-    [orgRows, rateLimitRows, suppressions] = await db.batch([
-      orgQuery,
-      rateLimitRowQuery,
-      suppressionQuery,
-    ]);
-  } else if (domainQuery) {
-    [orgRows, rateLimitRows, domainRows] = await db.batch([
-      orgQuery,
-      rateLimitRowQuery,
-      domainQuery,
-    ]);
-  } else {
-    [orgRows, rateLimitRows] = await db.batch([orgQuery, rateLimitRowQuery]);
   }
   const [organization] = orgRows;
   if (!organization) {
@@ -779,7 +764,8 @@ async function persistQueuedMessage(input: {
   // The guarded insert skipped: a concurrent writer changed state between the
   // pre-checks and the batch. Re-run them to raise the matching error.
   if (input.broadcastRecipient) {
-    const lease = await readBroadcastLease(input.broadcastRecipient, principal);
+    const [recipient] = await broadcastLeaseQuery(input.broadcastRecipient, principal);
+    const lease = await broadcastLeaseState(input.broadcastRecipient, recipient);
     if (lease.kind === "linked") {
       return { ...lease.message, eventIds: [], replayed: true };
     }
@@ -823,7 +809,11 @@ export async function queueEmail(input: {
   if (input.rateLimitNow && !Number.isFinite(input.rateLimitNow.getTime())) {
     throw new RangeError("Rate limit timestamp must be a valid date.");
   }
-  await requireApiKeyCreatorCanSend(input.principal);
+  // Claiming a broadcast recipient just checked its sender, and the insert guard
+  // checks again, so a separate read per recipient would only add latency.
+  if (!input.broadcastRecipient) {
+    await requireApiKeyCreatorCanSend(input.principal);
+  }
   if (input.enforceActorSendPermission && !input.principal.apiKeyId) {
     await requireActorCanSend(input.principal);
   }
