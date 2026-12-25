@@ -282,6 +282,18 @@ test("100-UUID ID filters stay within D1's 100-parameter limit and reject non-st
   expect(() =>
     parseMetricsQuery({ metrics: Array.from({ length: 101 }, () => "sent").join(",") }),
   ).toThrow("VALIDATION_ERROR");
+  expect(() => parseMetricsQuery({ start_date: "2026-10-01\n" })).toThrow("VALIDATION_ERROR");
+  expect(() => parseMetricsQuery({ metrics: "sent\t" })).toThrow("VALIDATION_ERROR");
+  expect(() => parseMetricsQuery({ email_id: `${emailIds[0]}\n` })).toThrow("VALIDATION_ERROR");
+  try {
+    parseMetricsQuery({ metrics: "x".repeat(120) });
+    throw new Error("expected parseMetricsQuery to reject unknown metric");
+  } catch (error) {
+    const err = error as { code?: string; issues?: { message: string }[] };
+    expect(err.code).toBe("VALIDATION_ERROR");
+    expect(err.issues?.[0]?.message.length).toBeLessThan(80);
+    expect(err.issues?.[0]?.message).toContain("...");
+  }
   expect(parseMetricsQuery({ start_date: "2026-10-01", end_date: "2026-10-02" }).startDate.toISOString()).toBe(
     "2026-10-01T00:00:00.000Z",
   );

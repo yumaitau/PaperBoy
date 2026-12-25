@@ -103,62 +103,33 @@ async function requireOrganizationPermission(input: {
   assertAudiencePermission(membership, input.permission);
 }
 
-async function countsByAudienceIds(
-  audienceIds: string[],
-): Promise<Map<string, { activeContactCount: number; contactCount: number }>> {
-  const counts = new Map<
-    string,
-    { activeContactCount: number; contactCount: number }
-  >();
-  if (audienceIds.length === 0) return counts;
-
-  const rows = await db
-    .select({
-      active: sql<number>`sum(case when ${contacts.unsubscribedAt} is null then 1 else 0 end)`,
-      audienceId: contacts.audienceId,
-      total: count(contacts.id),
-    })
-    .from(contacts)
-    .where(inArray(contacts.audienceId, jsonValues(audienceIds)))
-    .groupBy(contacts.audienceId);
-
-  for (const row of rows) {
-    if (!row.audienceId) continue;
-    counts.set(row.audienceId, {
-      activeContactCount: Number(row.active ?? 0),
-      contactCount: Number(row.total ?? 0),
-    });
-  }
-  return counts;
-}
-
-async function countsForAudience(audienceId: string) {
-  return (
-    (await countsByAudienceIds([audienceId])).get(audienceId) ?? {
-      activeContactCount: 0,
-      contactCount: 0,
-    }
-  );
-}
-
-async function audienceRecord(
-  row: typeof audiences.$inferSelect | Pick<typeof audiences.$inferSelect, keyof typeof audienceSelection>,
-  counts?: { activeContactCount: number; contactCount: number },
-): Promise<AudienceRecord> {
-  return { ...row, ...(counts ?? (await countsForAudience(row.id))) };
-}
-
-async function readAudience(input: { audienceId: string; orgId: string }) {
-  requireId(input.audienceId, "AUDIENCE_NOT_FOUND");
-  const [row] = await db
-    .select(audienceSelection)
+function audienceExistsQuery(input: { audienceId: string; orgId: string }) {
+  return db
+    .select({ id: audiences.id })
     .from(audiences)
     .where(
       and(eq(audiences.id, input.audienceId), eq(audiences.orgId, input.orgId)),
     )
     .limit(1);
-  if (!row) throw new AudienceError("AUDIENCE_NOT_FOUND");
-  return row;
+}
+
+function audienceCountsQuery(audienceId: string) {
+  return db
+    .select({
+      active: sql<number>`coalesce(sum(case when ${contacts.unsubscribedAt} is null then 1 else 0 end), 0)`,
+      total: count(contacts.id),
+    })
+    .from(contacts)
+    .where(eq(contacts.audienceId, audienceId));
+}
+
+function audienceRecord(
+  row:
+    | typeof audiences.$inferSelect
+    | Pick<typeof audiences.$inferSelect, keyof typeof audienceSelection>,
+  counts: { activeContactCount: number; contactCount: number },
+): AudienceRecord {
+  return { ...row, ...counts };
 }
 
 export async function listAudiences(input: {
@@ -169,8 +140,13 @@ export async function listAudiences(input: {
   const [[membership], rows] = await db.batch([
     audienceMembershipQuery(input),
     db
-      .select(audienceSelection)
+      .select({
+        ...audienceSelection,
+        active: sql<number>`coalesce(sum(case when ${contacts.id} is not null and ${contacts.unsubscribedAt} is null then 1 else 0 end), 0)`,
+        total: count(contacts.id),
+      })
       .from(audiences)
+      .leftJoin(contacts, eq(contacts.audienceId, audiences.id))
       .where(
         and(
           eq(audiences.orgId, input.orgId),
@@ -179,13 +155,19 @@ export async function listAudiences(input: {
             : undefined,
         ),
       )
+      .groupBy(
+        audiences.id,
+        audiences.name,
+        audiences.createdAt,
+        audiences.updatedAt,
+      )
       .orderBy(desc(audiences.updatedAt), asc(audiences.name), asc(audiences.id)),
   ]);
   assertAudiencePermission(membership, "audiences.read");
-  const counts = await countsByAudienceIds(rows.map((row) => row.id));
-  return rows.map((row) => ({
+  return rows.map(({ active, total, ...row }) => ({
     ...row,
-    ...(counts.get(row.id) ?? { activeContactCount: 0, contactCount: 0 }),
+    activeContactCount: Number(active ?? 0),
+    contactCount: Number(total ?? 0),
   }));
 }
 
@@ -207,13 +189,7 @@ export async function getAudience(input: {
         and(eq(audiences.id, input.audienceId), eq(audiences.orgId, input.orgId)),
       )
       .limit(1),
-    db
-      .select({
-        active: sql<number>`sum(case when ${contacts.unsubscribedAt} is null then 1 else 0 end)`,
-        total: count(contacts.id),
-      })
-      .from(contacts)
-      .where(eq(contacts.audienceId, input.audienceId)),
+    audienceCountsQuery(input.audienceId),
   ]);
   assertAudiencePermission(membership, "audiences.read");
   if (!row) throw new AudienceError("AUDIENCE_NOT_FOUND");
@@ -256,15 +232,21 @@ export async function updateAudience(input: {
   requireId(input.audienceId, "AUDIENCE_NOT_FOUND");
   const definition = parseUpdateAudienceInput(input.payload);
   try {
-    const [updated] = await db
-      .update(audiences)
-      .set({ ...definition, updatedAt: input.now ?? new Date() })
-      .where(
-        and(eq(audiences.id, input.audienceId), eq(audiences.orgId, input.orgId)),
-      )
-      .returning(audienceSelection);
+    const [[updated], [countRow]] = await db.batch([
+      db
+        .update(audiences)
+        .set({ ...definition, updatedAt: input.now ?? new Date() })
+        .where(
+          and(eq(audiences.id, input.audienceId), eq(audiences.orgId, input.orgId)),
+        )
+        .returning(audienceSelection),
+      audienceCountsQuery(input.audienceId),
+    ]);
     if (!updated) throw new AudienceError("AUDIENCE_NOT_FOUND");
-    return audienceRecord(updated);
+    return audienceRecord(updated, {
+      activeContactCount: Number(countRow?.active ?? 0),
+      contactCount: Number(countRow?.total ?? 0),
+    });
   } catch (error) {
     if (isUniqueViolation(error)) throw new AudienceError("AUDIENCE_EXISTS");
     throw error;
@@ -375,8 +357,8 @@ export async function createContact(input: {
   try {
     const contactId = crypto.randomUUID();
     // Insert only while the audience still belongs to the organisation, then
-    // apply an existing unsubscribe suppression in the same atomic batch.
-    await db.batch([
+    // apply an existing unsubscribe suppression and read back the contact in one atomic batch.
+    const [, , [created]] = await db.batch([
       db.run(sql`
         insert into ${contacts}
           (id, org_id, audience_id, email, name, created_at, updated_at)
@@ -394,12 +376,12 @@ export async function createContact(input: {
             sql`exists (select 1 from ${emailSuppressions} where ${emailSuppressions.orgId} = ${input.orgId} and ${emailSuppressions.email} = ${definition.email} and ${emailSuppressions.reason} = 'unsubscribed')`,
           ),
         ),
+      db
+        .select(contactSelection)
+        .from(contacts)
+        .where(eq(contacts.id, contactId))
+        .limit(1),
     ]);
-    const [created] = await db
-      .select(contactSelection)
-      .from(contacts)
-      .where(eq(contacts.id, contactId))
-      .limit(1);
     if (!created) throw new AudienceError("AUDIENCE_NOT_FOUND");
     return created;
   } catch (error) {
@@ -416,9 +398,20 @@ export async function updateContact(input: {
   orgId: string;
   payload: unknown;
 }): Promise<ContactRecord> {
-  await requireOrganizationPermission({ ...input, permission: "audiences.manage" });
-  requireId(input.contactId, "CONTACT_NOT_FOUND");
-  await readAudience(input);
+  if (!UUID_PATTERN.test(input.contactId)) {
+    await requireOrganizationPermission({ ...input, permission: "audiences.manage" });
+    throw new AudienceError("CONTACT_NOT_FOUND");
+  }
+  if (!UUID_PATTERN.test(input.audienceId)) {
+    await requireOrganizationPermission({ ...input, permission: "audiences.manage" });
+    throw new AudienceError("AUDIENCE_NOT_FOUND");
+  }
+  const [[membership], [audience]] = await db.batch([
+    audienceMembershipQuery(input),
+    audienceExistsQuery(input),
+  ]);
+  assertAudiencePermission(membership, "audiences.manage");
+  if (!audience) throw new AudienceError("AUDIENCE_NOT_FOUND");
   const changes = parseUpdateContactInput(input.payload);
   const now = input.now ?? new Date();
   try {
@@ -481,9 +474,20 @@ export async function deleteContact(input: {
   contactId: string;
   orgId: string;
 }): Promise<void> {
-  await requireOrganizationPermission({ ...input, permission: "audiences.delete" });
-  requireId(input.contactId, "CONTACT_NOT_FOUND");
-  await readAudience(input);
+  if (!UUID_PATTERN.test(input.contactId)) {
+    await requireOrganizationPermission({ ...input, permission: "audiences.delete" });
+    throw new AudienceError("CONTACT_NOT_FOUND");
+  }
+  if (!UUID_PATTERN.test(input.audienceId)) {
+    await requireOrganizationPermission({ ...input, permission: "audiences.delete" });
+    throw new AudienceError("AUDIENCE_NOT_FOUND");
+  }
+  const [[membership], [audience]] = await db.batch([
+    audienceMembershipQuery(input),
+    audienceExistsQuery(input),
+  ]);
+  assertAudiencePermission(membership, "audiences.delete");
+  if (!audience) throw new AudienceError("AUDIENCE_NOT_FOUND");
   const deleted = await db
     .delete(contacts)
     .where(
@@ -502,9 +506,16 @@ export async function deleteUnsubscribedContacts(input: {
   audienceId: string;
   orgId: string;
 }): Promise<{ deleted: number }> {
-  await requireOrganizationPermission({ ...input, permission: "audiences.delete" });
-  requireId(input.audienceId, "AUDIENCE_NOT_FOUND");
-  await readAudience(input);
+  if (!UUID_PATTERN.test(input.audienceId)) {
+    await requireOrganizationPermission({ ...input, permission: "audiences.delete" });
+    throw new AudienceError("AUDIENCE_NOT_FOUND");
+  }
+  const [[membership], [audience]] = await db.batch([
+    audienceMembershipQuery(input),
+    audienceExistsQuery(input),
+  ]);
+  assertAudiencePermission(membership, "audiences.delete");
+  if (!audience) throw new AudienceError("AUDIENCE_NOT_FOUND");
   const deleted = await db
     .delete(contacts)
     .where(
@@ -530,7 +541,6 @@ export async function importContacts(input: {
   const parsed = parseContactCsv(input.csv);
   const now = input.now ?? new Date();
 
-  await readAudience(input);
   const existingQuery = db
     .select(contactSelection)
     .from(contacts)
@@ -540,10 +550,13 @@ export async function importContacts(input: {
         eq(contacts.orgId, input.orgId),
       ),
     );
+  let audienceRow: { id: string } | undefined;
   let existing: Awaited<typeof existingQuery>;
   let suppressedRows: Array<{ email: string }> = [];
   if (parsed.rows.length > 0) {
-    [existing, suppressedRows] = await db.batch([
+    let audienceRows: Array<{ id: string }>;
+    [audienceRows, existing, suppressedRows] = await db.batch([
+      audienceExistsQuery(input),
       existingQuery,
       db
         .select({ email: emailSuppressions.email })
@@ -559,9 +572,16 @@ export async function importContacts(input: {
           ),
         ),
     ]);
+    audienceRow = audienceRows[0];
   } else {
-    existing = await existingQuery;
+    const [audienceRows, existingRows] = await db.batch([
+      audienceExistsQuery(input),
+      existingQuery,
+    ]);
+    audienceRow = audienceRows[0];
+    existing = existingRows;
   }
+  if (!audienceRow) throw new AudienceError("AUDIENCE_NOT_FOUND");
   const existingByEmail = new Map(existing.map((contact) => [contact.email, contact]));
   const suppressedUnsubscribed = new Set(suppressedRows.map((row) => row.email));
 
@@ -629,24 +649,28 @@ export async function getActiveAudienceContacts(input: {
   audienceId: string;
   orgId: string;
 }): Promise<AudienceRecipient[]> {
-  await readAudience(input);
-  const rows = await db
-    .select({ email: contacts.email, id: contacts.id, name: contacts.name })
-    .from(contacts)
-    .leftJoin(
-      emailSuppressions,
-      and(
-        eq(emailSuppressions.orgId, input.orgId),
-        eq(emailSuppressions.email, contacts.email),
-      ),
-    )
-    .where(
-      and(
-        eq(contacts.audienceId, input.audienceId),
-        isNull(contacts.unsubscribedAt),
-        isNull(emailSuppressions.id),
-      ),
-    )
-    .orderBy(asc(contacts.createdAt), asc(contacts.id));
+  requireId(input.audienceId, "AUDIENCE_NOT_FOUND");
+  const [[audience], rows] = await db.batch([
+    audienceExistsQuery(input),
+    db
+      .select({ email: contacts.email, id: contacts.id, name: contacts.name })
+      .from(contacts)
+      .leftJoin(
+        emailSuppressions,
+        and(
+          eq(emailSuppressions.orgId, input.orgId),
+          eq(emailSuppressions.email, contacts.email),
+        ),
+      )
+      .where(
+        and(
+          eq(contacts.audienceId, input.audienceId),
+          isNull(contacts.unsubscribedAt),
+          isNull(emailSuppressions.id),
+        ),
+      )
+      .orderBy(asc(contacts.createdAt), asc(contacts.id)),
+  ]);
+  if (!audience) throw new AudienceError("AUDIENCE_NOT_FOUND");
   return rows.map((row, position) => ({ ...row, position }));
 }

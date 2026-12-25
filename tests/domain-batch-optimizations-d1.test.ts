@@ -13,7 +13,12 @@ import {
 } from "../src/db/schema";
 import { dkimKeysByDomainIds } from "../src/lib/dkim";
 import { normalizeInviteEmail } from "../src/lib/organizations";
-import { createAudience, createContact, listAudiences } from "../src/lib/audiences";
+import {
+  createAudience,
+  createContact,
+  getActiveAudienceContacts,
+  listAudiences,
+} from "../src/lib/audiences";
 import {
   createAutomation,
   duplicateAutomation,
@@ -34,6 +39,7 @@ import {
 import {
   createSuppression,
   importSuppressions,
+  listSuppressions,
   updateSuppression,
 } from "../src/lib/suppressions";
 import { installD1TestDatabase, seedOrgUsers } from "./d1-test-helpers";
@@ -390,4 +396,102 @@ test("dkimKeysByDomainIds scales past D1 100-parameter limit and normalizeInvite
   expect(normalizeInviteEmail("ada@exa<script>mple.com")).toBeNull();
   expect(normalizeInviteEmail("ada@example.com;evil")).toBeNull();
   expect(normalizeInviteEmail(`${"a".repeat(65)}@example.com`)).toBeNull();
+});
+
+test("listAudiences, listSegments, listSuppressions, and getActiveAudienceContacts run in a single D1 batch", async () => {
+  const orgId = crypto.randomUUID();
+  const adminId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [{ orgId, role: "admin", userId: adminId }],
+    orgs: [orgId],
+  });
+
+  const audience = await createAudience({
+    actorUserId: adminId,
+    orgId,
+    payload: { name: "Single Batch" },
+  });
+  await createContact({
+    actorUserId: adminId,
+    audienceId: audience.id,
+    orgId,
+    payload: { email: "active@example.net" },
+  });
+  await createSegment({
+    actorUserId: adminId,
+    orgId,
+    payload: { name: "All Active" },
+  });
+  await createSuppression({
+    actorUserId: adminId,
+    orgId,
+    payload: { email: "blocked@example.net", reason: "manual" },
+  });
+
+  let batchCalls = 0;
+  let standaloneStatements = 0;
+  let insideBatch = false;
+  const originalBatch = local.db.batch.bind(local.db);
+  const originalQuery = local.sqlite.query.bind(local.sqlite);
+  (local.db as unknown as { batch: typeof local.db.batch }).batch = (async (
+    statements: Parameters<typeof local.db.batch>[0],
+  ) => {
+    batchCalls += 1;
+    insideBatch = true;
+    try {
+      return await originalBatch(statements);
+    } finally {
+      insideBatch = false;
+    }
+  }) as unknown as typeof local.db.batch;
+  local.sqlite.query = ((...args: Parameters<typeof local.sqlite.query>) => {
+    if (!insideBatch) standaloneStatements += 1;
+    return originalQuery(...args);
+  }) as typeof local.sqlite.query;
+
+  try {
+    const reset = () => {
+      batchCalls = 0;
+      standaloneStatements = 0;
+    };
+
+    reset();
+    const audRows = await listAudiences({ actorUserId: adminId, orgId });
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+    expect(audRows[0]?.activeContactCount).toBe(1);
+
+    reset();
+    const segRows = await listSegments({ actorUserId: adminId, orgId });
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+    expect(segRows[0]?.contactCount).toBe(0);
+
+    reset();
+    const supRows = await listSuppressions({ actorUserId: adminId, orgId });
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+    expect(supRows).toHaveLength(1);
+
+    reset();
+    const activeContacts = await getActiveAudienceContacts({
+      audienceId: audience.id,
+      orgId,
+    });
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+    expect(activeContacts.map((c) => c.email)).toEqual(["active@example.net"]);
+  } finally {
+    (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
+    local.sqlite.query = originalQuery;
+  }
+
+  // Non-member authorization still runs before invalid suppression list filters fail.
+  await expect(
+    listSuppressions({
+      actorUserId: crypto.randomUUID(),
+      filter: { query: "bad\nquery" },
+      orgId,
+    }),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
 });

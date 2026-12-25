@@ -71,7 +71,7 @@ function isRealCalendarDate(year: number, month: number, day: number): boolean {
 
 function parseDate(value: unknown, field: string): Date | null {
   if (value === undefined || value === null || value === "") return null;
-  if (typeof value !== "string") {
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
     throw new EmailMetricsError("VALIDATION_ERROR", [
       { field, message: "Use an ISO 8601 date or datetime." },
     ]);
@@ -137,20 +137,23 @@ function parseList(
 ): string[] | null {
   if (value === undefined || value === null || value === "") return null;
 
-  const items =
+  const rawValues =
     typeof value === "string"
-      ? value.split(",").map((entry) => entry.trim()).filter(Boolean)
-      : Array.isArray(value) && value.every((entry): entry is string => typeof entry === "string")
-        ? value.flatMap((entry) =>
-            entry.split(",").map((part) => part.trim()).filter(Boolean),
-          )
+      ? [value]
+      : Array.isArray(value) &&
+          value.every((entry): entry is string => typeof entry === "string")
+        ? value
         : null;
 
-  if (!items) {
+  if (!rawValues || rawValues.some((entry) => /[\u0000-\u001f\u007f]/.test(entry))) {
     throw new EmailMetricsError("VALIDATION_ERROR", [
       { field, message: "Use a comma-separated list." },
     ]);
   }
+
+  const items = rawValues.flatMap((entry) =>
+    entry.split(",").map((part) => part.trim()).filter(Boolean),
+  );
 
   if (items.length > 100) {
     throw new EmailMetricsError("VALIDATION_ERROR", [
@@ -160,8 +163,12 @@ function parseList(
 
   const unknown = items.filter((item) => !allowed.includes(item));
   if (unknown.length > 0) {
+    const preview = unknown
+      .slice(0, 10)
+      .map((item) => (item.length > 40 ? `${item.slice(0, 40)}...` : item))
+      .join(", ");
     throw new EmailMetricsError("VALIDATION_ERROR", [
-      { field, message: `Unknown values: ${unknown.slice(0, 10).join(", ")}.` },
+      { field, message: `Unknown values: ${preview}.` },
     ]);
   }
 
@@ -171,20 +178,23 @@ function parseList(
 function parseUuidList(value: unknown, field: string, max = 100): string[] | null {
   if (value === undefined || value === null || value === "") return null;
 
-  const items =
+  const rawValues =
     typeof value === "string"
-      ? value.split(",").map((entry) => entry.trim()).filter(Boolean)
-      : Array.isArray(value) && value.every((entry): entry is string => typeof entry === "string")
-        ? value.flatMap((entry) =>
-            entry.split(",").map((part) => part.trim()).filter(Boolean),
-          )
+      ? [value]
+      : Array.isArray(value) &&
+          value.every((entry): entry is string => typeof entry === "string")
+        ? value
         : null;
 
-  if (!items) {
+  if (!rawValues || rawValues.some((entry) => /[\u0000-\u001f\u007f]/.test(entry))) {
     throw new EmailMetricsError("VALIDATION_ERROR", [
       { field, message: "Use a comma-separated list." },
     ]);
   }
+
+  const items = rawValues.flatMap((entry) =>
+    entry.split(",").map((part) => part.trim()).filter(Boolean),
+  );
 
   if (items.length > max) {
     throw new EmailMetricsError("VALIDATION_ERROR", [
@@ -526,11 +536,13 @@ function zonedParts(instant: number, timeZone: string) {
       if (oldest !== undefined) zonedPartsFormatters.delete(oldest);
     }
     formatter = new Intl.DateTimeFormat("en-US", {
+      calendar: "iso8601",
       day: "numeric",
       hour: "numeric",
       hourCycle: "h23",
       minute: "numeric",
       month: "numeric",
+      numberingSystem: "latn",
       second: "numeric",
       timeZone,
       year: "numeric",

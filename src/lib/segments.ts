@@ -137,29 +137,11 @@ async function requireOrganizationPermission(input: {
   assertSegmentPermission(membership, input.permission);
 }
 
-async function contactCountsBySegmentIds(
-  segmentIds: string[],
-): Promise<Map<string, number>> {
-  const counts = new Map<string, number>();
-  if (segmentIds.length === 0) return counts;
-
-  const rows = await db
-    .select({
-      segmentId: contactSegments.segmentId,
-      total: sql<number>`count(*)`,
-    })
+function segmentContactCountQuery(segmentId: string) {
+  return db
+    .select({ total: sql<number>`count(*)` })
     .from(contactSegments)
-    .where(inArray(contactSegments.segmentId, jsonValues(segmentIds)))
-    .groupBy(contactSegments.segmentId);
-
-  for (const row of rows) {
-    counts.set(row.segmentId, Number(row.total ?? 0));
-  }
-  return counts;
-}
-
-async function contactCountForSegment(segmentId: string): Promise<number> {
-  return (await contactCountsBySegmentIds([segmentId])).get(segmentId) ?? 0;
+    .where(eq(contactSegments.segmentId, segmentId));
 }
 
 type BatchStatement = Parameters<typeof db.batch>[0][number];
@@ -600,15 +582,26 @@ export async function listSegments(input: {
   const [[membership], rows] = await db.batch([
     segmentMembershipQuery(input),
     db
-      .select(segmentSelection)
+      .select({
+        ...segmentSelection,
+        contactCount: sql<number>`count(${contactSegments.contactId})`,
+      })
       .from(segments)
+      .leftJoin(contactSegments, eq(contactSegments.segmentId, segments.id))
       .where(eq(segments.orgId, input.orgId))
+      .groupBy(
+        segments.id,
+        segments.name,
+        segments.createdAt,
+        segments.updatedAt,
+      )
       .orderBy(asc(segments.name), asc(segments.id)),
   ]);
   assertSegmentPermission(membership, "segments.read");
 
-  const counts = await contactCountsBySegmentIds(rows.map((row) => row.id));
-  return rows.map((row) => toSegmentRecord(row, counts.get(row.id) ?? 0));
+  return rows.map(({ contactCount, ...row }) =>
+    toSegmentRecord(row, Number(contactCount ?? 0)),
+  );
 }
 
 export async function getSegment(input: {
@@ -633,10 +626,7 @@ export async function getSegment(input: {
         and(eq(segments.id, input.segmentId), eq(segments.orgId, input.orgId)),
       )
       .limit(1),
-    db
-      .select({ total: sql<number>`count(*)` })
-      .from(contactSegments)
-      .where(eq(contactSegments.segmentId, input.segmentId)),
+    segmentContactCountQuery(input.segmentId),
   ]);
   assertSegmentPermission(membership, "segments.read");
 
@@ -661,19 +651,22 @@ export async function updateSegment(input: {
   const definition = parseUpdateSegmentInput(input.payload);
 
   try {
-    const [updated] = await db
-      .update(segments)
-      .set({ name: definition.name, updatedAt: new Date() })
-      .where(
-        and(eq(segments.id, input.segmentId), eq(segments.orgId, input.orgId)),
-      )
-      .returning(segmentSelection);
+    const [[updated], [countRow]] = await db.batch([
+      db
+        .update(segments)
+        .set({ name: definition.name, updatedAt: new Date() })
+        .where(
+          and(eq(segments.id, input.segmentId), eq(segments.orgId, input.orgId)),
+        )
+        .returning(segmentSelection),
+      segmentContactCountQuery(input.segmentId),
+    ]);
 
     if (!updated) {
       throw new SegmentError("SEGMENT_NOT_FOUND");
     }
 
-    return toSegmentRecord(updated, await contactCountForSegment(updated.id));
+    return toSegmentRecord(updated, Number(countRow?.total ?? 0));
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw new SegmentError("SEGMENT_EXISTS");

@@ -52,27 +52,24 @@ function requireSuppressionId(suppressionId: string): void {
   }
 }
 
+function assertSuppressionPermission(
+  membership: { role: string } | undefined,
+  permission: OrgPermission,
+): void {
+  if (!membership || !isOrgRole(membership.role)) {
+    throw new SuppressionError("MEMBERSHIP_REQUIRED");
+  }
+
+  requirePermission(membership.role, permission);
+}
+
 async function requireOrganizationPermission(input: {
   actorUserId: string;
   orgId: string;
   permission: OrgPermission;
 }): Promise<void> {
-  const [membership] = await db
-    .select({ role: orgMembers.role })
-    .from(orgMembers)
-    .where(
-      and(
-        eq(orgMembers.orgId, input.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
-    .limit(1);
-
-  if (!membership || !isOrgRole(membership.role)) {
-    throw new SuppressionError("MEMBERSHIP_REQUIRED");
-  }
-
-  requirePermission(membership.role, input.permission);
+  const [membership] = await suppressionMembershipQuery(input);
+  assertSuppressionPermission(membership, input.permission);
 }
 
 type BatchStatement = Parameters<typeof db.batch>[0][number];
@@ -135,12 +132,17 @@ export async function listSuppressions(input: {
   };
   orgId: string;
 }): Promise<SuppressionRecord[]> {
-  await requireOrganizationPermission({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "suppressions.read",
-  });
-  const filter = parseSuppressionListInput(input.filter);
+  let filter: SuppressionListInput;
+  try {
+    filter = parseSuppressionListInput(input.filter);
+  } catch (error) {
+    await requireOrganizationPermission({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "suppressions.read",
+    });
+    throw error;
+  }
   const conditions = [eq(emailSuppressions.orgId, input.orgId)];
 
   if (filter.reason) {
@@ -153,16 +155,21 @@ export async function listSuppressions(input: {
     );
   }
 
-  return db
-    .select(suppressionSelection)
-    .from(emailSuppressions)
-    .where(and(...conditions))
-    .orderBy(
-      desc(emailSuppressions.updatedAt),
-      asc(emailSuppressions.email),
-      asc(emailSuppressions.id),
-    )
-    .limit(filter.limit);
+  const [[membership], rows] = await db.batch([
+    suppressionMembershipQuery(input),
+    db
+      .select(suppressionSelection)
+      .from(emailSuppressions)
+      .where(and(...conditions))
+      .orderBy(
+        desc(emailSuppressions.updatedAt),
+        asc(emailSuppressions.email),
+        asc(emailSuppressions.id),
+      )
+      .limit(filter.limit),
+  ]);
+  assertSuppressionPermission(membership, "suppressions.read");
+  return rows;
 }
 
 function suppressionMembershipQuery(input: {
@@ -207,10 +214,7 @@ export async function getSuppression(input: {
       )
       .limit(1),
   ]);
-  if (!membership || !isOrgRole(membership.role)) {
-    throw new SuppressionError("MEMBERSHIP_REQUIRED");
-  }
-  requirePermission(membership.role, "suppressions.read");
+  assertSuppressionPermission(membership, "suppressions.read");
 
   if (!row) {
     throw new SuppressionError("SUPPRESSION_NOT_FOUND");

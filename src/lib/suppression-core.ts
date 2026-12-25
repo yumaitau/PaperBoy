@@ -88,7 +88,7 @@ export function isSuppressionReason(value: unknown): value is SuppressionReason 
 function plainEmail(value: unknown): string | null {
   if (
     typeof value !== "string" ||
-    /[<>\r\n]/.test(value)
+    /[<>\u0000-\u001f\u007f]/.test(value)
   ) {
     return null;
   }
@@ -175,7 +175,11 @@ export function parseUpdateSuppressionInput(
     }
   }
 
-  if (result.email === undefined && result.reason === undefined) {
+  if (
+    issues.length === 0 &&
+    result.email === undefined &&
+    result.reason === undefined
+  ) {
     issues.push({
       field: "body",
       message: "Provide email or reason to update.",
@@ -212,6 +216,11 @@ export function parseSuppressionListInput(
 
   if (rawQuery !== null && typeof rawQuery !== "string") {
     issues.push({ field: "query", message: "Must be a string." });
+  } else if (typeof rawQuery === "string" && /[\u0000-\u001f\u007f]/.test(rawQuery)) {
+    issues.push({
+      field: "query",
+      message: "Must not contain control characters.",
+    });
   }
 
   if (query && query.length > 254) {
