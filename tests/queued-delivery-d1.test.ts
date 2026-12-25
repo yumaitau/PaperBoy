@@ -130,4 +130,16 @@ test("dispatchQueuedOrganizationMessages enforces limit, excludes future schedul
   });
   expect(dispatched).toEqual({ dispatched: 2, remaining: 1 });
   expect(enqueued).toEqual(dueIds.slice(0, 2));
+
+  // 4. Empty-string actorUserId fails closed instead of bypassing authorization.
+  const emptyActorEnqueued: string[] = [];
+  await expect(
+    dispatchQueuedOrganizationMessages({
+      actorUserId: "",
+      enqueue: async (id) => void emptyActorEnqueued.push(id),
+      limit: 2,
+      orgId,
+    }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  expect(emptyActorEnqueued).toHaveLength(0);
 });

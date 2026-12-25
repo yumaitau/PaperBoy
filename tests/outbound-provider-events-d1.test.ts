@@ -335,3 +335,25 @@ test("ingestOutboundProviderEvent fails closed on concurrent actor demotion befo
   expect(await db.select().from(providerEventIngestions)).toHaveLength(0);
   expect(await db.select().from(webhookDeliveries)).toHaveLength(0);
 });
+
+test("ingestOutboundProviderEvent rejects oversized or deeply nested payloads before serialization", async () => {
+  const { db } = local;
+  const orgId = await seedOrg(db, "SES payload bounds");
+  const userId = await seedMember(db, [orgId]);
+
+  let nested: Record<string, unknown> = { leaf: "x" };
+  for (let i = 0; i < 80; i += 1) {
+    nested = { child: nested };
+  }
+
+  for (const payload of [nested, { blob: "x".repeat(600_000) }]) {
+    const error = await ingestOutboundProviderEvent({
+      actorUserId: userId,
+      orgId,
+      payload,
+      provider: "aws-ses",
+    }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(OutboundProviderEventError);
+    expect(error).toMatchObject({ code: "INVALID_EVENT" });
+  }
+});

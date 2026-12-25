@@ -69,4 +69,22 @@ test("passkeys reject insecure public origins and unrelated RP IDs", () => {
       }),
     /must equal the passkey origin host/,
   );
+  // Overlong RP ID (>253 chars) and numeric IP-suffix parent RP IDs are rejected.
+  const longHost = `${"a".repeat(60)}.${"b".repeat(60)}.${"c".repeat(60)}.${"d".repeat(60)}.example.com`;
+  assert.throws(
+    () =>
+      configuredPasskeys({
+        PAPERBOY_PASSKEY_ORIGIN: `https://${longHost}`,
+        PAPERBOY_PASSKEY_RP_ID: longHost,
+      }),
+    /must equal the passkey origin host/,
+  );
+  assert.throws(
+    () =>
+      configuredPasskeys({
+        PAPERBOY_PASSKEY_ORIGIN: "https://192.0.2.1",
+        PAPERBOY_PASSKEY_RP_ID: "0.2.1",
+      }),
+    /must equal the passkey origin host/,
+  );
 });

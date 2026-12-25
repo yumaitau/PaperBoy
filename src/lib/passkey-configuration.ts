@@ -56,11 +56,14 @@ export function configuredPasskeys(
     exactEnvironmentValue("PAPERBOY_PASSKEY_RP_ID", environment) ??
     origin.hostname;
   if (
+    rpID.length > 253 ||
     !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(
       rpID,
     ) ||
     (origin.hostname !== rpID &&
-      (!rpID.includes(".") || !origin.hostname.endsWith(`.${rpID}`)))
+      (!rpID.includes(".") ||
+        /^\d+(?:\.\d+)*$/.test(rpID) ||
+        !origin.hostname.endsWith(`.${rpID}`)))
   ) {
     throw new Error(
       "PAPERBOY_PASSKEY_RP_ID must equal the passkey origin host or a registrable parent domain.",

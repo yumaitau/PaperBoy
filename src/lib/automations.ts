@@ -366,7 +366,7 @@ export async function duplicateAutomation(input: {
     throw new AutomationError("AUTOMATION_NOT_FOUND");
   }
 
-  let copyName = `Copy of ${source.name}`.slice(0, 120);
+  let copyName = `Copy of ${source.name.toWellFormed()}`.slice(0, 120);
   if (/[\ud800-\udbff]$/.test(copyName)) {
     copyName = copyName.slice(0, -1);
   }

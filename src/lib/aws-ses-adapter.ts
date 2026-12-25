@@ -14,6 +14,7 @@ import { fromTemporaryCredentials } from "@aws-sdk/credential-providers";
 import { normalizeSendingDomain } from "@/lib/domain-core";
 import { buildSmtpMimeMessage } from "@/lib/email-delivery";
 import { normalizeEmailAddress } from "@/lib/email-core";
+import { withinJsonByteLimit } from "@/lib/json-bounds";
 import {
   AWS_SES_MAX_INLINE_DELAY_MS,
   AWS_SES_QUOTA_REFRESH_MS,
@@ -408,6 +409,9 @@ function directProviderEventId(
 ): string {
   const explicit = safeProviderMessageId(detail?.feedbackId);
   if (explicit) return explicit;
+  if (!withinJsonByteLimit(event, AWS_SES_MAX_EVENT_BYTES)) {
+    throw new TypeError("Amazon SES provider event is too large.");
+  }
   let encoded: string;
   try {
     encoded = JSON.stringify(event);

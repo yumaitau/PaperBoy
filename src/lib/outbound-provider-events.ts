@@ -17,6 +17,7 @@ import { AWS_SES_MAX_EVENT_BYTES, mapAwsSesEvent } from "@/lib/aws-ses-adapter";
 import { jsonChunks, jsonValuesChunk } from "@/lib/d1-bulk";
 import { normalizeEmailAddress } from "@/lib/email-core";
 import { requestEventWebhookJobs } from "@/lib/job-queue";
+import { withinJsonByteLimit } from "@/lib/json-bounds";
 import { messageEventStatements } from "@/lib/message-events";
 import { isPostgresErrorCode } from "@/lib/postgres-errors";
 import { OutboundProviderEventError } from "@/lib/outbound-provider-event-core";
@@ -50,6 +51,9 @@ type IngestInput = {
 function serializedPayload(payload: unknown): {
   payloadSha256: string;
 } {
+  if (!withinJsonByteLimit(payload, AWS_SES_MAX_EVENT_BYTES)) {
+    throw new OutboundProviderEventError("INVALID_EVENT");
+  }
   let encoded: string;
   try {
     encoded = JSON.stringify(payload);

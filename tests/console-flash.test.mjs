@@ -76,4 +76,6 @@ test("safeConsoleSearchQuery strips control characters, preserves surrogate pair
     reason: null,
   });
   assert.equal(parsed.query, "x".repeat(254));
+  assert.equal(safeConsoleErrorMessage("bad\ud800input"), "bad\ufffdinput");
+  assert.equal(safeConsoleSearchQuery("bad\ud800query"), "bad\ufffdquery");
 });

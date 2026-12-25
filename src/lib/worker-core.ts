@@ -91,12 +91,15 @@ function safeCode(value: string): string {
 }
 
 function safeReason(value: string): string {
-  const normalized = value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  const normalized = value
+    .toWellFormed()
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .trim();
   let truncated = (normalized || "Outbound adapter failed.").slice(0, 1000);
   if (/[\ud800-\udbff]$/.test(truncated)) {
     truncated = truncated.slice(0, -1);
   }
-  return truncated;
+  return truncated.trimEnd() || "Outbound adapter failed.";
 }
 
 export class OutboundDeliveryError extends Error {

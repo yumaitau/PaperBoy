@@ -108,11 +108,21 @@ export function cloudflareEmailBuilder(
   const headers: Record<string, string> = {};
   for (const [name, value] of Object.entries(message.headers ?? {})) {
     if (!extraHeaderNames.has(name.toLowerCase())) {
-      headers[name] = value;
+      Object.defineProperty(headers, name, {
+        configurable: true,
+        enumerable: true,
+        value,
+        writable: true,
+      });
     }
   }
   for (const [name, value] of Object.entries(extraHeaders)) {
-    headers[name] = value;
+    Object.defineProperty(headers, name, {
+      configurable: true,
+      enumerable: true,
+      value,
+      writable: true,
+    });
   }
   return {
     ...(message.attachments.length > 0

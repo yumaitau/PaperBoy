@@ -208,29 +208,56 @@ export function createLocalAttachmentStore(
       const root = storageRoot(configuredRoot);
       const path = storedPath(root, storageKey);
 
-      const { lstat, readFile } = await fs();
-      let info: Awaited<ReturnType<typeof lstat>>;
+      const { constants, open } = await fs();
+      const flags =
+        (constants?.O_RDONLY ?? 0) | (constants?.O_NOFOLLOW ?? 0);
+      let handle: Awaited<ReturnType<typeof open>>;
       try {
-        info = await lstat(path);
+        handle = await open(path, flags);
       } catch {
         throw new AttachmentStorageError("READ_FAILED");
       }
-      if (!info.isFile()) {
-        throw new AttachmentStorageError("READ_FAILED");
-      }
-      if (info.size > MAX_STORED_ATTACHMENT_BYTES) {
-        throw new AttachmentStorageError("INTEGRITY_FAILED");
-      }
-      let bytes: Buffer;
+
       try {
-        bytes = await readFile(path);
-      } catch {
-        throw new AttachmentStorageError("READ_FAILED");
+        let info: Awaited<ReturnType<typeof handle.stat>>;
+        try {
+          info = await handle.stat();
+        } catch {
+          throw new AttachmentStorageError("READ_FAILED");
+        }
+        if (!info.isFile()) {
+          throw new AttachmentStorageError("READ_FAILED");
+        }
+        if (info.size > MAX_STORED_ATTACHMENT_BYTES) {
+          throw new AttachmentStorageError("INTEGRITY_FAILED");
+        }
+
+        const chunks: Buffer[] = [];
+        let totalBytes = 0;
+        const scratch = Buffer.allocUnsafe(64 * 1024);
+        while (true) {
+          let bytesRead: number;
+          try {
+            ({ bytesRead } = await handle.read(
+              scratch,
+              0,
+              scratch.length,
+              null,
+            ));
+          } catch {
+            throw new AttachmentStorageError("READ_FAILED");
+          }
+          if (bytesRead === 0) break;
+          if (bytesRead > MAX_STORED_ATTACHMENT_BYTES - totalBytes) {
+            throw new AttachmentStorageError("INTEGRITY_FAILED");
+          }
+          chunks.push(Buffer.from(scratch.subarray(0, bytesRead)));
+          totalBytes += bytesRead;
+        }
+        return Buffer.concat(chunks, totalBytes);
+      } finally {
+        await handle.close().catch(() => undefined);
       }
-      if (bytes.length > MAX_STORED_ATTACHMENT_BYTES) {
-        throw new AttachmentStorageError("INTEGRITY_FAILED");
-      }
-      return bytes;
     },
   };
 }

@@ -70,10 +70,14 @@ export async function dispatchQueuedOrganizationMessages(input: {
     .orderBy(asc(messages.nextAttemptAt), asc(messages.createdAt), asc(messages.id))
     .limit(limit);
 
+  const actorUserId = input.actorUserId;
   let rows: Array<{ id: string }>;
-  if (input.actorUserId) {
+  if (actorUserId !== undefined) {
+    if (!actorUserId) {
+      throw new AuthorizationError("messages.send");
+    }
     const [[membership], found] = await db.batch([
-      membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+      membershipQuery({ actorUserId, orgId: input.orgId }),
       dueRowsQuery,
     ]);
     assertCanSend(membership);
@@ -87,9 +91,10 @@ export async function dispatchQueuedOrganizationMessages(input: {
   }
 
   const rowIds = rows.map((row) => row.id);
-  const actorGuard = input.actorUserId
-    ? actorCanSendSql({ actorUserId: input.actorUserId, orgId: input.orgId })
-    : undefined;
+  const actorGuard =
+    actorUserId !== undefined
+      ? actorCanSendSql({ actorUserId, orgId: input.orgId })
+      : undefined;
   const updateStatement = db
     .update(messages)
     .set({ nextAttemptAt: now, updatedAt: now })
@@ -102,9 +107,9 @@ export async function dispatchQueuedOrganizationMessages(input: {
 
   let updated: Array<{ id: string }>;
   let remaining: { count: number } | undefined;
-  if (input.actorUserId) {
+  if (actorUserId !== undefined) {
     const [[writeMembership], updatedRows, [remainingRow]] = await db.batch([
-      membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+      membershipQuery({ actorUserId, orgId: input.orgId }),
       updateStatement,
       remainingQuery,
     ]);

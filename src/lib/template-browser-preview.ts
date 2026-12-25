@@ -190,20 +190,68 @@ function readTagAttributes(
   return attributes;
 }
 
+const NAMED_PREVIEW_ENTITIES: Readonly<Record<string, string>> = {
+  amp: "&",
+  colon: ":",
+  equals: "=",
+  hyphen: "-",
+  lowbar: "_",
+  num: "#",
+  period: ".",
+  quest: "?",
+  sol: "/",
+  tab: "\t",
+  newline: "\n",
+};
+
+function decodePreviewAttributeEntities(value: string): string {
+  if (!value.includes("&")) return value;
+  return value.replace(
+    /&(?:#(\d{1,7});?|#x([0-9a-f]{1,6});?|([a-z]+);)/gi,
+    (match, dec?: string, hex?: string, named?: string) => {
+      if (dec !== undefined || hex !== undefined) {
+        const codePoint = Number.parseInt(
+          dec ?? hex ?? "",
+          dec !== undefined ? 10 : 16,
+        );
+        if (
+          Number.isInteger(codePoint) &&
+          codePoint >= 0 &&
+          codePoint <= 0x10ffff
+        ) {
+          return String.fromCodePoint(codePoint);
+        }
+        return match;
+      }
+      if (named !== undefined) {
+        const key = named.toLowerCase();
+        if (Object.hasOwn(NAMED_PREVIEW_ENTITIES, key)) {
+          return NAMED_PREVIEW_ENTITIES[key];
+        }
+      }
+      return match;
+    },
+  );
+}
+
 function shouldStripPreviewTag(tagName: string, tagBody: string): boolean {
   const attributes = readTagAttributes(tagBody);
   if (tagName === "meta") {
     return attributes.some(
       (attr) =>
         attr.name === "http-equiv" &&
-        attr.value.trim().toLowerCase() === "refresh",
+        decodePreviewAttributeEntities(attr.value).trim().toLowerCase() ===
+          "refresh",
     );
   }
   if (tagName === "img") {
-    return attributes.some(
-      (attr) =>
-        attr.name === "src" && OPEN_TRACKING_SRC_PATTERN.test(attr.value.trim()),
-    );
+    return attributes.some((attr) => {
+      if (attr.name !== "src") return false;
+      const decodedUrl = decodePreviewAttributeEntities(attr.value)
+        .replace(/[\t\r\n]/g, "")
+        .trim();
+      return OPEN_TRACKING_SRC_PATTERN.test(decodedUrl);
+    });
   }
   return false;
 }

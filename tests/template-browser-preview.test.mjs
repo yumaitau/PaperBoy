@@ -118,3 +118,27 @@ test("browser preview sanitization runs in linear time on pathological unclosed 
   );
   assert.match(outputUnclosed, /tail/);
 });
+
+test("browser preview strips entity-encoded meta refresh and entity- or whitespace-obfuscated open-tracking pixels", () => {
+  const messageId = "123e4567-e89b-42d3-a456-426614174000";
+  const signature = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123456789_";
+  const document = templateBrowserPreviewDocument(
+    [
+      '<!DOCTYPE html><html><head>',
+      '<meta http-equiv="&#114;efresh" content="0;url=https://evil.test">',
+      '<meta http-equiv="&#x52;efresh" content="0;url=https://evil.test">',
+      '<meta http-equiv="&#114efresh" content="0;url=https://evil.test">',
+      "</head><body>",
+      `<img src="https://mail.example.test/o/${messageId}/${signature}&#46;gif">`,
+      `<img src="https://mail.example.test/o/${messageId}/${signature}&period;gif">`,
+      `<img src="https://mail.example.test/o/${messageId}/${signature}&#10;.gif">`,
+      '<img src="https://images.example.test/hero.png">',
+      "<p>Safe</p></body></html>",
+    ].join(""),
+  );
+
+  assert.doesNotMatch(document, /evil\.test/);
+  assert.doesNotMatch(document, /123e4567-e89b-42d3-a456-426614174000/);
+  assert.match(document, /https:\/\/images\.example\.test\/hero\.png/);
+  assert.match(document, /<p>Safe<\/p>/);
+});

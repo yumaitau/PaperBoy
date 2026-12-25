@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -467,4 +467,42 @@ test("attachment storage rejects control-char roots/prefixes and bounds streamin
       error instanceof AttachmentStorageError &&
       error.code === "INTEGRITY_FAILED",
   );
+});
+
+test("local attachment store refuses symlinks and oversized blobs via fd checks", async () => {
+  const root = await mkdtemp(join(tmpdir(), "paperboy-attachments-nofollow-"));
+  const store = createLocalAttachmentStore(root);
+  const storageKey = attachmentStorageKey({
+    attachmentId: "44444444-4444-4444-8444-444444444444",
+    messageId: "22222222-2222-4222-8222-222222222222",
+    orgId: "11111111-1111-4111-8111-111111111111",
+  });
+  const blobPath = join(root, storageKey);
+  const targetPath = join(root, "outside-secret.txt");
+
+  try {
+    await mkdir(join(root, "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"), {
+      recursive: true,
+    });
+    await writeFile(targetPath, "secret");
+    await symlink(targetPath, blobPath);
+
+    await assert.rejects(
+      store.read(storageKey),
+      (error) =>
+        error instanceof AttachmentStorageError &&
+        error.code === "READ_FAILED",
+    );
+
+    await rm(blobPath);
+    await writeFile(blobPath, Buffer.alloc(MAX_ATTACHMENT_BYTES + 1));
+    await assert.rejects(
+      store.read(storageKey),
+      (error) =>
+        error instanceof AttachmentStorageError &&
+        error.code === "INTEGRITY_FAILED",
+    );
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
 });
