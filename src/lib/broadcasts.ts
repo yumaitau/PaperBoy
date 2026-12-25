@@ -155,6 +155,7 @@ function requireBroadcastId(broadcastId: string): void {
 }
 
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
+const BROADCAST_CREATE_ROLES = rolesWithPermission("broadcasts.create");
 const BROADCAST_CONTROL_ROLES = rolesWithPermission("broadcasts.control");
 const BROADCAST_DELETE_ROLES = rolesWithPermission("broadcasts.delete");
 
@@ -251,36 +252,10 @@ async function requireOrganizationPermission(input: {
   return input.actorUserId;
 }
 
-async function broadcastProgress(
-  broadcastIds: string[],
-): Promise<Map<string, BroadcastProgress>> {
-  const progressById = new Map<string, BroadcastProgress>();
-  if (!broadcastIds.length) return progressById;
-
-  const rows = await db
-    .select({
-      broadcastId: broadcastRecipients.broadcastId,
-      count: count(),
-      status: broadcastRecipients.status,
-    })
-    .from(broadcastRecipients)
-    .where(inArray(broadcastRecipients.broadcastId, jsonValues(broadcastIds)))
-    .groupBy(broadcastRecipients.broadcastId, broadcastRecipients.status);
-
-  for (const row of rows) {
-    const progress = progressById.get(row.broadcastId) ?? emptyProgress();
-    progress[row.status] = row.count;
-    progress.total += row.count;
-    progressById.set(row.broadcastId, progress);
-  }
-
-  return progressById;
-}
-
-async function recordFromRow(
+function recordFromRow(
   row: typeof broadcasts.$inferSelect,
-  progress?: BroadcastProgress,
-): Promise<BroadcastRecord> {
+  progress: BroadcastProgress,
+): BroadcastRecord {
   return {
     cancelledAt: row.cancelledAt,
     completedAt: row.completedAt,
@@ -290,8 +265,7 @@ async function recordFromRow(
     id: row.id,
     name: row.name,
     pausedAt: row.pausedAt,
-    progress:
-      progress ?? (await broadcastProgress([row.id])).get(row.id) ?? emptyProgress(),
+    progress,
     scheduledFor: row.scheduledFor,
     sourceAudienceId: row.sourceAudienceId,
     sourceTemplateId: row.sourceTemplateId,
@@ -305,24 +279,30 @@ async function recordFromRow(
   };
 }
 
-async function readBroadcastRow(input: { orgId: string; broadcastId: string }) {
+async function readBroadcastRecord(input: {
+  orgId: string;
+  broadcastId: string;
+}): Promise<BroadcastRecord> {
   requireBroadcastId(input.broadcastId);
-  const [row] = await db
-    .select()
-    .from(broadcasts)
-    .where(
-      and(
-        eq(broadcasts.id, input.broadcastId),
-        eq(broadcasts.orgId, input.orgId),
-      ),
-    )
-    .limit(1);
+  const [[row], progressRows] = await db.batch([
+    db
+      .select()
+      .from(broadcasts)
+      .where(
+        and(
+          eq(broadcasts.id, input.broadcastId),
+          eq(broadcasts.orgId, input.orgId),
+        ),
+      )
+      .limit(1),
+    broadcastProgressRowsQuery(input.broadcastId),
+  ]);
 
   if (!row) {
     throw new BroadcastError("BROADCAST_NOT_FOUND");
   }
 
-  return row;
+  return recordFromRow(row, progressFromRows(progressRows));
 }
 
 function failureCode(error: unknown): string {
@@ -866,51 +846,82 @@ export async function createBroadcast(
     position: contact.position,
   }));
   const broadcastId = crypto.randomUUID();
-  // The broadcast and its frozen recipient list commit together.
-  await db.batch([
-    db.insert(broadcasts).values({
-      apiKeyId: input.principal.apiKeyId,
-      createdByUserId: actorUserId,
-      environment: input.principal.environment,
-      from: definition.from,
-      id: broadcastId,
-      name: definition.name,
-      orgId: input.principal.orgId,
-      scheduledFor: definition.scheduledFor,
-      sourceAudienceId: definition.audienceId,
-      sourceTemplateId: template.id,
-      templateHtml: templateBodies.html,
-      templateName: template.name,
-      templateRequiredVariables: template.requiredVariables,
-      templateSubject: template.subject,
-      templateText: templateBodies.text,
-      ...(definition.scheduledFor ? { status: "scheduled" as const } : {}),
-      createdAt: now,
-      updatedAt: now,
-    }),
-    ...recipientInsertStatements(broadcastId, recipients, now),
+  const actorCanCreate = hasBroadcastPermissionSql(
+    { actorUserId, orgId: input.principal.orgId },
+    BROADCAST_CREATE_ROLES,
+  );
+  const broadcastCreated = sql`exists (select 1 from ${broadcasts} where ${broadcasts.id} = ${broadcastId} and ${broadcasts.orgId} = ${input.principal.orgId})`;
+  const initialStatus: BroadcastStatus = definition.scheduledFor
+    ? "scheduled"
+    : "running";
+  // Re-check actor permission, create the broadcast, and freeze its recipient
+  // list in one atomic batch.
+  const [[writeMembership], [createdRow]] = await db.batch([
+    broadcastMembershipQuery({ actorUserId, orgId: input.principal.orgId }),
+    db
+      .insert(broadcasts)
+      .select(
+        db
+          .select({
+            id: sql`${broadcastId}`.as("id"),
+            orgId: sql`${input.principal.orgId}`.as("org_id"),
+            apiKeyId: sql`${input.principal.apiKeyId}`.as("api_key_id"),
+            createdByUserId: sql`${actorUserId}`.as("created_by_user_id"),
+            sourceAudienceId: sql`${definition.audienceId}`.as("source_audience_id"),
+            sourceTemplateId: sql`${template.id}`.as("source_template_id"),
+            name: sql`${definition.name}`.as("name"),
+            from: sql`${definition.from}`.as("from"),
+            templateName: sql`${template.name}`.as("template_name"),
+            templateRequiredVariables: sql`${JSON.stringify(template.requiredVariables)}`.as(
+              "template_required_variables",
+            ),
+            templateSubject: sql`${template.subject}`.as("template_subject"),
+            templateHtml: sql`${templateBodies.html}`.as("template_html"),
+            templateText: sql`${templateBodies.text}`.as("template_text"),
+            environment: sql`${input.principal.environment}`.as("environment"),
+            status: sql`${initialStatus}`.as("status"),
+            scheduledFor: sql`${definition.scheduledFor ? definition.scheduledFor.getTime() : null}`.as(
+              "scheduled_for",
+            ),
+            pausedAt: sql`null`.as("paused_at"),
+            completedAt: sql`null`.as("completed_at"),
+            cancelledAt: sql`null`.as("cancelled_at"),
+            createdAt: sql`${now.getTime()}`.as("created_at"),
+            updatedAt: sql`${now.getTime()}`.as("updated_at"),
+          })
+          .from(sql`(select 1)`)
+          .where(actorCanCreate),
+      )
+      .returning(),
+    ...recipientInsertStatements(broadcastId, recipients, now, broadcastCreated),
   ]);
-  const created = { id: broadcastId };
+  assertOrganizationRole(writeMembership, "broadcasts.create");
+  if (!createdRow) {
+    throw new BroadcastError("BROADCAST_NOT_FOUND");
+  }
 
   if (!definition.scheduledFor && dependencies.queue) {
     await processBroadcast(
-      { broadcastId: created.id, orgId: input.principal.orgId },
+      { broadcastId: createdRow.id, orgId: input.principal.orgId },
       dependencies,
     );
-  } else {
-    requestBroadcastJob({
-      broadcastId: created.id,
+    return readBroadcastRecord({
+      broadcastId: createdRow.id,
       orgId: input.principal.orgId,
-      runAt: definition.scheduledFor ?? now,
     });
   }
 
-  return recordFromRow(
-    await readBroadcastRow({
-      broadcastId: created.id,
-      orgId: input.principal.orgId,
-    }),
-  );
+  requestBroadcastJob({
+    broadcastId: createdRow.id,
+    orgId: input.principal.orgId,
+    runAt: definition.scheduledFor ?? now,
+  });
+
+  return recordFromRow(createdRow, {
+    ...emptyProgress(),
+    pending: recipients.length,
+    total: recipients.length,
+  });
 }
 
 export async function updateScheduledBroadcast(
@@ -938,7 +949,19 @@ export async function updateScheduledBroadcast(
     ]);
   }
 
-  const initial = await readBroadcastRow(input);
+  const [initial] = await db
+    .select()
+    .from(broadcasts)
+    .where(
+      and(
+        eq(broadcasts.id, input.broadcastId),
+        eq(broadcasts.orgId, input.orgId),
+      ),
+    )
+    .limit(1);
+  if (!initial) {
+    throw new BroadcastError("BROADCAST_NOT_FOUND");
+  }
   if (initial.status !== "scheduled" || !initial.scheduledFor) {
     throw new BroadcastError("INVALID_TRANSITION");
   }
@@ -978,12 +1001,20 @@ export async function updateScheduledBroadcast(
   const templateBodies = template
     ? withUnsubscribeFooter({ html: template.html, text: template.text })
     : null;
+  const actorCanControl = hasBroadcastPermissionSql(
+    { actorUserId, orgId: input.orgId },
+    BROADCAST_CONTROL_ROLES,
+  );
 
   // Optimistic concurrency replaces the row lock: a concurrent edit makes the
   // guarded update miss, and this edit re-applies on the fresh row.
   const applyEdit = async (
     current: typeof initial,
-  ): Promise<Date | null> => {
+  ): Promise<{
+    progress: BroadcastProgress;
+    row: typeof broadcasts.$inferSelect;
+    runAt: Date;
+  } | null> => {
     const nextTemplateText =
       template && templateBodies ? templateBodies.text : current.templateText;
     const nextTemplateHtml =
@@ -1012,7 +1043,8 @@ export async function updateScheduledBroadcast(
       Math.max(now.getTime(), current.updatedAt.getTime() + 1),
     );
     const applied = sql`exists (select 1 from ${broadcasts} where ${broadcasts.id} = ${input.broadcastId} and ${broadcasts.orgId} = ${input.orgId} and ${broadcasts.status} = 'scheduled' and ${broadcasts.updatedAt} = ${editTime.getTime()})`;
-    const [updatedRows] = await db.batch([
+    const batchResults = await db.batch([
+      broadcastMembershipQuery({ actorUserId, orgId: input.orgId }),
       db
         .update(broadcasts)
         .set({
@@ -1046,9 +1078,10 @@ export async function updateScheduledBroadcast(
             eq(broadcasts.orgId, input.orgId),
             eq(broadcasts.status, "scheduled"),
             eq(broadcasts.updatedAt, current.updatedAt),
+            actorCanControl,
           ),
         )
-        .returning({ scheduledFor: broadcasts.scheduledFor }),
+        .returning(),
       ...(recipients
         ? [
             db
@@ -1062,28 +1095,56 @@ export async function updateScheduledBroadcast(
             ...recipientInsertStatements(input.broadcastId, recipients, editTime, applied),
           ]
         : []),
+      broadcastProgressRowsQuery(input.broadcastId),
     ]);
-    const [updated] = updatedRows;
-    return updated ? (updated.scheduledFor ?? current.scheduledFor) : null;
+    const [writeMembership] = batchResults[0] as Array<{ role: string }>;
+    assertOrganizationRole(writeMembership, "broadcasts.control");
+    const [updated] = batchResults[1] as Array<typeof broadcasts.$inferSelect>;
+    if (!updated) return null;
+    const progressRows = batchResults[batchResults.length - 1] as Array<{
+      count: number;
+      status: BroadcastRecipientStatus;
+    }>;
+    return {
+      progress: progressFromRows(progressRows),
+      row: updated,
+      runAt: updated.scheduledFor ?? current.scheduledFor!,
+    };
   };
 
-  let runAt = await applyEdit(initial);
-  for (let attempt = 1; attempt < CLAIM_ATTEMPTS && !runAt; attempt += 1) {
-    const current = await readBroadcastRow(input);
+  let edited = await applyEdit(initial);
+  for (let attempt = 1; attempt < CLAIM_ATTEMPTS && !edited; attempt += 1) {
+    const [[retryMembership], [current]] = await db.batch([
+      broadcastMembershipQuery({ actorUserId, orgId: input.orgId }),
+      db
+        .select()
+        .from(broadcasts)
+        .where(
+          and(
+            eq(broadcasts.id, input.broadcastId),
+            eq(broadcasts.orgId, input.orgId),
+          ),
+        )
+        .limit(1),
+    ]);
+    assertOrganizationRole(retryMembership, "broadcasts.control");
+    if (!current) {
+      throw new BroadcastError("BROADCAST_NOT_FOUND");
+    }
     if (current.status !== "scheduled" || !current.scheduledFor) {
       throw new BroadcastError("INVALID_TRANSITION");
     }
-    runAt = await applyEdit(current);
+    edited = await applyEdit(current);
   }
-  if (!runAt) throw new BroadcastError("INVALID_TRANSITION");
+  if (!edited) throw new BroadcastError("INVALID_TRANSITION");
 
   requestBroadcastJob({
     broadcastId: input.broadcastId,
     orgId: input.orgId,
-    runAt,
+    runAt: edited.runAt,
   });
 
-  return recordFromRow(await readBroadcastRow(input));
+  return recordFromRow(edited.row, edited.progress);
 }
 
 export async function processBroadcastJob(
@@ -1174,7 +1235,7 @@ export async function listBroadcasts(input: {
   if (!input.actorUserId) {
     throw new BroadcastError("MEMBERSHIP_REQUIRED");
   }
-  const [[membership], rows] = await db.batch([
+  const [[membership], rows, progressRows] = await db.batch([
     broadcastMembershipQuery({
       actorUserId: input.actorUserId,
       orgId: input.orgId,
@@ -1184,12 +1245,28 @@ export async function listBroadcasts(input: {
       .from(broadcasts)
       .where(eq(broadcasts.orgId, input.orgId))
       .orderBy(desc(broadcasts.createdAt), desc(broadcasts.id)),
+    db
+      .select({
+        broadcastId: broadcastRecipients.broadcastId,
+        count: count(),
+        status: broadcastRecipients.status,
+      })
+      .from(broadcastRecipients)
+      .innerJoin(broadcasts, eq(broadcasts.id, broadcastRecipients.broadcastId))
+      .where(eq(broadcasts.orgId, input.orgId))
+      .groupBy(broadcastRecipients.broadcastId, broadcastRecipients.status),
   ]);
   assertOrganizationRole(membership, "broadcasts.read");
 
-  const progressById = await broadcastProgress(rows.map((row) => row.id));
-  return Promise.all(
-    rows.map((row) => recordFromRow(row, progressById.get(row.id) ?? emptyProgress())),
+  const progressById = new Map<string, BroadcastProgress>();
+  for (const entry of progressRows) {
+    const progress = progressById.get(entry.broadcastId) ?? emptyProgress();
+    progress[entry.status] = entry.count;
+    progress.total += entry.count;
+    progressById.set(entry.broadcastId, progress);
+  }
+  return rows.map((row) =>
+    recordFromRow(row, progressById.get(row.id) ?? emptyProgress()),
   );
 }
 
@@ -1247,37 +1324,54 @@ async function setBroadcastStatus(input: {
   orgId: string;
   target: "paused" | "running" | "cancelled";
   now?: () => Date;
-}): Promise<typeof broadcasts.$inferSelect> {
-  await requireOrganizationPermission({
-    ...input,
-    permission: "broadcasts.control",
-  });
-  requireBroadcastId(input.broadcastId);
+}): Promise<{ progress: BroadcastProgress; row: typeof broadcasts.$inferSelect }> {
+  if (!input.actorUserId) {
+    throw new BroadcastError("MEMBERSHIP_REQUIRED");
+  }
+  if (!BROADCAST_ID_PATTERN.test(input.broadcastId)) {
+    await requireOrganizationPermission({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "broadcasts.control",
+    });
+    throw new BroadcastError("BROADCAST_NOT_FOUND");
+  }
+  const actorUserId = input.actorUserId;
   const now = input.now?.() ?? new Date();
+  const actorCanControl = hasBroadcastPermissionSql(
+    { actorUserId, orgId: input.orgId },
+    BROADCAST_CONTROL_ROLES,
+  );
   let updatedRow: typeof broadcasts.$inferSelect | null = null;
+  let updatedProgress: BroadcastProgress | null = null;
 
   for (let attempt = 0; ; attempt += 1) {
-    const [current] = await db
-      .select()
-      .from(broadcasts)
-      .where(
-        and(
-          eq(broadcasts.id, input.broadcastId),
-          eq(broadcasts.orgId, input.orgId),
-        ),
-      )
-      .limit(1);
+    const [[membership], [current], currentProgressRows] = await db.batch([
+      broadcastMembershipQuery({ actorUserId, orgId: input.orgId }),
+      db
+        .select()
+        .from(broadcasts)
+        .where(
+          and(
+            eq(broadcasts.id, input.broadcastId),
+            eq(broadcasts.orgId, input.orgId),
+          ),
+        )
+        .limit(1),
+      broadcastProgressRowsQuery(input.broadcastId),
+    ]);
+    assertOrganizationRole(membership, "broadcasts.control");
 
     if (!current) {
       throw new BroadcastError("BROADCAST_NOT_FOUND");
     }
 
     if (current.status === input.target) {
-      return current;
+      return { progress: progressFromRows(currentProgressRows), row: current };
     }
 
     if (input.target === "running" && current.status === "completed") {
-      return current;
+      return { progress: progressFromRows(currentProgressRows), row: current };
     }
 
     const allowed =
@@ -1292,9 +1386,11 @@ async function setBroadcastStatus(input: {
       throw new BroadcastError("INVALID_TRANSITION");
     }
 
-    // Guarded on the status the transition was validated against; the
-    // recipient cancellation commits in the same batch.
-    const [changed] = await db.batch([
+    // Guarded on both actor permission and the status the transition was
+    // validated against; recipient cancellation and progress readback commit
+    // in the same atomic batch.
+    const batchResults = await db.batch([
+      broadcastMembershipQuery({ actorUserId, orgId: input.orgId }),
       db
         .update(broadcasts)
         .set({
@@ -1308,6 +1404,7 @@ async function setBroadcastStatus(input: {
             eq(broadcasts.id, input.broadcastId),
             eq(broadcasts.orgId, input.orgId),
             eq(broadcasts.status, current.status),
+            actorCanControl,
           ),
         )
         .returning(),
@@ -1320,14 +1417,24 @@ async function setBroadcastStatus(input: {
                 and(
                   eq(broadcastRecipients.broadcastId, input.broadcastId),
                   eq(broadcastRecipients.status, "pending"),
+                  actorCanControl,
                   sql`exists (select 1 from ${broadcasts} where ${broadcasts.id} = ${input.broadcastId} and ${broadcasts.orgId} = ${input.orgId} and ${broadcasts.status} = 'cancelled')`,
                 ),
               ),
           ]
         : []),
+      broadcastProgressRowsQuery(input.broadcastId),
     ]);
+    const [writeMembership] = batchResults[0] as Array<{ role: string }>;
+    assertOrganizationRole(writeMembership, "broadcasts.control");
+    const changed = batchResults[1] as Array<typeof broadcasts.$inferSelect>;
     if (changed.length === 1) {
+      const progressRows = batchResults[batchResults.length - 1] as Array<{
+        count: number;
+        status: BroadcastRecipientStatus;
+      }>;
       updatedRow = changed[0];
+      updatedProgress = progressFromRows(progressRows);
       break;
     }
     if (attempt >= CLAIM_ATTEMPTS) throw new BroadcastError("INVALID_TRANSITION");
@@ -1341,7 +1448,7 @@ async function setBroadcastStatus(input: {
     });
   }
 
-  return updatedRow;
+  return { progress: updatedProgress!, row: updatedRow };
 }
 
 export async function pauseBroadcast(input: {
@@ -1350,7 +1457,7 @@ export async function pauseBroadcast(input: {
   orgId: string;
 }): Promise<BroadcastRecord> {
   const updated = await setBroadcastStatus({ ...input, target: "paused" });
-  return recordFromRow(updated);
+  return recordFromRow(updated.row, updated.progress);
 }
 
 export async function resumeBroadcast(
@@ -1368,9 +1475,9 @@ export async function resumeBroadcast(
   });
   if (dependencies.queue) {
     await processBroadcast(input, dependencies);
-    return recordFromRow(await readBroadcastRow(input));
+    return readBroadcastRecord(input);
   }
-  return recordFromRow(updated);
+  return recordFromRow(updated.row, updated.progress);
 }
 
 export async function cancelBroadcast(input: {
@@ -1379,7 +1486,7 @@ export async function cancelBroadcast(input: {
   orgId: string;
 }): Promise<BroadcastRecord> {
   const updated = await setBroadcastStatus({ ...input, target: "cancelled" });
-  return recordFromRow(updated);
+  return recordFromRow(updated.row, updated.progress);
 }
 
 // Running or paused broadcasts must be cancelled first so no recipient job is

@@ -14,6 +14,7 @@ import {
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import { db } from "@/db";
 import {
+  apiKeys,
   broadcastRecipients,
   broadcasts,
   domains,
@@ -30,6 +31,7 @@ import {
   AuthorizationError,
   isOrgRole,
   requirePermission,
+  rolesWithPermission,
 } from "@/lib/authorization";
 import {
   attachmentStore as configuredAttachmentStore,
@@ -239,25 +241,54 @@ function replayMessage(
   };
 }
 
-// API keys act for their creator. Removing or demoting the creator must stop
-// the key from sending, as every other key operation already enforces.
-async function requireApiKeyCreatorCanSend(principal: MessageQueuePrincipal) {
+// API keys act for their creator. Removing or demoting the creator, or
+// revoking/expiring the key, must stop the key from sending.
+const SEND_ROLES = rolesWithPermission("messages.send");
+
+async function requireApiKeyCreatorCanSend(
+  principal: MessageQueuePrincipal,
+  now = new Date(),
+) {
   if (!principal.apiKeyId) return;
   if (!principal.actorUserId) throw new AuthorizationError("messages.send");
-  const [membership] = await db
-    .select({ role: orgMembers.role })
-    .from(orgMembers)
-    .where(
-      and(
-        eq(orgMembers.orgId, principal.orgId),
-        eq(orgMembers.userId, principal.actorUserId),
-      ),
-    )
-    .limit(1);
+  const [[membership], [key]] = await db.batch([
+    db
+      .select({ role: orgMembers.role })
+      .from(orgMembers)
+      .where(
+        and(
+          eq(orgMembers.orgId, principal.orgId),
+          eq(orgMembers.userId, principal.actorUserId),
+        ),
+      )
+      .limit(1),
+    db
+      .select({
+        deletedAt: apiKeys.deletedAt,
+        expiresAt: apiKeys.expiresAt,
+        revokedAt: apiKeys.revokedAt,
+      })
+      .from(apiKeys)
+      .where(
+        and(
+          eq(apiKeys.id, principal.apiKeyId),
+          eq(apiKeys.orgId, principal.orgId),
+        ),
+      )
+      .limit(1),
+  ]);
   if (!membership || !isOrgRole(membership.role)) {
     throw new AuthorizationError("messages.send");
   }
   requirePermission(membership.role, "messages.send");
+  if (
+    !key ||
+    key.revokedAt !== null ||
+    key.deletedAt !== null ||
+    (key.expiresAt !== null && key.expiresAt <= now)
+  ) {
+    throw new AuthorizationError("messages.send");
+  }
 }
 
 type BatchStatement = Parameters<typeof db.batch>[0][number];
@@ -556,8 +587,25 @@ async function persistQueuedMessage(input: {
 
   const createdAt = new Date();
   const messageExists = sql`exists (select 1 from ${messages} where ${messages.id} = ${messageId})`;
+  const apiKeyCredentialValid = principal.apiKeyId
+    ? principal.actorUserId
+      ? and(
+          sql`exists (select 1 from ${orgMembers}
+            where ${orgMembers.orgId} = ${principal.orgId}
+              and ${orgMembers.userId} = ${principal.actorUserId}
+              and ${inArray(orgMembers.role, SEND_ROLES)})`,
+          sql`exists (select 1 from ${apiKeys}
+            where ${apiKeys.id} = ${principal.apiKeyId}
+              and ${apiKeys.orgId} = ${principal.orgId}
+              and ${apiKeys.revokedAt} is null
+              and ${apiKeys.deletedAt} is null
+              and (${apiKeys.expiresAt} is null or ${apiKeys.expiresAt} > ${createdAt.getTime()}))`,
+        )
+      : sql`0`
+    : undefined;
   const insertGuard = and(
     window.hasRoom,
+    apiKeyCredentialValid,
     input.normalizedRecipients.length > 0
       ? sql`not exists (select 1 from ${emailSuppressions} where ${and(
           eq(emailSuppressions.orgId, principal.orgId),
@@ -584,6 +632,7 @@ async function persistQueuedMessage(input: {
             eq(messages.apiKeyId, input.apiKeyId),
             eq(messages.idempotencyKey, input.idempotencyKey),
             lte(messages.createdAt, idempotencyCutoff(createdAt)),
+            apiKeyCredentialValid,
           ),
         ),
     );
@@ -706,6 +755,7 @@ async function persistQueuedMessage(input: {
       return { ...lease.message, eventIds: [], replayed: true };
     }
   }
+  await requireApiKeyCreatorCanSend(principal, createdAt);
   await window.precheck();
   requireRecipientsNotSuppressed(
     recipients,

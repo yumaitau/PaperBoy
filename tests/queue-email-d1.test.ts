@@ -1,7 +1,16 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import type { LocalDatabase } from "../src/db/local";
-import { apiKeys, domains, messageAttachments, messages, orgs } from "../src/db/schema";
+import {
+  apiKeys,
+  domains,
+  events,
+  messageAttachments,
+  messages,
+  orgMembers,
+  orgs,
+  sendRateLimitWindows,
+} from "../src/db/schema";
 import { generateApiKey } from "../src/lib/api-key-crypto";
 import type { AttachmentStore } from "../src/lib/attachment-storage";
 import { AuthorizationError } from "../src/lib/authorization";
@@ -9,7 +18,12 @@ import { verifyClickTrackingSignature } from "../src/lib/click-tracking-core";
 import { EmailError } from "../src/lib/email-core";
 import { flushJobDispatches, waitUntilBackground } from "../src/lib/job-queue";
 import { queueEmail, queueEmailBatch } from "../src/lib/messages";
-import { installD1TestDatabase, rejection, seedOrgUsers } from "./d1-test-helpers";
+import {
+  installD1TestDatabase,
+  interleaveBeforeNextBatch,
+  rejection,
+  seedOrgUsers,
+} from "./d1-test-helpers";
 import { seedVerifiedDomain } from "./helpers/d1-seed";
 
 let local: LocalDatabase;
@@ -350,4 +364,104 @@ test("queueEmailBatch authorizes API-key creator once up front and fails fast fo
     principal,
   });
   expect(ok.every((item) => item.ok)).toBe(true);
+});
+
+test("queueEmail fails closed and cleans up attachments on concurrent API key revocation or creator demotion", async () => {
+  const { db } = local;
+
+  const makeStore = () => {
+    const stored = new Map<string, Buffer>();
+    const store: AttachmentStore = {
+      async delete(storageKey) {
+        stored.delete(storageKey);
+      },
+      async read(storageKey) {
+        const value = stored.get(storageKey);
+        if (!value) throw new Error("missing");
+        return value;
+      },
+      async put({ content, storageKey }) {
+        stored.set(storageKey, Buffer.from(content));
+      },
+    };
+    return { store, stored };
+  };
+
+  const payload = {
+    attachments: [
+      {
+        content: Buffer.from("secret-attachment").toString("base64"),
+        content_type: "text/plain",
+        filename: "note.txt",
+      },
+    ],
+    from: "sender@example.com",
+    subject: "Race test",
+    text: "Hello",
+    to: "reader@example.net",
+  };
+
+  // 1. Concurrent API key revocation before write batch leaves zero DB rows and deletes uploaded blob.
+  {
+    const { orgId, principal } = await seedPrincipal("test");
+    const { store, stored } = makeStore();
+    const revokeRace = interleaveBeforeNextBatch(local, async () => {
+      await db
+        .update(apiKeys)
+        .set({ revokedAt: new Date() })
+        .where(eq(apiKeys.id, principal.apiKeyId!));
+    });
+    try {
+      await expect(
+        queueEmail({ attachmentStore: store, payload, principal }),
+      ).rejects.toBeInstanceOf(AuthorizationError);
+    } finally {
+      revokeRace.restore();
+    }
+    expect(revokeRace.fired()).toBe(true);
+    expect(stored.size).toBe(0);
+    expect(
+      await db.select({ id: messages.id }).from(messages).where(eq(messages.orgId, orgId)),
+    ).toHaveLength(0);
+    expect(await db.select({ id: events.id }).from(events)).toHaveLength(0);
+    expect(await db.select({ id: messageAttachments.id }).from(messageAttachments)).toHaveLength(0);
+    expect(
+      await db
+        .select({ acceptedCount: sendRateLimitWindows.acceptedCount })
+        .from(sendRateLimitWindows)
+        .where(eq(sendRateLimitWindows.orgId, orgId)),
+    ).toHaveLength(0);
+  }
+
+  // 2. Concurrent creator demotion before write batch leaves zero DB rows and deletes uploaded blob.
+  {
+    const { orgId, principal, userId } = await seedPrincipal("test");
+    const { store, stored } = makeStore();
+    const demoteRace = interleaveBeforeNextBatch(local, async () => {
+      await db
+        .update(orgMembers)
+        .set({ role: "member" })
+        .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, userId)));
+    });
+    try {
+      await expect(
+        queueEmail({ attachmentStore: store, payload, principal }),
+      ).rejects.toBeInstanceOf(AuthorizationError);
+    } finally {
+      demoteRace.restore();
+    }
+    expect(demoteRace.fired()).toBe(true);
+    expect(stored.size).toBe(0);
+    expect(
+      await db.select({ id: messages.id }).from(messages).where(eq(messages.orgId, orgId)),
+    ).toHaveLength(0);
+    expect(await db.select({ id: events.id }).from(events)).toHaveLength(0);
+    expect(await db.select({ id: messageAttachments.id }).from(messageAttachments)).toHaveLength(0);
+    expect(
+      await db
+        .select({ acceptedCount: sendRateLimitWindows.acceptedCount })
+        .from(sendRateLimitWindows)
+        .where(eq(sendRateLimitWindows.orgId, orgId)),
+    ).toHaveLength(0);
+  }
 });

@@ -1,21 +1,25 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { LocalDatabase } from "../src/db/local";
 import {
   broadcastRecipients,
+  broadcasts,
   contacts,
   emailSuppressions,
   events,
   messages,
+  orgMembers,
   webhookDeliveries,
 } from "../src/db/schema";
 import { createAudience, createContact, importContacts } from "../src/lib/audiences";
+import { AuthorizationError } from "../src/lib/authorization";
 import {
   cancelBroadcast,
   createBroadcast,
   deleteBroadcast,
   listBroadcastClickedLinks,
   listBroadcastRecipients,
+  listBroadcasts,
   pauseBroadcast,
   processNextScheduledBroadcast,
   resumeBroadcast,
@@ -31,6 +35,7 @@ import {
 } from "../src/lib/webhooks";
 import {
   installD1TestDatabase,
+  interleaveBeforeNextBatch,
   leaseHonouringQueue,
   seedOrgUsers,
 } from "./d1-test-helpers";
@@ -588,4 +593,227 @@ test("listBroadcastClickedLinks reports clicked dynamic URLs even when template 
   expect(
     await processNextScheduledBroadcast({ now: () => scheduledFor, queue }),
   ).toBe(false);
+});
+
+test("listBroadcasts runs in a single D1 batch and broadcast mutations fail closed on concurrent demotion", async () => {
+  const { db } = local;
+  const orgId = crypto.randomUUID();
+  const adminId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [{ orgId, role: "admin", userId: adminId }],
+    orgs: [orgId],
+  });
+
+  const audience = await createAudience({
+    actorUserId: adminId,
+    orgId,
+    payload: { name: "Subscribers" },
+  });
+  await createContact({
+    actorUserId: adminId,
+    audienceId: audience.id,
+    orgId,
+    payload: { email: "alice@example.net", name: "Alice" },
+  });
+  const template = await createTemplate({
+    actorUserId: adminId,
+    orgId,
+    payload: {
+      html: "<p>Hello {{name}}</p>",
+      name: "Weekly",
+      subject: "Issue",
+      text: "Hello {{name}}",
+    },
+  });
+  await publishTemplate({
+    actorUserId: adminId,
+    orgId,
+    templateId: template.id,
+  });
+
+  const fixedNow = new Date("2026-10-10T10:00:00.000Z");
+  const scheduledFor = new Date("2026-10-11T10:00:00.000Z");
+
+  const setRole = async (role: "admin" | "member") => {
+    await db
+      .update(orgMembers)
+      .set({ role })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+  };
+
+  // 1. Concurrent demotion during createBroadcast writes neither broadcast nor recipients.
+  const createRace = interleaveBeforeNextBatch(local, () => setRole("member"));
+  try {
+    await expect(
+      createBroadcast(
+        {
+          payload: {
+            audience_id: audience.id,
+            from: "news@example.com",
+            name: "Blocked broadcast",
+            scheduled_for: scheduledFor.toISOString(),
+            template_id: template.id,
+          },
+          principal: {
+            actorUserId: adminId,
+            apiKeyId: null,
+            environment: "test",
+            orgId,
+            scopes: null,
+          },
+        },
+        {
+          now: () => fixedNow,
+          unsubscribeUrl: (id) => `https://paperboy.test/unsubscribe?c=${id}`,
+        },
+      ),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+  } finally {
+    createRace.restore();
+  }
+  expect(createRace.fired()).toBe(true);
+  expect(
+    await db.select({ id: broadcasts.id }).from(broadcasts).where(eq(broadcasts.orgId, orgId)),
+  ).toHaveLength(0);
+  expect(await db.select({ id: broadcastRecipients.id }).from(broadcastRecipients)).toHaveLength(0);
+
+  await setRole("admin");
+  const created = await createBroadcast(
+    {
+      payload: {
+        audience_id: audience.id,
+        from: "news@example.com",
+        name: "Allowed broadcast",
+        scheduled_for: scheduledFor.toISOString(),
+        template_id: template.id,
+      },
+      principal: {
+        actorUserId: adminId,
+        apiKeyId: null,
+        environment: "test",
+        orgId,
+        scopes: null,
+      },
+    },
+    {
+      now: () => fixedNow,
+      unsubscribeUrl: (id) => `https://paperboy.test/unsubscribe?c=${id}`,
+    },
+  );
+
+  // 2. listBroadcasts runs in a single D1 batch with no standalone queries.
+  let batchCalls = 0;
+  let insideBatch = false;
+  let standaloneStatements = 0;
+  const originalBatch = db.batch.bind(db);
+  const originalQuery = local.sqlite.query.bind(local.sqlite);
+  db.batch = (async (...args: Parameters<typeof db.batch>) => {
+    batchCalls += 1;
+    insideBatch = true;
+    try {
+      return await originalBatch(...args);
+    } finally {
+      insideBatch = false;
+    }
+  }) as unknown as typeof db.batch;
+  local.sqlite.query = ((...args: Parameters<typeof local.sqlite.query>) => {
+    if (!insideBatch) standaloneStatements += 1;
+    return originalQuery(...args);
+  }) as typeof local.sqlite.query;
+  try {
+    const listed = await listBroadcasts({ actorUserId: adminId, orgId });
+    expect(listed).toHaveLength(1);
+    expect(listed[0]?.progress.pending).toBe(1);
+    expect(listed[0]?.progress.total).toBe(1);
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+  } finally {
+    db.batch = originalBatch;
+    local.sqlite.query = originalQuery;
+  }
+
+  // 3. Concurrent demotion during updateScheduledBroadcast leaves row unchanged.
+  const updateRace = interleaveBeforeNextBatch(local, () => setRole("member"));
+  try {
+    await expect(
+      updateScheduledBroadcast(
+        {
+          actorUserId: adminId,
+          broadcastId: created.id,
+          orgId,
+          payload: { name: "Unauthorized rename" },
+        },
+        { now: () => fixedNow },
+      ),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+  } finally {
+    updateRace.restore();
+  }
+  expect(updateRace.fired()).toBe(true);
+  const [afterUpdate] = await db
+    .select({ name: broadcasts.name })
+    .from(broadcasts)
+    .where(eq(broadcasts.id, created.id));
+  expect(afterUpdate?.name).toBe("Allowed broadcast");
+
+  // 4. Concurrent demotion during pauseBroadcast, resumeBroadcast, and cancelBroadcast leaves status intact.
+  await setRole("admin");
+  await sendBroadcast(
+    { actorUserId: adminId, broadcastId: created.id, orgId, payload: {} },
+    { now: () => fixedNow },
+  );
+
+  const pauseRace = interleaveBeforeNextBatch(local, () => setRole("member"));
+  try {
+    await expect(
+      pauseBroadcast({ actorUserId: adminId, broadcastId: created.id, orgId }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+  } finally {
+    pauseRace.restore();
+  }
+  expect(pauseRace.fired()).toBe(true);
+  expect(
+    (await db.select({ status: broadcasts.status }).from(broadcasts).where(eq(broadcasts.id, created.id)))[0]
+      ?.status,
+  ).toBe("running");
+
+  await setRole("admin");
+  await pauseBroadcast({ actorUserId: adminId, broadcastId: created.id, orgId });
+
+  const resumeRace = interleaveBeforeNextBatch(local, () => setRole("member"));
+  try {
+    await expect(
+      resumeBroadcast({ actorUserId: adminId, broadcastId: created.id, orgId }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+  } finally {
+    resumeRace.restore();
+  }
+  expect(resumeRace.fired()).toBe(true);
+  expect(
+    (await db.select({ status: broadcasts.status }).from(broadcasts).where(eq(broadcasts.id, created.id)))[0]
+      ?.status,
+  ).toBe("paused");
+
+  await setRole("admin");
+  const cancelRace = interleaveBeforeNextBatch(local, () => setRole("member"));
+  try {
+    await expect(
+      cancelBroadcast({ actorUserId: adminId, broadcastId: created.id, orgId }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+  } finally {
+    cancelRace.restore();
+  }
+  expect(cancelRace.fired()).toBe(true);
+  expect(
+    (await db.select({ status: broadcasts.status }).from(broadcasts).where(eq(broadcasts.id, created.id)))[0]
+      ?.status,
+  ).toBe("paused");
+  expect(
+    (
+      await db
+        .select({ status: broadcastRecipients.status })
+        .from(broadcastRecipients)
+        .where(eq(broadcastRecipients.broadcastId, created.id))
+    )[0]?.status,
+  ).toBe("pending");
 });
