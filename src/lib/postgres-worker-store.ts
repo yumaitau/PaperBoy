@@ -151,7 +151,7 @@ export const postgresWorkerStore: WorkerStore = {
       .set({
         ...(input.consumeAttempt
           ? {}
-          : { attemptCount: sql`${messages.attemptCount} - 1` }),
+          : { attemptCount: sql`max(0, ${messages.attemptCount} - 1)` }),
         failureReason: input.reason,
         lastErrorCode: input.code,
         leaseExpiresAt: null,

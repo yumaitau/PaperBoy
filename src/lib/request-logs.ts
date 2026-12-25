@@ -190,7 +190,9 @@ export async function listRequestLogs(input: {
   }
 
   requirePermission(membership.role, "logs.read");
-  const limit = Math.max(1, Math.min(input.limit ?? 25, 100));
+  const limit = Number.isSafeInteger(input.limit)
+    ? Math.max(1, Math.min(input.limit as number, 100))
+    : 25;
 
   if (input.after && input.before) {
     throw new RequestLogError("VALIDATION_ERROR", [

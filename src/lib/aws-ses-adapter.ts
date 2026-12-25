@@ -356,7 +356,9 @@ function eventEnvelope(payload: unknown): {
         : "";
     return {
       event: payload.detail,
-      eventTypeOverride: eventBridgeTypes[detailType] ?? null,
+      eventTypeOverride: Object.hasOwn(eventBridgeTypes, detailType)
+        ? eventBridgeTypes[detailType]
+        : null,
       providerEventId: safeProviderMessageId(payload.id),
     };
   }

@@ -77,8 +77,12 @@ export function verifyUnsubscribeToken(input: {
   }
 
   try {
-    const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
-    return decoded?.v === 1 && UUID_PATTERN.test(decoded.contact_id)
+    const payloadBytes = Buffer.from(payload, "base64url");
+    if (payloadBytes.toString("base64url") !== payload) return null;
+    const decoded = JSON.parse(payloadBytes.toString("utf8"));
+    return decoded?.v === 1 &&
+      typeof decoded.contact_id === "string" &&
+      UUID_PATTERN.test(decoded.contact_id)
       ? decoded.contact_id
       : null;
   } catch {

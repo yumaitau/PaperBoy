@@ -143,25 +143,6 @@ async function ingestMapped(
   if (!organization) {
     throw new OutboundProviderEventError("NO_MATCHING_MESSAGE");
   }
-  if (input.actorUserId !== undefined) {
-    if (!input.actorUserId) {
-      throw new OutboundProviderEventError("MEMBERSHIP_REQUIRED");
-    }
-    const [membership] = await db
-      .select({ role: orgMembers.role })
-      .from(orgMembers)
-      .where(
-        and(
-          eq(orgMembers.orgId, input.orgId),
-          eq(orgMembers.userId, input.actorUserId),
-        ),
-      )
-      .limit(1);
-    if (!membership || !isOrgRole(membership.role)) {
-      throw new OutboundProviderEventError("MEMBERSHIP_REQUIRED");
-    }
-    requirePermission(membership.role, "feedback.ingest");
-  }
 
   const results: OutboundProviderEventIngestionResult[] = [];
   const newEventIds: string[] = [];
@@ -298,7 +279,7 @@ async function ingestMapped(
           .onConflictDoUpdate({
             set: {
               reason: sql`case when ${emailSuppressions.reason} = 'complained' then 'complained' else ${suppression.reason} end`,
-              updatedAt: occurredAt,
+              updatedAt: sql`case when ${emailSuppressions.reason} = 'complained' and ${suppression.reason} != 'complained' then ${emailSuppressions.updatedAt} else ${occurredAt.getTime()} end`,
             },
             target: [emailSuppressions.orgId, emailSuppressions.email],
           }),

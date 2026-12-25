@@ -507,7 +507,9 @@ export async function listWebhookEvents(input: {
 }): Promise<WebhookEventRecord[]> {
   await requireWebhookPermission({ ...input, permission: "webhooks.read" });
   await requireEndpoint(input.orgId, input.webhookId);
-  const limit = Math.max(1, Math.min(input.limit ?? 100, 100));
+  const limit = Number.isSafeInteger(input.limit)
+    ? Math.max(1, Math.min(input.limit as number, 100))
+    : 100;
 
   const rows = await db
     .select({
@@ -523,7 +525,7 @@ export async function listWebhookEvents(input: {
         eq(webhookDeliveries.endpointId, input.webhookId),
       ),
     )
-    .orderBy(desc(webhookDeliveries.createdAt))
+    .orderBy(desc(webhookDeliveries.createdAt), desc(webhookDeliveries.id))
     .limit(limit);
 
   return rows.map((row) =>

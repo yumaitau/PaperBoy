@@ -143,7 +143,7 @@ function recordFromRow(row: StatusRow): MessageDeliveryStatusRecord {
 }
 
 function boundedLimit(limit: number | undefined): number {
-  return Number.isInteger(limit) && limit !== undefined
+  return Number.isSafeInteger(limit) && limit !== undefined
     ? Math.max(1, Math.min(limit, 100))
     : 50;
 }
@@ -215,7 +215,7 @@ function orderColumns(
 }
 
 function boundedOffset(offset: number | undefined): number {
-  return Number.isInteger(offset) && offset !== undefined && offset >= 0
+  return Number.isSafeInteger(offset) && offset !== undefined && offset >= 0
     ? offset
     : 0;
 }

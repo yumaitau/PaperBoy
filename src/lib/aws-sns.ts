@@ -174,17 +174,21 @@ async function boundedResponseText(
   const reader = response.body.getReader();
   const chunks: Buffer[] = [];
   let byteLength = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    byteLength += value.byteLength;
-    if (byteLength > maximumBytes) {
-      await reader.cancel().catch(() => undefined);
-      throw new Error("Response is too large.");
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      byteLength += value.byteLength;
+      if (byteLength > maximumBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error("Response is too large.");
+      }
+      chunks.push(Buffer.from(value));
     }
-    chunks.push(Buffer.from(value));
+    return Buffer.concat(chunks, byteLength).toString("utf8");
+  } finally {
+    reader.releaseLock();
   }
-  return Buffer.concat(chunks, byteLength).toString("utf8");
 }
 
 export function awsSnsStringToSign(envelope: AwsSnsEnvelope): string {

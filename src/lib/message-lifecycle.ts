@@ -55,6 +55,9 @@ async function requireSendPermission(principal: ApiKeyPrincipal): Promise<void> 
   requirePermission(membership.role, "messages.send");
 }
 
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 /**
  * Load the caller's message and require it to still be queued. Throws
  * MESSAGE_NOT_FOUND outside the principal's org/environment, else `notQueued`.
@@ -64,6 +67,9 @@ async function readQueuedMessage(
   messageId: string,
   notQueued: "NOT_CANCELLABLE" | "NOT_RESCHEDULABLE",
 ) {
+  if (!UUID_PATTERN.test(messageId)) {
+    throw new MessageLifecycleError("MESSAGE_NOT_FOUND");
+  }
   const [row] = await db
     .select({
       attemptCount: messages.attemptCount,
@@ -101,6 +107,7 @@ export async function rescheduleEmail(input: {
   principal: ApiKeyPrincipal;
 }): Promise<MessageDetailRecord> {
   const now = input.now ?? new Date();
+  await requireSendPermission(input.principal);
   let scheduledAt: Date | null;
   try {
     scheduledAt = parseRescheduledAt(input.payload, now);
@@ -111,7 +118,6 @@ export async function rescheduleEmail(input: {
     throw error;
   }
 
-  await requireSendPermission(input.principal);
   const row = await readQueuedMessage(input.principal, input.messageId, "NOT_RESCHEDULABLE");
   // Guard on the state we read: if the worker claimed the message or another
   // request rescheduled or cancelled it meanwhile, the update misses.

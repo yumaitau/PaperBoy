@@ -38,6 +38,11 @@ test("share tokens round-trip and expire", () => {
   );
   assert.equal(verifyShareToken({ key, now, token: "bogus" }), null);
   assert.equal(verifyShareToken({ key, now, token: `${token}.` }), null);
+  const [prefix, payload, sig] = token.split(".");
+  assert.equal(
+    verifyShareToken({ key, now, token: `${prefix}.${payload}=.${sig}` }),
+    null,
+  );
   assert.throws(() =>
     createShareToken({ expiresInSeconds: Number.NaN, key, now, subject: { messageId } }),
   );

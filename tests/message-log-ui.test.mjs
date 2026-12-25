@@ -65,10 +65,15 @@ test("emails log shows subject in the list and body in the drawer", async () => 
 test("delivery log query params parse search, sort, and page", () => {
   assert.equal(parseMessageLogQuery("  ticket 118  "), "ticket 118");
   assert.equal(parseMessageLogQuery(""), undefined);
+  assert.equal(parseMessageLogQuery(["a", "b"]), undefined);
   assert.equal(parseMessageLogSort("subject"), "subject");
   assert.equal(parseMessageLogSort("nope"), "created");
+  assert.equal(parseMessageLogSort(["subject"]), "created");
   assert.equal(parseMessageLogOrder("asc"), "asc");
   assert.equal(parseMessageLogOrder("sideways"), "desc");
   assert.equal(parseMessageLogPage("3"), 3);
   assert.equal(parseMessageLogPage("0"), 1);
+  assert.equal(parseMessageLogPage("1e5"), 1);
+  assert.equal(parseMessageLogPage("9999999999999999"), 1);
+  assert.equal(parseMessageLogPage(["3"]), 1);
 });

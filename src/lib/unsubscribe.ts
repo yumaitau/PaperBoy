@@ -68,7 +68,10 @@ export async function unsubscribe(input: {
             when ${emailSuppressions.reason} = 'bounced' then 'bounced'
             else 'unsubscribed'
           end`,
-          updatedAt: now,
+          updatedAt: sql`case
+            when ${emailSuppressions.reason} in ('complained', 'bounced', 'unsubscribed') then ${emailSuppressions.updatedAt}
+            else ${now.getTime()}
+          end`,
         },
         target: [emailSuppressions.orgId, emailSuppressions.email],
       }),

@@ -129,12 +129,17 @@ export function verifyShareToken(input: {
   }
 
   try {
-    const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    const payloadBytes = Buffer.from(payload, "base64url");
+    if (payloadBytes.toString("base64url") !== payload) {
+      return null;
+    }
+    const decoded = JSON.parse(payloadBytes.toString("utf8"));
     const now = Math.floor((input.now ?? new Date()).getTime() / 1000);
 
     if (
       decoded?.v !== 1 ||
       typeof decoded?.exp !== "number" ||
+      !Number.isSafeInteger(decoded.exp) ||
       decoded.exp <= now ||
       !decoded?.sub
     ) {
