@@ -116,3 +116,24 @@ test("unknown logs and cursor errors are explicit", async () => {
   assert.equal((await missing.json()).error.code, "log_not_found");
   assert.equal(badCursor.status, 422);
 });
+
+test("log listing ignores non-integer limit query strings", async () => {
+  const filters = [];
+  const deps = dependencies({
+    services: {
+      get: async () => record,
+      list: async (_received, filter) => {
+        filters.push(filter);
+        return [record];
+      },
+    },
+  });
+  for (const raw of ["1e2", "10.5", "-5", "10abc", "99999999999999999999"]) {
+    const response = await handleListLogsRequest(
+      request(`${logsUrl}?limit=${encodeURIComponent(raw)}`),
+      deps,
+    );
+    assert.equal(response.status, 200);
+  }
+  assert.deepEqual(filters, [{}, {}, {}, {}, {}]);
+});

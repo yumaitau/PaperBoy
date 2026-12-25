@@ -131,21 +131,13 @@ export async function listTemplates(input: {
     .orderBy(asc(emailTemplates.name), asc(emailTemplates.id));
 }
 
-async function readTemplateWithRole(input: {
-  actorUserId: string;
+async function readTemplateRow(input: {
   orgId: string;
   templateId: string;
-}) {
+}): Promise<TemplateRecord> {
   const [row] = await db
-    .select({ ...templateSelection, role: orgMembers.role })
+    .select(templateSelection)
     .from(emailTemplates)
-    .innerJoin(
-      orgMembers,
-      and(
-        eq(orgMembers.orgId, emailTemplates.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
     .where(
       and(
         eq(emailTemplates.id, input.templateId),
@@ -154,11 +146,11 @@ async function readTemplateWithRole(input: {
     )
     .limit(1);
 
-  if (!row || !isOrgRole(row.role)) {
+  if (!row) {
     throw new TemplateError("TEMPLATE_NOT_FOUND");
   }
 
-  return { ...row, role: row.role };
+  return row;
 }
 
 export async function getTemplate(input: {
@@ -166,11 +158,13 @@ export async function getTemplate(input: {
   orgId: string;
   templateId: string;
 }): Promise<TemplateRecord> {
+  await requireOrganizationPermission({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+    permission: "templates.read",
+  });
   requireTemplateId(input.templateId);
-  const row = await readTemplateWithRole(input);
-  requirePermission(row.role, "templates.read");
-  const { role: _role, ...template } = row;
-  return template;
+  return readTemplateRow(input);
 }
 
 // D1 has no row locks: version-guarded writes retry when a concurrent edit wins.
@@ -182,12 +176,16 @@ export async function updateTemplate(input: {
   payload: unknown;
   templateId: string;
 }): Promise<TemplateRecord> {
+  await requireOrganizationPermission({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+    permission: "templates.update",
+  });
   requireTemplateId(input.templateId);
 
   try {
     for (let attempt = 0; attempt < TEMPLATE_WRITE_ATTEMPTS; attempt += 1) {
-      const current = await readTemplateWithRole(input);
-      requirePermission(current.role, "templates.update");
+      const current = await readTemplateRow(input);
       const definition = parseUpdateTemplateInput(input.payload, current);
       const [updated] = await db
         .update(emailTemplates)
@@ -231,13 +229,16 @@ export async function publishTemplate(input: {
   orgId: string;
   templateId: string;
 }): Promise<TemplateRecord> {
+  await requireOrganizationPermission({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+    permission: "templates.update",
+  });
   requireTemplateId(input.templateId);
   const now = input.now ?? new Date();
 
   for (let attempt = 0; attempt < TEMPLATE_WRITE_ATTEMPTS; attempt += 1) {
-    const current = await readTemplateWithRole(input);
-    requirePermission(current.role, "templates.update");
-    const { role: _role, ...template } = current;
+    const template = await readTemplateRow(input);
     if (template.status === "published") {
       return template;
     }
@@ -273,12 +274,13 @@ export async function duplicateTemplate(input: {
   orgId: string;
   templateId: string;
 }): Promise<TemplateRecord> {
-  requireTemplateId(input.templateId);
-  const source = await getTemplate(input);
   await requireOrganizationPermission({
-    ...input,
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
     permission: "templates.create",
   });
+  requireTemplateId(input.templateId);
+  const source = await readTemplateRow(input);
 
   try {
     for (let attempt = 0; attempt < 10; attempt += 1) {
@@ -340,9 +342,12 @@ export async function deleteTemplate(input: {
   orgId: string;
   templateId: string;
 }): Promise<void> {
+  await requireOrganizationPermission({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+    permission: "templates.delete",
+  });
   requireTemplateId(input.templateId);
-  const current = await readTemplateWithRole(input);
-  requirePermission(current.role, "templates.delete");
   const deleted = await db
     .delete(emailTemplates)
     .where(

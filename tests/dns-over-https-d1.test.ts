@@ -78,6 +78,22 @@ test("DoH errors map to node:dns codes so record checks classify them unchanged"
     fetch: fakeFetch({ Answer: [{ data: '"paperboy-verification=abc"', type: 16 }], Status: 0 }).impl,
   });
   expect(await checkDomainDnsRecord(record as never, matched)).toBe("matched");
+
+  for (const malformed of [null, "oops", 42, []]) {
+    const bad = createDohTxtResolver({ fetch: fakeFetch(malformed).impl });
+    const error = await bad("example.com").catch((caught) => caught);
+    expect(error).toBeInstanceOf(DnsLookupError);
+    expect(error.code).toBe("EBADRESP");
+    expect(await checkDomainDnsRecord(record as never, bad)).toBe("error");
+  }
+
+  const sparse = createDohTxtResolver({
+    fetch: fakeFetch({
+      Answer: [null, "junk", { data: '"paperboy-verification=abc"', type: 16 }],
+      Status: 0,
+    }).impl,
+  });
+  expect(await sparse("example.com")).toEqual([["paperboy-verification=abc"]]);
 });
 
 test("TXT presentation strings are unescaped and long DKIM records are rejoined by callers", () => {

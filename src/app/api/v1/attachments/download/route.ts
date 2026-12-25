@@ -5,6 +5,11 @@ import {
   ShareConfigurationError,
 } from "@/lib/message-sharing";
 
+const ERROR_HEADERS = {
+  "Cache-Control": "no-store",
+  "X-Content-Type-Options": "nosniff",
+} as const;
+
 export async function GET(request: Request) {
   const token = new URL(request.url).searchParams.get("token");
 
@@ -16,7 +21,7 @@ export async function GET(request: Request) {
           message: "This download link is invalid or expired.",
         },
       },
-      { headers: { "Cache-Control": "no-store" }, status: 404 },
+      { headers: ERROR_HEADERS, status: 404 },
     );
   }
 
@@ -32,7 +37,7 @@ export async function GET(request: Request) {
             message: "This download link is invalid or expired.",
           },
         },
-        { headers: { "Cache-Control": "no-store" }, status: 404 },
+        { headers: ERROR_HEADERS, status: 404 },
       );
     }
 
@@ -45,7 +50,7 @@ export async function GET(request: Request) {
               "The operator must configure PAPERBOY_SHARE_SIGNING_KEY to enable attachment downloads.",
           },
         },
-        { headers: { "Cache-Control": "no-store" }, status: 503 },
+        { headers: ERROR_HEADERS, status: 503 },
       );
     }
 
@@ -57,7 +62,7 @@ export async function GET(request: Request) {
           message: "Attachment storage is unavailable.",
         },
       },
-      { headers: { "Cache-Control": "no-store" }, status: 503 },
+      { headers: ERROR_HEADERS, status: 503 },
     );
   }
 }

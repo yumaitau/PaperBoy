@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { count, eq } from "drizzle-orm";
 import type { LocalDatabase } from "../src/db/local";
-import { apiKeys, audiences, contacts, emailSuppressions, messages } from "../src/db/schema";
+import { audiences, contacts, emailSuppressions, messages, apiKeys } from "../src/db/schema";
+import { createAudience, createContact, updateContact } from "../src/lib/audiences";
 import { generateApiKey } from "../src/lib/api-key-crypto";
 import { AuthorizationError } from "../src/lib/authorization";
 import { EmailError } from "../src/lib/email-core";
@@ -272,4 +273,64 @@ test("large suppression imports stay under D1 parameter limits and unsubscribe c
   });
   const [late] = await local.db.select().from(contacts).where(eq(contacts.email, "late@bulk.example"));
   expect(late!.unsubscribedAt?.getTime()).toBe(now.getTime());
+});
+
+test("getSuppression rejects non-members before lookup and updateContact honors existing unsubscribe suppressions", async () => {
+  const orgId = crypto.randomUUID();
+  const otherOrgId = crypto.randomUUID();
+  const adminId = crypto.randomUUID();
+  const outsiderId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [
+      { orgId, role: "admin", userId: adminId },
+      { orgId: otherOrgId, role: "admin", userId: outsiderId },
+    ],
+    orgs: [orgId, otherOrgId],
+  });
+
+  const nonMemberError = await rejection(
+    getSuppression({
+      actorUserId: outsiderId,
+      orgId,
+      suppressionId: "not-even-a-uuid",
+    }),
+  );
+  expect(
+    nonMemberError instanceof SuppressionError &&
+      nonMemberError.code === "MEMBERSHIP_REQUIRED",
+  ).toBe(true);
+
+  const audience = await createAudience({
+    actorUserId: adminId,
+    orgId,
+    payload: { name: "Updates" },
+  });
+  expect(audience.contactCount).toBe(0);
+  expect(audience.activeContactCount).toBe(0);
+
+  const contact = await createContact({
+    actorUserId: adminId,
+    audienceId: audience.id,
+    orgId,
+    payload: { email: "fresh@example.net" },
+  });
+  expect(contact.unsubscribedAt).toBeNull();
+
+  await createSuppression({
+    actorUserId: adminId,
+    orgId,
+    payload: { email: "opted-out@example.net", reason: "unsubscribed" },
+  });
+
+  const movedAt = new Date("2026-09-02T00:00:00.000Z");
+  const moved = await updateContact({
+    actorUserId: adminId,
+    audienceId: audience.id,
+    contactId: contact.id,
+    now: movedAt,
+    orgId,
+    payload: { email: "opted-out@example.net" },
+  });
+  expect(moved.email).toBe("opted-out@example.net");
+  expect(moved.unsubscribedAt?.toISOString()).toBe(movedAt.toISOString());
 });

@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { LocalDatabase } from "../src/db/local";
 import { emailTemplates } from "../src/db/schema";
+import { AuthorizationError } from "../src/lib/authorization";
 import {
   createTemplate,
+  deleteTemplate,
   duplicateTemplate,
+  getTemplate,
   publishTemplate,
   updateTemplate,
 } from "../src/lib/templates";
@@ -81,4 +84,47 @@ test("duplicateTemplate keeps valid UTF-16 when truncating emoji names at 120 ch
   });
   expect(copy.name.length).toBeLessThanOrEqual(120);
   expect(copy.name.isWellFormed()).toBe(true);
+});
+
+test("template read and mutation helpers enforce membership and role permissions before ID lookup", async () => {
+  const memberId = crypto.randomUUID();
+  const outsiderId = crypto.randomUUID();
+  const otherOrgId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [
+      { orgId, role: "member", userId: memberId },
+      { orgId: otherOrgId, role: "admin", userId: outsiderId },
+    ],
+    orgs: [otherOrgId],
+  });
+
+  const fakeId = "not-a-uuid";
+  await expect(
+    getTemplate({ actorUserId: outsiderId, orgId, templateId: fakeId }),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+  await expect(
+    updateTemplate({ actorUserId: outsiderId, orgId, payload: { subject: "X" }, templateId: fakeId }),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+  await expect(
+    publishTemplate({ actorUserId: outsiderId, orgId, templateId: fakeId }),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+  await expect(
+    duplicateTemplate({ actorUserId: outsiderId, orgId, templateId: fakeId }),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+  await expect(
+    deleteTemplate({ actorUserId: outsiderId, orgId, templateId: fakeId }),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+
+  await expect(
+    updateTemplate({ actorUserId: memberId, orgId, payload: { subject: "X" }, templateId: fakeId }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  await expect(
+    publishTemplate({ actorUserId: memberId, orgId, templateId: fakeId }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  await expect(
+    duplicateTemplate({ actorUserId: memberId, orgId, templateId: fakeId }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  await expect(
+    deleteTemplate({ actorUserId: memberId, orgId, templateId: fakeId }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
 });

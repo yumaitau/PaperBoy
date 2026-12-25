@@ -220,7 +220,7 @@ export async function createAudience(input: {
       .values({ ...definition, createdAt: now, orgId: input.orgId, updatedAt: now })
       .returning(audienceSelection);
     if (!created) throw new AudienceError("AUDIENCE_NOT_FOUND");
-    return audienceRecord(created);
+    return audienceRecord(created, { activeContactCount: 0, contactCount: 0 });
   } catch (error) {
     if (isUniqueViolation(error)) throw new AudienceError("AUDIENCE_EXISTS");
     throw error;
@@ -363,10 +363,43 @@ export async function updateContact(input: {
   requireId(input.contactId, "CONTACT_NOT_FOUND");
   await readAudience(input);
   const changes = parseUpdateContactInput(input.payload);
+  const now = input.now ?? new Date();
   try {
+    if (changes.email !== undefined) {
+      const [updatedRows, suppressedRows] = await db.batch([
+        db
+          .update(contacts)
+          .set({ ...changes, updatedAt: now })
+          .where(
+            and(
+              eq(contacts.id, input.contactId),
+              eq(contacts.audienceId, input.audienceId),
+            ),
+          )
+          .returning(contactSelection),
+        db
+          .update(contacts)
+          .set({
+            unsubscribedAt: sql`coalesce(${contacts.unsubscribedAt}, ${now.getTime()})`,
+            updatedAt: now,
+          })
+          .where(
+            and(
+              eq(contacts.id, input.contactId),
+              eq(contacts.audienceId, input.audienceId),
+              sql`exists (select 1 from ${emailSuppressions} where ${emailSuppressions.orgId} = ${input.orgId} and ${emailSuppressions.email} = ${changes.email} and ${emailSuppressions.reason} = 'unsubscribed')`,
+            ),
+          )
+          .returning(contactSelection),
+      ]);
+      const updated = suppressedRows[0] ?? updatedRows[0];
+      if (!updated) throw new AudienceError("CONTACT_NOT_FOUND");
+      return updated;
+    }
+
     const [updated] = await db
       .update(contacts)
-      .set({ ...changes, updatedAt: input.now ?? new Date() })
+      .set({ ...changes, updatedAt: now })
       .where(
         and(
           eq(contacts.id, input.contactId),

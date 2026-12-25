@@ -13,7 +13,7 @@ export function attachmentDownloadResponse(attachment: {
   filename: string;
 }): Response {
   const filename = attachment.filename.toWellFormed().replace(/[\u0000-\u001f\u007f]/g, "") || "attachment";
-  const fallback = filename.replace(/[^\x20-\x7e]|["\\]/g, "_");
+  const fallback = filename.replace(/[^\x20-\x7e]|["\\/]/g, "_");
   const encoded = encodeURIComponent(filename).replace(
     /['()*]/g,
     (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
@@ -22,6 +22,7 @@ export function attachmentDownloadResponse(attachment: {
     headers: {
       "Cache-Control": "private, max-age=3600",
       "Content-Disposition": `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`,
+      "Content-Security-Policy": "default-src 'none'; sandbox",
       "Content-Type": safeContentType(attachment.contentType),
       "X-Content-Type-Options": "nosniff",
     },

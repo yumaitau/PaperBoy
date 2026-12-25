@@ -10,6 +10,7 @@ for (const filename of ["report.txt", "文件.txt", "résumé 📄.pdf", "100% (
     assert.equal(await response.text(), "attachment bytes");
     assert.equal(response.headers.get("Content-Type"), "application/octet-stream");
     assert.equal(response.headers.get("Cache-Control"), "private, max-age=3600");
+    assert.equal(response.headers.get("Content-Security-Policy"), "default-src 'none'; sandbox");
     assert.equal(response.headers.get("X-Content-Type-Options"), "nosniff");
     const disposition = response.headers.get("Content-Disposition");
     assert.match(disposition, /^attachment; filename="[\x20-\x21\x23-\x5b\x5d-\x7e]+"; filename\*=UTF-8''[A-Za-z0-9!#$&+.^_`|~%\-]+$/);
@@ -20,7 +21,10 @@ for (const filename of ["report.txt", "文件.txt", "résumé 📄.pdf", "100% (
   });
 }
 
-test("ASCII downloads retain a readable fallback name", () => {
+test("ASCII downloads retain a readable fallback name and sanitize slashes", () => {
   const response = attachmentDownloadResponse({ bytes: new Uint8Array(), contentType: "text/plain", filename: "report.txt" });
   assert.equal(response.headers.get("Content-Disposition"), "attachment; filename=\"report.txt\"; filename*=UTF-8''report.txt");
+
+  const withSlash = attachmentDownloadResponse({ bytes: new Uint8Array(), contentType: "text/plain", filename: "q1/report.txt" });
+  assert.equal(withSlash.headers.get("Content-Disposition"), "attachment; filename=\"q1_report.txt\"; filename*=UTF-8''q1%2Freport.txt");
 });

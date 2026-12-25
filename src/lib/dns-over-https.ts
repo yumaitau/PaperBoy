@@ -125,15 +125,28 @@ export function createDohTxtResolver(
       throw new DnsLookupError("EBADRESP", hostname);
     }
 
+    if (!body || typeof body !== "object") {
+      throw new DnsLookupError("EBADRESP", hostname);
+    }
+
     const status = typeof body.Status === "number" ? body.Status : -1;
     if (status !== 0) {
-      throw new DnsLookupError(RCODE_ERRORS[status] ?? "EBADRESP", hostname);
+      const code = Object.hasOwn(RCODE_ERRORS, status)
+        ? RCODE_ERRORS[status]
+        : "EBADRESP";
+      throw new DnsLookupError(code, hostname);
     }
 
     const answers = Array.isArray(body.Answer) ? (body.Answer as DohAnswer[]) : [];
     // Answers may include the CNAME chain; keep only TXT records.
     const records = answers
-      .filter((answer) => answer.type === TXT_TYPE && typeof answer.data === "string")
+      .filter(
+        (answer) =>
+          Boolean(answer) &&
+          typeof answer === "object" &&
+          answer.type === TXT_TYPE &&
+          typeof answer.data === "string",
+      )
       .map((answer) => parseTxtData(answer.data as string));
     if (records.length === 0) {
       throw new DnsLookupError("ENODATA", hostname);

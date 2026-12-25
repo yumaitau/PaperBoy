@@ -167,17 +167,15 @@ export async function getSuppression(input: {
   orgId: string;
   suppressionId: string;
 }): Promise<SuppressionRecord> {
+  await requireOrganizationPermission({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+    permission: "suppressions.read",
+  });
   requireSuppressionId(input.suppressionId);
   const [row] = await db
-    .select({ ...suppressionSelection, role: orgMembers.role })
+    .select(suppressionSelection)
     .from(emailSuppressions)
-    .innerJoin(
-      orgMembers,
-      and(
-        eq(orgMembers.orgId, emailSuppressions.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
     .where(
       and(
         eq(emailSuppressions.id, input.suppressionId),
@@ -186,13 +184,11 @@ export async function getSuppression(input: {
     )
     .limit(1);
 
-  if (!row || !isOrgRole(row.role)) {
+  if (!row) {
     throw new SuppressionError("SUPPRESSION_NOT_FOUND");
   }
 
-  requirePermission(row.role, "suppressions.read");
-  const { role: _role, ...suppression } = row;
-  return suppression;
+  return row;
 }
 
 async function requireMembershipRole(input: {

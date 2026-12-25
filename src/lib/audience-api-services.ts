@@ -21,8 +21,8 @@ function actorUserId(
   principal: ApiKeyPrincipal,
   permission: OrgPermission,
 ): string {
-  if (!principal.actorUserId) throw new AudienceError("MEMBERSHIP_REQUIRED");
   requireKeyScope(principal.scopes, permission);
+  if (!principal.actorUserId) throw new AudienceError("MEMBERSHIP_REQUIRED");
   return principal.actorUserId;
 }
 
