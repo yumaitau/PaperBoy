@@ -41,6 +41,9 @@ function sendErrorMessage(error: unknown): string {
   }
 
   if (error instanceof EmailError) {
+    if (error.code === "RECIPIENT_SUPPRESSED") {
+      return "That recipient is on the organisation's suppression list.";
+    }
     return error.issues[0]?.message ?? "Check the recipient and message fields.";
   }
 

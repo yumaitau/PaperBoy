@@ -1,5 +1,6 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
@@ -20,5 +21,6 @@ export async function updateTimeZoneAction(formData: FormData) {
     headers: await headers(),
   });
 
+  revalidatePath("/app", "layout");
   redirect("/app/settings?saved=timezone");
 }

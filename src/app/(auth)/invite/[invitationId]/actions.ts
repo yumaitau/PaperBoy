@@ -1,5 +1,6 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { isOrganizationInvitationId } from "@/lib/organization-invite-access";
 import {
@@ -30,5 +31,6 @@ export async function acceptInvitationFromLinkAction(formData: FormData) {
     throw error;
   }
 
+  revalidatePath("/app", "layout");
   redirect("/app/organization?saved=accepted");
 }

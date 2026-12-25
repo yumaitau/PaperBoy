@@ -79,6 +79,7 @@ export function MessageLogTable({
   const [result, setResult] = useState<MessageDrawerResult | null>(null);
   const [loading, setLoading] = useState(false);
   const closeButton = useRef<HTMLButtonElement>(null);
+  const triggerElement = useRef<HTMLElement | null>(null);
   const requestToken = useRef(0);
 
   const close = useCallback(() => {
@@ -86,6 +87,11 @@ export function MessageLogTable({
     setSelected(null);
     setResult(null);
     setLoading(false);
+    const trigger = triggerElement.current;
+    triggerElement.current = null;
+    if (trigger?.isConnected) {
+      trigger.focus();
+    }
   }, []);
 
   useEffect(() => {
@@ -98,7 +104,12 @@ export function MessageLogTable({
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [close, selected]);
 
-  async function open(row: MessageLogRow) {
+  async function open(row: MessageLogRow, trigger?: HTMLElement | null) {
+    if (trigger) {
+      triggerElement.current = trigger;
+    } else if (document.activeElement instanceof HTMLElement) {
+      triggerElement.current = document.activeElement;
+    }
     const token = requestToken.current + 1;
     requestToken.current = token;
     setSelected(row);
@@ -124,7 +135,7 @@ export function MessageLogTable({
   ) {
     if (event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
-    void open(row);
+    void open(row, event.currentTarget);
   }
 
   if (rows.length === 0) {
@@ -180,7 +191,7 @@ export function MessageLogTable({
                 aria-label={`Open ${row.subject || "email"}`}
                 className="message-log-row"
                 key={row.id}
-                onClick={() => void open(row)}
+                onClick={(event) => void open(row, event.currentTarget)}
                 onKeyDown={(event) => openFromKeyboard(event, row)}
                 tabIndex={0}
               >

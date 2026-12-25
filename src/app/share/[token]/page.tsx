@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { PaperboyLogo } from "@/components/brand/paperboy-logo";
 import { MessageStatusError } from "@/lib/message-status-core";
 import { getSharedEmail } from "@/lib/message-sharing";
+import { ShareConfigurationError } from "@/lib/share-links";
 import { templateBrowserPreviewDocument } from "@/lib/template-browser-preview";
 
 export const metadata: Metadata = {
@@ -17,7 +18,12 @@ async function sharedEmail(token: string) {
   try {
     return await getSharedEmail({ token });
   } catch (error) {
-    if (error instanceof MessageStatusError) return null;
+    if (
+      error instanceof MessageStatusError ||
+      error instanceof ShareConfigurationError
+    ) {
+      return null;
+    }
     throw error;
   }
 }

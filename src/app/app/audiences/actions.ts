@@ -39,6 +39,7 @@ function message(error: unknown): string {
   }
   if (error instanceof SegmentError) {
     switch (error.code) {
+      case "CSV_TOO_LARGE": return "CSV files must not exceed 1 MiB.";
       case "SEGMENT_EXISTS": return "A segment with that name already exists.";
       case "SEGMENT_NOT_FOUND": return "That segment is no longer available.";
       case "VALIDATION_ERROR": return error.issues[0]?.message ?? "Check the segment name.";
@@ -64,48 +65,55 @@ async function context() {
 }
 
 export async function createAudienceAction(formData: FormData) {
+  const actor = await context();
   let created: Awaited<ReturnType<typeof createAudience>>;
   try {
     created = await createAudience({
-      ...(await context()),
+      ...actor,
       payload: { name: formData.get("name") },
     });
   } catch (error) {
     errorRedirect(error, null);
   }
   revalidatePath("/app/audiences");
+  revalidatePath("/app/broadcasts");
   redirect(destination(created.id, { saved: "audience-created" }));
 }
 
 export async function updateAudienceAction(formData: FormData) {
+  const actor = await context();
   const audienceId = String(formData.get("audienceId") ?? "");
   try {
     await updateAudience({
-      ...(await context()),
+      ...actor,
       audienceId,
       payload: { name: formData.get("name") },
     });
   } catch (error) { errorRedirect(error, audienceId); }
   revalidatePath("/app/audiences");
+  revalidatePath("/app/broadcasts");
   redirect(destination(audienceId, { saved: "audience-updated" }));
 }
 
 export async function deleteAudienceAction(formData: FormData) {
+  const actor = await context();
   const audienceId = String(formData.get("audienceId") ?? "");
   if (formData.get("confirm") !== "yes") {
     redirect(destination(audienceId, { error: "Confirm audience and contact deletion." }));
   }
-  try { await deleteAudience({ ...(await context()), audienceId }); }
+  try { await deleteAudience({ ...actor, audienceId }); }
   catch (error) { errorRedirect(error, audienceId); }
   revalidatePath("/app/audiences");
+  revalidatePath("/app/broadcasts");
   redirect(destination(null, { saved: "audience-deleted" }));
 }
 
 export async function createContactAction(formData: FormData) {
+  const actor = await context();
   const audienceId = String(formData.get("audienceId") ?? "");
   try {
     await createContact({
-      ...(await context()),
+      ...actor,
       audienceId,
       payload: { email: formData.get("email"), name: formData.get("name") },
     });
@@ -115,10 +123,11 @@ export async function createContactAction(formData: FormData) {
 }
 
 export async function updateContactAction(formData: FormData) {
+  const actor = await context();
   const audienceId = String(formData.get("audienceId") ?? "");
   try {
     await updateContact({
-      ...(await context()),
+      ...actor,
       audienceId,
       contactId: String(formData.get("contactId") ?? ""),
       payload: { email: formData.get("email"), name: formData.get("name") },
@@ -129,13 +138,14 @@ export async function updateContactAction(formData: FormData) {
 }
 
 export async function deleteContactAction(formData: FormData) {
+  const actor = await context();
   const audienceId = String(formData.get("audienceId") ?? "");
   if (formData.get("confirm") !== "yes") {
     redirect(destination(audienceId, { error: "Confirm contact deletion." }));
   }
   try {
     await deleteContact({
-      ...(await context()),
+      ...actor,
       audienceId,
       contactId: String(formData.get("contactId") ?? ""),
     });
@@ -145,6 +155,7 @@ export async function deleteContactAction(formData: FormData) {
 }
 
 export async function deleteUnsubscribedContactsAction(formData: FormData) {
+  const actor = await context();
   const audienceId = String(formData.get("audienceId") ?? "");
   if (formData.get("confirm") !== "yes") {
     redirect(destination(audienceId, { error: "Confirm unsubscribed contact deletion." }));
@@ -164,7 +175,7 @@ export async function deleteUnsubscribedContactsAction(formData: FormData) {
   }
   let result: Awaited<ReturnType<typeof deleteUnsubscribedContacts>>;
   try {
-    result = await deleteUnsubscribedContacts({ ...(await context()), audienceId });
+    result = await deleteUnsubscribedContacts({ ...actor, audienceId });
   } catch (error) { errorRedirect(error, audienceId); }
   revalidatePath("/app/audiences");
   redirect(
@@ -176,6 +187,7 @@ export async function deleteUnsubscribedContactsAction(formData: FormData) {
 }
 
 export async function importContactsAction(formData: FormData) {
+  const actor = await context();
   const audienceId = String(formData.get("audienceId") ?? "");
   const upload = formData.get("csv");
   let result: Awaited<ReturnType<typeof importContacts>>;
@@ -194,7 +206,7 @@ export async function importContactsAction(formData: FormData) {
         { field: "csv", message: "CSV files must be valid UTF-8 text." },
       ]);
     }
-    result = await importContacts({ ...(await context()), audienceId, csv });
+    result = await importContacts({ ...actor, audienceId, csv });
   } catch (error) { errorRedirect(error, audienceId); }
   revalidatePath("/app/audiences");
   redirect(
@@ -208,8 +220,9 @@ export async function importContactsAction(formData: FormData) {
 }
 
 export async function createSegmentAction(formData: FormData) {
+  const actor = await context();
   try {
-    await createSegment({ ...(await context()), payload: { name: formData.get("name") } });
+    await createSegment({ ...actor, payload: { name: formData.get("name") } });
   } catch (error) {
     errorRedirect(error, null);
   }
@@ -218,12 +231,13 @@ export async function createSegmentAction(formData: FormData) {
 }
 
 export async function deleteSegmentAction(formData: FormData) {
+  const actor = await context();
   if (formData.get("confirm") !== "yes") {
     redirect(destination(null, { error: "Confirm segment deletion." }));
   }
   try {
     await deleteSegment({
-      ...(await context()),
+      ...actor,
       segmentId: String(formData.get("segmentId") ?? ""),
     });
   } catch (error) {

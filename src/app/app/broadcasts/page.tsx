@@ -31,6 +31,7 @@ const errorMessages: Record<string, string> = {
   "invalid-transition": "That broadcast can no longer make this state change.",
   "not-found": "That broadcast is no longer available.",
   "template-not-found": "That template is no longer available.",
+  "template-not-published": "Publish the template before using it in a broadcast.",
   "unsubscribe-unavailable": "Public unsubscribe signing is not configured.",
   validation: "Check the broadcast name, sender, audience, template, and schedule.",
 };

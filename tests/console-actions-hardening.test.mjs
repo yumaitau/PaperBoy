@@ -1,0 +1,87 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+test("console server actions and pages enforce auth, size caps, revalidation, and accessibility", async () => {
+  const [
+    sharePage,
+    previewActions,
+    settingsActions,
+    inviteActions,
+    orgActions,
+    orgPage,
+    audienceActions,
+    broadcastActions,
+    broadcastPage,
+    sendActions,
+    logActions,
+    logTable,
+  ] = await Promise.all([
+    readFile(new URL("../src/app/share/[token]/page.tsx", import.meta.url), "utf8"),
+    readFile(
+      new URL("../src/app/app/templates/[templateId]/preview/actions.ts", import.meta.url),
+      "utf8",
+    ),
+    readFile(new URL("../src/app/app/settings/actions.ts", import.meta.url), "utf8"),
+    readFile(
+      new URL("../src/app/(auth)/invite/[invitationId]/actions.ts", import.meta.url),
+      "utf8",
+    ),
+    readFile(new URL("../src/app/app/organization/actions.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/app/app/organization/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../src/app/app/audiences/actions.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/app/app/broadcasts/actions.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/app/app/broadcasts/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../src/app/app/send/actions.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/app/app/logs/actions.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/app/app/logs/message-log-table.tsx", import.meta.url), "utf8"),
+  ]);
+
+  // Share page catches missing share signing configuration instead of returning 500
+  assert.match(sharePage, /ShareConfigurationError/);
+
+  // Template preview authenticates and checks byte size before JSON.parse
+  const previewFn = previewActions.slice(
+    previewActions.indexOf("export async function previewTemplateAction"),
+  );
+  const authIdx = previewFn.indexOf("requireOrganization()");
+  const sizeIdx = previewFn.indexOf("MAX_TEMPLATE_DATA_BYTES");
+  const parseIdx = previewFn.indexOf("JSON.parse(rawData)");
+  assert.ok(authIdx > 0 && sizeIdx > authIdx && parseIdx > sizeIdx);
+
+  // Settings and invite-accept actions revalidate app layout
+  assert.match(settingsActions, /revalidatePath\("\/app", "layout"\)/);
+  assert.match(inviteActions, /revalidatePath\("\/app", "layout"\)/);
+
+  // Organization mutations revalidate paths before redirecting
+  assert.match(orgActions, /switchOrganizationAction[\s\S]*revalidatePath\("\/app", "layout"\)/);
+  assert.match(orgActions, /renameOrganizationAction[\s\S]*revalidatePath\("\/app", "layout"\)/);
+  assert.match(orgActions, /updateRateLimitsAction[\s\S]*revalidatePath\("\/app\/organization"\)/);
+  assert.match(orgActions, /updateOpenTrackingAction[\s\S]*revalidatePath\("\/app\/organization"\)/);
+  assert.match(
+    orgActions,
+    /updateDefaultOutboundProviderAction[\s\S]*revalidatePath\("\/app\/send"\)/,
+  );
+
+  // Audience import authenticates before buffering/decoding uploaded file
+  const importSection = audienceActions.slice(
+    audienceActions.indexOf("export async function importContactsAction"),
+  );
+  assert.ok(
+    importSection.indexOf("await context()") < importSection.indexOf("upload.arrayBuffer()"),
+  );
+
+  // Broadcasts and console send surface specific domain errors
+  assert.match(broadcastActions, /TEMPLATE_NOT_PUBLISHED/);
+  assert.match(broadcastPage, /"template-not-published"/);
+  assert.match(broadcastActions, /RECIPIENT_SUPPRESSED/);
+  assert.match(sendActions, /RECIPIENT_SUPPRESSED/);
+
+  // Log dispatch revalidates logs and message drawer restores focus
+  assert.match(logActions, /revalidatePath\("\/app\/logs"\)/);
+  assert.match(logTable, /triggerElement/);
+  assert.match(logTable, /trigger\.focus\(\)/);
+
+  // Organization tables declare column header scope for screen readers
+  assert.doesNotMatch(orgPage, /<th>/);
+});

@@ -47,9 +47,13 @@ function errorCode(error: unknown): string {
   }
 
   if (error instanceof TemplateError) {
-    return error.code === "TEMPLATE_NOT_FOUND"
-      ? "template-not-found"
-      : "validation";
+    if (error.code === "TEMPLATE_NOT_FOUND") {
+      return "template-not-found";
+    }
+    if (error.code === "TEMPLATE_NOT_PUBLISHED") {
+      return "template-not-published";
+    }
+    return "validation";
   }
 
   if (error instanceof UnsubscribeConfigurationError) {
@@ -156,6 +160,7 @@ export async function cancelBroadcastAction(formData: FormData) {
 }
 
 export async function deleteBroadcastAction(formData: FormData) {
+  await requireOrganization();
   if (formData.get("confirm") !== "yes") {
     redirect("/app/broadcasts?error=confirm-delete");
   }
@@ -224,6 +229,9 @@ function testSendErrorMessage(error: unknown): string {
   }
 
   if (error instanceof EmailError) {
+    if (error.code === "RECIPIENT_SUPPRESSED") {
+      return "That recipient is on the organisation's suppression list.";
+    }
     return error.issues[0]?.message ?? "Check the recipient and message fields.";
   }
 

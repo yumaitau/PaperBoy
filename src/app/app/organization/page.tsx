@@ -409,10 +409,10 @@ export default async function OrganizationPage({
           <table className="table">
             <thead>
               <tr>
-                <th>Provider</th>
-                <th>Readiness</th>
-                <th>Capabilities</th>
-                {canManageOutboundProviders ? <th>Connection</th> : null}
+                <th scope="col">Provider</th>
+                <th scope="col">Readiness</th>
+                <th scope="col">Capabilities</th>
+                {canManageOutboundProviders ? <th scope="col">Connection</th> : null}
               </tr>
             </thead>
             <tbody>
@@ -535,10 +535,10 @@ export default async function OrganizationPage({
             <table className="table">
               <thead>
                 <tr>
-                  <th>Domain</th>
-                  <th>Status</th>
-                  <th>Click tracking</th>
-                  {canVerifyDomains ? <th>Action</th> : null}
+                  <th scope="col">Domain</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Click tracking</th>
+                  {canVerifyDomains ? <th scope="col">Action</th> : null}
                 </tr>
               </thead>
               <tbody>
@@ -619,11 +619,11 @@ export default async function OrganizationPage({
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Name</th>
-                    <th>Email</th>
-                    <th>Role</th>
-                    <th>Joined</th>
-                    {canRemove ? <th>Action</th> : null}
+                    <th scope="col">Name</th>
+                    <th scope="col">Email</th>
+                    <th scope="col">Role</th>
+                    <th scope="col">Joined</th>
+                    {canRemove ? <th scope="col">Action</th> : null}
                   </tr>
                 </thead>
                 <tbody>

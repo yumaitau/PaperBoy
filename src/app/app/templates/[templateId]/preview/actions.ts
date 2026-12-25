@@ -2,7 +2,7 @@
 
 import { AuthorizationError } from "@/lib/authorization";
 import { requireOrganization } from "@/lib/session";
-import { TemplateError } from "@/lib/template-core";
+import { MAX_TEMPLATE_DATA_BYTES, TemplateError } from "@/lib/template-core";
 import type { TemplatePreviewState } from "@/lib/template-preview-state";
 import { previewStoredTemplate } from "@/lib/templates";
 
@@ -27,10 +27,18 @@ export async function previewTemplateAction(
   previousState: TemplatePreviewState,
   formData: FormData,
 ): Promise<TemplatePreviewState> {
+  const { organization, session } = await requireOrganization();
   const rawData = formData.get("data");
 
   if (typeof rawData !== "string") {
     return { ...previousState, error: "Provide sample JSON data." };
+  }
+
+  if (Buffer.byteLength(rawData, "utf8") > MAX_TEMPLATE_DATA_BYTES) {
+    return {
+      ...previousState,
+      error: "Sample data must not exceed 256 KiB.",
+    };
   }
 
   let data: unknown;
@@ -40,8 +48,6 @@ export async function previewTemplateAction(
   } catch {
     return { ...previousState, error: "Sample data must be valid JSON." };
   }
-
-  const { organization, session } = await requireOrganization();
 
   try {
     const preview = await previewStoredTemplate({

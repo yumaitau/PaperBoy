@@ -116,6 +116,7 @@ export async function acceptInvitationAction(formData: FormData) {
     redirect(errorLocation(error));
   }
 
+  revalidatePath("/app", "layout");
   redirect("/app/organization?saved=accepted");
 }
 
@@ -131,6 +132,7 @@ export async function switchOrganizationAction(formData: FormData) {
     redirect(errorLocation(error));
   }
 
+  revalidatePath("/app", "layout");
   redirect("/app/organization");
 }
 
@@ -147,6 +149,7 @@ export async function renameOrganizationAction(formData: FormData) {
     redirect(errorLocation(error));
   }
 
+  revalidatePath("/app", "layout");
   redirect("/app/organization?saved=renamed");
 }
 
@@ -163,6 +166,7 @@ export async function removeMemberAction(formData: FormData) {
     redirect(errorLocation(error));
   }
 
+  revalidatePath("/app/organization");
   redirect("/app/organization?saved=removed");
 }
 
@@ -192,6 +196,7 @@ export async function updateRateLimitsAction(formData: FormData) {
     redirect(errorLocation(error));
   }
 
+  revalidatePath("/app/organization");
   redirect("/app/organization?saved=rate-limits");
 }
 
@@ -208,6 +213,7 @@ export async function updateOpenTrackingAction(formData: FormData) {
     redirect(errorLocation(error));
   }
 
+  revalidatePath("/app/organization");
   redirect("/app/organization?saved=open-tracking");
 }
 
@@ -224,6 +230,9 @@ export async function updateDefaultOutboundProviderAction(formData: FormData) {
     redirect(errorLocation(error));
   }
 
+  revalidatePath("/app/organization");
+  revalidatePath("/app/send");
+  revalidatePath("/app/broadcasts");
   redirect("/app/organization?saved=outbound-provider");
 }
 
@@ -248,6 +257,9 @@ export async function updateDomainOutboundProviderAction(formData: FormData) {
     redirect(errorLocation(error));
   }
 
+  revalidatePath("/app/organization");
+  revalidatePath("/app/send");
+  revalidatePath("/app/broadcasts");
   redirect("/app/organization?saved=domain-provider");
 }
 

@@ -58,57 +58,71 @@ export function AuthForm({
     const email = String(formData.get("email"));
     const password = String(formData.get("password"));
 
-    const result =
-      mode === "sign-in"
-        ? await authClient.signIn.email({ callbackURL, email, password })
-        : await authClient.signUp.email({
-            callbackURL,
-            email,
-            password,
-            name: String(formData.get("name")),
-            timezone: browserTimeZone(),
-          });
+    try {
+      const result =
+        mode === "sign-in"
+          ? await authClient.signIn.email({ callbackURL, email, password })
+          : await authClient.signUp.email({
+              callbackURL,
+              email,
+              password,
+              name: String(formData.get("name")),
+              timezone: browserTimeZone(),
+            });
 
-    if (result.error) {
+      if (result.error) {
+        setError(
+          mode === "sign-in"
+            ? "Email or password is incorrect."
+            : "We could not create that account. Try signing in or use a different email.",
+        );
+        setIsPending(false);
+        return;
+      }
+
+      if (
+        mode === "sign-in" &&
+        result.data &&
+        "twoFactorRedirect" in result.data &&
+        result.data.twoFactorRedirect
+      ) {
+        const twoFactorUrl =
+          callbackURL && callbackURL !== "/app"
+            ? `/two-factor?callbackURL=${encodeURIComponent(callbackURL)}`
+            : "/two-factor";
+        window.location.replace(twoFactorUrl);
+        return;
+      }
+
+      window.location.replace(callbackURL);
+    } catch {
       setError(
         mode === "sign-in"
-          ? "Email or password is incorrect."
-          : "We could not create that account. Try signing in or use a different email.",
+          ? "Sign-in could not be completed. Check your connection and try again."
+          : "We could not create that account. Check your connection and try again.",
       );
       setIsPending(false);
-      return;
     }
-
-    if (
-      mode === "sign-in" &&
-      result.data &&
-      "twoFactorRedirect" in result.data &&
-      result.data.twoFactorRedirect
-    ) {
-      const twoFactorUrl =
-        callbackURL && callbackURL !== "/app"
-          ? `/two-factor?callbackURL=${encodeURIComponent(callbackURL)}`
-          : "/two-factor";
-      window.location.replace(twoFactorUrl);
-      return;
-    }
-
-    window.location.replace(callbackURL);
   }
 
   async function handlePasskeySignIn() {
     setError(null);
     setIsPending(true);
-    const result = await authClient.signIn.passkey();
-    if (result.error) {
-      setError(
-        result.error.message ||
-          "Passkey sign-in was cancelled or could not be verified.",
-      );
+    try {
+      const result = await authClient.signIn.passkey();
+      if (result.error) {
+        setError(
+          result.error.message ||
+            "Passkey sign-in was cancelled or could not be verified.",
+        );
+        setIsPending(false);
+        return;
+      }
+      window.location.replace(callbackURL);
+    } catch {
+      setError("Passkey sign-in was cancelled or could not be verified.");
       setIsPending(false);
-      return;
     }
-    window.location.replace(callbackURL);
   }
 
   return (

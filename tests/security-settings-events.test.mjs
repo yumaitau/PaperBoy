@@ -66,4 +66,126 @@ for (const name of ["changePassword", "addPasskey"]) {
     assert.match(status, name === "changePassword" ? /Password changed/ : /Passkey added/);
     if (name === "addPasskey") assert.deepEqual(passkeys, [passkey]);
   });
+
+  test(`${name} resets pending state and reports error when authClient rejects`, async () => {
+    let pending = false;
+    let errorMessage = null;
+    const form = { reset() {} };
+    const fields = new Map([
+      ["currentPassword", "old-password"],
+      ["newPassword", "new-password"],
+      ["confirmPassword", "new-password"],
+      ["name", "Work laptop"],
+    ]);
+    const submit = handler(name, {
+      authClient: {
+        changePassword: () => Promise.reject(new Error("offline")),
+        passkey: { addPasskey: () => Promise.reject(new Error("NotAllowedError")) },
+      },
+      begin() {
+        pending = true;
+      },
+      setError(message) {
+        errorMessage = message;
+      },
+      setIsPending(value) {
+        pending = value;
+      },
+      setStatus() {
+        assert.fail("unexpected status");
+      },
+      setPasskeys() {
+        assert.fail("unexpected passkeys update");
+      },
+      FormData: class {
+        get(key) {
+          return fields.get(key);
+        }
+      },
+    });
+    await submit({ preventDefault() {}, currentTarget: form });
+    assert.equal(pending, false);
+    assert.ok(errorMessage && errorMessage.length > 0);
+  });
 }
+
+function handlerFromFile(relativePath, name, bindings) {
+  const fileSource = ts.createSourceFile(
+    relativePath,
+    readFileSync(new URL(relativePath, import.meta.url), "utf8"),
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
+  let declaration;
+  function visit(node) {
+    if (ts.isFunctionDeclaration(node) && node.name?.text === name) {
+      declaration = node;
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(fileSource);
+  assert.ok(declaration, `Missing ${name} handler in ${relativePath}`);
+  const { outputText } = ts.transpileModule(declaration.getText(fileSource), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  });
+  return new Function(...Object.keys(bindings), `${outputText}; return ${name};`)(
+    ...Object.values(bindings),
+  );
+}
+
+test("AuthForm and TwoFactorForm reset pending state when authClient throws", async () => {
+  for (const scenario of [
+    {
+      file: "../src/components/auth-form.tsx",
+      name: "handleSubmit",
+      invoke: (fn) => fn({ preventDefault() {}, currentTarget: {} }),
+    },
+    {
+      file: "../src/components/auth-form.tsx",
+      name: "handlePasskeySignIn",
+      invoke: (fn) => fn(),
+    },
+    {
+      file: "../src/components/two-factor-form.tsx",
+      name: "handleSubmit",
+      invoke: (fn) => fn({ preventDefault() {}, currentTarget: {} }),
+    },
+  ]) {
+    let pending = false;
+    let errorMessage = null;
+    const fn = handlerFromFile(scenario.file, scenario.name, {
+      authClient: {
+        signIn: {
+          email: () => Promise.reject(new Error("network down")),
+          passkey: () => Promise.reject(new Error("WebAuthn cancelled")),
+        },
+        signUp: {
+          email: () => Promise.reject(new Error("network down")),
+        },
+        twoFactor: {
+          verifyTotp: () => Promise.reject(new Error("network down")),
+          verifyBackupCode: () => Promise.reject(new Error("network down")),
+        },
+      },
+      browserTimeZone: () => "UTC",
+      callbackURL: "/app",
+      method: "totp",
+      mode: "sign-in",
+      setError(message) {
+        errorMessage = message;
+      },
+      setIsPending(value) {
+        pending = value;
+      },
+      FormData: class {
+        get(key) {
+          return key === "code" ? "123456" : "user@example.com";
+        }
+      },
+    });
+    await scenario.invoke(fn);
+    assert.equal(pending, false, `${scenario.file}:${scenario.name} stuck pending`);
+    assert.ok(errorMessage && errorMessage.length > 0);
+  }
+});

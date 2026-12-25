@@ -1,5 +1,6 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { AuthorizationError, can } from "@/lib/authorization";
 import {
@@ -152,7 +153,7 @@ export async function getMessageDrawerAction(
 }
 
 export async function sendQueuedMessagesAction(): Promise<void> {
-  const { organization, session } = await requireOrganization();
+  const { organization } = await requireOrganization();
   if (!can(organization.role, "messages.send")) {
     redirect("/app/logs?status=queued&error=forbidden");
   }
@@ -167,6 +168,7 @@ export async function sendQueuedMessagesAction(): Promise<void> {
     redirect("/app/logs?status=queued&error=send");
   }
 
+  revalidatePath("/app/logs");
   const query = new URLSearchParams({
     dispatched: String(result.dispatched),
     remaining: String(result.remaining),

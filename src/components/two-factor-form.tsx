@@ -21,28 +21,35 @@ export function TwoFactorForm({
     const form = new FormData(event.currentTarget);
     const code = String(form.get("code")).trim();
     const trustDevice = form.get("trustDevice") === "on";
-    const result =
-      method === "totp"
-        ? await authClient.twoFactor.verifyTotp({ code, trustDevice })
-        : await authClient.twoFactor.verifyBackupCode({
-            code,
-            disableSession: false,
-            trustDevice,
-          });
+    try {
+      const result =
+        method === "totp"
+          ? await authClient.twoFactor.verifyTotp({ code, trustDevice })
+          : await authClient.twoFactor.verifyBackupCode({
+              code,
+              disableSession: false,
+              trustDevice,
+            });
 
-    if (result.error) {
+      if (result.error) {
+        setError(
+          result.error.code === "ACCOUNT_TEMPORARILY_LOCKED"
+            ? "Too many failed attempts. This account is temporarily locked for 15 minutes."
+            : method === "totp"
+              ? "That authenticator code is invalid or expired."
+              : "That backup code is invalid or has already been used.",
+        );
+        setIsPending(false);
+        return;
+      }
+
+      window.location.replace(callbackURL);
+    } catch {
       setError(
-        result.error.code === "ACCOUNT_TEMPORARILY_LOCKED"
-          ? "Too many failed attempts. This account is temporarily locked for 15 minutes."
-          : method === "totp"
-            ? "That authenticator code is invalid or expired."
-            : "That backup code is invalid or has already been used.",
+        "Verification could not be completed. Check your connection and try again.",
       );
       setIsPending(false);
-      return;
     }
-
-    window.location.replace(callbackURL);
   }
 
   return (

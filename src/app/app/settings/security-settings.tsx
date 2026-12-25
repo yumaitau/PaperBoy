@@ -65,99 +65,121 @@ export function SecuritySettings({
       return;
     }
 
-    const result = await authClient.changePassword({
-      currentPassword,
-      newPassword,
-      revokeOtherSessions: true,
-    });
-    if (result.error) {
-      setError(
-        result.error.message ||
-          "Password could not be changed. Check your current password.",
-      );
-      setIsPending(false);
-      return;
-    }
+    try {
+      const result = await authClient.changePassword({
+        currentPassword,
+        newPassword,
+        revokeOtherSessions: true,
+      });
+      if (result.error) {
+        setError(
+          result.error.message ||
+            "Password could not be changed. Check your current password.",
+        );
+        return;
+      }
 
-    formElement.reset();
-    setStatus("Password changed. Other signed-in devices were signed out.");
-    setIsPending(false);
+      formElement.reset();
+      setStatus("Password changed. Other signed-in devices were signed out.");
+    } catch {
+      setError("Password could not be changed. Check your connection and try again.");
+    } finally {
+      setIsPending(false);
+    }
   }
 
   async function enableTwoFactor(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     begin();
     const form = new FormData(event.currentTarget);
-    const result = await authClient.twoFactor.enable({
-      issuer: "PaperBoy",
-      method: "totp",
-      password: password(form),
-    });
-    if (result.error || result.data?.method !== "totp") {
-      setError("Two-factor setup could not start. Check your password.");
+    try {
+      const result = await authClient.twoFactor.enable({
+        issuer: "PaperBoy",
+        method: "totp",
+        password: password(form),
+      });
+      if (result.error || result.data?.method !== "totp") {
+        setError("Two-factor setup could not start. Check your password.");
+        return;
+      }
+      setEnrollment({
+        backupCodes: result.data.backupCodes ?? [],
+        totpURI: result.data.totpURI,
+      });
+      setBackupCodes(result.data.backupCodes ?? []);
+      setStatus("Scan the QR code, then verify one authenticator code.");
+    } catch {
+      setError("Two-factor setup could not start. Check your connection and try again.");
+    } finally {
       setIsPending(false);
-      return;
     }
-    setEnrollment({
-      backupCodes: result.data.backupCodes ?? [],
-      totpURI: result.data.totpURI,
-    });
-    setBackupCodes(result.data.backupCodes ?? []);
-    setStatus("Scan the QR code, then verify one authenticator code.");
-    setIsPending(false);
   }
 
   async function confirmTwoFactor(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     begin();
     const form = new FormData(event.currentTarget);
-    const result = await authClient.twoFactor.verifyTotp({
-      code: String(form.get("code")).trim(),
-      trustDevice: false,
-    });
-    if (result.error) {
-      setError("That authenticator code is invalid or expired.");
+    try {
+      const result = await authClient.twoFactor.verifyTotp({
+        code: String(form.get("code")).trim(),
+        trustDevice: false,
+      });
+      if (result.error) {
+        setError("That authenticator code is invalid or expired.");
+        return;
+      }
+      setEnrollment(null);
+      setTwoFactorEnabled(true);
+      setStatus("Two-factor authentication is enabled. Save the recovery codes now.");
+    } catch {
+      setError("Authenticator verification failed. Check your connection and try again.");
+    } finally {
       setIsPending(false);
-      return;
     }
-    setEnrollment(null);
-    setTwoFactorEnabled(true);
-    setStatus("Two-factor authentication is enabled. Save the recovery codes now.");
-    setIsPending(false);
   }
 
   async function disableTwoFactor(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     begin();
-    const result = await authClient.twoFactor.disable({
-      password: password(new FormData(event.currentTarget)),
-    });
-    if (result.error) {
-      setError("Two-factor authentication could not be disabled. Check your password.");
+    const form = new FormData(event.currentTarget);
+    try {
+      const result = await authClient.twoFactor.disable({
+        password: password(form),
+      });
+      if (result.error) {
+        setError("Two-factor authentication could not be disabled. Check your password.");
+        return;
+      }
+      setBackupCodes([]);
+      setEnrollment(null);
+      setTwoFactorEnabled(false);
+      setStatus("Two-factor authentication is disabled.");
+    } catch {
+      setError("Two-factor authentication could not be disabled. Check your connection and try again.");
+    } finally {
       setIsPending(false);
-      return;
     }
-    setBackupCodes([]);
-    setEnrollment(null);
-    setTwoFactorEnabled(false);
-    setStatus("Two-factor authentication is disabled.");
-    setIsPending(false);
   }
 
   async function regenerateBackupCodes(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     begin();
-    const result = await authClient.twoFactor.generateBackupCodes({
-      password: password(new FormData(event.currentTarget)),
-    });
-    if (result.error) {
-      setError("Recovery codes could not be regenerated. Check your password.");
+    const form = new FormData(event.currentTarget);
+    try {
+      const result = await authClient.twoFactor.generateBackupCodes({
+        password: password(form),
+      });
+      if (result.error) {
+        setError("Recovery codes could not be regenerated. Check your password.");
+        return;
+      }
+      setBackupCodes(result.data?.backupCodes ?? []);
+      setStatus("Old recovery codes are invalid. Save this new set now.");
+    } catch {
+      setError("Recovery codes could not be regenerated. Check your connection and try again.");
+    } finally {
       setIsPending(false);
-      return;
     }
-    setBackupCodes(result.data?.backupCodes ?? []);
-    setStatus("Old recovery codes are invalid. Save this new set now.");
-    setIsPending(false);
   }
 
   async function addPasskey(event: FormEvent<HTMLFormElement>) {
@@ -165,21 +187,25 @@ export function SecuritySettings({
     begin();
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
-    const result = await authClient.passkey.addPasskey({
-      name: String(form.get("name")).trim() || undefined,
-    });
-    if (result.error) {
-      setError(
-        result.error.message ||
-          "Passkey registration was cancelled or could not be verified.",
-      );
+    try {
+      const result = await authClient.passkey.addPasskey({
+        name: String(form.get("name")).trim() || undefined,
+      });
+      if (result.error) {
+        setError(
+          result.error.message ||
+            "Passkey registration was cancelled or could not be verified.",
+        );
+        return;
+      }
+      formElement.reset();
+      if (result.data) setPasskeys((current) => [...current, result.data]);
+      setStatus("Passkey added. You can use it from the sign-in page.");
+    } catch {
+      setError("Passkey registration was cancelled or could not be verified.");
+    } finally {
       setIsPending(false);
-      return;
     }
-    formElement.reset();
-    if (result.data) setPasskeys((current) => [...current, result.data]);
-    setStatus("Passkey added. You can use it from the sign-in page.");
-    setIsPending(false);
   }
 
   async function deletePasskey(passkey: PasskeyRecord) {
@@ -187,15 +213,19 @@ export function SecuritySettings({
       passkey.name || getAuthenticatorName(passkey.aaguid) || "this passkey";
     if (!window.confirm(`Delete ${label}? This cannot be undone.`)) return;
     begin();
-    const result = await authClient.passkey.deletePasskey({ id: passkey.id });
-    if (result.error) {
-      setError("The passkey could not be deleted.");
+    try {
+      const result = await authClient.passkey.deletePasskey({ id: passkey.id });
+      if (result.error) {
+        setError("The passkey could not be deleted.");
+        return;
+      }
+      setPasskeys((current) => current.filter((item) => item.id !== passkey.id));
+      setStatus("Passkey deleted.");
+    } catch {
+      setError("The passkey could not be deleted. Check your connection and try again.");
+    } finally {
       setIsPending(false);
-      return;
     }
-    setPasskeys((current) => current.filter((item) => item.id !== passkey.id));
-    setStatus("Passkey deleted.");
-    setIsPending(false);
   }
 
   async function copyBackupCodes() {

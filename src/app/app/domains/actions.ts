@@ -49,7 +49,8 @@ function domainErrorMessage(error: unknown): string {
     return "That domain action is no longer available.";
   }
 
-  if (error instanceof DkimError) {    if (error.code === "CONFIGURATION_INVALID") {
+  if (error instanceof DkimError) {
+    if (error.code === "CONFIGURATION_INVALID") {
       return "The operator must set a valid PAPERBOY_DKIM_ENCRYPTION_KEY before managing DKIM.";
     }
 
@@ -222,6 +223,7 @@ export async function updateDomainClickTrackingAction(formData: FormData) {
     throw error;
   }
 
+  revalidatePath("/app/domains");
   revalidatePath("/app/organization");
   redirect("/app/organization?saved=click-tracking");
 }
