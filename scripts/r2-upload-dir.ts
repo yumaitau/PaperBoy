@@ -14,7 +14,16 @@ import { join, relative } from "node:path";
 const [bucket, root] = process.argv.slice(2);
 const token = process.env.CLOUDFLARE_API_TOKEN;
 const account = process.env.CLOUDFLARE_ACCOUNT_ID;
-if (!bucket || !root || !token || !account) {
+const isCleanValue = (value: string | undefined): value is string =>
+  Boolean(value) &&
+  value!.trim() === value &&
+  !/[\u0000-\u001f\u007f]/.test(value!);
+if (
+  !isCleanValue(bucket) ||
+  !root ||
+  !isCleanValue(token) ||
+  !isCleanValue(account)
+) {
   console.error("usage: cf-vault bun scripts/r2-upload-dir.ts <bucket> <local-dir>");
   process.exit(64);
 }

@@ -10,13 +10,32 @@
  * Note: D1 blocks the database for the duration of an import.
  */
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 
 const [databaseId, file] = process.argv.slice(2);
 const token = process.env.CLOUDFLARE_API_TOKEN;
 const account = process.env.CLOUDFLARE_ACCOUNT_ID;
-if (!databaseId || !file || !token || !account) {
+const isCleanValue = (value: string | undefined): value is string =>
+  Boolean(value) &&
+  value!.trim() === value &&
+  !/[\u0000-\u001f\u007f]/.test(value!);
+if (
+  !isCleanValue(databaseId) ||
+  !file ||
+  !isCleanValue(token) ||
+  !isCleanValue(account)
+) {
   console.error("usage: cf-vault bun scripts/d1-import.ts <database-id> <file.sql>");
+  process.exit(64);
+}
+let isRegularFile = false;
+try {
+  isRegularFile = statSync(file).isFile();
+} catch {
+  isRegularFile = false;
+}
+if (!isRegularFile) {
+  console.error(`file must be an existing regular file: ${file}`);
   process.exit(64);
 }
 

@@ -780,8 +780,12 @@ fn read_json_file(path: &Path) -> Result<Value> {
 }
 
 fn require_path_segment(value: &str, name: &str) -> Result<String> {
-    if value.is_empty() || value.bytes().any(|byte| byte < 0x20 || byte == 0x7f) {
-        anyhow::bail!("{name} must be non-empty and contain no control characters");
+    if value.is_empty()
+        || value == "."
+        || value == ".."
+        || value.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
+    {
+        anyhow::bail!("{name} must be non-empty without dot segments or control characters");
     }
     Ok(encode_path_segment(value))
 }

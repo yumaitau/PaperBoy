@@ -26,14 +26,17 @@ type Config struct {
 
 // Invocation holds the parsed command line for one action.
 type Invocation struct {
-	Resource *Resource
-	Action   *Action
-	Position []string
-	Sets     map[string]string
-	Queries  map[string]string
-	JSONBody string
-	BodyFile string
-	File     string
+	Resource    *Resource
+	Action      *Action
+	Position    []string
+	Sets        map[string]string
+	Queries     map[string]string
+	JSONBody    string
+	BodyFile    string
+	File        string
+	hasJSON     bool
+	hasBodyFile bool
+	hasFile     bool
 }
 
 type usageError struct{ msg string }
@@ -189,10 +192,13 @@ func ParseArgs(args []string) (Config, *Invocation, error) {
 			inv.Queries[k] = v
 		case "json":
 			inv.JSONBody = value
+			inv.hasJSON = true
 		case "body-file":
 			inv.BodyFile = value
+			inv.hasBodyFile = true
 		case "file":
 			inv.File = value
+			inv.hasFile = true
 		case "V", "version":
 			if !hasExplicitValue {
 				return cfg, &Invocation{}, nil
@@ -301,19 +307,25 @@ func (inv *Invocation) validate() error {
 	if len(inv.Queries) > 0 && !inv.Action.HasQuery {
 		return &usageError{msg: "action does not accept --query"}
 	}
-	if inv.JSONBody != "" && inv.BodyFile != "" {
+	if (inv.hasJSON || inv.JSONBody != "") && (inv.hasBodyFile || inv.BodyFile != "") {
 		return &usageError{msg: "use either --json or --body-file, not both"}
 	}
-	if inv.JSONBody != "" && !inv.Action.HasBody {
+	if (inv.hasJSON || inv.JSONBody != "") && !inv.Action.HasBody {
 		return &usageError{msg: "action does not accept --json"}
 	}
-	if inv.BodyFile != "" && !inv.Action.HasBody {
+	if (inv.hasBodyFile || inv.BodyFile != "") && !inv.Action.HasBody {
 		return &usageError{msg: "action does not accept --body-file"}
 	}
-	if inv.File != "" && inv.Action.Upload == "" {
+	if inv.hasJSON && strings.TrimSpace(inv.JSONBody) == "" {
+		return &usageError{msg: "--json requires a non-empty JSON value"}
+	}
+	if inv.hasBodyFile && inv.BodyFile == "" {
+		return &usageError{msg: "--body-file requires a file path"}
+	}
+	if (inv.hasFile || inv.File != "") && inv.Action.Upload == "" {
 		return &usageError{msg: "action does not accept --file"}
 	}
-	if inv.File == "" && inv.Action.Upload != "" {
+	if inv.Action.Upload != "" && inv.File == "" {
 		return &usageError{msg: "--file is required for this action"}
 	}
 	return nil

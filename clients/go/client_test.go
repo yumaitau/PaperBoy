@@ -517,4 +517,19 @@ func TestCheckRedirectAndFileBounds(t *testing.T) {
 	if got := sanitizeMultipartFilename("\r\n"); got != "upload" {
 		t.Fatalf("expected upload fallback, got %q", got)
 	}
+
+	// Empty-string --json, --body-file, and --file flags are rejected explicitly rather than ignored.
+	for _, args := range [][]string{
+		{"templates", "list", "--json", ""},
+		{"templates", "list", "--body-file", ""},
+		{"templates", "list", "--file", ""},
+		{"templates", "create", "--json", ""},
+		{"templates", "create", "--json", "   "},
+		{"templates", "create", "--body-file", ""},
+		{"templates", "create", "--json", "{}", "--body-file", ""},
+	} {
+		if _, _, err := ParseArgs(args); err == nil {
+			t.Fatalf("expected usage error for %v", args)
+		}
+	}
 }

@@ -285,3 +285,29 @@ fn client_refuses_redirects_with_embedded_credentials() {
     );
     server.join().unwrap();
 }
+
+#[test]
+fn require_path_segment_rejects_dot_segments() {
+    for bad in ["", ".", "..", "abc\n123"] {
+        assert!(require_path_segment(bad, "id").is_err(), "expected {bad:?} to fail");
+    }
+    assert_eq!(require_path_segment("abc-123", "id").unwrap(), "abc-123");
+
+    let cli = Cli::try_parse_from([
+        "paperboy",
+        "--api-key",
+        "test-key",
+        "--base-url",
+        "http://127.0.0.1:1",
+        "email",
+        "get",
+        "..",
+    ])
+    .unwrap();
+    let client = PaperBoyClient::new(&cli.base_url, &cli.api_key).unwrap();
+    let err = dispatch(&client, cli.command).unwrap_err();
+    assert!(
+        format!("{err:#}").contains("dot segments"),
+        "expected dot segment rejection before network call, got: {err:#}"
+    );
+}
