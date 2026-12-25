@@ -187,6 +187,7 @@ export async function handleOpenTrackingPixelRequest(
       "Cross-Origin-Resource-Policy": "cross-origin",
       Expires: "0",
       Pragma: "no-cache",
+      "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
     },
     status: 200,

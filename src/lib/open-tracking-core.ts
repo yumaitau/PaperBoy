@@ -180,15 +180,111 @@ function escapeHtmlAttribute(value: string): string {
     .replaceAll(">", "&gt;");
 }
 
+function isHtmlSpace(code: number): boolean {
+  return (
+    code === 0x20 ||
+    code === 0x09 ||
+    code === 0x0a ||
+    code === 0x0c ||
+    code === 0x0d
+  );
+}
+
+function isTagDelimiter(html: string, index: number): boolean {
+  if (index >= html.length) return true;
+  const code = html.charCodeAt(index);
+  return isHtmlSpace(code) || code === 0x2f /* / */ || code === 0x3e /* > */;
+}
+
+function findTagClose(html: string, start: number): number {
+  let quote = 0;
+  for (let i = start; i < html.length; i += 1) {
+    const code = html.charCodeAt(i);
+    if (quote !== 0) {
+      if (code === quote) quote = 0;
+      continue;
+    }
+    if (code === 0x22 /* " */ || code === 0x27 /* ' */) {
+      quote = code;
+    } else if (code === 0x3e /* > */) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function findRawTextEnd(
+  html: string,
+  lower: string,
+  start: number,
+  tagName: "script" | "style",
+): number {
+  const needle = `</${tagName}`;
+  let pos = start;
+  while (pos < lower.length) {
+    const found = lower.indexOf(needle, pos);
+    if (found < 0) return html.length;
+    const afterName = found + needle.length;
+    if (isTagDelimiter(html, afterName)) {
+      const close = html.indexOf(">", afterName);
+      return close < 0 ? html.length : close + 1;
+    }
+    pos = afterName;
+  }
+  return html.length;
+}
+
+function findLastBodyCloseIndex(html: string): number {
+  const lower = html.toLowerCase();
+  let lastIndex = -1;
+  let i = 0;
+  while (i < html.length) {
+    const lt = html.indexOf("<", i);
+    if (lt < 0) break;
+
+    if (html.startsWith("<!--", lt)) {
+      const end = html.indexOf("-->", lt + 4);
+      i = end < 0 ? html.length : end + 3;
+      continue;
+    }
+
+    if (lower.startsWith("<script", lt) && isTagDelimiter(html, lt + 7)) {
+      const openEnd = findTagClose(html, lt + 7);
+      if (openEnd < 0) break;
+      i = findRawTextEnd(html, lower, openEnd + 1, "script");
+      continue;
+    }
+
+    if (lower.startsWith("<style", lt) && isTagDelimiter(html, lt + 6)) {
+      const openEnd = findTagClose(html, lt + 6);
+      if (openEnd < 0) break;
+      i = findRawTextEnd(html, lower, openEnd + 1, "style");
+      continue;
+    }
+
+    if (lower.startsWith("</body", lt)) {
+      let j = lt + 6;
+      while (j < html.length && isHtmlSpace(html.charCodeAt(j))) {
+        j += 1;
+      }
+      if (j < html.length && html.charCodeAt(j) === 0x3e /* > */) {
+        lastIndex = lt;
+        i = j + 1;
+        continue;
+      }
+    }
+
+    i = lt + 1;
+  }
+  return lastIndex;
+}
+
 export function appendOpenTrackingPixel(input: {
   html: string;
   url: string;
 }): string {
   const pixel = `<img src="${escapeHtmlAttribute(input.url)}" alt="" width="1" height="1" aria-hidden="true" style="display:none!important;width:1px;height:1px;border:0" />`;
-  let bodyCloseIndex = -1;
-  for (const match of input.html.matchAll(/<\/body\s*>/gi)) {
-    if (match.index !== undefined) bodyCloseIndex = match.index;
-  }
+  const bodyCloseIndex = findLastBodyCloseIndex(input.html);
   if (bodyCloseIndex < 0) {
     return `${input.html}\n${pixel}`;
   }

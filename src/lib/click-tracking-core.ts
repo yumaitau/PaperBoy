@@ -204,42 +204,228 @@ function escapeHtmlAttribute(value: string): string {
     .replaceAll(">", "&gt;");
 }
 
+function isAsciiSpace(code: number): boolean {
+  return (
+    code === 0x20 ||
+    code === 0x09 ||
+    code === 0x0a ||
+    code === 0x0c ||
+    code === 0x0d
+  );
+}
+
+function isTagNameDelimiter(html: string, index: number): boolean {
+  if (index >= html.length) return true;
+  const code = html.charCodeAt(index);
+  return isAsciiSpace(code) || code === 0x2f /* / */ || code === 0x3e /* > */;
+}
+
+function findTagClose(html: string, start: number): number {
+  let quote = 0;
+  for (let i = start; i < html.length; i += 1) {
+    const code = html.charCodeAt(i);
+    if (quote !== 0) {
+      if (code === quote) quote = 0;
+      continue;
+    }
+    if (code === 0x22 /* " */ || code === 0x27 /* ' */) {
+      quote = code;
+    } else if (code === 0x3e /* > */) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function findRawTextElementEnd(
+  html: string,
+  lower: string,
+  start: number,
+  tagName: "script" | "style",
+): number {
+  const needle = `</${tagName}`;
+  let pos = start;
+  while (pos < lower.length) {
+    const found = lower.indexOf(needle, pos);
+    if (found < 0) return html.length;
+    const afterName = found + needle.length;
+    if (isTagNameDelimiter(html, afterName)) {
+      const close = html.indexOf(">", afterName);
+      return close < 0 ? html.length : close + 1;
+    }
+    pos = afterName;
+  }
+  return html.length;
+}
+
+function rewriteAnchorTagAttributes(
+  tagSlice: string,
+  rewrite: (targetUrl: string) => string,
+): { html: string; rewritten: number } {
+  let rewritten = 0;
+  let out = "";
+  let copied = 0;
+  let i = 0;
+  const len = tagSlice.length;
+
+  while (i < len) {
+    while (i < len && isAsciiSpace(tagSlice.charCodeAt(i))) {
+      i += 1;
+    }
+    if (i >= len) break;
+    if (tagSlice.charCodeAt(i) === 0x2f /* / */) {
+      i += 1;
+      continue;
+    }
+
+    const nameStart = i;
+    while (i < len) {
+      const code = tagSlice.charCodeAt(i);
+      if (
+        isAsciiSpace(code) ||
+        code === 0x3d /* = */ ||
+        code === 0x2f /* / */ ||
+        code === 0x3e /* > */
+      ) {
+        break;
+      }
+      i += 1;
+    }
+    const nameEnd = i;
+    const attrName = tagSlice.slice(nameStart, nameEnd);
+    if (nameEnd === nameStart) {
+      i += 1;
+      continue;
+    }
+
+    while (i < len && isAsciiSpace(tagSlice.charCodeAt(i))) {
+      i += 1;
+    }
+    if (i >= len || tagSlice.charCodeAt(i) !== 0x3d /* = */) {
+      continue;
+    }
+    i += 1; // skip '='
+    while (i < len && isAsciiSpace(tagSlice.charCodeAt(i))) {
+      i += 1;
+    }
+    if (i >= len) break;
+
+    const quoteCode = tagSlice.charCodeAt(i);
+    if (quoteCode === 0x22 /* " */ || quoteCode === 0x27 /* ' */) {
+      const valStart = i + 1;
+      const closeQuote = tagSlice.indexOf(
+        quoteCode === 0x22 ? '"' : "'",
+        valStart,
+      );
+      if (closeQuote < 0) break;
+      if (attrName.toLowerCase() === "href") {
+        const rawValue = tagSlice.slice(valStart, closeQuote);
+        const target = decodeHTML(rawValue).trim();
+        if (
+          isTrackableUrl(target) &&
+          !/\/c\/[0-9a-f-]{36}\//i.test(target)
+        ) {
+          out += tagSlice.slice(copied, valStart);
+          out += escapeHtmlAttribute(rewrite(target));
+          copied = closeQuote;
+          rewritten += 1;
+        }
+      }
+      i = closeQuote + 1;
+    } else {
+      while (i < len) {
+        const code = tagSlice.charCodeAt(i);
+        if (isAsciiSpace(code) || code === 0x3e /* > */) break;
+        i += 1;
+      }
+    }
+  }
+
+  if (rewritten === 0) {
+    return { html: tagSlice, rewritten: 0 };
+  }
+  out += tagSlice.slice(copied);
+  return { html: out, rewritten };
+}
+
 export function rewriteHtmlLinks(input: {
   html: string;
   rewrite: (targetUrl: string) => string;
 }): { html: string; rewritten: number } {
+  const { html } = input;
+  const lower = html.toLowerCase();
   let rewritten = 0;
-  const html = input.html.replaceAll(
-    /(<(?:a|area)\b)((?:"[^"]*"|'[^']*'|[^>"'])*)(>)/gi,
-    (_whole, open: string, attrs: string, close: string) => {
-      const updatedAttrs = attrs.replaceAll(
-        /(\s+)([a-zA-Z_:][\w:.-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g,
-        (
-          attrMatch,
-          leadingSpace: string,
-          attrName: string,
-          doubleQuoted?: string,
-          singleQuoted?: string,
-        ) => {
-          if (
-            attrName.toLowerCase() !== "href" ||
-            (doubleQuoted === undefined && singleQuoted === undefined)
-          ) {
-            return attrMatch;
-          }
-          const quote = doubleQuoted !== undefined ? '"' : "'";
-          const target = decodeHTML(doubleQuoted ?? singleQuoted ?? "").trim();
-          if (!isTrackableUrl(target)) return attrMatch;
-          // Never double-wrap an already-signed PaperBoy redirect.
-          if (/\/c\/[0-9a-f-]{36}\//i.test(target)) return attrMatch;
-          rewritten += 1;
-          return `${leadingSpace}${attrName}=${quote}${escapeHtmlAttribute(input.rewrite(target))}${quote}`;
-        },
-      );
-      return `${open}${updatedAttrs}${close}`;
-    },
-  );
-  return { html, rewritten };
+  let out = "";
+  let copied = 0;
+  let i = 0;
+
+  while (i < html.length) {
+    const lt = html.indexOf("<", i);
+    if (lt < 0) break;
+
+    if (html.startsWith("<!--", lt)) {
+      const end = html.indexOf("-->", lt + 4);
+      i = end < 0 ? html.length : end + 3;
+      continue;
+    }
+
+    if (
+      lower.startsWith("<script", lt) &&
+      isTagNameDelimiter(html, lt + 7)
+    ) {
+      const openEnd = findTagClose(html, lt + 7);
+      if (openEnd < 0) break;
+      i = findRawTextElementEnd(html, lower, openEnd + 1, "script");
+      continue;
+    }
+
+    if (
+      lower.startsWith("<style", lt) &&
+      isTagNameDelimiter(html, lt + 6)
+    ) {
+      const openEnd = findTagClose(html, lt + 6);
+      if (openEnd < 0) break;
+      i = findRawTextElementEnd(html, lower, openEnd + 1, "style");
+      continue;
+    }
+
+    let attrStart = -1;
+    if (lower.startsWith("<area", lt) && isTagNameDelimiter(html, lt + 5)) {
+      attrStart = lt + 5;
+    } else if (lower.startsWith("<a", lt) && isTagNameDelimiter(html, lt + 2)) {
+      attrStart = lt + 2;
+    }
+
+    if (attrStart >= 0) {
+      const tagClose = findTagClose(html, attrStart);
+      if (tagClose < 0) {
+        // Unclosed tag: stop linearly rather than rescanning the remainder.
+        break;
+      }
+      if (tagClose > attrStart) {
+        const result = rewriteAnchorTagAttributes(
+          html.slice(attrStart, tagClose),
+          input.rewrite,
+        );
+        if (result.rewritten > 0) {
+          out += html.slice(copied, attrStart);
+          out += result.html;
+          copied = tagClose;
+          rewritten += result.rewritten;
+        }
+      }
+      i = tagClose + 1;
+      continue;
+    }
+
+    i = lt + 1;
+  }
+
+  if (rewritten === 0) {
+    return { html, rewritten: 0 };
+  }
+  out += html.slice(copied);
+  return { html: out, rewritten };
 }
 
 export function rewriteHtmlLinksForMessage(input: {

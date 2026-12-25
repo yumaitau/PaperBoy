@@ -270,3 +270,43 @@ test("link rewriting ignores href-like text embedded inside other quoted attribu
     ),
   );
 });
+
+test("link rewriting skips HTML comments and raw-text tags, rewrites area tags, and runs in linear time", async () => {
+  const html = [
+    '<!-- <a href="https://commented.example/skip">skip</a> -->',
+    '<style>.a::after { content: "<a href=\\"https://style.example/skip\\">"; }</style>',
+    '<script>const x = \'<a href="https://script.example/skip">x</a>\';</script>',
+    '<article href="https://article.example/skip"><area href="https://area.example/map" /></article>',
+  ].join("");
+  const { html: rewritten, rewritten: count } = rewriteHtmlLinks({
+    html,
+    rewrite: (to) => `https://mail.example.com/c/1/sig?u=${encodeURIComponent(to)}`,
+  });
+  assert.equal(count, 1);
+  assert.ok(rewritten.includes("https://commented.example/skip"));
+  assert.ok(rewritten.includes("https://style.example/skip"));
+  assert.ok(rewritten.includes("https://script.example/skip"));
+  assert.ok(rewritten.includes("https://article.example/skip"));
+  assert.ok(
+    rewritten.includes(
+      'href="https://mail.example.com/c/1/sig?u=https%3A%2F%2Farea.example%2Fmap"',
+    ),
+  );
+
+  // Pathological unclosed <a tags must complete in linear time (not O(n^2)).
+  const pathological = "<a ".repeat(20_000);
+  const started = performance.now();
+  const res = rewriteHtmlLinks({ html: pathological, rewrite: (to) => to });
+  const elapsedMs = performance.now() - started;
+  assert.equal(res.rewritten, 0);
+  assert.equal(res.html, pathological);
+  assert.ok(elapsedMs < 250, `expected linear-time link scan, took ${elapsedMs}ms`);
+
+  // Invalid click redirect fallback also suppresses Referer.
+  const fallback = await handleClickTrackingRedirectRequest(
+    { messageId, signature: "bad", targetUrl: "javascript:alert(1)" },
+    { record: async () => true },
+  );
+  assert.equal(fallback.status, 404);
+  assert.equal(fallback.headers.get("referrer-policy"), "no-referrer");
+});

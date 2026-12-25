@@ -14,6 +14,7 @@ export async function handleClickTrackingRedirectRequest(
     headers: {
       "Cache-Control": "no-store",
       "Content-Type": "text/plain; charset=utf-8",
+      "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
     },
     status: 404,

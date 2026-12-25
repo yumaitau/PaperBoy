@@ -128,6 +128,7 @@ test("tracking pixel response is identical and uncacheable for valid and invalid
   assert.equal(first.headers.get("Content-Type"), "image/gif");
   assert.match(first.headers.get("Cache-Control"), /no-store/);
   assert.equal(first.headers.get("Cross-Origin-Resource-Policy"), "cross-origin");
+  assert.equal(first.headers.get("Referrer-Policy"), "no-referrer");
   assert.equal(first.headers.has("Set-Cookie"), false);
   assert.deepEqual(Buffer.from(firstBytes), Buffer.from(secondBytes));
   assert.equal(calls.length, 2);
