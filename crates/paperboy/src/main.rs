@@ -4,12 +4,15 @@ mod command_tests;
 
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
-use client::{json_object, PaperBoyClient};
+use client::{json_object, PaperBoyClient, DEFAULT_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS};
 use reqwest::Method;
 use serde_json::{json, Value};
-use std::fs;
-use std::io::{self, Write};
-use std::path::PathBuf;
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const MAX_REQUEST_FILE_BYTES: u64 = 25 * 1024 * 1024;
 
 #[derive(Parser)]
 #[command(
@@ -22,6 +25,8 @@ struct Cli {
     api_key: String,
     #[arg(long, env = "PAPERBOY_BASE_URL")]
     base_url: String,
+    #[arg(long, default_value_t = DEFAULT_TIMEOUT_SECONDS, value_parser = clap::value_parser!(u64).range(1..=MAX_TIMEOUT_SECONDS))]
+    timeout: u64,
     #[command(subcommand)]
     command: Command,
 }
@@ -310,7 +315,11 @@ struct ApiArgs {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    let client = PaperBoyClient::new(&cli.base_url, &cli.api_key)?;
+    let client = PaperBoyClient::with_timeout(
+        &cli.base_url,
+        &cli.api_key,
+        Duration::from_secs(cli.timeout),
+    )?;
     print_json(&dispatch(&client, cli.command)?)
 }
 
@@ -370,11 +379,11 @@ fn email(client: &PaperBoyClient, command: EmailCommand) -> Result<Value> {
             client.send_email(&body, args.idempotency_key.as_deref())
         }
         EmailCommand::Get { id } => {
-            client.get(&format!("/api/v1/emails/{}", encode_path_segment(&id)))
+            client.get(&format!("/api/v1/emails/{}", require_path_segment(&id, "email ID")?))
         }
         EmailCommand::Events { id } => client.get(&format!(
             "/api/v1/emails/{}/events",
-            encode_path_segment(&id)
+            require_path_segment(&id, "email ID")?
         )),
         EmailCommand::Batch { file } => client.send_json(
             Method::POST,
@@ -388,7 +397,7 @@ fn template(client: &PaperBoyClient, command: TemplateCommand) -> Result<Value> 
     match command {
         TemplateCommand::List => client.get("/api/v1/templates"),
         TemplateCommand::Get { id } => {
-            client.get(&format!("/api/v1/templates/{}", encode_path_segment(&id)))
+            client.get(&format!("/api/v1/templates/{}", require_path_segment(&id, "template ID")?))
         }
         TemplateCommand::Create(args) => client.send_json(
             Method::POST,
@@ -397,19 +406,19 @@ fn template(client: &PaperBoyClient, command: TemplateCommand) -> Result<Value> 
         ),
         TemplateCommand::Update { id, args } => client.send_json(
             Method::PATCH,
-            &format!("/api/v1/templates/{}", encode_path_segment(&id)),
+            &format!("/api/v1/templates/{}", require_path_segment(&id, "template ID")?),
             &template_body(args)?,
         ),
         TemplateCommand::Delete { id } => client.exchange(
             Method::DELETE,
-            &format!("/api/v1/templates/{}", encode_path_segment(&id)),
+            &format!("/api/v1/templates/{}", require_path_segment(&id, "template ID")?),
             None,
             None,
             "application/json",
         ),
         TemplateCommand::Preview { id, data } => client.send_json(
             Method::POST,
-            &format!("/api/v1/templates/{}/preview", encode_path_segment(&id)),
+            &format!("/api/v1/templates/{}/preview", require_path_segment(&id, "template ID")?),
             &json!({ "data": parse_json(&data, "--data")? }),
         ),
     }
@@ -437,19 +446,19 @@ fn audience(client: &PaperBoyClient, command: AudienceCommand) -> Result<Value> 
     match command {
         AudienceCommand::List => client.get("/api/v1/audiences"),
         AudienceCommand::Get { id } => {
-            client.get(&format!("/api/v1/audiences/{}", encode_path_segment(&id)))
+            client.get(&format!("/api/v1/audiences/{}", require_path_segment(&id, "audience ID")?))
         }
         AudienceCommand::Create { name } => {
             client.send_json(Method::POST, "/api/v1/audiences", &json!({ "name": name }))
         }
         AudienceCommand::Update { id, name } => client.send_json(
             Method::PATCH,
-            &format!("/api/v1/audiences/{}", encode_path_segment(&id)),
+            &format!("/api/v1/audiences/{}", require_path_segment(&id, "audience ID")?),
             &json!({ "name": name }),
         ),
         AudienceCommand::Delete { id } => client.exchange(
             Method::DELETE,
-            &format!("/api/v1/audiences/{}", encode_path_segment(&id)),
+            &format!("/api/v1/audiences/{}", require_path_segment(&id, "audience ID")?),
             None,
             None,
             "application/json",
@@ -461,15 +470,15 @@ fn contact(client: &PaperBoyClient, command: ContactCommand) -> Result<Value> {
     match command {
         ContactCommand::List { audience_id } => client.get(&format!(
             "/api/v1/audiences/{}/contacts",
-            encode_path_segment(&audience_id)
+            require_path_segment(&audience_id, "audience ID")?
         )),
         ContactCommand::Get {
             audience_id,
             contact_id,
         } => client.get(&format!(
             "/api/v1/audiences/{}/contacts/{}",
-            encode_path_segment(&audience_id),
-            encode_path_segment(&contact_id)
+            require_path_segment(&audience_id, "audience ID")?,
+            require_path_segment(&contact_id, "contact ID")?
         )),
         ContactCommand::Add {
             audience_id,
@@ -479,7 +488,7 @@ fn contact(client: &PaperBoyClient, command: ContactCommand) -> Result<Value> {
             Method::POST,
             &format!(
                 "/api/v1/audiences/{}/contacts",
-                encode_path_segment(&audience_id)
+                require_path_segment(&audience_id, "audience ID")?
             ),
             &json_object(vec![
                 ("email", Some(json!(email))),
@@ -495,8 +504,8 @@ fn contact(client: &PaperBoyClient, command: ContactCommand) -> Result<Value> {
             Method::PATCH,
             &format!(
                 "/api/v1/audiences/{}/contacts/{}",
-                encode_path_segment(&audience_id),
-                encode_path_segment(&contact_id)
+                require_path_segment(&audience_id, "audience ID")?,
+                require_path_segment(&contact_id, "contact ID")?
             ),
             &json_object(vec![
                 ("email", email.map(|value| json!(value))),
@@ -510,8 +519,8 @@ fn contact(client: &PaperBoyClient, command: ContactCommand) -> Result<Value> {
             Method::DELETE,
             &format!(
                 "/api/v1/audiences/{}/contacts/{}",
-                encode_path_segment(&audience_id),
-                encode_path_segment(&contact_id)
+                require_path_segment(&audience_id, "audience ID")?,
+                require_path_segment(&contact_id, "contact ID")?
             ),
             None,
             None,
@@ -521,9 +530,9 @@ fn contact(client: &PaperBoyClient, command: ContactCommand) -> Result<Value> {
             Method::POST,
             &format!(
                 "/api/v1/audiences/{}/contacts/import",
-                encode_path_segment(&audience_id)
+                require_path_segment(&audience_id, "audience ID")?
             ),
-            fs::read_to_string(&file).with_context(|| format!("Could not read {}", file.display()))?,
+            read_bounded_text_file(&file)?,
             "text/csv",
         ),
     }
@@ -533,7 +542,7 @@ fn broadcast(client: &PaperBoyClient, command: BroadcastCommand) -> Result<Value
     match command {
         BroadcastCommand::List => client.get("/api/v1/broadcasts"),
         BroadcastCommand::Get { id } => {
-            client.get(&format!("/api/v1/broadcasts/{}", encode_path_segment(&id)))
+            client.get(&format!("/api/v1/broadcasts/{}", require_path_segment(&id, "broadcast ID")?))
         }
         BroadcastCommand::Create(args) => client.send_json(
             Method::POST,
@@ -550,7 +559,7 @@ fn broadcast(client: &PaperBoyClient, command: BroadcastCommand) -> Result<Value
             let html = optional_file_or_text(args.html, args.html_file)?;
             client.send_json(
                 Method::PATCH,
-                &format!("/api/v1/broadcasts/{}", encode_path_segment(&id)),
+                &format!("/api/v1/broadcasts/{}", require_path_segment(&id, "broadcast ID")?),
                 &json_object(vec![
                     ("audience_id", args.audience_id.map(|value| json!(value))),
                     ("from", args.from.map(|value| json!(value))),
@@ -564,17 +573,17 @@ fn broadcast(client: &PaperBoyClient, command: BroadcastCommand) -> Result<Value
         }
         BroadcastCommand::Pause { id } => client.send_json(
             Method::POST,
-            &format!("/api/v1/broadcasts/{}/pause", encode_path_segment(&id)),
+            &format!("/api/v1/broadcasts/{}/pause", require_path_segment(&id, "broadcast ID")?),
             &json!({}),
         ),
         BroadcastCommand::Resume { id } => client.send_json(
             Method::POST,
-            &format!("/api/v1/broadcasts/{}/resume", encode_path_segment(&id)),
+            &format!("/api/v1/broadcasts/{}/resume", require_path_segment(&id, "broadcast ID")?),
             &json!({}),
         ),
         BroadcastCommand::Cancel { id } => client.send_json(
             Method::POST,
-            &format!("/api/v1/broadcasts/{}/cancel", encode_path_segment(&id)),
+            &format!("/api/v1/broadcasts/{}/cancel", require_path_segment(&id, "broadcast ID")?),
             &json!({}),
         ),
     }
@@ -606,7 +615,7 @@ fn suppression(client: &PaperBoyClient, command: SuppressionCommand) -> Result<V
         }
         SuppressionCommand::Get { id } => client.get(&format!(
             "/api/v1/suppressions/{}",
-            encode_path_segment(&id)
+            require_path_segment(&id, "suppression ID")?
         )),
         SuppressionCommand::Create { email, reason } => client.send_json(
             Method::POST,
@@ -615,7 +624,7 @@ fn suppression(client: &PaperBoyClient, command: SuppressionCommand) -> Result<V
         ),
         SuppressionCommand::Update { id, email, reason } => client.send_json(
             Method::PATCH,
-            &format!("/api/v1/suppressions/{}", encode_path_segment(&id)),
+            &format!("/api/v1/suppressions/{}", require_path_segment(&id, "suppression ID")?),
             &json_object(vec![
                 ("email", email.map(|value| json!(value))),
                 ("reason", reason.map(|value| json!(value))),
@@ -623,7 +632,7 @@ fn suppression(client: &PaperBoyClient, command: SuppressionCommand) -> Result<V
         ),
         SuppressionCommand::Delete { id } => client.exchange(
             Method::DELETE,
-            &format!("/api/v1/suppressions/{}", encode_path_segment(&id)),
+            &format!("/api/v1/suppressions/{}", require_path_segment(&id, "suppression ID")?),
             None,
             None,
             "application/json",
@@ -631,7 +640,7 @@ fn suppression(client: &PaperBoyClient, command: SuppressionCommand) -> Result<V
         SuppressionCommand::Import { file } => client.send_text(
             Method::POST,
             "/api/v1/suppressions/import",
-            fs::read_to_string(&file).with_context(|| format!("Could not read {}", file.display()))?,
+            read_bounded_text_file(&file)?,
             "text/csv",
         ),
     }
@@ -695,9 +704,7 @@ fn api(client: &PaperBoyClient, args: ApiArgs) -> Result<Value> {
         .with_context(|| format!("Unsupported HTTP method {}", args.method))?;
     let body = match (args.body, args.body_file) {
         (Some(body), None) => Some(body),
-        (None, Some(path)) => {
-            Some(fs::read_to_string(&path).with_context(|| format!("Could not read {}", path.display()))?)
-        }
+        (None, Some(path)) => Some(read_bounded_text_file(&path)?),
         (None, None) => None,
         (Some(_), Some(_)) => anyhow::bail!("Use either --body or --body-file"),
     };
@@ -710,15 +717,41 @@ fn api(client: &PaperBoyClient, args: ApiArgs) -> Result<Value> {
     )
 }
 
+fn read_bounded_text_file(path: &Path) -> Result<String> {
+    let file = File::open(path).with_context(|| format!("Could not read {}", path.display()))?;
+    let metadata = file
+        .metadata()
+        .with_context(|| format!("Could not inspect {}", path.display()))?;
+    if metadata.is_dir() {
+        anyhow::bail!("{} is a directory", path.display());
+    }
+    if metadata.is_file() && metadata.len() > MAX_REQUEST_FILE_BYTES {
+        anyhow::bail!(
+            "{} exceeds the {MAX_REQUEST_FILE_BYTES}-byte request file limit",
+            path.display()
+        );
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_REQUEST_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .with_context(|| format!("Could not read {}", path.display()))?;
+    if bytes.len() as u64 > MAX_REQUEST_FILE_BYTES {
+        anyhow::bail!(
+            "{} exceeds the {MAX_REQUEST_FILE_BYTES}-byte request file limit",
+            path.display()
+        );
+    }
+    String::from_utf8(bytes)
+        .with_context(|| format!("{} must contain valid UTF-8 text", path.display()))
+}
+
 fn optional_file_or_text(
     text: Option<String>,
     file: Option<PathBuf>,
 ) -> Result<Option<String>> {
     match (text, file) {
         (Some(text), None) => Ok(Some(text)),
-        (None, Some(path)) => Ok(Some(
-            fs::read_to_string(&path).with_context(|| format!("Could not read {}", path.display()))?,
-        )),
+        (None, Some(path)) => Ok(Some(read_bounded_text_file(&path)?)),
         (None, None) => Ok(None),
         (Some(_), Some(_)) => anyhow::bail!("Use either an inline HTML flag or --html-file"),
     }
@@ -742,11 +775,15 @@ fn parse_json(value: &str, flag: &str) -> Result<Value> {
     serde_json::from_str(value).with_context(|| format!("{flag} must be valid JSON"))
 }
 
-fn read_json_file(path: &PathBuf) -> Result<Value> {
-    parse_json(
-        &fs::read_to_string(path).with_context(|| format!("Could not read {}", path.display()))?,
-        "file",
-    )
+fn read_json_file(path: &Path) -> Result<Value> {
+    parse_json(&read_bounded_text_file(path)?, "file")
+}
+
+fn require_path_segment(value: &str, name: &str) -> Result<String> {
+    if value.is_empty() || value.bytes().any(|byte| byte < 0x20 || byte == 0x7f) {
+        anyhow::bail!("{name} must be non-empty and contain no control characters");
+    }
+    Ok(encode_path_segment(value))
 }
 
 fn encode_path_segment(value: &str) -> String {

@@ -53,6 +53,11 @@ export type SendEmailInput = SendInlineEmailInput | SendTemplateEmailInput;
 export type SendEmailOptions = {
   /** API-key-scoped for 24 hours; replays do not reach the outbound provider. */
   idempotencyKey?: string;
+  signal?: AbortSignal;
+};
+
+export type GetEmailOptions = {
+  signal?: AbortSignal;
 };
 
 export type QueuedEmail = {
@@ -102,6 +107,7 @@ export type Email = {
 };
 
 type FetchResponse = {
+  body?: { cancel?: () => Promise<unknown> } | null;
   headers?: {
     get: (name: string) => string | null;
   };
@@ -114,6 +120,7 @@ type FetchRequest = {
   body?: string;
   headers: Record<string, string>;
   method: "GET" | "POST";
+  signal?: AbortSignal;
 };
 
 export type PaperBoyFetch = (
@@ -125,6 +132,7 @@ export type PaperBoyClientOptions = {
   apiKey: string;
   baseUrl: string;
   fetch?: PaperBoyFetch;
+  timeoutMs?: number;
 };
 
 type PaperBoyErrorOptions = {
@@ -222,17 +230,45 @@ function responseError(
   return new PaperBoyError({ code, message, retryAfterSeconds, status });
 }
 
+const MAX_RESPONSE_BYTES = 20 * 1024 * 1024;
+const MAX_TIMEOUT_MS = 3_600_000;
+
 function hasControlChars(value: string): boolean {
   return /[\u0000-\u001f\u007f]/.test(value);
+}
+
+function validateTimeoutMs(value: number | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  if (
+    typeof value !== "number" ||
+    !Number.isSafeInteger(value) ||
+    value < 1 ||
+    value > MAX_TIMEOUT_MS
+  ) {
+    throw new TypeError(
+      `PaperBoy timeoutMs must be a whole number between 1 and ${MAX_TIMEOUT_MS}.`,
+    );
+  }
+  return value;
+}
+
+function declaredContentLength(response: FetchResponse): number | null {
+  const header = response.headers?.get("content-length")?.trim();
+  if (!header || !/^\d+$/.test(header)) return null;
+  const parsed = Number(header);
+  return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
 export class PaperBoy {
   readonly #apiKey: string;
   readonly #baseUrl: string;
   readonly #fetch: PaperBoyFetch;
+  readonly #timeoutMs: number | undefined;
 
   constructor(options: PaperBoyClientOptions) {
     if (
+      !options ||
+      typeof options.apiKey !== "string" ||
       !options.apiKey ||
       options.apiKey.trim() !== options.apiKey ||
       hasControlChars(options.apiKey)
@@ -242,6 +278,7 @@ export class PaperBoy {
 
     this.#apiKey = options.apiKey;
     this.#baseUrl = endpointBase(options.baseUrl);
+    this.#timeoutMs = validateTimeoutMs(options.timeoutMs);
     this.#fetch =
       options.fetch ??
       ((url, request) => globalThis.fetch(url, request) as Promise<FetchResponse>);
@@ -250,20 +287,62 @@ export class PaperBoy {
   async #request<T>(path: string, request: Omit<FetchRequest, "headers"> & {
     headers?: Record<string, string>;
   }): Promise<T> {
+    const callerSignal = request.signal;
+    const timeoutSignal =
+      this.#timeoutMs !== undefined
+        ? AbortSignal.timeout(this.#timeoutMs)
+        : undefined;
+    const signal =
+      callerSignal && timeoutSignal
+        ? AbortSignal.any([callerSignal, timeoutSignal])
+        : (callerSignal ?? timeoutSignal);
+
     let response: FetchResponse;
     let rawText: string;
 
     try {
-      response = await this.#fetch(new URL(path, this.#baseUrl).toString(), {
-        ...request,
+      const fetchRequest: FetchRequest = {
+        ...(request.body !== undefined ? { body: request.body } : {}),
         headers: {
           Accept: "application/json",
           Authorization: `Bearer ${this.#apiKey}`,
           ...request.headers,
         },
-      });
+        method: request.method,
+        ...(signal ? { signal } : {}),
+      };
+      response = await this.#fetch(
+        new URL(path, this.#baseUrl).toString(),
+        fetchRequest,
+      );
+      const contentLength = declaredContentLength(response);
+      if (contentLength !== null && contentLength > MAX_RESPONSE_BYTES) {
+        await response.body?.cancel?.().catch(() => undefined);
+        throw new PaperBoyError({
+          code: "response_too_large",
+          message: `PaperBoy response exceeded ${MAX_RESPONSE_BYTES} bytes.`,
+          status: response.status,
+        });
+      }
       rawText = await response.text();
-    } catch {
+    } catch (error) {
+      if (error instanceof PaperBoyError) {
+        throw error;
+      }
+      if (timeoutSignal?.aborted) {
+        throw new PaperBoyError({
+          code: "timeout",
+          message: "PaperBoy request timed out.",
+          status: 0,
+        });
+      }
+      if (callerSignal?.aborted) {
+        throw new PaperBoyError({
+          code: "request_aborted",
+          message: "PaperBoy request was aborted.",
+          status: 0,
+        });
+      }
       throw new PaperBoyError({
         code: "network_error",
         message: "PaperBoy could not be reached.",
@@ -292,8 +371,12 @@ export class PaperBoy {
   }
 
   send(input: SendEmailInput, options: SendEmailOptions = {}): Promise<QueuedEmail> {
+    if (!object(input)) {
+      throw new TypeError("PaperBoy email payload must be a JSON object.");
+    }
     if (options.idempotencyKey !== undefined) {
       if (
+        typeof options.idempotencyKey !== "string" ||
         !options.idempotencyKey ||
         options.idempotencyKey.trim() !== options.idempotencyKey ||
         hasControlChars(options.idempotencyKey)
@@ -313,10 +396,11 @@ export class PaperBoy {
           : {}),
       },
       method: "POST",
+      ...(options.signal ? { signal: options.signal } : {}),
     });
   }
 
-  get(id: string): Promise<Email> {
+  get(id: string, options: GetEmailOptions = {}): Promise<Email> {
     if (
       typeof id !== "string" ||
       id.length === 0 ||
@@ -332,6 +416,7 @@ export class PaperBoy {
 
     return this.#request<Email>(`api/v1/emails/${encodeURIComponent(id)}`, {
       method: "GET",
+      ...(options.signal ? { signal: options.signal } : {}),
     });
   }
 }

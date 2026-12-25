@@ -86,23 +86,80 @@ function literal(value: unknown, kind: ColumnInfo["kind"]): string {
 
 /** D1 rejects SQL statements over 100 KB; stay well under it. */
 const MAX_STATEMENT_BYTES = 90_000;
-const CHUNK_CHARS = 20_000;
+const INITIAL_SPLIT_COLUMN_BYTES = 1_024;
+const UPDATE_CHUNK_BYTES = 60_000;
 
-function surrogateSafeEnd(text: string, start: number, maxLength: number): number {
-  let end = Math.min(text.length, start + maxLength);
-  if (end < text.length) {
-    const code = text.charCodeAt(end - 1);
-    if (code >= 0xd800 && code <= 0xdbff) {
-      end -= 1;
+function quotedByteLength(text: string): number {
+  let bytes = 2; // surrounding single quotes
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 0x27) {
+      bytes += 2; // escaped single quote ''
+    } else if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
     }
   }
-  return end;
+  return bytes;
+}
+
+/**
+ * Find the largest end index > `start` (without splitting a UTF-16 surrogate pair)
+ * whose SQL-quoted UTF-8 byte length fits within `maxQuotedBytes`.
+ */
+function nextQuotedSliceEnd(
+  text: string,
+  start: number,
+  maxQuotedBytes: number,
+): number {
+  let bytes = 2; // surrounding single quotes
+  let index = start;
+  while (index < text.length) {
+    const code = text.charCodeAt(index);
+    let step = 1;
+    let charBytes: number;
+    if (code === 0x27) {
+      charBytes = 2;
+    } else if (code < 0x80) {
+      charBytes = 1;
+    } else if (code < 0x800) {
+      charBytes = 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
+      const next = text.charCodeAt(index + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        charBytes = 4;
+        step = 2;
+      } else {
+        charBytes = 3;
+      }
+    } else {
+      charBytes = 3;
+    }
+    if (index > start && bytes + charBytes > maxQuotedBytes) {
+      break;
+    }
+    bytes += charBytes;
+    index += step;
+  }
+  return index;
 }
 
 /**
  * Rows too large for one statement: insert with oversized text columns set to
- * their first chunk, then append the rest with `col = col || chunk` updates.
- * (CHECKs on those columns only bound length from above, so partial values pass.)
+ * a small non-empty prefix, then append the rest with `col = col || chunk`
+ * updates budgeted by SQL-quoted UTF-8 bytes. (CHECKs on those columns only
+ * require length >= 1 or >= 2 and bound length from above, so the prefix passes.)
  */
 function splitLargeRow(
   table: string,
@@ -115,8 +172,11 @@ function splitLargeRow(
   const values = columns.map((column) => {
     const value = row[column.name];
     const text = column.kind === "json" && value != null ? JSON.stringify(value) : value;
-    if (typeof text === "string" && text.length > CHUNK_CHARS) {
-      const end = surrogateSafeEnd(text, 0, CHUNK_CHARS);
+    if (
+      typeof text === "string" &&
+      quotedByteLength(text) > INITIAL_SPLIT_COLUMN_BYTES
+    ) {
+      const end = nextQuotedSliceEnd(text, 0, INITIAL_SPLIT_COLUMN_BYTES);
       pending.push({ column: column.name, rest: text.slice(end) });
       return quote(text.slice(0, end));
     }
@@ -126,7 +186,7 @@ function splitLargeRow(
   const out = [`INSERT INTO "${table}" (${names}) VALUES (${values.join(", ")});`];
   for (const { column, rest } of pending) {
     for (let offset = 0; offset < rest.length; ) {
-      const end = surrogateSafeEnd(rest, offset, CHUNK_CHARS);
+      const end = nextQuotedSliceEnd(rest, offset, UPDATE_CHUNK_BYTES);
       const chunk = rest.slice(offset, end);
       out.push(`UPDATE "${table}" SET "${column}" = "${column}" || ${quote(chunk)} WHERE "id" = ${quote(id)};`);
       offset = end;
@@ -168,7 +228,7 @@ export function convert(exportDir: string): { sql: string; counts: Record<string
     if (!columns) throw new Error(`Unknown table ${table}`);
     const file = join(exportDir, `${table}.jsonl`);
     if (!existsSync(file)) { counts[table] = 0; continue; }
-    const rows = readFileSync(file, "utf8").split("\n").filter(Boolean);
+    const rows = readFileSync(file, "utf8").split(/\r?\n/).filter(Boolean);
     counts[table] = rows.length;
     const names = columns.map((column) => `"${column.name}"`).join(", ");
     for (const line of rows) {

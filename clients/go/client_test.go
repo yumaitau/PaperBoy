@@ -408,3 +408,56 @@ func TestParseAndBodyHardening(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckRedirectAndFileBounds(t *testing.T) {
+	// 2-hop redirect to a subdomain must strip Authorization against initial via[0], not prev.
+	initial, _ := http.NewRequest("GET", "https://example.com/api/v1/templates", nil)
+	hop1, _ := http.NewRequest("GET", "https://sub.example.com/step1", nil)
+	hop2, _ := http.NewRequest("GET", "https://sub.example.com/step2", nil)
+	hop2.Header.Set("Authorization", "Bearer test-key")
+	if err := checkRedirect(hop2, []*http.Request{initial, hop1}); err != nil {
+		t.Fatalf("unexpected error on HTTPS same-subdomain hop: %v", err)
+	}
+	if got := hop2.Header.Get("Authorization"); got != "" {
+		t.Fatalf("expected Authorization stripped on 2-hop subdomain redirect, got %q", got)
+	}
+
+	// Downgrade from HTTPS to HTTP is refused even after intermediate hops.
+	downgrade, _ := http.NewRequest("GET", "http://example.com/api/v1/templates", nil)
+	if err := checkRedirect(downgrade, []*http.Request{initial}); err == nil {
+		t.Fatal("expected HTTPS->HTTP redirect to be refused")
+	}
+
+	// Non-HTTP(S) redirect schemes are refused.
+	nonHTTP, _ := http.NewRequest("GET", "file:///etc/passwd", nil)
+	if err := checkRedirect(nonHTTP, []*http.Request{initial}); err == nil {
+		t.Fatal("expected non-HTTP(S) redirect to be refused")
+	}
+
+	// readBoundedFile rejects directories and files exceeding the cap.
+	dir := t.TempDir()
+	if _, err := readBoundedFile(dir, 1024); err == nil {
+		t.Fatal("expected readBoundedFile to reject directory")
+	}
+	big := filepath.Join(dir, "big.json")
+	if err := os.WriteFile(big, bytes.Repeat([]byte("a"), 128), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readBoundedFile(big, 64); err == nil {
+		t.Fatal("expected readBoundedFile to reject oversized file")
+	}
+
+	// PrintJSON must not mutate caller's payload backing array.
+	original := []byte(`{"id":"1"}   `)
+	snapshot := append([]byte(nil), original...)
+	var out bytes.Buffer
+	if err := PrintJSON(&out, original, true); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(original, snapshot) {
+		t.Fatalf("PrintJSON mutated payload backing array: got %q want %q", original, snapshot)
+	}
+	if out.String() != "{\"id\":\"1\"}\n" {
+		t.Fatalf("unexpected compact PrintJSON output: %q", out.String())
+	}
+}

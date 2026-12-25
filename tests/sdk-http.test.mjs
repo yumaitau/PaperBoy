@@ -217,3 +217,74 @@ test("TypeScript SDK parses HTTP-date Retry-After and ignores negative or non-fi
       error.retryAfterSeconds === 0,
   );
 });
+
+test("TypeScript SDK enforces timeoutMs, caller AbortSignal, response size bounds, and object payloads", async () => {
+  assert.throws(
+    () => new PaperBoy({ apiKey: "pb_test_ok", baseUrl: "https://paperboy.test", timeoutMs: 0 }),
+    TypeError,
+  );
+  assert.throws(
+    () => new PaperBoy({ apiKey: "pb_test_ok", baseUrl: "https://paperboy.test", timeoutMs: 1.5 }),
+    TypeError,
+  );
+
+  let cancelledOversized = false;
+  const client = new PaperBoy({
+    apiKey: "pb_test_ok",
+    baseUrl: "https://paperboy.test",
+    timeoutMs: 25,
+    fetch: async (url, request) => {
+      if (url.endsWith("/api/v1/emails/oversized")) {
+        return {
+          body: {
+            cancel: async () => {
+              cancelledOversized = true;
+            },
+          },
+          headers: new Headers({ "content-length": String(25 * 1024 * 1024) }),
+          ok: true,
+          status: 200,
+          text: async () => "{}",
+        };
+      }
+      return new Promise((_, reject) => {
+        if (request.signal?.aborted) {
+          reject(request.signal.reason ?? new Error("aborted"));
+          return;
+        }
+        request.signal?.addEventListener("abort", () => {
+          reject(request.signal.reason ?? new Error("aborted"));
+        });
+      });
+    },
+  });
+
+  assert.throws(() => client.send(null), TypeError);
+
+  await assert.rejects(
+    () => client.get("oversized"),
+    (error) =>
+      error instanceof PaperBoyError &&
+      error.code === "response_too_large" &&
+      error.status === 200,
+  );
+  assert.equal(cancelledOversized, true);
+
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(
+    () => client.get("aborted", { signal: controller.signal }),
+    (error) =>
+      error instanceof PaperBoyError &&
+      error.code === "request_aborted" &&
+      error.status === 0,
+  );
+
+  await assert.rejects(
+    () => client.get("slow"),
+    (error) =>
+      error instanceof PaperBoyError &&
+      error.code === "timeout" &&
+      error.status === 0,
+  );
+});

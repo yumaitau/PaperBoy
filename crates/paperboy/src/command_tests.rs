@@ -170,3 +170,27 @@ fn email_send_rejects_conflicting_template_and_inline_flags() {
     .unwrap();
     assert!(dispatch(&client, orphan_data.command).is_err());
 }
+
+#[test]
+fn empty_or_control_path_ids_and_invalid_timeouts_are_rejected() {
+    assert!(require_path_segment("", "template ID").is_err());
+    assert!(require_path_segment("abc\r\ndef", "template ID").is_err());
+    assert_eq!(require_path_segment("abc-123", "template ID").unwrap(), "abc-123");
+
+    for invalid_timeout in ["0", "86401", "-5"] {
+        assert!(Cli::try_parse_from([
+            "paperboy",
+            "--api-key",
+            "test-key",
+            "--base-url",
+            "http://localhost:3000",
+            "--timeout",
+            invalid_timeout,
+            "template",
+            "list",
+        ])
+        .is_err());
+    }
+
+    assert!(read_bounded_text_file(Path::new(".")).is_err());
+}

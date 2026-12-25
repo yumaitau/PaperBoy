@@ -9,15 +9,19 @@ use std::time::Duration;
 
 const MAX_REDIRECTS: usize = 10;
 const MAX_RESPONSE_BYTES: usize = 20 * 1024 * 1024;
+pub const DEFAULT_TIMEOUT_SECONDS: u64 = 30;
+pub const MAX_TIMEOUT_SECONDS: u64 = 86_400;
 
 fn redirect_policy() -> RedirectPolicy {
     RedirectPolicy::custom(|attempt| {
         if attempt.previous().len() >= MAX_REDIRECTS {
             attempt.error("stopped after 10 redirects")
+        } else if attempt.url().scheme() != "http" && attempt.url().scheme() != "https" {
+            attempt.error("refusing redirect to non-HTTP(S) URL")
         } else if attempt
             .previous()
-            .last()
-            .is_some_and(|previous| previous.scheme() == "https")
+            .iter()
+            .any(|previous| previous.scheme() == "https")
             && attempt.url().scheme() != "https"
         {
             attempt.error("refusing redirect from HTTPS to non-HTTPS URL")
@@ -35,12 +39,22 @@ pub struct PaperBoyClient {
 }
 
 impl PaperBoyClient {
+    #[cfg(test)]
     pub fn new(base_url: &str, api_key: &str) -> Result<Self> {
+        Self::with_timeout(base_url, api_key, Duration::from_secs(DEFAULT_TIMEOUT_SECONDS))
+    }
+
+    pub fn with_timeout(base_url: &str, api_key: &str, timeout: Duration) -> Result<Self> {
+        if timeout.is_zero() || timeout > Duration::from_secs(MAX_TIMEOUT_SECONDS) {
+            return Err(anyhow!(
+                "Timeout must be between 1 and {MAX_TIMEOUT_SECONDS} seconds"
+            ));
+        }
         Ok(Self {
             api_key: require_secret(api_key, "PAPERBOY_API_KEY")?,
             base_url: endpoint_base(base_url)?,
             http: HttpClient::builder()
-                .timeout(Duration::from_secs(30))
+                .timeout(timeout)
                 .redirect(redirect_policy())
                 .build()
                 .context("Could not build the PaperBoy HTTP client")?,
@@ -149,7 +163,10 @@ impl PaperBoyClient {
     }
 
     fn url(&self, path: &str) -> Result<reqwest::Url> {
-        if path.contains("://") {
+        if path.contains("://")
+            || path.starts_with("//")
+            || path.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
+        {
             return Err(anyhow!("PaperBoy path must be relative to PAPERBOY_BASE_URL"));
         }
         let base = self
@@ -257,6 +274,30 @@ mod tests {
         );
         assert!(prefixed.url("/../escape").is_err());
         assert!(prefixed.url("https://paperboy.example/other").is_err());
+        assert!(prefixed.url("//evil.example/steal").is_err());
+        assert!(prefixed.url("/api/v1/emails\r\nX-Injected: 1").is_err());
+    }
+
+    #[test]
+    fn with_timeout_validates_bounds() {
+        assert!(super::PaperBoyClient::with_timeout(
+            "https://paperboy.example",
+            "pb_test_x",
+            std::time::Duration::from_secs(0),
+        )
+        .is_err());
+        assert!(super::PaperBoyClient::with_timeout(
+            "https://paperboy.example",
+            "pb_test_x",
+            std::time::Duration::from_secs(super::MAX_TIMEOUT_SECONDS + 1),
+        )
+        .is_err());
+        assert!(super::PaperBoyClient::with_timeout(
+            "https://paperboy.example",
+            "pb_test_x",
+            std::time::Duration::from_secs(60),
+        )
+        .is_ok());
     }
 
     #[test]

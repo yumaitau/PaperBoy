@@ -18,9 +18,15 @@ if (!bucket || !root || !token || !account) {
   console.error("usage: cf-vault bun scripts/r2-upload-dir.ts <bucket> <local-dir>");
   process.exit(64);
 }
+if (!lstatSync(root).isDirectory()) {
+  console.error(`local-dir must be an existing directory: ${root}`);
+  process.exit(64);
+}
+
+const UPLOAD_TIMEOUT_MS = 120_000;
 
 function* walk(directory: string): Generator<string> {
-  for (const entry of readdirSync(directory)) {
+  for (const entry of readdirSync(directory).sort()) {
     const path = join(directory, entry);
     const info = lstatSync(path);
     if (info.isSymbolicLink()) continue;
@@ -46,13 +52,16 @@ for (const path of walk(root)) {
       "content-type": "application/octet-stream",
     },
     method: "PUT",
+    signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
   });
   const json = (await response.json().catch(() => ({}))) as {
     result?: { etag?: string; size?: number };
     success?: boolean;
   };
   const etag = json.result?.etag?.replaceAll('"', "");
-  if (!response.ok || !json.success || (etag && etag !== md5)) {
+  const sizeMismatch =
+    typeof json.result?.size === "number" && json.result.size !== body.byteLength;
+  if (!response.ok || !json.success || (etag && etag !== md5) || sizeMismatch) {
     failed++;
     console.error(`FAILED ${key}: HTTP ${response.status}`);
   } else {

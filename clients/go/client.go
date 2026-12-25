@@ -47,6 +47,33 @@ type httpError struct {
 func (e *httpError) Error() string { return "status " + strconv.Itoa(e.Status) }
 
 const maxTimeoutSeconds = 86400
+const maxRequestFileBytes = 25 << 20
+
+func readBoundedFile(path string, maxBytes int64) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("path is a directory")
+	}
+	if info.Mode().IsRegular() && info.Size() > maxBytes {
+		return nil, fmt.Errorf("file exceeds %d-byte limit", maxBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("file exceeds %d-byte limit", maxBytes)
+	}
+	return data, nil
+}
 
 func hasControlChars(value string) bool {
 	for i := 0; i < len(value); i++ {
@@ -315,7 +342,7 @@ func (inv *Invocation) BuildBody() (body []byte, contentType string, err error) 
 		}
 	}
 	if inv.BodyFile != "" {
-		raw, err := os.ReadFile(inv.BodyFile)
+		raw, err := readBoundedFile(inv.BodyFile, maxRequestFileBytes)
 		if err != nil {
 			return nil, "", fmt.Errorf("cannot read --body-file: %w", err)
 		}
@@ -358,7 +385,7 @@ func (inv *Invocation) buildFileBody() ([]byte, string, error) {
 	kind, param, _ := strings.Cut(inv.Action.Upload, ":")
 	switch kind {
 	case "raw":
-		raw, err := os.ReadFile(inv.File)
+		raw, err := readBoundedFile(inv.File, maxRequestFileBytes)
 		if err != nil {
 			return nil, "", fmt.Errorf("cannot read --file: %w", err)
 		}
@@ -371,7 +398,7 @@ func (inv *Invocation) buildFileBody() ([]byte, string, error) {
 				return nil, "", err
 			}
 		}
-		raw, err := os.ReadFile(inv.File)
+		raw, err := readBoundedFile(inv.File, maxRequestFileBytes)
 		if err != nil {
 			return nil, "", fmt.Errorf("cannot read --file: %w", err)
 		}
@@ -400,6 +427,24 @@ func coerceValue(value string) any {
 	return value
 }
 
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return fmt.Errorf("stopped after 10 redirects")
+	}
+	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+		return fmt.Errorf("refusing redirect to unsupported scheme %s", req.URL.Scheme)
+	}
+	initial := via[0]
+	prev := via[len(via)-1]
+	if (initial.URL.Scheme == "https" || prev.URL.Scheme == "https") && req.URL.Scheme != "https" {
+		return fmt.Errorf("refusing redirect from HTTPS to %s", req.URL.Scheme)
+	}
+	if !strings.EqualFold(req.URL.Host, initial.URL.Host) || !strings.EqualFold(req.URL.Scheme, initial.URL.Scheme) {
+		req.Header.Del("Authorization")
+	}
+	return nil
+}
+
 // Do executes the invocation against the API.
 func (inv *Invocation) Do(cfg Config) ([]byte, int, error) {
 	target, err := inv.RequestURL(cfg.Endpoint)
@@ -424,20 +469,8 @@ func (inv *Invocation) Do(cfg Config) ([]byte, int, error) {
 		request.Header.Set("Content-Type", contentType)
 	}
 	client := &http.Client{
-		Timeout: cfg.Timeout,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 10 {
-				return fmt.Errorf("stopped after 10 redirects")
-			}
-			prev := via[len(via)-1]
-			if prev.URL.Scheme == "https" && req.URL.Scheme != "https" {
-				return fmt.Errorf("refusing redirect from HTTPS to %s", req.URL.Scheme)
-			}
-			if !strings.EqualFold(req.URL.Host, prev.URL.Host) {
-				req.Header.Del("Authorization")
-			}
-			return nil
-		},
+		Timeout:       cfg.Timeout,
+		CheckRedirect: checkRedirect,
 	}
 	response, err := client.Do(request)
 	if err != nil {
@@ -458,21 +491,29 @@ func (inv *Invocation) Do(cfg Config) ([]byte, int, error) {
 	return payload, response.StatusCode, nil
 }
 
+func writeLine(out io.Writer, data []byte) error {
+	if len(data) > 0 {
+		if _, err := out.Write(data); err != nil {
+			return err
+		}
+	}
+	_, err := out.Write([]byte{'\n'})
+	return err
+}
+
 // PrintJSON writes payload pretty (or compact) to stdout.
 func PrintJSON(out io.Writer, payload []byte, compact bool) error {
-	if compact || len(bytes.TrimSpace(payload)) == 0 {
-		_, err := out.Write(append(bytes.TrimSpace(payload), '\n'))
-		return err
+	trimmed := bytes.TrimSpace(payload)
+	if compact || len(trimmed) == 0 {
+		return writeLine(out, trimmed)
 	}
 	var decoded any
 	if err := json.Unmarshal(payload, &decoded); err != nil {
-		_, werr := out.Write(append(bytes.TrimSpace(payload), '\n'))
-		return werr
+		return writeLine(out, trimmed)
 	}
 	pretty, err := json.MarshalIndent(decoded, "", "  ")
 	if err != nil {
 		return err
 	}
-	_, err = out.Write(append(pretty, '\n'))
-	return err
+	return writeLine(out, pretty)
 }

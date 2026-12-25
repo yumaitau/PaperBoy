@@ -22,11 +22,16 @@ if (!databaseId || !file || !token || !account) {
 
 const endpoint = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(account)}/d1/database/${encodeURIComponent(databaseId)}/import`;
 
+const API_TIMEOUT_MS = 60_000;
+const UPLOAD_TIMEOUT_MS = 10 * 60_000;
+const MAX_POLL_DURATION_MS = 60 * 60_000;
+
 async function call(body: Record<string, unknown>) {
   const response = await fetch(endpoint, {
     body: JSON.stringify(body),
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     method: "POST",
+    signal: AbortSignal.timeout(API_TIMEOUT_MS),
   });
   const text = await response.text();
   let json: {
@@ -54,8 +59,15 @@ const etag = createHash("md5").update(sql).digest("hex");
 console.error(`file ${file}: ${sql.byteLength} bytes, md5 ${etag}`);
 
 const init = await call({ action: "init", etag });
+if (typeof init.filename !== "string" || !init.filename) {
+  throw new Error("D1 import init did not return a filename.");
+}
 if (typeof init.upload_url === "string") {
-  const upload = await fetch(init.upload_url, { body: sql, method: "PUT" });
+  const upload = await fetch(init.upload_url, {
+    body: sql,
+    method: "PUT",
+    signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
+  });
   if (!upload.ok) throw new Error(`upload failed: HTTP ${upload.status}`);
   const uploadedEtag = upload.headers.get("etag")?.replaceAll('"', "");
   if (uploadedEtag && uploadedEtag !== etag) {
@@ -70,7 +82,11 @@ const ingest = await call({ action: "ingest", etag, filename: init.filename });
 let bookmark = ingest.at_bookmark as string | undefined;
 let status = ingest.status as string | undefined;
 let last = ingest;
+const pollDeadline = Date.now() + MAX_POLL_DURATION_MS;
 while (status !== "complete" && status !== "error") {
+  if (Date.now() >= pollDeadline) {
+    throw new Error(`D1 import timed out while polling (last status: ${String(status)}).`);
+  }
   await new Promise((resolve) => setTimeout(resolve, 3_000));
   last = await call({ action: "poll", current_bookmark: bookmark });
   bookmark = (last.at_bookmark as string | undefined) ?? bookmark;
