@@ -6,6 +6,7 @@ import { interleaveBeforeNextBatch } from "./d1-test-helpers";
 import { domainDkimKeys, domains, orgMembers, orgs, users } from "../src/db/schema";
 import { dkimDnsValue } from "../src/lib/dkim-core";
 import {
+  dkimKeysByDomainIds,
   finalizeDomainDkimRotation,
   rotateDomainDkim,
   setupDomainDkim,
@@ -364,4 +365,22 @@ test("createDomain fails closed and writes no domain or DKIM key if actor is dem
 
   expect(await local.db.select().from(domains).where(eq(domains.orgId, orgId))).toHaveLength(0);
   expect(await local.db.select().from(domainDkimKeys)).toHaveLength(0);
+});
+
+test("dkimKeysByDomainIds deduplicates and chunks >500 domain IDs", async () => {
+  const { orgId, ownerId } = await seed();
+  const first = await createDomain({ actorUserId: ownerId, name: "chunk-first.example.com", orgId });
+  const last = await createDomain({ actorUserId: ownerId, name: "chunk-last.example.com", orgId });
+  const fillerIds = Array.from({ length: 505 }, () => crypto.randomUUID());
+
+  const byDomain = await dkimKeysByDomainIds([
+    first.id,
+    first.id,
+    ...fillerIds,
+    last.id,
+    last.id,
+  ]);
+  expect(byDomain.size).toBe(2);
+  expect(byDomain.get(first.id)).toHaveLength(1);
+  expect(byDomain.get(last.id)).toHaveLength(1);
 });

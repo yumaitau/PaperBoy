@@ -817,3 +817,134 @@ test("listBroadcasts runs in a single D1 batch and broadcast mutations fail clos
     )[0]?.status,
   ).toBe("pending");
 });
+
+test("listBroadcastRecipients chunks >500 emails and message IDs across D1 statements", async () => {
+  const { db } = local;
+  const orgId = crypto.randomUUID();
+  const adminId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [{ orgId, role: "admin", userId: adminId }],
+    orgs: [orgId],
+  });
+
+  const audience = await createAudience({
+    actorUserId: adminId,
+    orgId,
+    payload: { name: "Chunked Recipients Audience" },
+  });
+  const template = await createTemplate({
+    actorUserId: adminId,
+    orgId,
+    payload: {
+      html: "<p>Hello</p>",
+      name: "Chunked Template",
+      subject: "Hello",
+      text: "Hello",
+    },
+  });
+  await publishTemplate({
+    actorUserId: adminId,
+    orgId,
+    templateId: template.id,
+  });
+
+  const broadcastId = crypto.randomUUID();
+  const now = new Date("2026-10-01T00:00:00.000Z");
+  await db.insert(broadcasts).values({
+    createdAt: now,
+    environment: "test",
+    from: "Sender <sender@example.com>",
+    id: broadcastId,
+    name: "Large Recipient List",
+    orgId,
+    sourceAudienceId: audience.id,
+    sourceTemplateId: template.id,
+    status: "completed",
+    templateName: template.name,
+    templateSubject: template.subject,
+    templateText: "Hello",
+    updatedAt: now,
+  });
+
+  const firstMessageId = crypto.randomUUID();
+  const lastMessageId = crypto.randomUUID();
+  const firstEmail = "recipient-000@example.net";
+  const lastEmail = "recipient-519@example.net";
+
+  await db.insert(messages).values([
+    {
+      createdAt: now,
+      from: "sender@example.com",
+      id: firstMessageId,
+      orgId,
+      sentAt: now,
+      status: "sent",
+      subject: "Hello",
+      textBody: "Hello",
+      to: [firstEmail],
+    },
+    {
+      createdAt: now,
+      from: "sender@example.com",
+      id: lastMessageId,
+      orgId,
+      sentAt: now,
+      status: "sent",
+      subject: "Hello",
+      textBody: "Hello",
+      to: [lastEmail],
+    },
+  ]);
+
+  await db.insert(events).values([
+    { createdAt: now, data: {}, messageId: firstMessageId, type: "delivered" },
+    { createdAt: now, data: {}, messageId: lastMessageId, type: "delivered" },
+    { createdAt: new Date(now.getTime() + 1_000), data: {}, messageId: lastMessageId, type: "opened" },
+  ]);
+  await db.insert(emailSuppressions).values({
+    createdAt: now,
+    email: lastEmail,
+    orgId,
+    reason: "unsubscribed",
+    updatedAt: now,
+  });
+
+  // Insert 520 recipient rows in small batches to stay under D1's 100-param limit.
+  for (let start = 0; start < 520; start += 10) {
+    const slice = Array.from({ length: Math.min(10, 520 - start) }, (_, offset) => {
+      const idx = start + offset;
+      const email = `recipient-${String(idx).padStart(3, "0")}@example.net`;
+      return {
+        broadcastId,
+        createdAt: now,
+        email,
+        messageId: idx === 0 ? firstMessageId : idx === 519 ? lastMessageId : null,
+        position: idx + 1,
+        status: idx === 0 || idx === 519 ? ("queued" as const) : ("suppressed" as const),
+        updatedAt: now,
+      };
+    });
+    await db.insert(broadcastRecipients).values(slice);
+  }
+
+  const opened = await listBroadcastRecipients({
+    actorUserId: adminId,
+    broadcastId,
+    limit: 50,
+    orgId,
+    type: "opened",
+  });
+  expect(opened).toHaveLength(1);
+  expect(opened[0]?.email).toBe(lastEmail);
+  expect(opened[0]?.unsubscribed).toBe(true);
+  expect(opened[0]?.openedAt?.toISOString()).toBe("2026-10-01T00:00:01.000Z");
+
+  const delivered = await listBroadcastRecipients({
+    actorUserId: adminId,
+    broadcastId,
+    limit: 50,
+    orgId,
+    type: "delivered",
+  });
+  expect(delivered.map((r) => r.email)).toEqual([firstEmail, lastEmail]);
+});

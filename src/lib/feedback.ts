@@ -11,7 +11,7 @@ import {
   requirePermission,
   rolesWithPermission,
 } from "@/lib/authorization";
-import { jsonValues } from "@/lib/d1-bulk";
+import { jsonChunks, jsonValuesChunk } from "@/lib/d1-bulk";
 import { normalizeEmailAddress } from "@/lib/email-core";
 import {
   FeedbackError,
@@ -118,44 +118,69 @@ async function ingestParsedReport(
     ...new Set(parsed.outcomes.map((outcome) => outcome.messageId)),
   ];
 
-  const [messageRows, existingRows] =
-    uniqueMessageIds.length > 0
-      ? await db.batch([
-          db
-            .select({
-              bcc: messages.bcc,
-              cc: messages.cc,
-              id: messages.id,
-              to: messages.to,
-            })
-            .from(messages)
-            .where(
-              and(
-                eq(messages.orgId, orgId),
-                inArray(messages.id, jsonValues(uniqueMessageIds)),
-              ),
-            ),
-          db
-            .select({
-              classification: feedbackIngestions.classification,
-              createdAt: feedbackIngestions.createdAt,
-              eventId: feedbackIngestions.eventId,
-              messageId: feedbackIngestions.messageId,
-              recipient: feedbackIngestions.recipient,
-            })
-            .from(feedbackIngestions)
-            .where(
-              and(
-                eq(feedbackIngestions.orgId, orgId),
-                eq(feedbackIngestions.reportSha256, parsed.reportSha256),
-                inArray(
-                  feedbackIngestions.messageId,
-                  jsonValues(uniqueMessageIds),
-                ),
-              ),
-            ),
-        ])
-      : [[], []];
+  const messageIdChunks = jsonChunks(uniqueMessageIds);
+  let messageRows: Array<{
+    bcc: string[];
+    cc: string[];
+    id: string;
+    to: string[];
+  }> = [];
+  let existingRows: Array<{
+    classification: FeedbackClassification;
+    createdAt: Date;
+    eventId: string;
+    messageId: string;
+    recipient: string;
+  }> = [];
+  if (messageIdChunks.length > 0) {
+    const messageQueries = messageIdChunks.map((chunk) =>
+      db
+        .select({
+          bcc: messages.bcc,
+          cc: messages.cc,
+          id: messages.id,
+          to: messages.to,
+        })
+        .from(messages)
+        .where(
+          and(
+            eq(messages.orgId, orgId),
+            inArray(messages.id, jsonValuesChunk(chunk)),
+          ),
+        ),
+    );
+    const existingQueries = messageIdChunks.map((chunk) =>
+      db
+        .select({
+          classification: feedbackIngestions.classification,
+          createdAt: feedbackIngestions.createdAt,
+          eventId: feedbackIngestions.eventId,
+          messageId: feedbackIngestions.messageId,
+          recipient: feedbackIngestions.recipient,
+        })
+        .from(feedbackIngestions)
+        .where(
+          and(
+            eq(feedbackIngestions.orgId, orgId),
+            eq(feedbackIngestions.reportSha256, parsed.reportSha256),
+            inArray(feedbackIngestions.messageId, jsonValuesChunk(chunk)),
+          ),
+        ),
+    );
+    const queries: BatchStatement[] = [
+      ...messageQueries,
+      ...existingQueries,
+    ];
+    const batched = (await db.batch(
+      queries as [BatchStatement, ...BatchStatement[]],
+    )) as unknown[];
+    messageRows = (
+      batched.slice(0, messageQueries.length) as Array<typeof messageRows>
+    ).flat();
+    existingRows = (
+      batched.slice(messageQueries.length) as Array<typeof existingRows>
+    ).flat();
+  }
 
   const recipientSetsByMessageId = new Map<string, Set<string>>();
   for (const row of messageRows) {

@@ -484,7 +484,7 @@ test("TypeScript SDK rejects whitespace in apiKey/idempotencyKey and refuses HTT
   );
   await mockClient.send(
     { from: "a@example.com", subject: "Hi", text: "Hi", to: "b@example.net" },
-    { idempotencyKey: "valid-key_123" },
+    { idempotencyKey: "order-111" },
   );
   assert.equal(seenRedirectMode, "error");
 

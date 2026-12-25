@@ -12,6 +12,13 @@ regexes = [
   '''^encrypted-placeholder-secret-32chars$''',
 ]
 
+[[allowlists]]
+description = "SDK idempotency-key unit test fixture in git history"
+condition = "AND"
+paths = ['''^tests/sdk-http\.test\.mjs$''']
+regexTarget = "secret"
+regexes = ['''^valid-key_123$''']
+
 [[rules]]
 id = "paperboy-api-key"
 description = "PaperBoy bearer API key"

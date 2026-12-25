@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { domainDkimKeys, domains, orgMembers } from "@/db/schema";
-import { jsonValues } from "@/lib/d1-bulk";
+import { jsonChunks, jsonValuesChunk, type BatchStatement } from "@/lib/d1-bulk";
 import {
   isOrgRole,
   requirePermission,
@@ -166,23 +166,31 @@ export async function dkimKeysByDomainIds(
     return byDomain;
   }
 
-  const rows = await db
-    .select({
-      activatedAt: domainDkimKeys.activatedAt,
-      createdAt: domainDkimKeys.createdAt,
-      dnsStatus: domainDkimKeys.dnsStatus,
-      domainId: domainDkimKeys.domainId,
-      id: domainDkimKeys.id,
-      lastCheckedAt: domainDkimKeys.lastCheckedAt,
-      publicKey: domainDkimKeys.publicKey,
-      retiredAt: domainDkimKeys.retiredAt,
-      selector: domainDkimKeys.selector,
-      status: domainDkimKeys.status,
-      updatedAt: domainDkimKeys.updatedAt,
-    })
-    .from(domainDkimKeys)
-    .where(sql`${domainDkimKeys.domainId} in ${jsonValues(domainIds)}`)
-    .orderBy(asc(domainDkimKeys.createdAt), asc(domainDkimKeys.id));
+  const uniqueDomainIds = [...new Set(domainIds)];
+  const domainChunks = jsonChunks(uniqueDomainIds);
+  const queries: BatchStatement[] = domainChunks.map((chunk) =>
+    db
+      .select({
+        activatedAt: domainDkimKeys.activatedAt,
+        createdAt: domainDkimKeys.createdAt,
+        dnsStatus: domainDkimKeys.dnsStatus,
+        domainId: domainDkimKeys.domainId,
+        id: domainDkimKeys.id,
+        lastCheckedAt: domainDkimKeys.lastCheckedAt,
+        publicKey: domainDkimKeys.publicKey,
+        retiredAt: domainDkimKeys.retiredAt,
+        selector: domainDkimKeys.selector,
+        status: domainDkimKeys.status,
+        updatedAt: domainDkimKeys.updatedAt,
+      })
+      .from(domainDkimKeys)
+      .where(sql`${domainDkimKeys.domainId} in ${jsonValuesChunk(chunk)}`)
+      .orderBy(asc(domainDkimKeys.createdAt), asc(domainDkimKeys.id)),
+  );
+  const batched = (await db.batch(
+    queries as [BatchStatement, ...BatchStatement[]],
+  )) as Array<Array<Parameters<typeof normalizeDkimKeyRow>[0] & { domainId: string }>>;
+  const rows = batched.flat();
 
   for (const row of rows) {
     const normalized = normalizeDkimKeyRow(row);

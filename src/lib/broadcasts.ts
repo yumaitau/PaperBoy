@@ -31,7 +31,7 @@ import {
   type BroadcastRecipientStatus,
   type BroadcastStatus,
 } from "@/lib/broadcast-core";
-import { jsonChunks, jsonValues, runBatch } from "@/lib/d1-bulk";
+import { jsonChunks, jsonValuesChunk, runBatch, type BatchStatement } from "@/lib/d1-bulk";
 import { DomainError } from "@/lib/domain-core";
 import { EmailError } from "@/lib/email-core";
 import {
@@ -1839,47 +1839,63 @@ export async function listBroadcastRecipients(input: {
   let suppressionRows: Array<{ email: string }> = [];
   let unsubscribedContactRows: Array<{ email: string }> = [];
   if (emails.length > 0) {
-    const suppressionsQuery = db
-      .select({ email: emailSuppressions.email })
-      .from(emailSuppressions)
-      .where(
-        and(
-          eq(emailSuppressions.orgId, input.orgId),
-          eq(emailSuppressions.reason, "unsubscribed"),
-          inArray(emailSuppressions.email, jsonValues(emails)),
+    const emailChunks = jsonChunks(emails);
+    const messageIdChunks = jsonChunks(messageIds);
+    const eventQueries = messageIdChunks.map((chunk) =>
+      db
+        .select({
+          createdAt: events.createdAt,
+          data: events.data,
+          messageId: events.messageId,
+          type: events.type,
+        })
+        .from(events)
+        .where(inArray(events.messageId, jsonValuesChunk(chunk)))
+        .orderBy(asc(events.createdAt), asc(events.sequence)),
+    );
+    const suppressionQueries = emailChunks.map((chunk) =>
+      db
+        .select({ email: emailSuppressions.email })
+        .from(emailSuppressions)
+        .where(
+          and(
+            eq(emailSuppressions.orgId, input.orgId),
+            eq(emailSuppressions.reason, "unsubscribed"),
+            inArray(emailSuppressions.email, jsonValuesChunk(chunk)),
+          ),
         ),
-      );
-    const unsubscribedContactsQuery = db
-      .select({ email: contacts.email })
-      .from(contacts)
-      .where(
-        and(
-          eq(contacts.orgId, input.orgId),
-          isNotNull(contacts.unsubscribedAt),
-          inArray(contacts.email, jsonValues(emails)),
+    );
+    const unsubscribedContactQueries = emailChunks.map((chunk) =>
+      db
+        .select({ email: contacts.email })
+        .from(contacts)
+        .where(
+          and(
+            eq(contacts.orgId, input.orgId),
+            isNotNull(contacts.unsubscribedAt),
+            inArray(contacts.email, jsonValuesChunk(chunk)),
+          ),
         ),
-      );
-    if (messageIds.length > 0) {
-      [eventRows, suppressionRows, unsubscribedContactRows] = await db.batch([
-        db
-          .select({
-            createdAt: events.createdAt,
-            data: events.data,
-            messageId: events.messageId,
-            type: events.type,
-          })
-          .from(events)
-          .where(inArray(events.messageId, jsonValues(messageIds)))
-          .orderBy(asc(events.createdAt), asc(events.sequence)),
-        suppressionsQuery,
-        unsubscribedContactsQuery,
-      ]);
-    } else {
-      [suppressionRows, unsubscribedContactRows] = await db.batch([
-        suppressionsQuery,
-        unsubscribedContactsQuery,
-      ]);
-    }
+    );
+    const queries: BatchStatement[] = [
+      ...eventQueries,
+      ...suppressionQueries,
+      ...unsubscribedContactQueries,
+    ];
+    const batched = (await db.batch(
+      queries as [BatchStatement, ...BatchStatement[]],
+    )) as unknown[];
+    const eventEnd = eventQueries.length;
+    const suppressionEnd = eventEnd + suppressionQueries.length;
+    eventRows = (
+      batched.slice(0, eventEnd) as Array<typeof eventRows>
+    ).flat();
+    suppressionRows = (
+      batched.slice(eventEnd, suppressionEnd) as Array<typeof suppressionRows>
+    ).flat();
+    unsubscribedContactRows = (
+      batched.slice(suppressionEnd) as Array<typeof unsubscribedContactRows>
+    ).flat();
   }
 
   const eventsByMessage = new Map<string, Map<string, { createdAt: Date; data: Record<string, unknown> }>>();

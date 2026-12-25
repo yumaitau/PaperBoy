@@ -364,9 +364,12 @@ export function createR2AttachmentStore(
 export function createConfiguredAttachmentStore(
   environment: Readonly<Record<string, string | undefined>> = process.env,
 ): AttachmentStore {
+  const rawDriver = environment.PAPERBOY_ATTACHMENT_STORAGE_DRIVER;
+  if (rawDriver !== undefined && CONTROL_CHARS.test(rawDriver)) {
+    throw new AttachmentStorageError("CONFIGURATION_INVALID");
+  }
   const driver =
-    environment.PAPERBOY_ATTACHMENT_STORAGE_DRIVER?.trim() ||
-    (workerAttachmentBucket() ? "r2" : "local");
+    rawDriver?.trim() || (workerAttachmentBucket() ? "r2" : "local");
 
   if (driver === "r2") {
     return createR2AttachmentStore({

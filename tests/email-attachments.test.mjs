@@ -7,6 +7,7 @@ import { simpleParser } from "mailparser";
 import {
   AttachmentStorageError,
   attachmentStorageKey,
+  createConfiguredAttachmentStore,
   createLocalAttachmentStore,
   createR2AttachmentStore,
   verifyStoredAttachment,
@@ -400,6 +401,19 @@ test("attachment storage rejects control-char roots/prefixes and bounds streamin
       error instanceof AttachmentStorageError &&
       error.code === "CONFIGURATION_INVALID",
   );
+
+  for (const badDriver of ["local\r\n", "\nr2", "local\u0000", "r2\t"]) {
+    assert.throws(
+      () =>
+        createConfiguredAttachmentStore({
+          PAPERBOY_ATTACHMENT_STORAGE_DRIVER: badDriver,
+          PAPERBOY_ATTACHMENT_STORAGE_PATH: "/tmp/paperboy-attachments",
+        }),
+      (error) =>
+        error instanceof AttachmentStorageError &&
+        error.code === "CONFIGURATION_INVALID",
+    );
+  }
 
   // R2 read cancels early if actual stream exceeds 10 MiB despite a small reported size.
   let pulls = 0;

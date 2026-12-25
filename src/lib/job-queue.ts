@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { and, asc, eq, exists, inArray, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { broadcasts, messages, webhookDeliveries, webhookEndpoints } from "@/db/schema";
-import { jsonValues } from "@/lib/d1-bulk";
+import { jsonChunks, jsonValuesChunk, type BatchStatement } from "@/lib/d1-bulk";
 
 /**
  * Job dispatch on Cloudflare Queues (binding `JOBS`).
@@ -339,18 +339,36 @@ export function requestEventWebhookJobs(eventIds: readonly string[]): void {
   if (uniqueIds.length === 0) return;
   track(
     (async () => {
-      const rows = await db
-        .select({
-          id: webhookDeliveries.id,
-          nextAttemptAt: webhookDeliveries.nextAttemptAt,
-        })
-        .from(webhookDeliveries)
-        .where(
-          and(
-            eq(webhookDeliveries.status, "queued"),
-            inArray(webhookDeliveries.eventId, jsonValues(uniqueIds)),
+      const idChunks = jsonChunks(uniqueIds);
+      const queries: BatchStatement[] = idChunks.map((chunk) =>
+        db
+          .select({
+            id: webhookDeliveries.id,
+            nextAttemptAt: webhookDeliveries.nextAttemptAt,
+          })
+          .from(webhookDeliveries)
+          .where(
+            and(
+              eq(webhookDeliveries.status, "queued"),
+              inArray(webhookDeliveries.eventId, jsonValuesChunk(chunk)),
+              exists(
+                db
+                  .select({ one: sql`1` })
+                  .from(webhookEndpoints)
+                  .where(
+                    and(
+                      eq(webhookEndpoints.id, webhookDeliveries.endpointId),
+                      eq(webhookEndpoints.enabled, true),
+                    ),
+                  ),
+              ),
+            ),
           ),
-        );
+      );
+      const batched = (await db.batch(
+        queries as [BatchStatement, ...BatchStatement[]],
+      )) as Array<Array<{ id: string; nextAttemptAt: Date }>>;
+      const rows = batched.flat();
       await dispatchBatch(
         rows.map((row) => {
           requireUuid(row.id, "Webhook delivery ID");

@@ -14,7 +14,7 @@ import {
   rolesWithPermission,
 } from "@/lib/authorization";
 import { AWS_SES_MAX_EVENT_BYTES, mapAwsSesEvent } from "@/lib/aws-ses-adapter";
-import { jsonValues } from "@/lib/d1-bulk";
+import { jsonChunks, jsonValuesChunk } from "@/lib/d1-bulk";
 import { normalizeEmailAddress } from "@/lib/email-core";
 import { requestEventWebhookJobs } from "@/lib/job-queue";
 import { messageEventStatements } from "@/lib/message-events";
@@ -209,84 +209,93 @@ async function ingestMapped(
     to: string[];
   };
 
-  const existingQuery = db
-    .select({
-      createdAt: providerEventIngestions.createdAt,
-      eventId: providerEventIngestions.eventId,
-      messageId: providerEventIngestions.messageId,
-      payloadSha256: providerEventIngestions.payloadSha256,
-      providerEventId: providerEventIngestions.providerEventId,
-      suppressionCount: providerEventIngestions.suppressionCount,
-      type: events.type,
-    })
-    .from(providerEventIngestions)
-    .innerJoin(events, eq(events.id, providerEventIngestions.eventId))
-    .where(
-      and(
-        eq(providerEventIngestions.orgId, input.orgId),
-        eq(providerEventIngestions.provider, input.provider),
-        inArray(
-          providerEventIngestions.providerEventId,
-          jsonValues(providerEventIds),
+  const providerEventIdChunks = jsonChunks(providerEventIds);
+  const messageIdChunks = jsonChunks(messageIds);
+  const providerMessageIdChunks = jsonChunks(providerMessageIds);
+
+  const existingQueries = providerEventIdChunks.map((chunk) =>
+    db
+      .select({
+        createdAt: providerEventIngestions.createdAt,
+        eventId: providerEventIngestions.eventId,
+        messageId: providerEventIngestions.messageId,
+        payloadSha256: providerEventIngestions.payloadSha256,
+        providerEventId: providerEventIngestions.providerEventId,
+        suppressionCount: providerEventIngestions.suppressionCount,
+        type: events.type,
+      })
+      .from(providerEventIngestions)
+      .innerJoin(events, eq(events.id, providerEventIngestions.eventId))
+      .where(
+        and(
+          eq(providerEventIngestions.orgId, input.orgId),
+          eq(providerEventIngestions.provider, input.provider),
+          inArray(
+            providerEventIngestions.providerEventId,
+            jsonValuesChunk(chunk),
+          ),
         ),
       ),
-    );
-  const messageByIdQuery =
-    messageIds.length > 0
-      ? db
-          .select({
-            bcc: messages.bcc,
-            cc: messages.cc,
-            id: messages.id,
-            providerMessageId: messages.providerMessageId,
-            status: messages.status,
-            to: messages.to,
-          })
-          .from(messages)
-          .where(
-            and(
-              eq(messages.orgId, input.orgId),
-              eq(messages.outboundProvider, input.provider),
-              inArray(messages.id, jsonValues(messageIds)),
-            ),
-          )
-      : null;
-  const messageByProviderIdQuery =
-    providerMessageIds.length > 0
-      ? db
-          .select({
-            bcc: messages.bcc,
-            cc: messages.cc,
-            id: messages.id,
-            providerMessageId: messages.providerMessageId,
-            status: messages.status,
-            to: messages.to,
-          })
-          .from(messages)
-          .where(
-            and(
-              eq(messages.orgId, input.orgId),
-              eq(messages.outboundProvider, input.provider),
-              inArray(messages.providerMessageId, jsonValues(providerMessageIds)),
-            ),
-          )
-      : null;
+  );
+  const messageByIdQueries = messageIdChunks.map((chunk) =>
+    db
+      .select({
+        bcc: messages.bcc,
+        cc: messages.cc,
+        id: messages.id,
+        providerMessageId: messages.providerMessageId,
+        status: messages.status,
+        to: messages.to,
+      })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.orgId, input.orgId),
+          eq(messages.outboundProvider, input.provider),
+          inArray(messages.id, jsonValuesChunk(chunk)),
+        ),
+      ),
+  );
+  const messageByProviderIdQueries = providerMessageIdChunks.map((chunk) =>
+    db
+      .select({
+        bcc: messages.bcc,
+        cc: messages.cc,
+        id: messages.id,
+        providerMessageId: messages.providerMessageId,
+        status: messages.status,
+        to: messages.to,
+      })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.orgId, input.orgId),
+          eq(messages.outboundProvider, input.provider),
+          inArray(messages.providerMessageId, jsonValuesChunk(chunk)),
+        ),
+      ),
+  );
 
-  const readQueries: BatchStatement[] = [existingQuery];
-  if (messageByIdQuery) readQueries.push(messageByIdQuery);
-  if (messageByProviderIdQuery) readQueries.push(messageByProviderIdQuery);
+  const readQueries: BatchStatement[] = [
+    ...existingQueries,
+    ...messageByIdQueries,
+    ...messageByProviderIdQueries,
+  ];
   const readResults = (await db.batch(
     readQueries as [BatchStatement, ...BatchStatement[]],
   )) as unknown[];
 
-  const existingRows = readResults[0] as ExistingIngestionRow[];
-  let nextIdx = 1;
-  const messageRowsById = messageByIdQuery
-    ? (readResults[nextIdx++] as CandidateMessageRow[])
-    : [];
-  const messageRowsByProviderId = messageByProviderIdQuery
-    ? (readResults[nextIdx++] as CandidateMessageRow[])
-    : [];
+  const existingEnd = existingQueries.length;
+  const byIdEnd = existingEnd + messageByIdQueries.length;
+  const existingRows = (
+    readResults.slice(0, existingEnd) as ExistingIngestionRow[][]
+  ).flat();
+  const messageRowsById = (
+    readResults.slice(existingEnd, byIdEnd) as CandidateMessageRow[][]
+  ).flat();
+  const messageRowsByProviderId = (
+    readResults.slice(byIdEnd) as CandidateMessageRow[][]
+  ).flat();
 
   const existingByEventId = new Map(
     existingRows.map((row) => [row.providerEventId, row]),
