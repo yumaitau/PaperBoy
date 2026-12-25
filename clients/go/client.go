@@ -265,8 +265,8 @@ func (inv *Invocation) RequestURL(endpoint string) (string, error) {
 		if pos >= len(inv.Position) {
 			return "", &usageError{msg: "not enough positional arguments"}
 		}
-		if inv.Position[pos] == "" || hasControlChars(inv.Position[pos]) {
-			return "", &usageError{msg: "path argument must be non-empty without control characters"}
+		if inv.Position[pos] == "" || inv.Position[pos] == "." || inv.Position[pos] == ".." || hasControlChars(inv.Position[pos]) {
+			return "", &usageError{msg: "path argument must be non-empty without dot segments or control characters"}
 		}
 		path = path[:start] + url.PathEscape(inv.Position[pos]) + path[end+1:]
 		pos++
@@ -274,7 +274,7 @@ func (inv *Invocation) RequestURL(endpoint string) (string, error) {
 	if strings.Contains(path, "{") {
 		return "", &usageError{msg: "not enough positional arguments"}
 	}
-	u := strings.TrimSuffix(endpoint, "/") + path
+	u := strings.TrimRight(endpoint, "/") + path
 	if len(inv.Queries) > 0 {
 		values := url.Values{}
 		for k, v := range inv.Queries {

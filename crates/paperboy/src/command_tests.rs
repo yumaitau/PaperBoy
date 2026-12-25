@@ -77,6 +77,8 @@ fn open_tracking_requires_a_boolean_value() {
 #[test]
 fn path_segments_percent_encode_reserved_characters() {
     assert_eq!(encode_path_segment("abc-123"), "abc-123");
+    assert_eq!(encode_path_segment("."), "%2E");
+    assert_eq!(encode_path_segment(".."), "%2E%2E");
     assert_eq!(
         encode_path_segment("../other?x=1#y"),
         "..%2Fother%3Fx%3D1%23y"

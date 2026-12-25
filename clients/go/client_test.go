@@ -400,9 +400,11 @@ func TestParseAndBodyHardening(t *testing.T) {
 		t.Fatalf("expected root help when 'templates' was the -k value, got: %s", out.String())
 	}
 
-	// Empty or control-char positional path arguments are rejected in RequestURL.
-	_, inv = mustParse(t, []string{"templates", "get", ""})
-	if _, err := inv.RequestURL("http://localhost:3000"); err == nil {
-		t.Fatal("expected error for empty path argument")
+	// Empty, dot-segment, or control-char positional path arguments are rejected in RequestURL.
+	for _, bad := range []string{"", ".", "..", "id\x07x"} {
+		_, inv = mustParse(t, []string{"templates", "get", bad})
+		if _, err := inv.RequestURL("http://localhost:3000"); err == nil {
+			t.Fatalf("expected error for path argument %q", bad)
+		}
 	}
 }

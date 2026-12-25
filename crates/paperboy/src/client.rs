@@ -149,6 +149,9 @@ impl PaperBoyClient {
     }
 
     fn url(&self, path: &str) -> Result<reqwest::Url> {
+        if path.contains("://") {
+            return Err(anyhow!("PaperBoy path must be relative to PAPERBOY_BASE_URL"));
+        }
         let base = self
             .base_url
             .parse::<reqwest::Url>()
@@ -156,7 +159,7 @@ impl PaperBoyClient {
         let joined = base
             .join(path.trim_start_matches('/'))
             .context("PaperBoy path is invalid")?;
-        if joined.origin() != base.origin() {
+        if joined.origin() != base.origin() || !joined.path().starts_with(base.path()) {
             return Err(anyhow!("PaperBoy path must stay on PAPERBOY_BASE_URL"));
         }
         Ok(joined)
@@ -245,6 +248,15 @@ mod tests {
         );
         assert!(client.url("https://evil.example/steal").is_err());
         assert!(require_secret("pb_test_x\r\nX-Injected: 1", "PAPERBOY_API_KEY").is_err());
+
+        let prefixed =
+            super::PaperBoyClient::new("https://paperboy.example/subpath", "pb_test_x").unwrap();
+        assert_eq!(
+            prefixed.url("/api/v1/emails").unwrap().as_str(),
+            "https://paperboy.example/subpath/api/v1/emails"
+        );
+        assert!(prefixed.url("/../escape").is_err());
+        assert!(prefixed.url("https://paperboy.example/other").is_err());
     }
 
     #[test]

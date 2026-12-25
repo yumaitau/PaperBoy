@@ -321,10 +321,12 @@ export class PaperBoy {
       typeof id !== "string" ||
       id.length === 0 ||
       id.trim() !== id ||
+      id === "." ||
+      id === ".." ||
       hasControlChars(id)
     ) {
       throw new TypeError(
-        "PaperBoy email id must be a non-empty unpadded string without control characters.",
+        "PaperBoy email id must be a non-empty unpadded string without dot segments or control characters.",
       );
     }
 

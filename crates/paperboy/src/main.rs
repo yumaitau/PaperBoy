@@ -750,7 +750,11 @@ fn read_json_file(path: &PathBuf) -> Result<Value> {
 }
 
 fn encode_path_segment(value: &str) -> String {
-    encode_query(value)
+    match value {
+        "." => "%2E".to_string(),
+        ".." => "%2E%2E".to_string(),
+        _ => encode_query(value),
+    }
 }
 
 fn encode_query(value: &str) -> String {

@@ -144,6 +144,8 @@ test("TypeScript SDK validates inputs, wraps body read errors, and parses Retry-
   assert.throws(() => client.get("   "), TypeError);
   assert.throws(() => client.get(" msg-1 "), TypeError);
   assert.throws(() => client.get("msg-1\n"), TypeError);
+  assert.throws(() => client.get("."), TypeError);
+  assert.throws(() => client.get(".."), TypeError);
   assert.throws(
     () =>
       client.send(
