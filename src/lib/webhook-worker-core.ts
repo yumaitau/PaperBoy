@@ -127,11 +127,12 @@ type DohResponse = { Answer?: DohAnswer[]; Status?: unknown };
 
 async function readBoundedDohJson(response: Response): Promise<unknown> {
   const rawLength = response.headers.get("content-length")?.trim();
-  const contentLength =
-    rawLength && /^\d+$/.test(rawLength) ? Number(rawLength) : Number.NaN;
-  if (contentLength > MAX_DOH_RESPONSE_BYTES) {
-    await response.body?.cancel().catch(() => undefined);
-    throw new Error("DNS-over-HTTPS response exceeded size limit.");
+  if (rawLength && /^\d+$/.test(rawLength)) {
+    const contentLength = Number(rawLength);
+    if (!Number.isFinite(contentLength) || contentLength > MAX_DOH_RESPONSE_BYTES) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new Error("DNS-over-HTTPS response exceeded size limit.");
+    }
   }
 
   if (!response.body) {
@@ -149,6 +150,7 @@ async function readBoundedDohJson(response: Response): Promise<unknown> {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      if (!value) continue;
       totalBytes += value.byteLength;
       if (totalBytes > MAX_DOH_RESPONSE_BYTES) {
         await reader.cancel().catch(() => undefined);
@@ -156,6 +158,9 @@ async function readBoundedDohJson(response: Response): Promise<unknown> {
       }
       chunks.push(value);
     }
+  } catch (error) {
+    await reader.cancel().catch(() => undefined);
+    throw error;
   } finally {
     reader.releaseLock();
   }

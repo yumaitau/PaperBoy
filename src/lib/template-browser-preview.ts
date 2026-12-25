@@ -133,7 +133,7 @@ function injectPreviewGuards(documentHtml: string): string {
   return wrapFragment(documentHtml);
 }
 
-const UNSAFE_TAG_START_PATTERN = /<(img|meta)(?=[\s/>])/iy;
+const UNSAFE_TAG_START_PATTERN = /<(img|meta|source)(?=[\s/>])/iy;
 const OPEN_TRACKING_SRC_PATTERN =
   /\/o\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/[A-Za-z0-9_-]{43}\.gif(?:[?#].*)?$/i;
 
@@ -234,6 +234,15 @@ function decodePreviewAttributeEntities(value: string): string {
   );
 }
 
+function containsOpenTrackingSrcset(value: string): boolean {
+  const decoded = decodePreviewAttributeEntities(value).replace(/[\t\r\n]/g, " ");
+  for (const candidate of decoded.split(",")) {
+    const url = candidate.trim().split(/\s+/, 1)[0] ?? "";
+    if (OPEN_TRACKING_SRC_PATTERN.test(url)) return true;
+  }
+  return false;
+}
+
 function shouldStripPreviewTag(tagName: string, tagBody: string): boolean {
   const attributes = readTagAttributes(tagBody);
   if (tagName === "meta") {
@@ -244,13 +253,18 @@ function shouldStripPreviewTag(tagName: string, tagBody: string): boolean {
           "refresh",
     );
   }
-  if (tagName === "img") {
+  if (tagName === "img" || tagName === "source") {
     return attributes.some((attr) => {
-      if (attr.name !== "src") return false;
-      const decodedUrl = decodePreviewAttributeEntities(attr.value)
-        .replace(/[\t\r\n]/g, "")
-        .trim();
-      return OPEN_TRACKING_SRC_PATTERN.test(decodedUrl);
+      if (attr.name === "src") {
+        const decodedUrl = decodePreviewAttributeEntities(attr.value)
+          .replace(/[\t\r\n]/g, "")
+          .trim();
+        return OPEN_TRACKING_SRC_PATTERN.test(decodedUrl);
+      }
+      if (attr.name === "srcset") {
+        return containsOpenTrackingSrcset(attr.value);
+      }
+      return false;
     });
   }
   return false;

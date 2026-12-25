@@ -329,4 +329,6 @@ test("extractHtmlLinks extracts only trackable anchor/area hrefs and ignores sty
     "https://example.com/read?a=1&b=2",
     "https://example.com/map",
   ]);
+  assert.equal(isTrackableUrl("https://example.com/read "), false);
+  assert.equal(isTrackableUrl(" https://example.com/read"), false);
 });

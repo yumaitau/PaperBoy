@@ -95,9 +95,10 @@ async function readBoundedDohJson(
   response: Response,
   hostname: string,
 ): Promise<DohResponse> {
-  const contentLength = response.headers?.get("content-length");
-  if (contentLength && /^\d+$/.test(contentLength.trim())) {
-    if (Number(contentLength.trim()) > MAX_DOH_RESPONSE_BYTES) {
+  const contentLength = response.headers?.get("content-length")?.trim();
+  if (contentLength && /^\d+$/.test(contentLength)) {
+    const declared = Number(contentLength);
+    if (!Number.isFinite(declared) || declared > MAX_DOH_RESPONSE_BYTES) {
       await response.body?.cancel().catch(() => undefined);
       throw new DnsLookupError("EBADRESP", hostname);
     }
@@ -136,6 +137,7 @@ async function readBoundedDohJson(
       chunks.push(value);
     }
   } catch (error) {
+    await reader.cancel().catch(() => undefined);
     if (error instanceof DnsLookupError) throw error;
     throw new DnsLookupError("EBADRESP", hostname);
   } finally {

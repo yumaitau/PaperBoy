@@ -167,4 +167,29 @@ test("DoH resolver refuses redirects and rejects invalid UTF-8 response payloads
   );
   expect(bodylessError).toBeInstanceOf(DnsLookupError);
   expect(bodylessError.code).toBe("EBADRESP");
+
+  let overflowCancelled = false;
+  const resolveHugeLength = createDohTxtResolver({
+    fetch: (async () => {
+      const stream = new ReadableStream({
+        pull(controller) {
+          controller.enqueue(new Uint8Array([123, 125]));
+        },
+        cancel() {
+          overflowCancelled = true;
+        },
+      });
+      return new Response(stream, {
+        headers: {
+          "content-length": "9".repeat(400),
+          "content-type": "application/dns-json",
+        },
+        status: 200,
+      });
+    }) as unknown as typeof fetch,
+  });
+  const hugeErr = await resolveHugeLength("example.com").catch((caught) => caught);
+  expect(hugeErr).toBeInstanceOf(DnsLookupError);
+  expect(hugeErr.code).toBe("EBADRESP");
+  expect(overflowCancelled).toBe(true);
 });

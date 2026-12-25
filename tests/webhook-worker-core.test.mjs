@@ -334,6 +334,26 @@ test("createDohResolver handles null/non-object DoH responses and malformed Answ
   );
   assert.equal(overflowCancelled, true);
   assert.equal(overflowRead, false);
+
+  let nonFiniteCancelled = false;
+  const nonFiniteResolver = createDohResolver({
+    fetch: async () => {
+      const stream = new ReadableStream({
+        pull(controller) {
+          controller.enqueue(new Uint8Array([123, 125]));
+        },
+        cancel() {
+          nonFiniteCancelled = true;
+        },
+      });
+      return new Response(stream, {
+        headers: { "content-length": "9".repeat(400) },
+        status: 200,
+      });
+    },
+  });
+  await assert.rejects(() => nonFiniteResolver("hooks.example.com"), /size limit/);
+  assert.equal(nonFiniteCancelled, true);
 });
 
 test("PAPERBOY_WEBHOOK_ALLOW_PRIVATE_NETWORKS still rejects non-HTTP schemes, credentials, and control chars", async () => {

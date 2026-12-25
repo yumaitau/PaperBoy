@@ -142,3 +142,12 @@ test("browser preview strips entity-encoded meta refresh and entity- or whitespa
   assert.match(document, /https:\/\/images\.example\.test\/hero\.png/);
   assert.match(document, /<p>Safe<\/p>/);
 });
+
+test("preview strips open-tracking pixels embedded in img srcset and picture source srcset", () => {
+  const pixel = `https://mail.example.test/o/123e4567-e89b-42d3-a456-426614174000/${"a".repeat(43)}.gif`;
+  const document = templateBrowserPreviewDocument(
+    `<picture><source srcset="https://images.example.test/a.png 1x, ${pixel} 2x"><img srcset="${pixel} 1x" src="https://images.example.test/fallback.png"></picture><img src="https://images.example.test/safe.png" srcset="https://images.example.test/safe-2x.png 2x">`,
+  );
+  assert.doesNotMatch(document, /123e4567-e89b-42d3-a456-426614174000/);
+  assert.match(document, /safe-2x\.png/);
+});
