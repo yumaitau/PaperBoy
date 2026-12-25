@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AuthForm } from "@/components/auth-form";
 import { findOrganizationInvitationForLink } from "@/lib/organizations";
@@ -7,6 +8,7 @@ import { getSession } from "@/lib/session";
 import { acceptInvitationFromLinkAction } from "./actions";
 
 export const metadata: Metadata = {
+  robots: { follow: false, index: false },
   title: "Accept invitation · PaperBoy",
 };
 
@@ -53,7 +55,12 @@ export default async function InvitePage({
           verify your email address. If you already have a verified PaperBoy
           account, sign in with the invited address to accept it.
         </p>
-        <a href={`/sign-in?callbackURL=${encodeURIComponent(invitePath)}`}>Sign in</a>
+        <Link
+          className="btn btn-primary auth-submit"
+          href={`/sign-in?callbackURL=${encodeURIComponent(invitePath)}`}
+        >
+          Sign in
+        </Link>
       </section>
     );
   }

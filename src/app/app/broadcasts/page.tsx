@@ -7,6 +7,7 @@ import {
 } from "./actions";
 import Link from "next/link";
 import { can } from "@/lib/authorization";
+import { firstSearchParam, lookupFlashMessage } from "@/lib/console-flash";
 import { listAudiences } from "@/lib/audiences";
 import { listBroadcasts } from "@/lib/broadcasts";
 import { listDomains } from "@/lib/domains";
@@ -110,6 +111,15 @@ export default async function BroadcastsPage({
     ? records
     : records.filter((record) => record.status === selectedStatus);
 
+  const errorKey = firstSearchParam(status.error);
+  const successKey = firstSearchParam(status.success);
+  const errorMessage = errorKey
+    ? (lookupFlashMessage(errorMessages, errorKey) ?? "Broadcast operation failed.")
+    : null;
+  const successMessage = successKey
+    ? (lookupFlashMessage(successMessages, successKey) ?? "Broadcast updated.")
+    : null;
+
   return (
     <section className="dashboard-wide">
       <h1 className="page-title">Broadcasts</h1>
@@ -118,14 +128,14 @@ export default async function BroadcastsPage({
         Progress times use <code>{session.user.timezone}</code>.
       </p>
 
-      {status.error ? (
+      {errorMessage ? (
         <p className="form-error" role="alert">
-          {errorMessages[status.error] ?? "Broadcast operation failed."}
+          {errorMessage}
         </p>
       ) : null}
-      {status.success ? (
+      {successMessage ? (
         <p className="form-success" role="status">
-          {successMessages[status.success] ?? "Broadcast updated."}
+          {successMessage}
         </p>
       ) : null}
 

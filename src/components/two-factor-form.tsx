@@ -2,14 +2,16 @@
 
 import { type FormEvent, useState } from "react";
 import { authClient } from "@/lib/auth-client";
+import { safeAuthCallbackPath } from "@/lib/organization-invite-access";
 
 type VerificationMethod = "backup" | "totp";
 
 export function TwoFactorForm({
-  callbackURL = "/app",
+  callbackURL: rawCallbackURL = "/app",
 }: {
   callbackURL?: string;
 }) {
+  const callbackURL = safeAuthCallbackPath(rawCallbackURL);
   const [error, setError] = useState<string | null>(null);
   const [isPending, setIsPending] = useState(false);
   const [method, setMethod] = useState<VerificationMethod>("totp");
@@ -95,6 +97,7 @@ export function TwoFactorForm({
             autoFocus
             id="two-factor-code"
             inputMode={method === "totp" ? "numeric" : "text"}
+            key={method}
             maxLength={method === "totp" ? 6 : 64}
             minLength={method === "totp" ? 6 : 4}
             name="code"

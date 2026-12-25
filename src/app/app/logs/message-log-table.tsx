@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -137,6 +138,14 @@ export function MessageLogTable({
     event.preventDefault();
     void open(row, event.currentTarget);
   }
+
+  const previewDocument = useMemo(
+    () =>
+      result?.ok && result.message.html
+        ? templateBrowserPreviewDocument(result.message.html)
+        : null,
+    [result],
+  );
 
   if (rows.length === 0) {
     return <p className="empty-state">No messages match these filters.</p>;
@@ -374,10 +383,10 @@ export function MessageLogTable({
 
                 <section className="message-drawer-section">
                   <h3>Body</h3>
-                  {result.message.html ? (
+                  {previewDocument ? (
                     <div className="message-body-preview">
                       <SandboxedHtmlPreview
-                        html={templateBrowserPreviewDocument(result.message.html)}
+                        html={previewDocument}
                         title={result.message.subject || "Email body"}
                       />
                     </div>

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { sendTestEmailAction } from "./actions";
 import { TemplateHtmlEditor } from "@/components/templates/template-html-editor";
 import { can } from "@/lib/authorization";
-import { safeConsoleErrorMessage } from "@/lib/console-flash";
+import { firstSearchParam, safeConsoleErrorMessage } from "@/lib/console-flash";
 import { listDomains } from "@/lib/domains";
 import { MessageStatusError } from "@/lib/message-status-core";
 import { getMessageDeliveryStatus } from "@/lib/message-statuses";
@@ -61,7 +61,7 @@ export default async function Send({ searchParams }: SendPageProps) {
         }),
         queuedMessage({
           actorUserId: session.user.id,
-          messageId: status.queued,
+          messageId: firstSearchParam(status.queued),
           orgId: organization.id,
         }),
       ])

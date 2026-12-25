@@ -25,6 +25,7 @@ import {
   type WindowBounds,
 } from "@/lib/broadcast-workspace-windows";
 import type { BroadcastTestSendState } from "@/lib/broadcast-test-send";
+import { lookupFlashMessage } from "@/lib/console-flash";
 import { templateBrowserPreviewDocument } from "@/lib/template-browser-preview";
 
 type BroadcastPreviewWorkspaceProps = {
@@ -291,7 +292,7 @@ export function BroadcastPreviewWorkspace({
 
               {error ? (
                 <p className="form-error broadcast-edit-message" role="alert">
-                  {EDIT_ERROR_MESSAGES[error] ??
+                  {lookupFlashMessage(EDIT_ERROR_MESSAGES, error) ??
                     "Broadcast changes could not be saved."}
                 </p>
               ) : null}

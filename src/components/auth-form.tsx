@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { type FormEvent, useState } from "react";
 import { authClient } from "@/lib/auth-client";
+import { safeAuthCallbackPath } from "@/lib/organization-invite-access";
 import { browserTimeZone } from "@/lib/time";
 
 type AuthMode = "sign-in" | "sign-up";
@@ -28,7 +29,7 @@ const copy = {
 
 export function AuthForm({
   allowSignUp = false,
-  callbackURL = "/app",
+  callbackURL: rawCallbackURL = "/app",
   defaultEmail = "",
   intro,
   lockEmail = false,
@@ -45,6 +46,7 @@ export function AuthForm({
   switchHref?: string;
   title?: string;
 }) {
+  const callbackURL = safeAuthCallbackPath(rawCallbackURL);
   const [error, setError] = useState<string | null>(null);
   const [isPending, setIsPending] = useState(false);
   const labels = copy[mode];
@@ -55,8 +57,8 @@ export function AuthForm({
     setIsPending(true);
 
     const formData = new FormData(event.currentTarget);
-    const email = String(formData.get("email"));
-    const password = String(formData.get("password"));
+    const email = String(formData.get("email") ?? "").trim();
+    const password = String(formData.get("password") ?? "");
 
     try {
       const result =

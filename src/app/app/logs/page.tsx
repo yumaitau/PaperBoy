@@ -5,6 +5,7 @@ import {
   type MessageLogRow,
 } from "./message-log-table";
 import { can } from "@/lib/authorization";
+import { firstSearchParam, safeNonNegativeIntParam } from "@/lib/console-flash";
 import { listDomains } from "@/lib/domains";
 import { MESSAGE_STATUSES, type MessageStatus } from "@/lib/email-core";
 import { jobsWorkerIsLive } from "@/lib/job-heartbeat";
@@ -44,8 +45,7 @@ type LogsQuery = {
 };
 
 function integerParam(value: string | undefined): number | null {
-  if (!value || !/^\d+$/.test(value)) return null;
-  return Number(value);
+  return safeNonNegativeIntParam(value);
 }
 
 type LogsPageProps = {
@@ -138,27 +138,31 @@ export default async function Logs({ searchParams }: LogsPageProps) {
     );
   }
 
-  const status = messageStatus(query.status);
+  const fromQuery = firstSearchParam(query.from);
+  const toQuery = firstSearchParam(query.to);
+  const statusQuery = firstSearchParam(query.status);
+  const domainQuery = firstSearchParam(query.domain);
+  const status = messageStatus(statusQuery);
   const domainId =
-    typeof query.domain === "string" && UUID_PATTERN.test(query.domain)
-      ? query.domain
+    domainQuery && UUID_PATTERN.test(domainQuery)
+      ? domainQuery
       : undefined;
   const search = parseMessageLogQuery(query.q);
   const sort = parseMessageLogSort(query.sort);
   const order = parseMessageLogOrder(query.order);
   const requestedPage = parseMessageLogPage(query.page);
-  let createdAtFrom = query.from
-    ? startOfCalendarDate(query.from, session.user.timezone)
+  let createdAtFrom = fromQuery
+    ? startOfCalendarDate(fromQuery, session.user.timezone)
     : null;
-  let createdAtBefore = query.to
-    ? startOfNextCalendarDate(query.to, session.user.timezone)
+  let createdAtBefore = toQuery
+    ? startOfNextCalendarDate(toQuery, session.user.timezone)
     : null;
   const filterErrors: string[] = [];
 
-  if (query.status && !status) filterErrors.push("Choose a valid status.");
-  if (query.domain && !domainId) filterErrors.push("Choose a valid domain.");
-  if (query.from && !createdAtFrom) filterErrors.push("Choose a valid start date.");
-  if (query.to && !createdAtBefore) filterErrors.push("Choose a valid end date.");
+  if (statusQuery && !status) filterErrors.push("Choose a valid status.");
+  if (domainQuery && !domainId) filterErrors.push("Choose a valid domain.");
+  if (fromQuery && !createdAtFrom) filterErrors.push("Choose a valid start date.");
+  if (toQuery && !createdAtBefore) filterErrors.push("Choose a valid end date.");
   if (
     createdAtFrom &&
     createdAtBefore &&
@@ -171,12 +175,12 @@ export default async function Logs({ searchParams }: LogsPageProps) {
 
   const currentFilters = {
     domain: domainId,
-    from: createdAtFrom ? query.from : undefined,
+    from: createdAtFrom ? fromQuery : undefined,
     order,
     q: search,
     sort,
     status,
-    to: createdAtBefore ? query.to : undefined,
+    to: createdAtBefore ? toQuery : undefined,
   };
 
   const overviewInput = {
@@ -383,7 +387,7 @@ export default async function Logs({ searchParams }: LogsPageProps) {
         <div className="field">
           <label htmlFor="log-from">From date</label>
           <input
-            defaultValue={createdAtFrom ? query.from : ""}
+            defaultValue={createdAtFrom ? fromQuery : ""}
             id="log-from"
             name="from"
             type="date"
@@ -392,7 +396,7 @@ export default async function Logs({ searchParams }: LogsPageProps) {
         <div className="field">
           <label htmlFor="log-to">To date</label>
           <input
-            defaultValue={createdAtBefore ? query.to : ""}
+            defaultValue={createdAtBefore ? toQuery : ""}
             id="log-to"
             name="to"
             type="date"

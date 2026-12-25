@@ -4,6 +4,7 @@ import { getAuthenticatorName } from "@better-auth/passkey";
 import QRCode from "react-qr-code";
 import { type FormEvent, useState } from "react";
 import { authClient } from "@/lib/auth-client";
+import { formatDateTime } from "@/lib/time";
 
 type PasskeyRecord = {
   aaguid?: string | null;
@@ -91,7 +92,8 @@ export function SecuritySettings({
   async function enableTwoFactor(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     begin();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     try {
       const result = await authClient.twoFactor.enable({
         issuer: "PaperBoy",
@@ -102,6 +104,7 @@ export function SecuritySettings({
         setError("Two-factor setup could not start. Check your password.");
         return;
       }
+      formElement.reset();
       setEnrollment({
         backupCodes: result.data.backupCodes ?? [],
         totpURI: result.data.totpURI,
@@ -118,7 +121,8 @@ export function SecuritySettings({
   async function confirmTwoFactor(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     begin();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     try {
       const result = await authClient.twoFactor.verifyTotp({
         code: String(form.get("code")).trim(),
@@ -128,6 +132,7 @@ export function SecuritySettings({
         setError("That authenticator code is invalid or expired.");
         return;
       }
+      formElement.reset();
       setEnrollment(null);
       setTwoFactorEnabled(true);
       setStatus("Two-factor authentication is enabled. Save the recovery codes now.");
@@ -141,7 +146,8 @@ export function SecuritySettings({
   async function disableTwoFactor(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     begin();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     try {
       const result = await authClient.twoFactor.disable({
         password: password(form),
@@ -150,6 +156,7 @@ export function SecuritySettings({
         setError("Two-factor authentication could not be disabled. Check your password.");
         return;
       }
+      formElement.reset();
       setBackupCodes([]);
       setEnrollment(null);
       setTwoFactorEnabled(false);
@@ -164,7 +171,8 @@ export function SecuritySettings({
   async function regenerateBackupCodes(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     begin();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     try {
       const result = await authClient.twoFactor.generateBackupCodes({
         password: password(form),
@@ -173,6 +181,7 @@ export function SecuritySettings({
         setError("Recovery codes could not be regenerated. Check your password.");
         return;
       }
+      formElement.reset();
       setBackupCodes(result.data?.backupCodes ?? []);
       setStatus("Old recovery codes are invalid. Save this new set now.");
     } catch {
@@ -444,11 +453,7 @@ export function SecuritySettings({
                       "Passkey"}
                   </strong>
                   <p>
-                    Added {new Intl.DateTimeFormat("en-AU", {
-                      dateStyle: "medium",
-                      timeStyle: "short",
-                      timeZone,
-                    }).format(new Date(passkey.createdAt))}
+                    Added {formatDateTime(passkey.createdAt, timeZone)}
                     {passkey.backedUp ? " · synced" : " · device-bound"}
                   </p>
                 </div>

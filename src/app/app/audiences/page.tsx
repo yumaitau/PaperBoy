@@ -18,7 +18,11 @@ import {
 } from "@/lib/audience-core";
 import { getAudience, listAudiences, listContacts } from "@/lib/audiences";
 import { can } from "@/lib/authorization";
-import { safeConsoleErrorMessage } from "@/lib/console-flash";
+import {
+  firstSearchParam,
+  safeConsoleErrorMessage,
+  safeNonNegativeIntParam,
+} from "@/lib/console-flash";
 import { listSegments } from "@/lib/segments";
 import { requireOrganization } from "@/lib/session";
 import { formatDateTime } from "@/lib/time";
@@ -38,7 +42,7 @@ type Props = {
 };
 
 function count(value: string | undefined) {
-  return value && /^\d+$/.test(value) ? Number(value) : 0;
+  return safeNonNegativeIntParam(value) ?? 0;
 }
 
 function audiencesHref(params: {
@@ -99,13 +103,14 @@ export default async function AudiencesPage({ searchParams }: Props) {
       : Promise.resolve([]),
   ]);
   const errorMessage = safeConsoleErrorMessage(status.error);
-  const matched = records.find((record) => record.id === status.audience) ?? null;
+  const requestedAudience = firstSearchParam(status.audience);
+  const matched = records.find((record) => record.id === requestedAudience) ?? null;
   const selected =
     matched
-    ?? (canRead && status.audience && audienceQuery
+    ?? (canRead && requestedAudience && audienceQuery
       ? await selectedOutsideSearch({
           actorUserId: session.user.id,
-          audienceId: status.audience,
+          audienceId: requestedAudience,
           orgId: organization.id,
         })
       : null)

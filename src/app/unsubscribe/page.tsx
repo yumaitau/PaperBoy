@@ -1,16 +1,25 @@
+import type { Metadata } from "next";
 import { unsubscribeAction } from "./actions";
 import { PaperboyLogo } from "@/components/brand/paperboy-logo";
+import { firstSearchParam } from "@/lib/console-flash";
 import {
   UnsubscribeConfigurationError,
   verifyUnsubscribeToken,
 } from "@/lib/unsubscribe-core";
+
+export const metadata: Metadata = {
+  robots: { follow: false, index: false },
+  title: "Email preferences · PaperBoy",
+};
 
 type Props = {
   searchParams: Promise<{ status?: string; token?: string }>;
 };
 
 export default async function UnsubscribePage({ searchParams }: Props) {
-  const { status, token = "" } = await searchParams;
+  const params = await searchParams;
+  const status = firstSearchParam(params.status);
+  const token = firstSearchParam(params.token) ?? "";
   let valid = false;
   try {
     valid = Boolean(token && verifyUnsubscribeToken({ token }));

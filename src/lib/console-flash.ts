@@ -1,6 +1,35 @@
 const MAX_CONSOLE_ERROR_LENGTH = 300;
 
 /**
+ * Return the first string value for a Next.js searchParams entry, ignoring
+ * repeated array parameters and absent values.
+ */
+export function firstSearchParam(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+/**
+ * Look up a console flash message using own-property semantics so query values
+ * like "toString", "constructor", or "__proto__" never resolve to prototype methods.
+ */
+export function lookupFlashMessage(
+  messages: Readonly<Record<string, string>>,
+  key: unknown,
+): string | null {
+  if (typeof key !== "string" || !Object.hasOwn(messages, key)) return null;
+  return messages[key];
+}
+
+/**
+ * Parse an unsigned decimal query-string integer within JS safe-integer range.
+ */
+export function safeNonNegativeIntParam(value: unknown): number | null {
+  if (typeof value !== "string" || !/^\d+$/.test(value)) return null;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+/**
  * Bound and sanitize query-string error messages rendered by console pages.
  * Strips ASCII control characters and truncates without splitting UTF-16 surrogate pairs.
  */

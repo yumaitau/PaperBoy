@@ -6,7 +6,11 @@ import {
   updateSuppressionAction,
 } from "./actions";
 import { can } from "@/lib/authorization";
-import { safeConsoleErrorMessage } from "@/lib/console-flash";
+import {
+  firstSearchParam,
+  safeConsoleErrorMessage,
+  safeNonNegativeIntParam,
+} from "@/lib/console-flash";
 import { requireOrganization } from "@/lib/session";
 import {
   isSuppressionReason,
@@ -36,7 +40,7 @@ const reasonLabels: Record<SuppressionReason, string> = {
 };
 
 function safeCount(value: string | undefined): number {
-  return value && /^\d+$/.test(value) ? Number(value) : 0;
+  return safeNonNegativeIntParam(value) ?? 0;
 }
 
 export default async function SuppressionsPage({
@@ -51,7 +55,7 @@ export default async function SuppressionsPage({
   const canMutate = canManage || canDelete;
   const canRead = can(organization.role, "suppressions.read");
   const reason = isSuppressionReason(status.reason) ? status.reason : null;
-  const query = status.query?.trim() ?? "";
+  const query = firstSearchParam(status.query)?.trim() ?? "";
   const suppressions = canRead
     ? await listSuppressions({
         actorUserId: session.user.id,

@@ -1,6 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { BroadcastPreviewWorkspace } from "@/components/broadcasts/broadcast-preview-workspace";
 import { AuthorizationError, can } from "@/lib/authorization";
+import { firstSearchParam } from "@/lib/console-flash";
 import { getAudience, listAudiences } from "@/lib/audiences";
 import { BroadcastError } from "@/lib/broadcast-core";
 import { getBroadcast } from "@/lib/broadcasts";
@@ -78,14 +79,14 @@ export default async function BroadcastPreviewPage({
       canCancel={canControl && ["scheduled", "running", "paused"].includes(broadcast.status)}
       canEdit={canEdit}
       canSend={canSend}
-      error={status.error}
+      error={firstSearchParam(status.error)}
       from={broadcast.from}
       html={broadcast.templateHtml}
       name={broadcast.name}
       scheduledLabel={scheduledLabel}
       status={broadcast.status}
       subject={broadcast.templateSubject}
-      success={status.success}
+      success={firstSearchParam(status.success)}
       scheduleInput={broadcast.scheduledFor
         ? naturalLanguageScheduleInput(
             broadcast.scheduledFor,

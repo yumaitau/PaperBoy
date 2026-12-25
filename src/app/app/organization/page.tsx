@@ -11,6 +11,7 @@ import {
 } from "./actions";
 import Link from "next/link";
 import { can, isOrgRole } from "@/lib/authorization";
+import { firstSearchParam, lookupFlashMessage } from "@/lib/console-flash";
 import {
   listOrganizationInvitations,
   listOrganizationMembers,
@@ -152,8 +153,9 @@ export default async function OrganizationPage({
     organization.role,
     "outboundProviders.manage",
   );
-  const errorMessage = status.error
-    ? (errorMessages[status.error] ??
+  const errorKey = firstSearchParam(status.error);
+  const errorMessage = errorKey
+    ? (lookupFlashMessage(errorMessages, errorKey) ??
       "We could not complete that organization action. Try again.")
     : null;
   const testedSesMode =
@@ -189,9 +191,7 @@ export default async function OrganizationPage({
     ? `Amazon SES connection passed in ${status.providerRegion}: ${testedSesMode} access, sending ${
         status.providerSending === "true" ? "enabled" : "disabled"
       }.${testedSesDomainSummary}`
-    : status.saved
-      ? successMessages[status.saved]
-      : null;
+    : lookupFlashMessage(successMessages, status.saved);
   let openTrackingOrigin: string | null = null;
   try {
     parseOpenTrackingSigningKey();

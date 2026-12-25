@@ -7,7 +7,7 @@ import {
 import Link from "next/link";
 import { TemplateHtmlEditor } from "@/components/templates/template-html-editor";
 import { can } from "@/lib/authorization";
-import { safeConsoleErrorMessage } from "@/lib/console-flash";
+import { lookupFlashMessage, safeConsoleErrorMessage } from "@/lib/console-flash";
 import { requireOrganization } from "@/lib/session";
 import { formatDateTime } from "@/lib/time";
 import { listTemplates } from "@/lib/templates";
@@ -44,6 +44,7 @@ export default async function TemplatesPage({
       })
     : [];
   const errorMessage = safeConsoleErrorMessage(status.error);
+  const savedMessage = lookupFlashMessage(savedMessages, status.saved);
 
   return (
     <section className="dashboard-wide">
@@ -53,9 +54,9 @@ export default async function TemplatesPage({
         Times use <code>{session.user.timezone}</code>.
       </p>
 
-      {status.saved && savedMessages[status.saved] ? (
+      {savedMessage ? (
         <p className="form-success" role="status">
-          {savedMessages[status.saved]}
+          {savedMessage}
         </p>
       ) : null}
       {errorMessage ? (
