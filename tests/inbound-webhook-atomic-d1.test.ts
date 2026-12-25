@@ -220,4 +220,21 @@ test("API-key receiveInboundEmail fails closed and cleans up attachments on conc
   expect(await db.select().from(receivedEmails)).toHaveLength(0);
   expect(await db.select().from(receivedEmailAttachments)).toHaveLength(0);
   expect(await db.select().from(webhookDeliveries)).toHaveLength(0);
+
+  // 3. Explicit null actorUserId fails closed before parsing or staging attachments.
+  let putCalled = false;
+  await expect(
+    receiveInboundEmail({
+      attachmentStore: {
+        ...attachmentStore,
+        put: async (entry) => {
+          putCalled = true;
+          return attachmentStore.put(entry);
+        },
+      },
+      payload: { email: makeMime() },
+      principal: { actorUserId: null, apiKeyId, environment: "test", orgId },
+    }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  expect(putCalled).toBe(false);
 });

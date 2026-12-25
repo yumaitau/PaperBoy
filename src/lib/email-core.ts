@@ -324,6 +324,9 @@ function parseScheduledAt(
   now: Date,
   issues: EmailValidationIssue[],
 ): Date | null {
+  if (!Number.isFinite(now.getTime())) {
+    throw new RangeError("Validation clock must be a valid date.");
+  }
   if (value === undefined || value === null || value === "") {
     return null;
   }
@@ -399,6 +402,9 @@ export function effectiveScheduledAt(
   scheduledAt: Date | null,
   now = new Date(),
 ): Date | null {
+  if (!Number.isFinite(now.getTime())) {
+    throw new RangeError("Validation clock must be a valid date.");
+  }
   return scheduledAt && scheduledAt.getTime() > now.getTime() + SCHEDULE_GRACE_MS
     ? scheduledAt
     : null;
@@ -416,6 +422,7 @@ export function parseRescheduledAt(value: unknown, now = new Date()): Date | nul
   for (const field of Object.keys(value)) {
     if (field !== "scheduled_at") {
       issues.push({ field, message: "This field is not supported." });
+      if (issues.length >= 100) break;
     }
   }
 
@@ -432,7 +439,7 @@ export function parseRescheduledAt(value: unknown, now = new Date()): Date | nul
       : parseScheduledAt(value.scheduled_at, now, issues);
 
   if (issues.length > 0) {
-    throw new EmailError("VALIDATION_ERROR", issues);
+    throw new EmailError("VALIDATION_ERROR", issues.slice(0, 100));
   }
 
   return effectiveScheduledAt(scheduledAt, now);
@@ -675,6 +682,7 @@ export function parseSendEmailInput(
   for (const field of Object.keys(value)) {
     if (!SEND_FIELDS.has(field)) {
       issues.push({ field, message: "This field is not supported." });
+      if (issues.length >= 100) break;
     }
   }
 
@@ -772,7 +780,7 @@ export function parseSendEmailInput(
   }
 
   if (issues.length > 0 || !parsedFrom || typeof subject !== "string") {
-    throw new EmailError("VALIDATION_ERROR", issues);
+    throw new EmailError("VALIDATION_ERROR", issues.slice(0, 100));
   }
 
   return {

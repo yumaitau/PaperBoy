@@ -1807,6 +1807,19 @@ export async function listBroadcastRecipients(input: {
       { field: "bounce_type", message: "Only applies when type is bounced." },
     ]);
   }
+  if (
+    typeof input.email === "string" &&
+    (CONTROL_CHAR_PATTERN.test(input.email) || input.email.length > 320)
+  ) {
+    throw new BroadcastError("VALIDATION_ERROR", [
+      {
+        field: "email",
+        message:
+          "Enter a recipient filter of at most 320 characters without control characters.",
+      },
+    ]);
+  }
+  const emailFilter = (input.email ?? "").trim();
 
   const limit = boundedLimit(input.limit);
   const rows = await db
@@ -1822,7 +1835,7 @@ export async function listBroadcastRecipients(input: {
     .where(
       and(
         eq(broadcastRecipients.broadcastId, input.broadcastId),
-        ...(input.email ? [containsInsensitive(broadcastRecipients.email, input.email)] : []),
+        ...(emailFilter ? [containsInsensitive(broadcastRecipients.email, emailFilter)] : []),
       ),
     )
     .orderBy(asc(broadcastRecipients.position))
@@ -2032,7 +2045,11 @@ export async function listBroadcastClickedLinks(input: {
       )
       .limit(1),
     db
-      .select({ data: events.data, messageId: events.messageId })
+      .select({
+        clickCount: sql<number>`count(distinct ${events.id})`,
+        uniqueClicks: sql<number>`count(distinct ${events.messageId})`,
+        url: sql<string>`json_extract(${events.data}, '$.url')`,
+      })
       .from(events)
       .innerJoin(
         broadcastRecipients,
@@ -2042,8 +2059,11 @@ export async function listBroadcastClickedLinks(input: {
         and(
           eq(broadcastRecipients.broadcastId, input.broadcastId),
           eq(events.type, "clicked"),
+          sql`json_type(${events.data}, '$.url') = 'text'`,
+          sql`length(json_extract(${events.data}, '$.url')) > 0`,
         ),
-      ),
+      )
+      .groupBy(sql`json_extract(${events.data}, '$.url')`),
   ]);
   assertOrganizationRole(membership, "broadcasts.read");
   if (!broadcast) {
@@ -2053,18 +2073,13 @@ export async function listBroadcastClickedLinks(input: {
   const limit = boundedLimit(input.limit);
   const templateLinks = extractLinks(broadcast.templateHtml, broadcast.templateText);
 
-  const uniqueMessagesByUrl = new Map<string, Set<string>>();
+  const uniqueClicksByUrl = new Map<string, number>();
   const totalClicksByUrl = new Map<string, number>();
   for (const row of clickRows) {
-    const url = String((row.data as Record<string, unknown>)?.["url"] ?? "");
+    const url = typeof row.url === "string" ? row.url : "";
     if (!url) continue;
-    totalClicksByUrl.set(url, (totalClicksByUrl.get(url) ?? 0) + 1);
-    let uniqueMessages = uniqueMessagesByUrl.get(url);
-    if (!uniqueMessages) {
-      uniqueMessages = new Set<string>();
-      uniqueMessagesByUrl.set(url, uniqueMessages);
-    }
-    uniqueMessages.add(row.messageId);
+    totalClicksByUrl.set(url, Number(row.clickCount) || 0);
+    uniqueClicksByUrl.set(url, Number(row.uniqueClicks) || 0);
   }
 
   const templateLinkSet = new Set(templateLinks);
@@ -2079,7 +2094,7 @@ export async function listBroadcastClickedLinks(input: {
 
   return links.map((url) => ({
     clickCount: totalClicksByUrl.get(url) ?? 0,
-    uniqueClicks: uniqueMessagesByUrl.get(url)?.size ?? 0,
+    uniqueClicks: uniqueClicksByUrl.get(url) ?? 0,
     url,
   }));
 }

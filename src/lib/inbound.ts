@@ -296,6 +296,9 @@ export async function receiveInboundEmail(input: {
   if (discarded) {
     return { discarded: true, reason: discarded };
   }
+  if (input.principal.actorUserId !== undefined && !input.principal.actorUserId) {
+    throw new AuthorizationError("feedback.ingest");
+  }
 
   const email = await parseInboundEmailInput(input.payload);
   const domain = await authorizeInboundRecipient({

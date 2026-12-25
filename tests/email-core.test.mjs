@@ -509,3 +509,35 @@ test("attachment aggregate byte cap is enforced even when filename metadata is i
       error.issues.some((issue) => issue.field === "attachments.0.content"),
   );
 });
+
+test("parseSendEmailInput caps validation issues and rejects invalid clocks", () => {
+  const huge = Object.fromEntries(
+    Array.from({ length: 250 }, (_, index) => [`extra_${index}`, index]),
+  );
+  assert.throws(
+    () => parseSendEmailInput(huge),
+    (error) =>
+      error instanceof EmailError &&
+      error.code === "VALIDATION_ERROR" &&
+      error.issues.length <= 100,
+  );
+
+  assert.throws(
+    () =>
+      parseSendEmailInput(
+        {
+          from: "sender@example.com",
+          scheduled_at: "2026-09-06T01:30:00Z",
+          subject: "Hello",
+          text: "Body",
+          to: "reader@example.com",
+        },
+        { now: new Date("invalid") },
+      ),
+    RangeError,
+  );
+  assert.throws(
+    () => effectiveScheduledAt(new Date("2026-09-06T01:30:00Z"), new Date("invalid")),
+    RangeError,
+  );
+});

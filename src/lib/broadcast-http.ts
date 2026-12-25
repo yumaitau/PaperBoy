@@ -221,12 +221,14 @@ export async function handleCreateBroadcastRequest(
   const principal = await authenticate(request, dependencies);
 
   if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
     return principal;
   }
 
   try {
     requireKeyScope(principal.scopes, "broadcasts.create");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return failure(error);
   }
 
@@ -290,11 +292,15 @@ export async function handleUpdateBroadcastRequest(
   dependencies: BroadcastHttpDependencies,
 ): Promise<Response> {
   const principal = await authenticate(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
 
   try {
     requireKeyScope(principal.scopes, "broadcasts.control");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return failure(error);
   }
 
@@ -418,12 +424,14 @@ export async function handleSendBroadcastRequest(
   const principal = await authenticate(request, dependencies);
 
   if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
     return principal;
   }
 
   try {
     requireKeyScope(principal.scopes, "broadcasts.control");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return failure(error);
   }
 

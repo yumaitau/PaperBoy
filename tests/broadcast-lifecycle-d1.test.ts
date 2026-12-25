@@ -572,6 +572,101 @@ test("listBroadcastClickedLinks reports clicked dynamic URLs even when template 
     { clickCount: 2, uniqueClicks: 2, url: "https://example.com/offer/fall" },
   ]);
 
+  // Malformed or empty url values are ignored by SQL aggregation.
+  const [emptyUrlMsg, numericUrlMsg] = await db
+    .insert(messages)
+    .values([
+      {
+        createdAt: fixedNow,
+        from: "news@example.com",
+        orgId,
+        sentAt: fixedNow,
+        status: "sent",
+        subject: "Issue",
+        textBody: "Hello Carol",
+        to: ["carol@example.net"],
+      },
+      {
+        createdAt: fixedNow,
+        from: "news@example.com",
+        orgId,
+        sentAt: fixedNow,
+        status: "sent",
+        subject: "Issue",
+        textBody: "Hello Dave",
+        to: ["dave@example.net"],
+      },
+    ])
+    .returning({ id: messages.id });
+  await db.insert(broadcastRecipients).values([
+    {
+      broadcastId: broadcast.id,
+      data: {},
+      email: "carol@example.net",
+      messageId: emptyUrlMsg.id,
+      position: 2,
+      status: "queued",
+    },
+    {
+      broadcastId: broadcast.id,
+      data: {},
+      email: "dave@example.net",
+      messageId: numericUrlMsg.id,
+      position: 3,
+      status: "queued",
+    },
+  ]);
+  await db.insert(events).values([
+    {
+      createdAt: new Date("2026-10-10T11:08:00.000Z"),
+      data: { url: "" },
+      messageId: emptyUrlMsg.id,
+      sequence: 1,
+      type: "clicked",
+    },
+    {
+      createdAt: new Date("2026-10-10T11:09:00.000Z"),
+      data: { url: 42 },
+      messageId: numericUrlMsg.id,
+      sequence: 1,
+      type: "clicked",
+    },
+  ]);
+  expect(
+    await listBroadcastClickedLinks({
+      actorUserId: adminId,
+      broadcastId: broadcast.id,
+      orgId,
+    }),
+  ).toEqual([
+    { clickCount: 2, uniqueClicks: 2, url: "https://example.com/offer/fall" },
+  ]);
+
+  // Control characters and oversized email filters are rejected; whitespace-only is trimmed.
+  await expect(
+    listBroadcastRecipients({
+      actorUserId: adminId,
+      broadcastId: broadcast.id,
+      email: "alice\r\n@example.net",
+      orgId,
+    }),
+  ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+  await expect(
+    listBroadcastRecipients({
+      actorUserId: adminId,
+      broadcastId: broadcast.id,
+      email: "a".repeat(321),
+      orgId,
+    }),
+  ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+  const whitespaceFiltered = await listBroadcastRecipients({
+    actorUserId: adminId,
+    broadcastId: broadcast.id,
+    email: "   ",
+    orgId,
+  });
+  expect(whitespaceFiltered).toHaveLength(4);
+
   // Control characters in bounceType are rejected before trimming.
   await expect(
     listBroadcastRecipients({

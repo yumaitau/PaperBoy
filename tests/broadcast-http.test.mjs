@@ -326,3 +326,48 @@ test("broadcast REST lists recipients and clicked links", async () => {
   assert.equal(audienceValidation.status, 422);
   assert.equal((await audienceValidation.json()).error.code, "validation_error");
 });
+
+test("broadcast write handlers cancel request streams on early 401/403 rejections", async () => {
+  const makeRequest = (method) => {
+    let cancelled = false;
+    const body = new ReadableStream({
+      cancel() {
+        cancelled = true;
+      },
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("{}"));
+      },
+    });
+    const req = new Request(`http://paperboy.test/api/v1/broadcasts/${record.id}`, {
+      body,
+      duplex: "half",
+      headers: { "Content-Type": "application/json" },
+      method,
+    });
+    return { isCancelled: () => cancelled, req };
+  };
+
+  for (const run of [
+    (req, deps) => handleCreateBroadcastRequest(req, deps),
+    (req, deps) => handleUpdateBroadcastRequest(req, record.id, deps),
+    (req, deps) => handleSendBroadcastRequest(req, record.id, deps),
+  ]) {
+    const unauth = makeRequest("POST");
+    const unauthRes = await run(
+      unauth.req,
+      dependencies({ authenticate: async () => null }),
+    );
+    assert.equal(unauthRes.status, 401);
+    assert.equal(unauth.isCancelled(), true);
+
+    const forbidden = makeRequest("POST");
+    const forbiddenRes = await run(
+      forbidden.req,
+      dependencies({
+        authenticate: async () => ({ ...principal, scopes: ["broadcasts.read"] }),
+      }),
+    );
+    assert.equal(forbiddenRes.status, 403);
+    assert.equal(forbidden.isCancelled(), true);
+  }
+});
