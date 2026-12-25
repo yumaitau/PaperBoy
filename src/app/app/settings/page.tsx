@@ -50,6 +50,10 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
           <p className="form-error" role="alert">
             Choose a valid IANA timezone.
           </p>
+        ) : error === "save-failed" ? (
+          <p className="form-error" role="alert">
+            Your timezone could not be saved. Try again.
+          </p>
         ) : null}
 
         <p className="field-help">

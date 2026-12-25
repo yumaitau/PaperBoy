@@ -169,6 +169,7 @@ export default async function OrganizationPage({
     savedKey === "provider-tested" &&
     (providerMode === "sandbox" || providerMode === "production") &&
     typeof providerRegion === "string" &&
+    providerRegion.length <= 32 &&
     /^[a-z]{2}(?:-[a-z0-9]+)+-[0-9]$/.test(providerRegion)
       ? providerMode
       : null;

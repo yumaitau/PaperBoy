@@ -138,4 +138,9 @@ test("console server actions and pages enforce auth, size caps, revalidation, an
   assert.equal(safeConsoleErrorMessage("Bad\r\ninput"), "Bad input");
   const truncated = safeConsoleErrorMessage(`${"a".repeat(299)}🚀tail`);
   assert.ok(truncated && truncated.endsWith("…") && truncated.isWellFormed());
+
+  // Unexpected errors in template preview, settings, and organization actions degrade gracefully
+  assert.match(previewActions, /The template preview could not be rendered\./);
+  assert.match(settingsActions, /\/app\/settings\?error=save-failed/);
+  assert.match(orgActions, /\/app\/organization\?error=unexpected/);
 });

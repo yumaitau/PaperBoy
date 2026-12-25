@@ -48,21 +48,21 @@ export default async function BroadcastPreviewPage({
   const canControl = can(organization.role, "broadcasts.control");
   const canEdit = canControl && broadcast.status === "scheduled";
   const canSend = can(organization.role, "messages.send");
-  const [audience, audiences] = await Promise.all([
-    broadcast.sourceAudienceId
-      ? getAudience({
+  const audiences = canEdit
+    ? await listAudiences({
+        actorUserId: session.user.id,
+        orgId: organization.id,
+      })
+    : [];
+  const audience = broadcast.sourceAudienceId
+    ? canEdit
+      ? (audiences.find((item) => item.id === broadcast.sourceAudienceId) ?? null)
+      : await getAudience({
           actorUserId: session.user.id,
           audienceId: broadcast.sourceAudienceId,
           orgId: organization.id,
         }).catch(() => null)
-      : null,
-    canEdit
-      ? listAudiences({
-          actorUserId: session.user.id,
-          orgId: organization.id,
-        })
-      : [],
-  ]);
+    : null;
   const eventDate = broadcast.scheduledFor ?? broadcast.createdAt;
   const scheduledLabel = `${broadcast.scheduledFor ? "on " : "since "}${formatDateTime(
     eventDate,

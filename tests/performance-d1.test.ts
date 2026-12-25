@@ -7,7 +7,9 @@ import { broadcastRecipients, broadcasts, domains, events, messages, orgMembers,
 import { dashboardWindow, localDateKey } from "../src/lib/dashboard-range";
 
 mock.module("server-only", () => ({}));
-const { getPaperBoyDashboard } = await import("../src/lib/dashboard");
+const { getPaperBoyDashboard, getPaperBoyDashboardExport } = await import(
+  "../src/lib/dashboard"
+);
 
 // listBroadcasts is ported to D1 separately; its smoke check runs once
 // broadcasts.ts no longer depends on Postgres-only SQL.
@@ -96,6 +98,11 @@ test("dashboard aggregation preserves timezone totals", async () => {
   // Smoke check: 16 dashboards over ~500 events stay well inside a request budget.
   assert.ok(performance.now() - started < 5_000, "dashboard aggregation is unexpectedly slow");
   await assert.rejects(getPaperBoyDashboard({ actorUserId, orgId: otherOrgId, now, range: 7, timeZone: "UTC" }));
+  await assert.rejects(getPaperBoyDashboardExport({ actorUserId, orgId: otherOrgId, now, range: 7, timeZone: "UTC" }));
+  const exported = await getPaperBoyDashboardExport({ actorUserId, orgId, now, range: 7, timeZone: "UTC" });
+  assert.equal(exported.messagesTruncated, false);
+  assert.equal(exported.messages.length, 1);
+  assert.equal(exported.dashboard.metrics.find((m) => m.id === "delivered")?.value, 502);
   await local.seed.insert(orgMembers).values({ orgId: otherOrgId, userId: actorUserId, role: "owner" });
   const empty = await getPaperBoyDashboard({ actorUserId, orgId: otherOrgId, now, range: "all", timeZone: "UTC" });
   assert.equal(empty.metrics[0].value, 0);

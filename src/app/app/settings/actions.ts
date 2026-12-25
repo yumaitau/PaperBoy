@@ -16,10 +16,15 @@ export async function updateTimeZoneAction(formData: FormData) {
     redirect("/app/settings?error=invalid-timezone");
   }
 
-  await auth.api.updateUser({
-    body: { timezone },
-    headers: await headers(),
-  });
+  try {
+    await auth.api.updateUser({
+      body: { timezone },
+      headers: await headers(),
+    });
+  } catch {
+    console.error("PaperBoy timezone update failed.");
+    redirect("/app/settings?error=save-failed");
+  }
 
   revalidatePath("/app", "layout");
   redirect("/app/settings?saved=timezone");

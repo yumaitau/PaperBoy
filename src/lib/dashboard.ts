@@ -11,7 +11,8 @@ import {
   sql,
 } from "drizzle-orm";
 import { db } from "@/db";
-import { events, messages } from "@/db/schema";
+import { events, messages, orgMembers } from "@/db/schema";
+import { isOrgRole, requirePermission } from "@/lib/authorization";
 import {
   DASHBOARD_EXPORT_MESSAGE_LIMIT,
   type DashboardExportMessage,
@@ -30,7 +31,7 @@ import {
   resolveDashboardEmailStatus,
   type DashboardEmailStatus,
 } from "@/lib/dashboard-status";
-import { requireMessageRead } from "@/lib/message-statuses";
+import { MessageStatusError } from "@/lib/message-status-core";
 import { normalizeTimeZone } from "@/lib/time";
 
 export type { DashboardEmailStatus } from "@/lib/dashboard-status";
@@ -140,64 +141,134 @@ function emptyBucketCounts() {
   return { bounced: 0, clicked: 0, complained: 0, delivered: 0, opened: 0 };
 }
 
-export async function getPaperBoyDashboard(input: {
+async function loadPaperBoyDashboard(input: {
   actorUserId: string;
+  includeExportMessages: boolean;
   now?: Date;
   orgId: string;
   range: DashboardRange;
   timeZone: string;
-}): Promise<PaperBoyDashboard> {
+}): Promise<{
+  dashboard: PaperBoyDashboard;
+  exportMessages: DashboardExportMessage[];
+  messagesTruncated: boolean;
+}> {
   const timeZone = normalizeTimeZone(input.timeZone);
   const now = input.now ?? new Date();
   const today = localDateKey(now, timeZone);
   const window = dashboardWindow({ range: input.range, today });
+  const currentStart = window.currentStartKey
+    ? rangeBoundary(window.currentStartKey, timeZone)
+    : null;
   const previousStart = window.previousStartKey
     ? rangeBoundary(window.previousStartKey, timeZone)
     : null;
   const end = rangeBoundary(window.endKey, timeZone);
 
-  // Reuse the established permission boundary before dashboard-only queries.
-  await requireMessageRead({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-  });
-
   // Aggregate before crossing the database boundary. SQLite has no time zones,
   // so SQL groups by 15-minute UTC slot (every current IANA offset is a
   // multiple of 15 minutes) and JS maps slots to local dates; work scales with
-  // slots in the range, not events.
+  // slots in the range, not events. Batch the membership check alongside the
+  // read queries to save a D1 round trip, verifying membership before returning
+  // or using any row.
   const slot = sql<number>`cast(${events.createdAt} / ${DASHBOARD_SLOT_MS} as integer)`;
-  const [slotRows, recentRows] = await db.batch([
-    db
-      .select({
-        count: count(),
-        slot: slot.as("slot"),
-        type: events.type,
-      })
-      .from(events)
-      .innerJoin(messages, eq(events.messageId, messages.id))
-      .where(
-        and(
-          eq(messages.orgId, input.orgId),
-          inArray(events.type, EVENT_TYPES),
-          previousStart ? gte(events.createdAt, previousStart) : undefined,
-          lt(events.createdAt, end),
-        ),
-      )
-      .groupBy(sql`slot`, events.type),
-    db
-      .select({
-        createdAt: messages.createdAt,
-        id: messages.id,
-        recipient: messages.to,
-        status: messages.status,
-        subject: messages.subject,
-      })
-      .from(messages)
-      .where(eq(messages.orgId, input.orgId))
-      .orderBy(desc(messages.createdAt), desc(messages.id))
-      .limit(5),
-  ]);
+  const membershipQuery = db
+    .select({ role: orgMembers.role })
+    .from(orgMembers)
+    .where(
+      and(
+        eq(orgMembers.orgId, input.orgId),
+        eq(orgMembers.userId, input.actorUserId),
+      ),
+    )
+    .limit(1);
+  const slotQuery = db
+    .select({
+      count: count(),
+      slot: slot.as("slot"),
+      type: events.type,
+    })
+    .from(events)
+    .innerJoin(messages, eq(events.messageId, messages.id))
+    .where(
+      and(
+        eq(messages.orgId, input.orgId),
+        inArray(events.type, EVENT_TYPES),
+        previousStart ? gte(events.createdAt, previousStart) : undefined,
+        lt(events.createdAt, end),
+      ),
+    )
+    .groupBy(sql`slot`, events.type);
+  const recentQuery = db
+    .select({
+      createdAt: messages.createdAt,
+      id: messages.id,
+      recipient: messages.to,
+      status: messages.status,
+      subject: messages.subject,
+    })
+    .from(messages)
+    .where(eq(messages.orgId, input.orgId))
+    .orderBy(desc(messages.createdAt), desc(messages.id))
+    .limit(5);
+
+  type MessageRow = {
+    createdAt: Date;
+    id: string;
+    recipient: string[];
+    status: typeof messages.$inferSelect.status;
+    subject: string;
+  };
+  let membership: { role: string } | undefined;
+  let slotRows: { count: number; slot: number; type: string }[];
+  let recentRows: MessageRow[];
+  let exportMessageRows: MessageRow[] = [];
+
+  if (input.includeExportMessages) {
+    const [[foundMembership], foundSlots, foundRecent, foundExport] =
+      await db.batch([
+        membershipQuery,
+        slotQuery,
+        recentQuery,
+        db
+          .select({
+            createdAt: messages.createdAt,
+            id: messages.id,
+            recipient: messages.to,
+            status: messages.status,
+            subject: messages.subject,
+          })
+          .from(messages)
+          .where(
+            and(
+              eq(messages.orgId, input.orgId),
+              currentStart ? gte(messages.createdAt, currentStart) : undefined,
+              lt(messages.createdAt, end),
+            ),
+          )
+          .orderBy(desc(messages.createdAt), desc(messages.id))
+          .limit(DASHBOARD_EXPORT_MESSAGE_LIMIT + 1),
+      ]);
+    membership = foundMembership;
+    slotRows = foundSlots;
+    recentRows = foundRecent;
+    exportMessageRows = foundExport;
+  } else {
+    const [[foundMembership], foundSlots, foundRecent] = await db.batch([
+      membershipQuery,
+      slotQuery,
+      recentQuery,
+    ]);
+    membership = foundMembership;
+    slotRows = foundSlots;
+    recentRows = foundRecent;
+  }
+
+  if (!membership || !isOrgRole(membership.role)) {
+    throw new MessageStatusError("MEMBERSHIP_REQUIRED");
+  }
+  requirePermission(membership.role, "messages.read");
+
   const eventRows = dailyEventCounts(slotRows, timeZone);
 
   const firstDateKey = eventRows.reduce<string | null>((earliest, event) => {
@@ -322,7 +393,7 @@ export async function getPaperBoyDashboard(input: {
     }
   }
 
-  return {
+  const dashboard: PaperBoyDashboard = {
     activity,
     bucket: plan.bucket,
     metrics,
@@ -338,6 +409,33 @@ export async function getPaperBoyDashboard(input: {
     })),
     series,
   };
+  const messagesTruncated =
+    exportMessageRows.length > DASHBOARD_EXPORT_MESSAGE_LIMIT;
+  const exportMessages = exportMessageRows
+    .slice(0, DASHBOARD_EXPORT_MESSAGE_LIMIT)
+    .map((message) => ({
+      createdAt: message.createdAt.toISOString(),
+      id: message.id,
+      recipient: message.recipient[0] ?? "No recipient",
+      status: message.status,
+      subject: message.subject,
+    }));
+
+  return { dashboard, exportMessages, messagesTruncated };
+}
+
+export async function getPaperBoyDashboard(input: {
+  actorUserId: string;
+  now?: Date;
+  orgId: string;
+  range: DashboardRange;
+  timeZone: string;
+}): Promise<PaperBoyDashboard> {
+  const { dashboard } = await loadPaperBoyDashboard({
+    ...input,
+    includeExportMessages: false,
+  });
+  return dashboard;
 }
 
 export async function getPaperBoyDashboardExport(input: {
@@ -347,44 +445,14 @@ export async function getPaperBoyDashboardExport(input: {
   range: DashboardRange;
   timeZone: string;
 }): Promise<PaperBoyDashboardExport> {
-  const timeZone = normalizeTimeZone(input.timeZone);
-  const now = input.now ?? new Date();
-  const dashboard = await getPaperBoyDashboard({ ...input, now, timeZone });
-  const today = localDateKey(now, timeZone);
-  const window = dashboardWindow({ range: input.range, today });
-  const currentStart = window.currentStartKey
-    ? rangeBoundary(window.currentStartKey, timeZone)
-    : null;
-  const end = rangeBoundary(window.endKey, timeZone);
-  const messageRows = await db
-    .select({
-      createdAt: messages.createdAt,
-      id: messages.id,
-      recipient: messages.to,
-      status: messages.status,
-      subject: messages.subject,
-    })
-    .from(messages)
-    .where(
-      and(
-        eq(messages.orgId, input.orgId),
-        currentStart ? gte(messages.createdAt, currentStart) : undefined,
-        lt(messages.createdAt, end),
-      ),
-    )
-    .orderBy(desc(messages.createdAt), desc(messages.id))
-    .limit(DASHBOARD_EXPORT_MESSAGE_LIMIT + 1);
-  const messagesTruncated = messageRows.length > DASHBOARD_EXPORT_MESSAGE_LIMIT;
-
+  const { dashboard, exportMessages, messagesTruncated } =
+    await loadPaperBoyDashboard({
+      ...input,
+      includeExportMessages: true,
+    });
   return {
     dashboard,
-    messages: messageRows.slice(0, DASHBOARD_EXPORT_MESSAGE_LIMIT).map((message) => ({
-      createdAt: message.createdAt.toISOString(),
-      id: message.id,
-      recipient: message.recipient[0] ?? "No recipient",
-      status: message.status,
-      subject: message.subject,
-    })),
+    messages: exportMessages,
     messagesTruncated,
   };
 }

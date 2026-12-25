@@ -73,7 +73,8 @@ function errorLocation(error: unknown): string {
     return `/app/organization?error=provider_${error.code.toLowerCase()}`;
   }
 
-  throw error;
+  console.error("PaperBoy console organization action failed.");
+  return "/app/organization?error=unexpected";
 }
 
 export async function inviteMemberAction(formData: FormData) {

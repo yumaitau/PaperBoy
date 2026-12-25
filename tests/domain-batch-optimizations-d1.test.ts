@@ -385,4 +385,9 @@ test("dkimKeysByDomainIds scales past D1 100-parameter limit and normalizeInvite
   expect(normalizeInviteEmail("ada..lovelace@example.com")).toBeNull();
   expect(normalizeInviteEmail(".ada@example.com")).toBeNull();
   expect(normalizeInviteEmail("ada@.example.com")).toBeNull();
+  expect(normalizeInviteEmail("<ada@example.com>")).toBeNull();
+  expect(normalizeInviteEmail("Ada <ada@example.com>")).toBeNull();
+  expect(normalizeInviteEmail("ada@exa<script>mple.com")).toBeNull();
+  expect(normalizeInviteEmail("ada@example.com;evil")).toBeNull();
+  expect(normalizeInviteEmail(`${"a".repeat(65)}@example.com`)).toBeNull();
 });

@@ -19,7 +19,8 @@ function previewErrorMessage(error: unknown): string {
     return error.issues[0]?.message ?? "Check the sample JSON.";
   }
 
-  throw error;
+  console.error("PaperBoy template preview failed.");
+  return "The template preview could not be rendered.";
 }
 
 export async function previewTemplateAction(

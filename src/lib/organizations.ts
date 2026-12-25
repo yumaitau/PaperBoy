@@ -15,6 +15,7 @@ import {
   type OrgRole,
 } from "@/lib/authorization";
 import { revokeMemberApiKeysStatements } from "@/lib/api-keys";
+import { normalizeEmailAddress } from "@/lib/email-core";
 import { isOrganizationInvitationId } from "@/lib/organization-invite-access";
 import { publicSignUpEnabled } from "@/lib/signup-policy";
 
@@ -60,36 +61,11 @@ function defaultOrganizationName(name: string): string {
 }
 
 export function normalizeInviteEmail(value: unknown): string | null {
-  if (typeof value !== "string") {
+  if (typeof value !== "string" || /[<>\r\n]/.test(value)) {
     return null;
   }
 
-  const email = value.trim().toLowerCase();
-
-  if (
-    email.length === 0 ||
-    email.length > 254 ||
-    /[\u0000-\u001f\u007f]/.test(email) ||
-    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
-  ) {
-    return null;
-  }
-
-  const [local, domain] = email.split("@");
-  if (
-    !local ||
-    !domain ||
-    local.startsWith(".") ||
-    local.endsWith(".") ||
-    local.includes("..") ||
-    domain.startsWith(".") ||
-    domain.endsWith(".") ||
-    domain.includes("..")
-  ) {
-    return null;
-  }
-
-  return email;
+  return normalizeEmailAddress(value.trim());
 }
 
 export function normalizeOrganizationName(value: unknown): string | null {
@@ -400,7 +376,10 @@ export async function inviteOrganizationMember(input: {
   orgId: string;
   role: unknown;
 }) {
-  const [actor] = await db
+  const email = normalizeInviteEmail(input.email);
+  const role = input.role;
+
+  const actorQuery = db
     .select({ role: orgMembers.role })
     .from(orgMembers)
     .where(
@@ -411,14 +390,36 @@ export async function inviteOrganizationMember(input: {
     )
     .limit(1);
 
+  let actor: { role: string } | undefined;
+  let existingMember: { id: string } | undefined;
+
+  if (email) {
+    const [[foundActor], [foundMember]] = await db.batch([
+      actorQuery,
+      db
+        .select({ id: orgMembers.id })
+        .from(users)
+        .innerJoin(
+          orgMembers,
+          and(
+            eq(orgMembers.userId, users.id),
+            eq(orgMembers.orgId, input.orgId),
+          ),
+        )
+        .where(sql`lower(${users.email}) = ${email}`)
+        .limit(1),
+    ]);
+    actor = foundActor;
+    existingMember = foundMember;
+  } else {
+    [actor] = await actorQuery;
+  }
+
   if (!actor || !isOrgRole(actor.role)) {
     throw new OrganizationError("MEMBERSHIP_REQUIRED");
   }
 
   requirePermission(actor.role, "members.invite");
-
-  const email = normalizeInviteEmail(input.email);
-  const role = input.role;
 
   if (!email) {
     throw new OrganizationError("INVALID_EMAIL");
@@ -427,19 +428,6 @@ export async function inviteOrganizationMember(input: {
   if (!isInviteableOrgRole(role)) {
     throw new OrganizationError("INVALID_ROLE");
   }
-
-  const [existingMember] = await db
-    .select({ id: orgMembers.id })
-    .from(users)
-    .innerJoin(
-      orgMembers,
-      and(
-        eq(orgMembers.userId, users.id),
-        eq(orgMembers.orgId, input.orgId),
-      ),
-    )
-    .where(sql`lower(${users.email}) = ${email}`)
-    .limit(1);
 
   if (existingMember) {
     throw new OrganizationError("ALREADY_MEMBER");
@@ -645,17 +633,44 @@ export async function removeOrganizationMember(input: {
   orgId?: string;
 }) {
   let actorRole: OrgRole | null = null;
+  let target:
+    | {
+        defaultOrgId: string | null;
+        orgId: string;
+        role: string;
+        userId: string;
+      }
+    | undefined;
+
   if (input.orgId) {
-    const [actor] = await db
-      .select({ role: orgMembers.role })
-      .from(orgMembers)
-      .where(
-        and(
-          eq(orgMembers.orgId, input.orgId),
-          eq(orgMembers.userId, input.actorUserId),
-        ),
-      )
-      .limit(1);
+    const [[actor], [foundTarget]] = await db.batch([
+      db
+        .select({ role: orgMembers.role })
+        .from(orgMembers)
+        .where(
+          and(
+            eq(orgMembers.orgId, input.orgId),
+            eq(orgMembers.userId, input.actorUserId),
+          ),
+        )
+        .limit(1),
+      db
+        .select({
+          defaultOrgId: users.defaultOrgId,
+          orgId: orgMembers.orgId,
+          role: orgMembers.role,
+          userId: orgMembers.userId,
+        })
+        .from(orgMembers)
+        .leftJoin(users, eq(users.id, orgMembers.userId))
+        .where(
+          and(
+            eq(orgMembers.id, input.membershipId),
+            eq(orgMembers.orgId, input.orgId),
+          ),
+        )
+        .limit(1),
+    ]);
 
     if (!actor || !isOrgRole(actor.role)) {
       throw new OrganizationError("MEMBERSHIP_REQUIRED");
@@ -663,26 +678,20 @@ export async function removeOrganizationMember(input: {
 
     requirePermission(actor.role, "members.remove");
     actorRole = actor.role;
+    target = foundTarget;
+  } else {
+    [target] = await db
+      .select({
+        defaultOrgId: users.defaultOrgId,
+        orgId: orgMembers.orgId,
+        role: orgMembers.role,
+        userId: orgMembers.userId,
+      })
+      .from(orgMembers)
+      .leftJoin(users, eq(users.id, orgMembers.userId))
+      .where(eq(orgMembers.id, input.membershipId))
+      .limit(1);
   }
-
-  const [target] = await db
-    .select({
-      defaultOrgId: users.defaultOrgId,
-      orgId: orgMembers.orgId,
-      role: orgMembers.role,
-      userId: orgMembers.userId,
-    })
-    .from(orgMembers)
-    .leftJoin(users, eq(users.id, orgMembers.userId))
-    .where(
-      input.orgId
-        ? and(
-            eq(orgMembers.id, input.membershipId),
-            eq(orgMembers.orgId, input.orgId),
-          )
-        : eq(orgMembers.id, input.membershipId),
-    )
-    .limit(1);
 
   if (!target || !isOrgRole(target.role)) {
     throw new OrganizationError("MEMBERSHIP_REQUIRED");
