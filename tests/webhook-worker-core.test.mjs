@@ -228,3 +228,49 @@ test("408 and 429 webhook responses are retried", async () => {
     assert.equal(retry.responseStatus, status);
   }
 });
+
+test("malformed, non-HTTPS, and credential-bearing stored webhook URLs fail immediately without retrying", async () => {
+  const encryptionKey = Buffer.alloc(32, 6);
+  const endpointId = "66666666-6666-4666-8666-666666666666";
+  const orgId = "77777777-7777-4777-8777-777777777777";
+  const secret = createWebhookSigningSecret();
+
+  for (const url of [
+    "not a url",
+    "ftp://hooks.example.com/paperboy",
+    "http://hooks.example.com/paperboy",
+    "https://user:pass@hooks.example.com/paperboy",
+  ]) {
+    const { calls, store } = fakeStore({
+      body: "{}",
+      encryptedSecret: encryptWebhookSigningSecret({
+        context: { endpointId, orgId },
+        encryptionKey,
+        secret,
+      }),
+      endpointId,
+      eventId: "88888888-8888-4888-8888-888888888888",
+      id: "99999999-9999-4999-8999-999999999999",
+      orgId,
+      url,
+    });
+    let fetched = false;
+    const result = await processNextWebhook({
+      encryptionKey,
+      fetch: async () => {
+        fetched = true;
+        return new Response(null, { status: 204 });
+      },
+      resolve: async () => ["93.184.216.34"],
+      now: () => firstAttemptAt,
+      store,
+      workerId: "webhook-worker",
+    });
+    const failed = calls.find(([operation]) => operation === "markFailed")?.[1];
+
+    assert.equal(fetched, false);
+    assert.equal(result.state, "failed");
+    assert.equal(failed.code, "webhook_destination_blocked");
+    assert.equal(calls.some(([operation]) => operation === "markRetry"), false);
+  }
+});

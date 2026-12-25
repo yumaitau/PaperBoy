@@ -208,7 +208,9 @@ export function routeOutboundProviders(
   return {
     name: "outbound-provider-router",
     async send(message) {
-      const adapter = adapters[message.provider];
+      const adapter = Object.hasOwn(adapters, message.provider)
+        ? adapters[message.provider]
+        : undefined;
 
       if (!adapter) {
         throw new OutboundDeliveryError({

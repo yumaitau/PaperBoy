@@ -2,7 +2,40 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { API_GUIDES, allGuideTags, guideCurl } from "../src/lib/api-guides.ts";
+import { parseCreateAutomationInput } from "../src/lib/automation-core.ts";
+import { parseCreateBroadcastInput } from "../src/lib/broadcast-core.ts";
+import {
+  parseCreateEventInput,
+  parseSendEventInput,
+} from "../src/lib/custom-event-core.ts";
+import { parseSendEmailInput } from "../src/lib/email-core.ts";
 import { parseOpenApiDocument } from "../src/lib/openapi-document.ts";
+import {
+  parseContactImportInput,
+  parseCreateSegmentInput,
+  parseCreateTopicInput,
+  parseTopLevelCreateContactInput,
+} from "../src/lib/segment-core.ts";
+import { parseCreateSuppressionInput } from "../src/lib/suppression-core.ts";
+import { parseCreateTemplateInput } from "../src/lib/template-core.ts";
+import { parseWebhookConfigurationInput } from "../src/lib/webhook-core.ts";
+
+const exampleValidators = {
+  createAutomation: parseCreateAutomationInput,
+  createBroadcast: parseCreateBroadcastInput,
+  createContactImport: parseContactImportInput,
+  createEvent: parseCreateEventInput,
+  createOrgContact: parseTopLevelCreateContactInput,
+  createSegment: parseCreateSegmentInput,
+  createSuppression: parseCreateSuppressionInput,
+  createTemplate: parseCreateTemplateInput,
+  createTopic: parseCreateTopicInput,
+  createWebhook: parseWebhookConfigurationInput,
+  sendEmail: (payload) => {
+    if (!("template_id" in payload)) parseSendEmailInput(payload);
+  },
+  sendEvent: parseSendEventInput,
+};
 
 async function document() {
   const source = await readFile(
@@ -54,10 +87,19 @@ test("every guide example matches a real operation", async () => {
       assert.equal(examplePath, specPath);
 
       if (example.body !== undefined) {
-        assert.doesNotThrow(
-          () => JSON.parse(example.body),
-          `invalid example JSON: ${example.operationId}`,
-        );
+        let parsedBody;
+        assert.doesNotThrow(() => {
+          parsedBody = JSON.parse(example.body);
+        }, `invalid example JSON: ${example.operationId}`);
+        const validate = Object.hasOwn(exampleValidators, example.operationId)
+          ? exampleValidators[example.operationId]
+          : null;
+        if (validate) {
+          assert.doesNotThrow(
+            () => validate(parsedBody),
+            `guide payload rejected by API parser: ${example.operationId}`,
+          );
+        }
       }
       if (example.response !== undefined) {
         assert.doesNotThrow(
@@ -70,8 +112,22 @@ test("every guide example matches a real operation", async () => {
       assert.match(snippet, new RegExp(`^curl -X ${example.method} `));
       assert.match(snippet, /Authorization: Bearer/);
       assert.ok(snippet.includes(example.path));
+      if (example.body === undefined) {
+        assert.equal(snippet.includes("Content-Type: application/json"), false);
+      } else {
+        assert.equal(snippet.includes("Content-Type: application/json"), true);
+      }
     }
   }
+
+  const escaped = guideCurl({
+    body: JSON.stringify({ subject: "It's live" }),
+    method: "POST",
+    operationId: "sendEmail",
+    path: "/api/v1/emails",
+    title: "Escaped quote",
+  });
+  assert.ok(escaped.includes("It'\\''s live"));
 });
 
 test("guides render from the docs page", async () => {

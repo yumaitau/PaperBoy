@@ -17,19 +17,23 @@ export type ApiGuide = {
 
 const BASE = "https://paperboy.example.com";
 
+function shellSingleQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
 function curl(
   method: string,
   path: string,
   body?: string,
 ): string {
   const lines = [
-    `curl -X ${method} '${BASE}${path}' \\`,
-    `  -H 'Authorization: Bearer pb_live_...' \\`,
-    `  -H 'Content-Type: application/json'`,
+    `curl -X ${method} ${shellSingleQuote(`${BASE}${path}`)} \\`,
+    `  -H 'Authorization: Bearer pb_live_...'`,
   ];
   if (body !== undefined) {
     lines[lines.length - 1] += " \\";
-    lines.push(`  -d '${body}'`);
+    lines.push(`  -H 'Content-Type: application/json' \\`);
+    lines.push(`  -d ${shellSingleQuote(body)}`);
   }
   return lines.join("\n");
 }
@@ -144,7 +148,6 @@ export const API_GUIDES: ApiGuide[] = [
           audience_id: "78261eea-8f8b-4381-83c6-79fa7120f1cf",
           from: "Acme <news@example.com>",
           name: "Morning edition",
-          subject: "Good morning",
           template_id: "88888888-8888-4888-8888-888888888888",
         }),
         method: "POST",

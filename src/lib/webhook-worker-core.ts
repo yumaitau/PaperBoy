@@ -186,10 +186,33 @@ async function assertDeliverableDestination(
   resolve: HostResolver,
 ): Promise<void> {
   if (webhookPrivateNetworksAllowed()) return;
-  const { hostname } = new URL(url);
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new WebhookDeliveryError({
+      code: "webhook_destination_blocked",
+      reason: "Webhook endpoint URL is not valid.",
+      responseStatus: null,
+      retryable: false,
+    });
+  }
+  if (
+    (parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
+    parsed.username ||
+    parsed.password ||
+    !parsed.hostname
+  ) {
+    throw new WebhookDeliveryError({
+      code: "webhook_destination_blocked",
+      reason: "Webhook endpoint must use an HTTPS URL without embedded credentials.",
+      responseStatus: null,
+      retryable: false,
+    });
+  }
   let addresses: string[];
   try {
-    addresses = await resolve(hostname);
+    addresses = await resolve(parsed.hostname);
   } catch {
     throw new WebhookDeliveryError({
       code: "webhook_network_error",
@@ -206,6 +229,14 @@ async function assertDeliverableDestination(
         isIpAddressLiteral(address) &&
         (address === "::1" || address.startsWith("127.")),
     );
+  if (parsed.protocol === "http:" && !devLoopbackOnly) {
+    throw new WebhookDeliveryError({
+      code: "webhook_destination_blocked",
+      reason: "Webhook endpoint must use HTTPS.",
+      responseStatus: null,
+      retryable: false,
+    });
+  }
   if (
     addresses.length === 0 ||
     (!devLoopbackOnly &&

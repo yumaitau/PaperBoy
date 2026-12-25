@@ -28,13 +28,23 @@ async function call(body: Record<string, unknown>) {
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     method: "POST",
   });
-  const json = (await response.json()) as {
+  const text = await response.text();
+  let json: {
     errors?: { message: string }[];
     result?: Record<string, unknown>;
-    success: boolean;
+    success?: boolean;
   };
-  if (!json.success) {
-    throw new Error(`D1 import ${String(body.action)} failed: ${JSON.stringify(json.errors)}`);
+  try {
+    json = JSON.parse(text) as typeof json;
+  } catch {
+    throw new Error(
+      `D1 import ${String(body.action)} failed with HTTP ${response.status} (non-JSON response).`,
+    );
+  }
+  if (!response.ok || !json.success) {
+    throw new Error(
+      `D1 import ${String(body.action)} failed (HTTP ${response.status}): ${JSON.stringify(json.errors)}`,
+    );
   }
   return json.result ?? {};
 }

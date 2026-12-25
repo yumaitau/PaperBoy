@@ -8,7 +8,10 @@ export function ApiGuides() {
           <h2>{guide.title}</h2>
           <p>{guide.body}</p>
           {guide.examples.map((example) => (
-            <div className="api-guide-example" key={example.operationId}>
+            <div
+              className="api-guide-example"
+              key={`${example.operationId}-${example.title}`}
+            >
               <h3>{example.title}</h3>
               <p>
                 <span className="openapi-method" data-method={example.method}>
