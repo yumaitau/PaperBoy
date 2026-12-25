@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, isNotNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, inArray, isNotNull, lte, or, sql } from "drizzle-orm";
 import { decodeHTML } from "entities";
 import { db } from "@/db";
 import {
@@ -19,6 +19,7 @@ import {
   isKeyScopeGranted,
   isOrgRole,
   requirePermission,
+  rolesWithPermission,
   type KeyScopes,
   type OrgPermission,
 } from "@/lib/authorization";
@@ -151,6 +152,50 @@ function requireBroadcastId(broadcastId: string): void {
   if (!BROADCAST_ID_PATTERN.test(broadcastId)) {
     throw new BroadcastError("BROADCAST_NOT_FOUND");
   }
+}
+
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
+const BROADCAST_CONTROL_ROLES = rolesWithPermission("broadcasts.control");
+const BROADCAST_DELETE_ROLES = rolesWithPermission("broadcasts.delete");
+
+function hasBroadcastPermissionSql(
+  input: { actorUserId: string; orgId: string },
+  roles: readonly string[],
+) {
+  return exists(
+    db
+      .select({ one: sql`1` })
+      .from(orgMembers)
+      .where(
+        and(
+          eq(orgMembers.orgId, input.orgId),
+          eq(orgMembers.userId, input.actorUserId),
+          inArray(orgMembers.role, roles),
+        ),
+      ),
+  );
+}
+
+function broadcastProgressRowsQuery(broadcastId: string) {
+  return db
+    .select({
+      count: count(),
+      status: broadcastRecipients.status,
+    })
+    .from(broadcastRecipients)
+    .where(eq(broadcastRecipients.broadcastId, broadcastId))
+    .groupBy(broadcastRecipients.status);
+}
+
+function progressFromRows(
+  rows: ReadonlyArray<{ count: number; status: BroadcastRecipientStatus }>,
+): BroadcastProgress {
+  const progress = emptyProgress();
+  for (const entry of rows) {
+    progress[entry.status] = entry.count;
+    progress.total += entry.count;
+  }
+  return progress;
 }
 
 function emptyProgress(): BroadcastProgress {
@@ -545,7 +590,9 @@ async function deferRateLimitedBroadcast(input: {
   recipientId: string;
   retryAfterSeconds: number;
 }) {
-  const delaySeconds = Math.max(1, input.retryAfterSeconds);
+  const delaySeconds = Number.isFinite(input.retryAfterSeconds)
+    ? Math.max(1, Math.ceil(input.retryAfterSeconds))
+    : 60;
   const runAt = new Date(input.now.getTime() + delaySeconds * 1000);
   // A pause or cancel may commit while queueEmail runs; never overwrite it.
   // The broadcast status is read inside each statement, not before the batch.
@@ -601,7 +648,11 @@ export async function processBroadcast(
 ): Promise<void> {
   const now = dependencies.now ?? (() => new Date());
   const queue = dependencies.queue ?? queueEmail;
-  const limit = Math.max(1, dependencies.maxRecipientsPerRun ?? DEFAULT_RECIPIENTS_PER_RUN);
+  const limit =
+    typeof dependencies.maxRecipientsPerRun === "number" &&
+    Number.isFinite(dependencies.maxRecipientsPerRun)
+      ? Math.max(1, Math.trunc(dependencies.maxRecipientsPerRun))
+      : DEFAULT_RECIPIENTS_PER_RUN;
   const startedAt = Date.now();
 
   for (let handled = 0; ; handled += 1) {
@@ -1041,43 +1092,42 @@ export async function processBroadcastJob(
 ): Promise<boolean> {
   requireBroadcastId(input.broadcastId);
   const now = dependencies.now?.() ?? new Date();
-  const [broadcast] = await db
-    .select({
-      id: broadcasts.id,
-      orgId: broadcasts.orgId,
-      scheduledFor: broadcasts.scheduledFor,
-      status: broadcasts.status,
-    })
-    .from(broadcasts)
-    .where(
-      and(
-        eq(broadcasts.id, input.broadcastId),
-        eq(broadcasts.orgId, input.orgId),
-      ),
-    )
-    .limit(1);
-
-  let runnable: { id: string; orgId: string } | null = null;
-  if (broadcast?.status === "running") {
-    runnable = { id: broadcast.id, orgId: broadcast.orgId };
-  } else if (
-    broadcast?.status === "scheduled" &&
-    broadcast.scheduledFor &&
-    broadcast.scheduledFor <= now
-  ) {
-    const [started] = await db
+  // Atomically start a due scheduled broadcast and read current state in one
+  // D1 batch so already-running and newly-due broadcasts both take 1 round trip.
+  const [[started], [broadcast]] = await db.batch([
+    db
       .update(broadcasts)
       .set({ status: "running", updatedAt: now })
       .where(
         and(
-          eq(broadcasts.id, broadcast.id),
+          eq(broadcasts.id, input.broadcastId),
+          eq(broadcasts.orgId, input.orgId),
           eq(broadcasts.status, "scheduled"),
           lte(broadcasts.scheduledFor, now),
         ),
       )
-      .returning({ id: broadcasts.id, orgId: broadcasts.orgId });
-    runnable = started ?? null;
-  }
+      .returning({ id: broadcasts.id, orgId: broadcasts.orgId }),
+    db
+      .select({
+        id: broadcasts.id,
+        orgId: broadcasts.orgId,
+        status: broadcasts.status,
+      })
+      .from(broadcasts)
+      .where(
+        and(
+          eq(broadcasts.id, input.broadcastId),
+          eq(broadcasts.orgId, input.orgId),
+        ),
+      )
+      .limit(1),
+  ]);
+
+  const runnable =
+    started ??
+    (broadcast?.status === "running"
+      ? { id: broadcast.id, orgId: broadcast.orgId }
+      : null);
 
   if (!runnable) return false;
   await processBroadcast(
@@ -1091,35 +1141,23 @@ export async function processNextScheduledBroadcast(
   dependencies: ProcessBroadcastDependencies = {},
 ): Promise<boolean> {
   const now = dependencies.now?.() ?? new Date();
-  let claimed: { id: string; orgId: string } | null = null;
-  // Without SKIP LOCKED, a worker that loses the start race picks the next one.
-  for (let attempt = 0; attempt < CLAIM_ATTEMPTS && !claimed; attempt += 1) {
-    const [due] = await db
-      .select({ id: broadcasts.id, orgId: broadcasts.orgId })
-      .from(broadcasts)
-      .where(
-        and(
-          eq(broadcasts.status, "scheduled"),
-          lte(broadcasts.scheduledFor, now),
-        ),
-      )
-      .orderBy(asc(broadcasts.scheduledFor), asc(broadcasts.createdAt), asc(broadcasts.id))
-      .limit(1);
-
-    if (!due) break;
-    const [updated] = await db
-      .update(broadcasts)
-      .set({ status: "running", updatedAt: now })
-      .where(
-        and(
-          eq(broadcasts.id, due.id),
-          eq(broadcasts.status, "scheduled"),
-          lte(broadcasts.scheduledFor, now),
-        ),
-      )
-      .returning({ id: broadcasts.id, orgId: broadcasts.orgId });
-    claimed = updated ?? null;
-  }
+  // Claim the earliest due scheduled broadcast in one conditional UPDATE,
+  // matching the worker stores (no SELECT+UPDATE race loop).
+  const duePredicate = and(
+    eq(broadcasts.status, "scheduled"),
+    lte(broadcasts.scheduledFor, now),
+  );
+  const candidate = db
+    .select({ id: broadcasts.id })
+    .from(broadcasts)
+    .where(duePredicate)
+    .orderBy(asc(broadcasts.scheduledFor), asc(broadcasts.createdAt), asc(broadcasts.id))
+    .limit(1);
+  const [claimed] = await db
+    .update(broadcasts)
+    .set({ status: "running", updatedAt: now })
+    .where(and(inArray(broadcasts.id, candidate), duePredicate))
+    .returning({ id: broadcasts.id, orgId: broadcasts.orgId });
 
   if (!claimed) return false;
   await processBroadcast(
@@ -1357,27 +1395,54 @@ export async function deleteBroadcast(input: {
   broadcastId: string;
   orgId: string;
 }): Promise<void> {
-  await requireOrganizationPermission({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "broadcasts.delete",
-  });
-  requireBroadcastId(input.broadcastId);
+  if (!input.actorUserId) {
+    throw new BroadcastError("MEMBERSHIP_REQUIRED");
+  }
+  if (!BROADCAST_ID_PATTERN.test(input.broadcastId)) {
+    await requireOrganizationPermission({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "broadcasts.delete",
+    });
+    throw new BroadcastError("BROADCAST_NOT_FOUND");
+  }
 
-  const deleted = await db
-    .delete(broadcasts)
-    .where(
-      and(
-        eq(broadcasts.id, input.broadcastId),
-        eq(broadcasts.orgId, input.orgId),
-        inArray(broadcasts.status, [...DELETABLE_BROADCAST_STATUSES]),
-      ),
-    )
-    .returning({ id: broadcasts.id });
+  const [[membership], deleted, [remaining]] = await db.batch([
+    broadcastMembershipQuery({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+    }),
+    db
+      .delete(broadcasts)
+      .where(
+        and(
+          eq(broadcasts.id, input.broadcastId),
+          eq(broadcasts.orgId, input.orgId),
+          inArray(broadcasts.status, [...DELETABLE_BROADCAST_STATUSES]),
+          hasBroadcastPermissionSql(
+            { actorUserId: input.actorUserId, orgId: input.orgId },
+            BROADCAST_DELETE_ROLES,
+          ),
+        ),
+      )
+      .returning({ id: broadcasts.id }),
+    db
+      .select({ id: broadcasts.id })
+      .from(broadcasts)
+      .where(
+        and(
+          eq(broadcasts.id, input.broadcastId),
+          eq(broadcasts.orgId, input.orgId),
+        ),
+      )
+      .limit(1),
+  ]);
+  assertOrganizationRole(membership, "broadcasts.delete");
 
   if (deleted.length === 0) {
-    // Distinguish a missing broadcast from one that is still sending.
-    await readBroadcastRow(input);
+    if (!remaining) {
+      throw new BroadcastError("BROADCAST_NOT_FOUND");
+    }
     throw new BroadcastError("INVALID_TRANSITION");
   }
 }
@@ -1391,14 +1456,12 @@ export async function sendBroadcast(
   },
   dependencies: Pick<ProcessBroadcastDependencies, "now"> = {},
 ): Promise<BroadcastRecord> {
-  await requireOrganizationPermission({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "broadcasts.control",
-  });
-  requireBroadcastId(input.broadcastId);
+  if (!input.actorUserId) {
+    throw new BroadcastError("MEMBERSHIP_REQUIRED");
+  }
 
   let scheduledAt: Date | null = null;
+  let validationError: BroadcastError | null = null;
 
   if (
     input.payload !== undefined &&
@@ -1406,20 +1469,21 @@ export async function sendBroadcast(
     (!isPlainRecord(input.payload) ||
       Object.keys(input.payload).some((field) => field !== "scheduled_at"))
   ) {
-    throw new BroadcastError("VALIDATION_ERROR", [
+    validationError = new BroadcastError("VALIDATION_ERROR", [
       { field: "body", message: "Only scheduled_at is supported." },
     ]);
   }
 
-  const raw = isPlainRecord(input.payload)
-    ? input.payload["scheduled_at"]
-    : undefined;
+  const raw =
+    !validationError && isPlainRecord(input.payload)
+      ? input.payload["scheduled_at"]
+      : undefined;
 
-  if (raw !== undefined && raw !== null) {
+  if (!validationError && raw !== undefined && raw !== null) {
     scheduledAt = parseStrictRfc3339(raw);
 
     if (!scheduledAt) {
-      throw new BroadcastError("VALIDATION_ERROR", [
+      validationError = new BroadcastError("VALIDATION_ERROR", [
         {
           field: "scheduled_at",
           message: "Use an RFC 3339 timestamp with an explicit UTC offset.",
@@ -1430,31 +1494,67 @@ export async function sendBroadcast(
 
   const now = dependencies.now?.() ?? new Date();
 
-  if (scheduledAt && scheduledAt <= now) {
-    throw new BroadcastError("VALIDATION_ERROR", [
+  if (!validationError && scheduledAt && scheduledAt <= now) {
+    validationError = new BroadcastError("VALIDATION_ERROR", [
       { field: "scheduled_at", message: "Schedule broadcasts in the future." },
     ]);
   }
 
-  const started = await db
-    .update(broadcasts)
-    .set({
-      pausedAt: null,
-      scheduledFor: scheduledAt,
-      status: scheduledAt ? "scheduled" : "running",
-      updatedAt: now,
-    })
-    .where(
-      and(
-        eq(broadcasts.id, input.broadcastId),
-        eq(broadcasts.orgId, input.orgId),
-        inArray(broadcasts.status, ["scheduled", "paused"]),
-      ),
-    )
-    .returning();
+  if (validationError || !BROADCAST_ID_PATTERN.test(input.broadcastId)) {
+    await requireOrganizationPermission({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "broadcasts.control",
+    });
+    if (!BROADCAST_ID_PATTERN.test(input.broadcastId)) {
+      throw new BroadcastError("BROADCAST_NOT_FOUND");
+    }
+    throw validationError!;
+  }
+
+  const [[membership], started, [existing], progressRows] = await db.batch([
+    broadcastMembershipQuery({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+    }),
+    db
+      .update(broadcasts)
+      .set({
+        pausedAt: null,
+        scheduledFor: scheduledAt,
+        status: scheduledAt ? "scheduled" : "running",
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(broadcasts.id, input.broadcastId),
+          eq(broadcasts.orgId, input.orgId),
+          inArray(broadcasts.status, ["scheduled", "paused"]),
+          hasBroadcastPermissionSql(
+            { actorUserId: input.actorUserId, orgId: input.orgId },
+            BROADCAST_CONTROL_ROLES,
+          ),
+        ),
+      )
+      .returning(),
+    db
+      .select({ id: broadcasts.id })
+      .from(broadcasts)
+      .where(
+        and(
+          eq(broadcasts.id, input.broadcastId),
+          eq(broadcasts.orgId, input.orgId),
+        ),
+      )
+      .limit(1),
+    broadcastProgressRowsQuery(input.broadcastId),
+  ]);
+  assertOrganizationRole(membership, "broadcasts.control");
 
   if (started.length === 0) {
-    await readBroadcastRow(input);
+    if (!existing) {
+      throw new BroadcastError("BROADCAST_NOT_FOUND");
+    }
     throw new BroadcastError("INVALID_TRANSITION");
   }
 
@@ -1464,7 +1564,7 @@ export async function sendBroadcast(
     runAt: scheduledAt ?? now,
   });
 
-  return recordFromRow(started[0]);
+  return recordFromRow(started[0], progressFromRows(progressRows));
 }
 
 export const BROADCAST_RECIPIENT_EVENT_TYPES = [
@@ -1575,6 +1675,17 @@ export async function listBroadcastRecipients(input: {
     ]);
   }
 
+  if (
+    typeof input.bounceType === "string" &&
+    CONTROL_CHAR_PATTERN.test(input.bounceType)
+  ) {
+    throw new BroadcastError("VALIDATION_ERROR", [
+      {
+        field: "bounce_type",
+        message: "Must be permanent, transient, or undetermined.",
+      },
+    ]);
+  }
   const bounceType = (input.bounceType ?? "").trim().toLowerCase();
   if (bounceType && !["permanent", "transient", "undetermined"].includes(bounceType)) {
     throw new BroadcastError("VALIDATION_ERROR", [

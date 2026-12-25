@@ -181,24 +181,23 @@ export async function updateRateLimitSettings(input: {
  */
 export type SendRateLimitWindow = Awaited<ReturnType<typeof sendRateLimitWindow>>;
 
-export async function sendRateLimitWindow(input: {
+/**
+ * Build a send rate-limit window from already-loaded organization override
+ * values so hot paths (like `queueEmail`) can batch the `orgs` and
+ * `send_rate_limit_windows` reads in one D1 round trip.
+ */
+export function createSendRateLimitWindow(input: {
   environment: ApiKeyEnvironment;
   now?: Date;
   orgId: string;
+  organization: {
+    liveRateLimitPerMinute: number | null;
+    testRateLimitPerMinute: number | null;
+  };
 }) {
-  const [organization] = await db
-    .select({
-      liveRateLimitPerMinute: orgs.liveRateLimitPerMinute,
-      testRateLimitPerMinute: orgs.testRateLimitPerMinute,
-    })
-    .from(orgs)
-    .where(eq(orgs.id, input.orgId))
-    .limit(1);
-  if (!organization) throw new RateLimitConfigurationError();
-
   const limits = effectiveRateLimits({
-    liveOverride: organization.liveRateLimitPerMinute,
-    testOverride: organization.testRateLimitPerMinute,
+    liveOverride: input.organization.liveRateLimitPerMinute,
+    testOverride: input.organization.testRateLimitPerMinute,
   });
   const limit = limits[input.environment];
   const now = input.now ?? new Date();
@@ -270,6 +269,17 @@ export async function sendRateLimitWindow(input: {
     error,
     /** Holds while the stored window can accept one more send. */
     hasRoom: sql`not exists (select 1 from ${sendRateLimitWindows} where ${and(scope, full)})`,
+    isRowFull(
+      stored: { acceptedCount: number; windowStartedAt: Date } | undefined,
+    ): boolean {
+      if (!stored) return false;
+      const storedMs = stored.windowStartedAt.getTime();
+      const targetMs = windowStartedAt.getTime();
+      return (
+        storedMs > targetMs ||
+        (storedMs === targetMs && stored.acceptedCount >= limit)
+      );
+    },
     limit,
     now,
     /** Throw RATE_LIMIT_EXCEEDED now if the stored window is already full. */
@@ -284,6 +294,24 @@ export async function sendRateLimitWindow(input: {
     resetAt,
     windowStartedAt,
   };
+}
+
+export async function sendRateLimitWindow(input: {
+  environment: ApiKeyEnvironment;
+  now?: Date;
+  orgId: string;
+}) {
+  const [organization] = await db
+    .select({
+      liveRateLimitPerMinute: orgs.liveRateLimitPerMinute,
+      testRateLimitPerMinute: orgs.testRateLimitPerMinute,
+    })
+    .from(orgs)
+    .where(eq(orgs.id, input.orgId))
+    .limit(1);
+  if (!organization) throw new RateLimitConfigurationError();
+
+  return createSendRateLimitWindow({ ...input, organization });
 }
 
 /**

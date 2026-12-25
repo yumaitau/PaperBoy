@@ -287,38 +287,51 @@ export async function receiveInboundEmail(input: {
   const receivedEmailId = crypto.randomUUID();
 
   try {
-    const preparedAttachments: Array<{
-      attachment: (typeof email.attachments)[number];
-      attachmentId: string;
-      position: number;
-      storageKey: string;
-    }> = [];
+    const uploadResults = await Promise.allSettled(
+      email.attachments.map(async (attachment, position) => {
+        const attachmentId = crypto.randomUUID();
+        const storageKey = attachmentStorageKey({
+          attachmentId,
+          messageId: receivedEmailId,
+          orgId: input.principal.orgId,
+        });
 
-    for (const [position, attachment] of email.attachments.entries()) {
-      const attachmentId = crypto.randomUUID();
-      const storageKey = attachmentStorageKey({
-        attachmentId,
-        messageId: receivedEmailId,
-        orgId: input.principal.orgId,
-      });
-
-      await attachmentStore.put({
-        content: attachment.content,
-        storageKey,
-      });
-      storedKeys.push(storageKey);
-      preparedAttachments.push({
-        attachment,
-        attachmentId,
-        position,
-        storageKey,
-      });
+        await attachmentStore.put({
+          content: attachment.content,
+          storageKey,
+        });
+        storedKeys.push(storageKey);
+        return {
+          attachment,
+          attachmentId,
+          position,
+          storageKey,
+        };
+      }),
+    );
+    const failedUpload = uploadResults.find(
+      (result): result is PromiseRejectedResult => result.status === "rejected",
+    );
+    if (failedUpload) {
+      throw failedUpload.reason;
     }
+    const preparedAttachments = uploadResults.map(
+      (result) =>
+        (
+          result as PromiseFulfilledResult<{
+            attachment: (typeof email.attachments)[number];
+            attachmentId: string;
+            position: number;
+            storageKey: string;
+          }>
+        ).value,
+    );
 
     // D1 has no interactive transactions: the received email, its attachment
-    // rows and the webhook outbox rows commit together in one batch. IDs are
-    // generated in JS. A unique conflict on the dedup indexes aborts the whole
-    // batch and is answered with the existing record below.
+    // rows, the webhook outbox rows, and the delivery-ID readback commit
+    // together in one batch. IDs are generated in JS. A unique conflict on the
+    // dedup indexes aborts the whole batch and is answered with the existing
+    // record below.
     const createdAt = new Date();
     const record: ReceivedEmailRecord = {
       bcc: email.bcc,
@@ -334,7 +347,7 @@ export async function receiveInboundEmail(input: {
       text: email.text,
       to: email.to,
     };
-    await db.batch([
+    const batchResults = await db.batch([
       db.insert(receivedEmails).values({
         apiKeyId: input.principal.apiKeyId ?? null,
         domainId: domain.domainId,
@@ -369,12 +382,15 @@ export async function receiveInboundEmail(input: {
           }),
       ),
       receivedEmailWebhookStatement({ email: record, orgId: input.principal.orgId }),
+      db
+        .select({ id: webhookDeliveries.id })
+        .from(webhookDeliveries)
+        .where(eq(webhookDeliveries.receivedEmailId, receivedEmailId)),
     ]);
 
-    const deliveries = await db
-      .select({ id: webhookDeliveries.id })
-      .from(webhookDeliveries)
-      .where(eq(webhookDeliveries.receivedEmailId, receivedEmailId));
+    const deliveries = batchResults[batchResults.length - 1] as Array<{
+      id: string;
+    }>;
     const created = { deliveryIds: deliveries.map((row) => row.id), email: record };
 
     // Dispatch only after email, attachments and the webhook outbox commit.

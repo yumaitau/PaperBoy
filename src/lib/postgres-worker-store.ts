@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { messages } from "@/db/schema";
+import { events, messages } from "@/db/schema";
 import type { MessageDeliveryMode } from "@/lib/email-core";
 import { requestEventWebhookJobs } from "@/lib/job-queue";
 import { messageEventStatements } from "@/lib/message-events";
@@ -180,12 +180,19 @@ export const postgresWorkerStore: WorkerStore = {
       eq(messages.workerId, input.workerId),
     );
     // Mark sent and record the delivered event atomically. The event statements
-    // are guarded on the post-update state so they no-op if we lost the lease.
+    // are guarded on the post-update state and this lease's attemptCount so a
+    // stale worker colliding on the same millisecond cannot emit a duplicate
+    // delivered event or duplicate webhooks.
     const event = messageEventStatements({
       createdAt: input.now,
       data: {},
       messageId: input.messageId,
-      onlyIf: and(eq(messages.status, "sent"), eq(messages.sentAt, input.now)),
+      onlyIf: and(
+        eq(messages.status, "sent"),
+        eq(messages.sentAt, input.now),
+        eq(messages.attemptCount, input.attemptCount),
+        sql`not exists (select 1 from ${events} where ${events.messageId} = ${input.messageId} and ${events.type} = 'delivered' and ${events.createdAt} = ${input.now.getTime()})`,
+      ),
       type: "delivered",
     });
     const [updated] = await db.batch([

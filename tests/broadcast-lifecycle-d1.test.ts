@@ -17,6 +17,7 @@ import {
   listBroadcastClickedLinks,
   listBroadcastRecipients,
   pauseBroadcast,
+  processNextScheduledBroadcast,
   resumeBroadcast,
   sendBroadcast,
   updateScheduledBroadcast,
@@ -565,4 +566,26 @@ test("listBroadcastClickedLinks reports clicked dynamic URLs even when template 
   expect(clicked).toEqual([
     { clickCount: 2, uniqueClicks: 2, url: "https://example.com/offer/fall" },
   ]);
+
+  // Control characters in bounceType are rejected before trimming.
+  await expect(
+    listBroadcastRecipients({
+      actorUserId: adminId,
+      bounceType: "\npermanent",
+      broadcastId: broadcast.id,
+      orgId,
+      type: "bounced",
+    }),
+  ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+
+  // processNextScheduledBroadcast claims a due scheduled broadcast atomically.
+  const queue = leaseHonouringQueue(local);
+  const processed = await processNextScheduledBroadcast({
+    now: () => scheduledFor,
+    queue,
+  });
+  expect(processed).toBe(true);
+  expect(
+    await processNextScheduledBroadcast({ now: () => scheduledFor, queue }),
+  ).toBe(false);
 });

@@ -121,7 +121,9 @@ function reconcileLimit(
   environment: Readonly<Record<string, string | undefined>>,
 ): number {
   const raw = environment.PAPERBOY_JOB_RECONCILE_LIMIT;
-  if (raw === undefined) return DEFAULT_RECONCILE_LIMIT;
+  if (raw === undefined || /[\u0000-\u001f\u007f]/.test(raw)) {
+    return DEFAULT_RECONCILE_LIMIT;
+  }
   const trimmed = raw.trim();
   const parsed = /^\d+$/.test(trimmed) ? Number(trimmed) : Number.NaN;
   return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= 5_000
@@ -339,7 +341,6 @@ export function requestEventWebhookJobs(eventIds: readonly string[]): void {
     (async () => {
       const rows = await db
         .select({
-          attemptCount: webhookDeliveries.attemptCount,
           id: webhookDeliveries.id,
           nextAttemptAt: webhookDeliveries.nextAttemptAt,
         })

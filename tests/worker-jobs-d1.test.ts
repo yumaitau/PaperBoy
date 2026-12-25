@@ -99,9 +99,42 @@ test("worker runJob delivers test-sink messages and reconcile dispatches due job
     runJob({ deliveryId: crypto.randomUUID(), kind: "webhook" }),
   ).resolves.toBeUndefined();
 
-  // Poison-pill non-object or unknown job payloads exit safely without throwing.
+  // Poison-pill non-object, unknown, or malformed-UUID job payloads exit safely
+  // without throwing or claiming unrelated due messages.
   await expect(runJob(null as unknown as JobMessage)).resolves.toBeUndefined();
   await expect(
     runJob({ kind: "unknown" } as unknown as JobMessage),
   ).resolves.toBeUndefined();
+  const unrelated = await queueEmail({
+    payload: {
+      from: "sender@example.com",
+      subject: "Do not steal me",
+      text: "Stay queued",
+      to: "reader@example.net",
+    },
+    principal: {
+      actorUserId: userId,
+      apiKeyId,
+      environment: "test",
+      orgId,
+      scopes: null,
+    },
+  });
+  await expect(
+    runJob({ kind: "message", messageId: "" }),
+  ).resolves.toBeUndefined();
+  await expect(
+    runJob({ kind: "message", messageId: "not-a-uuid" }),
+  ).resolves.toBeUndefined();
+  await expect(
+    runJob({ broadcastId: "bad", kind: "broadcast", orgId: "bad" }),
+  ).resolves.toBeUndefined();
+  await expect(
+    runJob({ deliveryId: "", kind: "webhook" }),
+  ).resolves.toBeUndefined();
+  const [stillQueued] = await local.db
+    .select({ status: messages.status })
+    .from(messages)
+    .where(eq(messages.id, unrelated.id));
+  expect(stillQueued?.status).toBe("queued");
 });

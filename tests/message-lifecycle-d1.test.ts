@@ -23,6 +23,7 @@ import { createUnsubscribeToken } from "../src/lib/unsubscribe-core";
 import { createWebhook, listWebhookEvents } from "../src/lib/webhooks";
 import {
   installD1TestDatabase,
+  interleaveBeforeNextBatch,
   rejection,
   seedOrgUsers,
 } from "./d1-test-helpers";
@@ -247,4 +248,78 @@ test("unsubscribe preserves stronger suppression reasons and timestamps on D1", 
     .where(eq(emailSuppressions.orgId, orgId));
   expect(suppression.reason).toBe("complained");
   expect(suppression.updatedAt.toISOString()).toBe(complainedAt.toISOString());
+});
+
+test("same-millisecond concurrent cancelEmail emits only one cancelled event and webhook", async () => {
+  const orgId = crypto.randomUUID();
+  const adminId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [{ orgId, role: "admin", userId: adminId }],
+    orgs: [orgId],
+  });
+  const encryptionKey = Buffer.alloc(32, 11);
+  const { endpoint } = await createWebhook({
+    actorUserId: adminId,
+    encryptionKey,
+    orgId,
+    payload: { url: "https://hooks.example.test/same-ms-cancel" },
+  });
+
+  const now = new Date("2026-10-01T10:00:00.000Z");
+  const cancelAt = new Date("2026-10-01T10:05:00.000Z");
+  const messageId = crypto.randomUUID();
+  await local.db.insert(messages).values({
+    createdAt: now,
+    deliveryMode: "test-sink",
+    environment: "test",
+    from: "news@example.com",
+    id: messageId,
+    nextAttemptAt: new Date("2026-10-01T12:00:00.000Z"),
+    orgId,
+    outboundProvider: "test-sink",
+    scheduledAt: new Date("2026-10-01T12:00:00.000Z"),
+    status: "queued",
+    subject: "Concurrent cancel",
+    textBody: "Body",
+    to: ["reader@example.net"],
+    updatedAt: now,
+  });
+
+  const principal: ApiKeyPrincipal = {
+    actorUserId: adminId,
+    apiKeyId: crypto.randomUUID(),
+    environment: "test",
+    orgId,
+    scopes: null,
+  };
+
+  // A competing cancelEmail commits at the exact same millisecond right before
+  // our mutating cancel batch runs.
+  const race = interleaveBeforeNextBatch(local, async () => {
+    const first = await cancelEmail({ messageId, now: cancelAt, principal });
+    expect(first.status).toBe("cancelled");
+  });
+  try {
+    const err = await rejection(
+      cancelEmail({ messageId, now: cancelAt, principal }),
+    );
+    expect(race.fired()).toBe(true);
+    expect(err).toBeInstanceOf(MessageLifecycleError);
+    expect((err as MessageLifecycleError).code).toBe("NOT_CANCELLABLE");
+  } finally {
+    race.restore();
+  }
+
+  const cancelledEvents = await local.db
+    .select({ id: events.id, type: events.type })
+    .from(events)
+    .where(eq(events.messageId, messageId));
+  expect(cancelledEvents).toHaveLength(1);
+  expect(cancelledEvents[0]?.type).toBe("cancelled");
+
+  const deliveries = await local.db
+    .select({ id: webhookDeliveries.id })
+    .from(webhookDeliveries)
+    .where(eq(webhookDeliveries.endpointId, endpoint.id));
+  expect(deliveries).toHaveLength(1);
 });

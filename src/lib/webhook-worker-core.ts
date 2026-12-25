@@ -247,6 +247,14 @@ async function assertDeliverableDestination(
   resolve: HostResolver,
 ): Promise<void> {
   if (webhookPrivateNetworksAllowed()) return;
+  if (/[\u0000-\u001f\u007f]/.test(url)) {
+    throw new WebhookDeliveryError({
+      code: "webhook_destination_blocked",
+      reason: "Webhook endpoint URL is not valid.",
+      responseStatus: null,
+      retryable: false,
+    });
+  }
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -428,12 +436,16 @@ export async function processNextWebhook(input: {
       failure.retryable && claim.attemptCount >= MAX_DELIVERY_ATTEMPTS
         ? `Retry limit reached after ${claim.attemptCount} attempts. ${failure.reason}`
         : failure.reason;
+    let truncatedReason = reason.slice(0, 1000);
+    if (/[\ud800-\udbff]$/.test(truncatedReason)) {
+      truncatedReason = truncatedReason.slice(0, -1);
+    }
     const updated = await input.store.markFailed({
       attemptCount: claim.attemptCount,
       code: failure.code,
       deliveryId: claim.id,
       now: failedAt,
-      reason: reason.slice(0, 1000),
+      reason: truncatedReason,
       responseStatus: failure.responseStatus,
       workerId: input.workerId,
     });

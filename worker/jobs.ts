@@ -15,6 +15,13 @@ import { configuredWebhookEncryptionKey } from "@/lib/webhook-core";
 import { processNextWebhook } from "@/lib/webhook-worker-core";
 import { processNextMessage } from "@/lib/worker-core";
 
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function isUuid(value: unknown): value is string {
+  return typeof value === "string" && UUID_PATTERN.test(value);
+}
+
 function workerId(kind: string): string {
   return `cf-${kind}-${crypto.randomUUID()}`.slice(0, 128);
 }
@@ -25,6 +32,7 @@ export async function runJob(job: JobMessage): Promise<void> {
   try {
     switch (job.kind) {
       case "message": {
+        if (!isUuid(job.messageId)) return;
         const adapter = createEnvironmentOutboundRouter({
           awsSesQuotaGuard: postgresAwsSesQuotaGuard,
           environment: process.env,
@@ -48,12 +56,14 @@ export async function runJob(job: JobMessage): Promise<void> {
         return;
       }
       case "broadcast":
+        if (!isUuid(job.broadcastId) || !isUuid(job.orgId)) return;
         await processBroadcastJob({
           broadcastId: job.broadcastId,
           orgId: job.orgId,
         });
         return;
       case "webhook": {
+        if (!isUuid(job.deliveryId)) return;
         if (!process.env.PAPERBOY_WEBHOOK_ENCRYPTION_KEY) return;
         const result = await processNextWebhook({
           deliveryId: job.deliveryId,

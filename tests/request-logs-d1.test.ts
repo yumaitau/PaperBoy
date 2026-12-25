@@ -7,6 +7,7 @@ import { createApiKey } from "../src/lib/api-keys";
 import { flushJobDispatches, runWithExecutionContext } from "../src/lib/job-queue";
 import {
   listRequestLogs,
+  recordApiLog,
   RequestLogError,
   withApiLog,
 } from "../src/lib/request-logs";
@@ -157,4 +158,54 @@ test("withApiLog registers persistence with ExecutionContext.waitUntil and redac
   );
   expect(rows[0]?.status).toBe(200);
   expect(rows[0]?.environment).toBe("live");
+
+  // Relative URLs redact sensitive query params and control characters are stripped.
+  const relativeRequest = {
+    headers: { get: (name: string) => (name.toLowerCase() === "user-agent" ? "paperboy\r\ninjected/1.0" : null) },
+    method: "GET",
+    url: "/api/v1/emails?api_key=raw-secret&page=2",
+  } as unknown as Request;
+  await runWithExecutionContext(ctx, () =>
+    withApiLog(
+      relativeRequest,
+      {
+        authenticate: async () => ({
+          actorUserId: adminId,
+          apiKeyId,
+          environment: "live",
+          orgId,
+          scopes: null,
+        }),
+      },
+      async () => Response.json({ ok: true }, { status: 200 }),
+    ),
+  );
+  await Promise.all(waited);
+  await flushJobDispatches();
+
+  await recordApiLog({
+    apiKeyId,
+    durationMs: 5,
+    environment: "live",
+    method: "GET",
+    orgId,
+    path: "/api/v1/emails\r\nX-Injected: 1",
+    status: 200,
+    userAgent: "ua\u0000test",
+  });
+
+  const allRows = await listRequestLogs({ actorUserId: adminId, limit: 10, orgId });
+  expect(allRows.some((r) => r.path.includes("raw-secret"))).toBe(false);
+  expect(
+    allRows.some(
+      (r) => r.path === "/api/v1/emails?api_key=REDACTED&page=2",
+    ),
+  ).toBe(true);
+  expect(
+    allRows.every(
+      (r) =>
+        !/[\u0000-\u001f\u007f]/.test(r.path) &&
+        (!r.userAgent || !/[\u0000-\u001f\u007f]/.test(r.userAgent)),
+    ),
+  ).toBe(true);
 });

@@ -23,6 +23,7 @@ import {
   messages,
   orgs,
   orgMembers,
+  sendRateLimitWindows,
 } from "@/db/schema";
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import {
@@ -71,7 +72,8 @@ import {
   type OutboundProvider,
 } from "@/lib/outbound-provider-core";
 import { isPostgresErrorCode } from "@/lib/postgres-errors";
-import { sendRateLimitWindow } from "@/lib/rate-limits";
+import { RateLimitConfigurationError } from "@/lib/rate-limit-core";
+import { createSendRateLimitWindow } from "@/lib/rate-limits";
 import { materializeTemplateSendPayload } from "@/lib/templates";
 
 export {
@@ -446,16 +448,27 @@ async function persistQueuedMessage(input: {
       return { ...lease.message, eventIds: [], replayed: true };
     }
   }
-  const window = await sendRateLimitWindow({
-    environment: principal.environment,
-    now: input.rateLimitNow,
-    orgId: principal.orgId,
-  });
-  await window.precheck();
   const orgQuery = db
-    .select({ openTrackingEnabled: orgs.openTrackingEnabled })
+    .select({
+      liveRateLimitPerMinute: orgs.liveRateLimitPerMinute,
+      openTrackingEnabled: orgs.openTrackingEnabled,
+      testRateLimitPerMinute: orgs.testRateLimitPerMinute,
+    })
     .from(orgs)
     .where(eq(orgs.id, principal.orgId))
+    .limit(1);
+  const rateLimitRowQuery = db
+    .select({
+      acceptedCount: sendRateLimitWindows.acceptedCount,
+      windowStartedAt: sendRateLimitWindows.windowStartedAt,
+    })
+    .from(sendRateLimitWindows)
+    .where(
+      and(
+        eq(sendRateLimitWindows.orgId, principal.orgId),
+        eq(sendRateLimitWindows.environment, principal.environment),
+      ),
+    )
     .limit(1);
   const suppressionQuery =
     input.normalizedRecipients.length > 0
@@ -474,26 +487,45 @@ async function persistQueuedMessage(input: {
 
   let suppressions: Awaited<ReturnType<typeof recipientSuppressionsQuery>> = [];
   let orgRows: Awaited<typeof orgQuery>;
+  let rateLimitRows: Awaited<typeof rateLimitRowQuery>;
   let domainRows: Awaited<NonNullable<typeof domainQuery>> = [];
   if (suppressionQuery && domainQuery) {
-    [suppressions, orgRows, domainRows] = await db.batch([
-      suppressionQuery,
+    [orgRows, rateLimitRows, suppressions, domainRows] = await db.batch([
       orgQuery,
+      rateLimitRowQuery,
+      suppressionQuery,
       domainQuery,
     ]);
   } else if (suppressionQuery) {
-    [suppressions, orgRows] = await db.batch([suppressionQuery, orgQuery]);
+    [orgRows, rateLimitRows, suppressions] = await db.batch([
+      orgQuery,
+      rateLimitRowQuery,
+      suppressionQuery,
+    ]);
   } else if (domainQuery) {
-    [orgRows, domainRows] = await db.batch([orgQuery, domainQuery]);
+    [orgRows, rateLimitRows, domainRows] = await db.batch([
+      orgQuery,
+      rateLimitRowQuery,
+      domainQuery,
+    ]);
   } else {
-    orgRows = await orgQuery;
+    [orgRows, rateLimitRows] = await db.batch([orgQuery, rateLimitRowQuery]);
+  }
+  const [organization] = orgRows;
+  if (!organization) {
+    throw new RateLimitConfigurationError();
+  }
+  const window = createSendRateLimitWindow({
+    environment: principal.environment,
+    now: input.rateLimitNow,
+    orgId: principal.orgId,
+    organization,
+  });
+  if (window.isRowFull(rateLimitRows[0])) {
+    throw window.error();
   }
   requireRecipientsNotSuppressed(recipients, suppressions);
 
-  const [organization] = orgRows;
-  if (!organization) {
-    throw new Error("Message organization is unavailable.");
-  }
   const [domainRow] = domainRows;
   const domainClickEnabled = domainRow?.enabled === true;
   const trackingSubdomain = domainClickEnabled

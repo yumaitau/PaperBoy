@@ -243,6 +243,8 @@ test("malformed, non-HTTPS, and credential-bearing stored webhook URLs fail imme
     "ftp://hooks.example.com/paperboy",
     "http://hooks.example.com/paperboy",
     "https://user:pass@hooks.example.com/paperboy",
+    "https://hooks.example.com/\npaperboy",
+    "https://hooks.example.com/\tpaperboy",
   ]) {
     const { calls, store } = fakeStore({
       body: "{}",

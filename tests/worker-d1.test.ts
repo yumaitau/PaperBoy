@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { installTestDatabase, type LocalDatabase } from "../src/db/local";
-import { messages, orgMembers, orgs, users } from "../src/db/schema";
+import { events, messages, orgMembers, orgs, users } from "../src/db/schema";
 import { getMessageDeliveryOverview } from "../src/lib/message-statuses";
 import { postgresWorkerStore } from "../src/lib/postgres-worker-store";
 import { paperBoyMcpDeliveryServices } from "../src/mcp/delivery-services";
@@ -203,4 +203,75 @@ test("reclaims a message after a worker dies and stores terminal failure", async
     false,
   );
   assert.equal(JSON.stringify(mcpRecord).includes("Private body"), false);
+});
+
+test("stale worker same-millisecond markSent collision does not emit duplicate delivered events", async () => {
+  const { db } = local;
+  const orgId = randomUUID();
+  const messageId = randomUUID();
+  const t0 = new Date("2026-10-15T00:00:00.000Z");
+  await db.insert(orgs).values({ id: orgId, name: "Same-ms delivery" });
+  await db.insert(messages).values({
+    createdAt: t0,
+    deliveryMode: "test-sink",
+    environment: "test",
+    from: "news@example.com",
+    id: messageId,
+    nextAttemptAt: t0,
+    orgId,
+    subject: "Collision guard",
+    textBody: "Body",
+    to: ["reader@example.net"],
+    updatedAt: t0,
+  });
+
+  const lease1 = new Date(t0.getTime() + worker.DELIVERY_LEASE_MS);
+  const first = await postgresWorkerStore.claim({
+    deliveryModes: ["test-sink"],
+    leaseExpiresAt: lease1,
+    messageId,
+    now: t0,
+    workerId: "worker-a",
+  });
+  assert.equal(first?.attemptCount, 1);
+
+  const t1 = new Date(lease1.getTime() + 1_000);
+  const second = await postgresWorkerStore.claim({
+    deliveryModes: ["test-sink"],
+    leaseExpiresAt: new Date(t1.getTime() + worker.DELIVERY_LEASE_MS),
+    messageId,
+    now: t1,
+    workerId: "worker-b",
+  });
+  assert.equal(second?.attemptCount, 2);
+
+  const sameMs = new Date(t1.getTime() + 50);
+  assert.equal(
+    await postgresWorkerStore.markSent({
+      attemptCount: 2,
+      messageId,
+      now: sameMs,
+      providerMessageId: "provider-b",
+      workerId: "worker-b",
+    }),
+    true,
+  );
+  // Stale worker-a collides on the exact same millisecond after worker-b won.
+  assert.equal(
+    await postgresWorkerStore.markSent({
+      attemptCount: 1,
+      messageId,
+      now: sameMs,
+      providerMessageId: "provider-a",
+      workerId: "worker-a",
+    }),
+    false,
+  );
+
+  const deliveredEvents = await db
+    .select({ id: events.id, type: events.type })
+    .from(events)
+    .where(eq(events.messageId, messageId));
+  assert.equal(deliveredEvents.length, 1);
+  assert.equal(deliveredEvents[0]?.type, "delivered");
 });

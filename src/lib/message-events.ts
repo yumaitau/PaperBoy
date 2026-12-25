@@ -161,6 +161,63 @@ export async function insertMessageEvent(input: {
   return event;
 }
 
+export const messageDetailSelection = {
+  ...statusSelection,
+  bcc: messages.bcc,
+  cc: messages.cc,
+  clickTrackingEnabled: messages.clickTrackingEnabled,
+  from: messages.from,
+  headers: messages.headers,
+  html: messages.html,
+  openTrackingEnabled: messages.openTrackingEnabled,
+  subject: messages.subject,
+  tags: messages.tags,
+  text: messages.textBody,
+  to: messages.to,
+};
+
+export const messageAttachmentSelection = {
+  contentId: messageAttachments.contentId,
+  contentType: messageAttachments.contentType,
+  filename: messageAttachments.filename,
+  id: messageAttachments.id,
+  position: messageAttachments.position,
+  size: messageAttachments.byteSize,
+};
+
+export function messageDetailFromRows(
+  message: Parameters<typeof statusRecordFromRow>[0] & {
+    bcc: string[];
+    cc: string[];
+    clickTrackingEnabled: boolean;
+    from: string;
+    headers: Record<string, string>;
+    html: string | null;
+    openTrackingEnabled: boolean;
+    subject: string;
+    tags: { name: string; value: string }[];
+    text: string | null;
+    to: string[];
+  },
+  attachments: MessageAttachmentMetadata[],
+): MessageDetailRecord {
+  const delivery = statusRecordFromRow(message);
+  return {
+    ...delivery,
+    attachments,
+    bcc: message.bcc,
+    cc: message.cc,
+    clickTrackingEnabled: message.clickTrackingEnabled,
+    from: message.from,
+    headers: message.headers,
+    openTrackingEnabled: message.openTrackingEnabled,
+    subject: message.subject,
+    tags: message.tags,
+    to: message.to,
+    ...publicMessageContent(message),
+  };
+}
+
 /**
  * Authorize messages.read for the actor, then load a message in the requested
  * organization/environment with ordered attachment metadata, not stored bytes.
@@ -185,20 +242,7 @@ export async function getMessageDetail(
       orgId: input.orgId,
     }),
     db
-      .select({
-        ...statusSelection,
-        bcc: messages.bcc,
-        cc: messages.cc,
-        clickTrackingEnabled: messages.clickTrackingEnabled,
-        from: messages.from,
-        headers: messages.headers,
-        html: messages.html,
-        openTrackingEnabled: messages.openTrackingEnabled,
-        subject: messages.subject,
-        tags: messages.tags,
-        text: messages.textBody,
-        to: messages.to,
-      })
+      .select(messageDetailSelection)
       .from(messages)
       .where(
         and(
@@ -209,14 +253,7 @@ export async function getMessageDetail(
       )
       .limit(1),
     db
-      .select({
-        contentId: messageAttachments.contentId,
-        contentType: messageAttachments.contentType,
-        filename: messageAttachments.filename,
-        id: messageAttachments.id,
-        position: messageAttachments.position,
-        size: messageAttachments.byteSize,
-      })
+      .select(messageAttachmentSelection)
       .from(messageAttachments)
       .where(eq(messageAttachments.messageId, input.messageId))
       .orderBy(asc(messageAttachments.position)),
@@ -228,21 +265,7 @@ export async function getMessageDetail(
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
-  const delivery = statusRecordFromRow(message);
-  return {
-    ...delivery,
-    attachments,
-    bcc: message.bcc,
-    cc: message.cc,
-    clickTrackingEnabled: message.clickTrackingEnabled,
-    from: message.from,
-    headers: message.headers,
-    openTrackingEnabled: message.openTrackingEnabled,
-    subject: message.subject,
-    tags: message.tags,
-    to: message.to,
-    ...publicMessageContent(message),
-  };
+  return messageDetailFromRows(message, attachments);
 }
 
 /**

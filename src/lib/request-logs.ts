@@ -60,8 +60,12 @@ const SENSITIVE_QUERY_KEYS = new Set([
   "token",
 ]);
 
+function stripControlChars(value: string): string {
+  return value.replace(/[\u0000-\u001f\u007f]+/g, " ");
+}
+
 function boundedText(value: string, maxLength: number): string {
-  let truncated = value.toWellFormed().slice(0, maxLength);
+  let truncated = stripControlChars(value).toWellFormed().slice(0, maxLength);
   if (/[\ud800-\udbff]$/.test(truncated)) {
     truncated = truncated.slice(0, -1);
   }
@@ -69,11 +73,17 @@ function boundedText(value: string, maxLength: number): string {
 }
 
 function sanitizedLogPath(rawUrl: string): string {
+  const cleaned = stripControlChars(rawUrl);
   let url: URL;
   try {
-    url = new URL(rawUrl);
+    url = new URL(cleaned);
   } catch {
-    return boundedText(rawUrl || "/", 2048) || "/";
+    try {
+      url = new URL(cleaned, "http://paperboy.invalid");
+    } catch {
+      const withoutQuery = cleaned.split(/[?#]/, 1)[0] ?? "";
+      return boundedText(withoutQuery || "/", 2048) || "/";
+    }
   }
   let hasSensitive = false;
   for (const key of url.searchParams.keys()) {
@@ -257,36 +267,36 @@ export async function listRequestLogs(input: {
     ]);
   }
 
-  const [[membership], [cursor]] = await db.batch([
+  const cursorCreatedAtSubquery = sql`(select ${requestLogs.createdAt} from ${requestLogs} where ${requestLogs.id} = ${cursorId} and ${requestLogs.orgId} = ${input.orgId} limit 1)`;
+  const cursorCondition = input.after
+    ? sql`(${requestLogs.createdAt}, ${requestLogs.id}) < (${cursorCreatedAtSubquery}, ${cursorId})`
+    : sql`(${requestLogs.createdAt}, ${requestLogs.id}) > (${cursorCreatedAtSubquery}, ${cursorId})`;
+
+  const orderBy = input.before
+    ? [asc(requestLogs.createdAt), asc(requestLogs.id)]
+    : [desc(requestLogs.createdAt), desc(requestLogs.id)];
+
+  const [[membership], [cursor], rows] = await db.batch([
     membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
     db
-      .select({ createdAt: requestLogs.createdAt, id: requestLogs.id })
+      .select({ id: requestLogs.id })
       .from(requestLogs)
       .where(
         and(eq(requestLogs.id, cursorId), eq(requestLogs.orgId, input.orgId)),
       )
       .limit(1),
+    db
+      .select(logSelection)
+      .from(requestLogs)
+      .where(and(eq(requestLogs.orgId, input.orgId), cursorCondition))
+      .orderBy(...orderBy)
+      .limit(limit),
   ]);
   assertLogsRead(membership);
 
   if (!cursor) {
     throw new RequestLogError("LOG_NOT_FOUND");
   }
-
-  const cursorCondition = input.after
-    ? sql`(${requestLogs.createdAt}, ${requestLogs.id}) < (${cursor.createdAt.getTime()}, ${cursor.id})`
-    : sql`(${requestLogs.createdAt}, ${requestLogs.id}) > (${cursor.createdAt.getTime()}, ${cursor.id})`;
-
-  const orderBy = input.before
-    ? [asc(requestLogs.createdAt), asc(requestLogs.id)]
-    : [desc(requestLogs.createdAt), desc(requestLogs.id)];
-
-  const rows = await db
-    .select(logSelection)
-    .from(requestLogs)
-    .where(and(eq(requestLogs.orgId, input.orgId), cursorCondition))
-    .orderBy(...orderBy)
-    .limit(limit);
 
   return input.before ? rows.reverse() : rows;
 }

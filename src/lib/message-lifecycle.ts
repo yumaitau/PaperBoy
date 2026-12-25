@@ -1,20 +1,26 @@
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq, exists, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { messages, orgMembers } from "@/db/schema";
+import { events, messageAttachments, messages, orgMembers } from "@/db/schema";
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import {
   EmailError,
   parseRescheduledAt,
   type EmailValidationIssue,
 } from "@/lib/email-core";
-import { isOrgRole, requirePermission } from "@/lib/authorization";
+import {
+  isOrgRole,
+  requirePermission,
+  rolesWithPermission,
+} from "@/lib/authorization";
 import {
   removeMessageJob,
   requestEventWebhookJobs,
   requestMessageJob,
 } from "@/lib/job-queue";
 import {
-  getMessageDetail,
+  messageAttachmentSelection,
+  messageDetailFromRows,
+  messageDetailSelection,
   messageEventStatements,
   type MessageDetailRecord,
 } from "@/lib/message-events";
@@ -105,13 +111,29 @@ async function readQueuedMessage(
   return row;
 }
 
-function lifecycleContext(principal: ApiKeyPrincipal, messageId: string) {
-  return {
-    actorUserId: principal.actorUserId,
-    environment: principal.environment,
-    messageId,
-    orgId: principal.orgId,
-  };
+const SEND_ROLES = rolesWithPermission("messages.send");
+
+function hasSendPermissionSql(principal: { actorUserId: string; orgId: string }) {
+  return exists(
+    db
+      .select({ one: sql`1` })
+      .from(orgMembers)
+      .where(
+        and(
+          eq(orgMembers.orgId, principal.orgId),
+          eq(orgMembers.userId, principal.actorUserId),
+          inArray(orgMembers.role, SEND_ROLES),
+        ),
+      ),
+  );
+}
+
+function attachmentsQuery(messageId: string) {
+  return db
+    .select(messageAttachmentSelection)
+    .from(messageAttachments)
+    .where(eq(messageAttachments.messageId, messageId))
+    .orderBy(asc(messageAttachments.position));
 }
 
 export async function rescheduleEmail(input: {
@@ -161,27 +183,36 @@ export async function rescheduleEmail(input: {
   if (row.status !== "queued") {
     throw new MessageLifecycleError("NOT_RESCHEDULABLE");
   }
-  // Guard on the state we read: if the worker claimed the message or another
-  // request rescheduled or cancelled it meanwhile, the update misses.
-  const [updated] = await db
-    .update(messages)
-    .set({
-      nextAttemptAt: scheduledAt ?? now,
-      scheduledAt,
-      updatedAt: now,
-    })
-    .where(
-      and(
-        eq(messages.id, row.id),
-        eq(messages.orgId, input.principal.orgId),
-        eq(messages.environment, input.principal.environment),
-        eq(messages.status, "queued"),
-        eq(messages.attemptCount, row.attemptCount),
-        eq(messages.nextAttemptAt, row.nextAttemptAt),
-      ),
-    )
-    .returning({ id: messages.id });
+  // Guard on the state we read and current membership: if the worker claimed
+  // the message, membership was revoked, or another request rescheduled or
+  // cancelled it meanwhile, the update misses cleanly.
+  const [[updated], attachments] = await db.batch([
+    db
+      .update(messages)
+      .set({
+        nextAttemptAt: scheduledAt ?? now,
+        scheduledAt,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(messages.id, row.id),
+          eq(messages.orgId, input.principal.orgId),
+          eq(messages.environment, input.principal.environment),
+          eq(messages.status, "queued"),
+          eq(messages.attemptCount, row.attemptCount),
+          eq(messages.nextAttemptAt, row.nextAttemptAt),
+          hasSendPermissionSql({
+            actorUserId: input.principal.actorUserId,
+            orgId: input.principal.orgId,
+          }),
+        ),
+      )
+      .returning(messageDetailSelection),
+    attachmentsQuery(row.id),
+  ]);
   if (!updated) {
+    await requireSendPermission(input.principal);
     await readQueuedMessage(input.principal, input.messageId, "NOT_RESCHEDULABLE");
     throw new MessageLifecycleError("NOT_RESCHEDULABLE");
   }
@@ -198,7 +229,7 @@ export async function rescheduleEmail(input: {
     runAt: scheduledAt ?? now,
   });
 
-  return getMessageDetail(lifecycleContext(input.principal, input.messageId));
+  return messageDetailFromRows(updated, attachments);
 }
 
 export async function cancelEmail(input: {
@@ -232,17 +263,26 @@ export async function cancelEmail(input: {
     eq(messages.environment, input.principal.environment),
     eq(messages.status, "queued"),
     eq(messages.attemptCount, row.attemptCount),
+    hasSendPermissionSql({
+      actorUserId: input.principal.actorUserId,
+      orgId: input.principal.orgId,
+    }),
   );
-  // Cancel and record the event atomically; the event is guarded on the exact
-  // post-update state so it is skipped if the guarded update missed.
+  // Cancel and record the event atomically; guard on the exact post-update
+  // state AND absence of any prior cancelled event so concurrent same-ms calls
+  // cannot emit a duplicate cancelled event or duplicate webhooks.
   const event = messageEventStatements({
     createdAt: now,
     data: {},
     messageId: row.id,
-    onlyIf: and(eq(messages.status, "cancelled"), eq(messages.cancelledAt, now)),
+    onlyIf: and(
+      eq(messages.status, "cancelled"),
+      eq(messages.cancelledAt, now),
+      sql`not exists (select 1 from ${events} where ${events.messageId} = ${row.id} and ${events.type} = 'cancelled')`,
+    ),
     type: "cancelled",
   });
-  const [cancelled] = await db.batch([
+  const batchResults = await db.batch([
     db
       .update(messages)
       .set({
@@ -253,10 +293,18 @@ export async function cancelEmail(input: {
         workerId: null,
       })
       .where(queued)
-      .returning({ id: messages.id }),
+      .returning(messageDetailSelection),
     ...event.statements,
+    attachmentsQuery(row.id),
   ]);
+  const cancelled = batchResults[0] as Array<
+    Parameters<typeof messageDetailFromRows>[0]
+  >;
+  const attachments = batchResults[batchResults.length - 1] as Parameters<
+    typeof messageDetailFromRows
+  >[1];
   if (cancelled.length !== 1) {
+    await requireSendPermission(input.principal);
     await readQueuedMessage(input.principal, input.messageId, "NOT_CANCELLABLE");
     throw new MessageLifecycleError("NOT_CANCELLABLE");
   }
@@ -269,5 +317,5 @@ export async function cancelEmail(input: {
   });
   requestEventWebhookJobs([event.eventId]);
 
-  return getMessageDetail(lifecycleContext(input.principal, input.messageId));
+  return messageDetailFromRows(cancelled[0], attachments);
 }
