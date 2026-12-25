@@ -102,13 +102,18 @@ export async function inviteMemberAction(formData: FormData) {
   redirect(`/app/organization?${query.toString()}`);
 }
 
+function formString(formData: FormData, key: string): string {
+  const value = formData.get(key);
+  return typeof value === "string" ? value : "";
+}
+
 export async function acceptInvitationAction(formData: FormData) {
   const session = await requireSession();
 
   try {
     await acceptOrganizationInvitation({
       email: session.user.email,
-      invitationId: String(formData.get("invitationId")),
+      invitationId: formString(formData, "invitationId"),
       proof: "verified-session",
       userId: session.user.id,
     });
@@ -125,7 +130,7 @@ export async function switchOrganizationAction(formData: FormData) {
 
   try {
     await switchActiveOrganization({
-      orgId: String(formData.get("orgId")),
+      orgId: formString(formData, "orgId"),
       userId: session.user.id,
     });
   } catch (error) {
@@ -159,7 +164,7 @@ export async function removeMemberAction(formData: FormData) {
   try {
     await removeOrganizationMember({
       actorUserId: session.user.id,
-      membershipId: String(formData.get("membershipId")),
+      membershipId: formString(formData, "membershipId"),
       orgId: organization.id,
     });
   } catch (error) {

@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { AuthorizationError } from "@/lib/authorization";
+import { AuthorizationError, can } from "@/lib/authorization";
 import { AudienceError } from "@/lib/audience-core";
 import { BroadcastError } from "@/lib/broadcast-core";
 import {
@@ -75,8 +75,16 @@ function errorCode(error: unknown): string {
   throw error;
 }
 
+function formString(formData: FormData, key: string): string {
+  const value = formData.get(key);
+  return typeof value === "string" ? value : "";
+}
+
 export async function createBroadcastAction(formData: FormData) {
   const { organization, session } = await requireOrganization();
+  if (!can(organization.role, "broadcasts.create")) {
+    redirect("/app/broadcasts?error=forbidden");
+  }
   if (formData.get("consentConfirmed") !== "yes") {
     redirect("/app/broadcasts?error=consent-required");
   }
@@ -148,28 +156,35 @@ async function control(
 }
 
 export async function pauseBroadcastAction(formData: FormData) {
-  return control(String(formData.get("broadcastId") ?? ""), "pause");
+  return control(formString(formData, "broadcastId"), "pause");
 }
 
 export async function resumeBroadcastAction(formData: FormData) {
-  return control(String(formData.get("broadcastId") ?? ""), "resume");
+  return control(formString(formData, "broadcastId"), "resume");
 }
 
 export async function cancelBroadcastAction(formData: FormData) {
-  return control(String(formData.get("broadcastId") ?? ""), "cancel");
+  return control(formString(formData, "broadcastId"), "cancel");
 }
 
 export async function deleteBroadcastAction(formData: FormData) {
-  await requireOrganization();
+  const { organization } = await requireOrganization();
+  if (!can(organization.role, "broadcasts.delete")) {
+    redirect("/app/broadcasts?error=forbidden");
+  }
   if (formData.get("confirm") !== "yes") {
     redirect("/app/broadcasts?error=confirm-delete");
   }
-  return control(String(formData.get("broadcastId") ?? ""), "delete");
+  return control(formString(formData, "broadcastId"), "delete");
 }
 
 export async function updateBroadcastAction(formData: FormData) {
   const { organization, session } = await requireOrganization();
-  const broadcastId = String(formData.get("broadcastId") ?? "");
+  const rawBroadcastId = formData.get("broadcastId");
+  const broadcastId = typeof rawBroadcastId === "string" ? rawBroadcastId : "";
+  if (!broadcastId || /[/\\]/.test(broadcastId)) {
+    redirect("/app/broadcasts?error=not-found");
+  }
   const audienceId = formData.get("audienceId");
   const schedule = parseNaturalLanguageSchedule(
     formData.get("scheduleText"),
@@ -272,7 +287,7 @@ export async function sendBroadcastTestEmailAction(
   formData: FormData,
 ): Promise<BroadcastTestSendState> {
   const { organization, session } = await requireOrganization();
-  const broadcastId = String(formData.get("broadcastId") ?? "");
+  const broadcastId = formString(formData, "broadcastId");
 
   try {
     const message = await queueBroadcastTestEmail(

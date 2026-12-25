@@ -1,6 +1,6 @@
 "use server";
 
-import { AuthorizationError } from "@/lib/authorization";
+import { AuthorizationError, can } from "@/lib/authorization";
 import { requireOrganization } from "@/lib/session";
 import { MAX_TEMPLATE_DATA_BYTES, TemplateError } from "@/lib/template-core";
 import type { TemplatePreviewState } from "@/lib/template-preview-state";
@@ -28,6 +28,9 @@ export async function previewTemplateAction(
   formData: FormData,
 ): Promise<TemplatePreviewState> {
   const { organization, session } = await requireOrganization();
+  if (!can(organization.role, "templates.read")) {
+    return { ...previousState, error: "Your role does not allow template previews." };
+  }
   const rawData = formData.get("data");
 
   if (typeof rawData !== "string") {

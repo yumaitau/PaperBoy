@@ -10,7 +10,8 @@ import {
 import { requireSession } from "@/lib/session";
 
 export async function acceptInvitationFromLinkAction(formData: FormData) {
-  const invitationToken = String(formData.get("invitationToken"));
+  const rawToken = formData.get("invitationToken");
+  const invitationToken = typeof rawToken === "string" ? rawToken : "";
   if (!isOrganizationInvitationId(invitationToken)) {
     redirect("/sign-in");
   }

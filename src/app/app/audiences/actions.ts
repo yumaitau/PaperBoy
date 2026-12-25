@@ -17,7 +17,7 @@ import {
   updateAudience,
   updateContact,
 } from "@/lib/audiences";
-import { AuthorizationError } from "@/lib/authorization";
+import { AuthorizationError, can } from "@/lib/authorization";
 import { SegmentError } from "@/lib/segment-core";
 import { createSegment, deleteSegment } from "@/lib/segments";
 import { requireOrganization } from "@/lib/session";
@@ -49,9 +49,19 @@ function message(error: unknown): string {
   throw error;
 }
 
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function formString(formData: FormData, key: string): string {
+  const value = formData.get(key);
+  return typeof value === "string" ? value : "";
+}
+
 function destination(audienceId: string | null, values: Record<string, string>) {
   const query = new URLSearchParams(values);
-  if (audienceId) query.set("audience", audienceId);
+  if (audienceId && UUID_PATTERN.test(audienceId)) {
+    query.set("audience", audienceId);
+  }
   return `/app/audiences?${query}`;
 }
 
@@ -61,7 +71,11 @@ function errorRedirect(error: unknown, audienceId: string | null): never {
 
 async function context() {
   const { organization, session } = await requireOrganization();
-  return { actorUserId: session.user.id, orgId: organization.id };
+  return {
+    actorUserId: session.user.id,
+    orgId: organization.id,
+    role: organization.role,
+  };
 }
 
 export async function createAudienceAction(formData: FormData) {
@@ -82,7 +96,7 @@ export async function createAudienceAction(formData: FormData) {
 
 export async function updateAudienceAction(formData: FormData) {
   const actor = await context();
-  const audienceId = String(formData.get("audienceId") ?? "");
+  const audienceId = formString(formData, "audienceId");
   try {
     await updateAudience({
       ...actor,
@@ -97,7 +111,10 @@ export async function updateAudienceAction(formData: FormData) {
 
 export async function deleteAudienceAction(formData: FormData) {
   const actor = await context();
-  const audienceId = String(formData.get("audienceId") ?? "");
+  const audienceId = formString(formData, "audienceId");
+  if (!can(actor.role, "audiences.delete")) {
+    errorRedirect(new AuthorizationError("audiences.delete"), audienceId);
+  }
   if (formData.get("confirm") !== "yes") {
     redirect(destination(audienceId, { error: "Confirm audience and contact deletion." }));
   }
@@ -110,7 +127,7 @@ export async function deleteAudienceAction(formData: FormData) {
 
 export async function createContactAction(formData: FormData) {
   const actor = await context();
-  const audienceId = String(formData.get("audienceId") ?? "");
+  const audienceId = formString(formData, "audienceId");
   try {
     await createContact({
       ...actor,
@@ -124,12 +141,12 @@ export async function createContactAction(formData: FormData) {
 
 export async function updateContactAction(formData: FormData) {
   const actor = await context();
-  const audienceId = String(formData.get("audienceId") ?? "");
+  const audienceId = formString(formData, "audienceId");
   try {
     await updateContact({
       ...actor,
       audienceId,
-      contactId: String(formData.get("contactId") ?? ""),
+      contactId: formString(formData, "contactId"),
       payload: { email: formData.get("email"), name: formData.get("name") },
     });
   } catch (error) { errorRedirect(error, audienceId); }
@@ -139,7 +156,10 @@ export async function updateContactAction(formData: FormData) {
 
 export async function deleteContactAction(formData: FormData) {
   const actor = await context();
-  const audienceId = String(formData.get("audienceId") ?? "");
+  const audienceId = formString(formData, "audienceId");
+  if (!can(actor.role, "audiences.delete")) {
+    errorRedirect(new AuthorizationError("audiences.delete"), audienceId);
+  }
   if (formData.get("confirm") !== "yes") {
     redirect(destination(audienceId, { error: "Confirm contact deletion." }));
   }
@@ -147,7 +167,7 @@ export async function deleteContactAction(formData: FormData) {
     await deleteContact({
       ...actor,
       audienceId,
-      contactId: String(formData.get("contactId") ?? ""),
+      contactId: formString(formData, "contactId"),
     });
   } catch (error) { errorRedirect(error, audienceId); }
   revalidatePath("/app/audiences");
@@ -156,7 +176,10 @@ export async function deleteContactAction(formData: FormData) {
 
 export async function deleteUnsubscribedContactsAction(formData: FormData) {
   const actor = await context();
-  const audienceId = String(formData.get("audienceId") ?? "");
+  const audienceId = formString(formData, "audienceId");
+  if (!can(actor.role, "audiences.delete")) {
+    errorRedirect(new AuthorizationError("audiences.delete"), audienceId);
+  }
   if (formData.get("confirm") !== "yes") {
     redirect(destination(audienceId, { error: "Confirm unsubscribed contact deletion." }));
   }
@@ -188,7 +211,10 @@ export async function deleteUnsubscribedContactsAction(formData: FormData) {
 
 export async function importContactsAction(formData: FormData) {
   const actor = await context();
-  const audienceId = String(formData.get("audienceId") ?? "");
+  const audienceId = formString(formData, "audienceId");
+  if (!can(actor.role, "audiences.manage")) {
+    errorRedirect(new AuthorizationError("audiences.manage"), audienceId);
+  }
   const upload = formData.get("csv");
   let result: Awaited<ReturnType<typeof importContacts>>;
   try {
@@ -232,13 +258,16 @@ export async function createSegmentAction(formData: FormData) {
 
 export async function deleteSegmentAction(formData: FormData) {
   const actor = await context();
+  if (!can(actor.role, "segments.delete")) {
+    errorRedirect(new AuthorizationError("segments.delete"), null);
+  }
   if (formData.get("confirm") !== "yes") {
     redirect(destination(null, { error: "Confirm segment deletion." }));
   }
   try {
     await deleteSegment({
       ...actor,
-      segmentId: String(formData.get("segmentId") ?? ""),
+      segmentId: formString(formData, "segmentId"),
     });
   } catch (error) {
     errorRedirect(error, null);

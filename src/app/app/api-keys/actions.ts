@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { ApiKeyError, createApiKey, deleteApiKey, revokeApiKey } from "@/lib/api-keys";
 import { isApiKeyTtl, apiKeyExpiryForTtl } from "@/lib/api-key-ttl";
-import { AuthorizationError } from "@/lib/authorization";
+import { AuthorizationError, can } from "@/lib/authorization";
 import { requireOrganization } from "@/lib/session";
 
 export type CreateApiKeyState = {
@@ -41,11 +41,23 @@ function apiKeyErrorMessage(error: unknown): string {
   throw error;
 }
 
+function formString(formData: FormData, key: string): string {
+  const value = formData.get(key);
+  return typeof value === "string" ? value : "";
+}
+
 export async function createApiKeyAction(
   _previousState: CreateApiKeyState,
   formData: FormData,
 ): Promise<CreateApiKeyState> {
   const { organization, session } = await requireOrganization();
+  if (!can(organization.role, "apiKeys.create")) {
+    return {
+      display: null,
+      error: "Your role does not allow API key changes.",
+      rawKey: null,
+    };
+  }
   const ttl = formData.get("ttl") ?? "never";
 
   if (!isApiKeyTtl(ttl)) {
@@ -83,7 +95,7 @@ export async function revokeApiKeyAction(formData: FormData) {
   try {
     await revokeApiKey({
       actorUserId: session.user.id,
-      apiKeyId: String(formData.get("apiKeyId")),
+      apiKeyId: formString(formData, "apiKeyId"),
       orgId: organization.id,
     });
   } catch (error) {
@@ -102,7 +114,7 @@ export async function deleteApiKeyAction(formData: FormData) {
   try {
     await deleteApiKey({
       actorUserId: session.user.id,
-      apiKeyId: String(formData.get("apiKeyId")),
+      apiKeyId: formString(formData, "apiKeyId"),
       orgId: organization.id,
     });
   } catch (error) {

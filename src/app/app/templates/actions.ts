@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { AuthorizationError } from "@/lib/authorization";
+import { AuthorizationError, can } from "@/lib/authorization";
 import { requireOrganization } from "@/lib/session";
 import { TemplateError } from "@/lib/template-core";
 import {
@@ -38,13 +38,18 @@ function errorRedirect(error: unknown): never {
   );
 }
 
+function formString(formData: FormData, key: string): string {
+  const value = formData.get(key);
+  return typeof value === "string" ? value : "";
+}
+
 function templatePayload(formData: FormData) {
-  const html = String(formData.get("html") ?? "");
-  const requiredVariables = String(formData.get("requiredVariables") ?? "")
+  const html = formString(formData, "html");
+  const requiredVariables = formString(formData, "requiredVariables")
     .split(/\r?\n/)
     .map((path) => path.trim())
     .filter(Boolean);
-  const text = String(formData.get("text") ?? "");
+  const text = formString(formData, "text");
 
   return {
     html: html.length > 0 ? html : null,
@@ -80,7 +85,7 @@ export async function updateTemplateAction(formData: FormData) {
       actorUserId: session.user.id,
       orgId: organization.id,
       payload: templatePayload(formData),
-      templateId: String(formData.get("templateId")),
+      templateId: formString(formData, "templateId"),
     });
   } catch (error) {
     errorRedirect(error);
@@ -93,6 +98,10 @@ export async function updateTemplateAction(formData: FormData) {
 export async function deleteTemplateAction(formData: FormData) {
   const { organization, session } = await requireOrganization();
 
+  if (!can(organization.role, "templates.delete")) {
+    errorRedirect(new AuthorizationError("templates.delete"));
+  }
+
   if (formData.get("confirm") !== "yes") {
     redirect(
       "/app/templates?error=Confirm%20the%20template%20deletion%20first.",
@@ -103,7 +112,7 @@ export async function deleteTemplateAction(formData: FormData) {
     await deleteTemplate({
       actorUserId: session.user.id,
       orgId: organization.id,
-      templateId: String(formData.get("templateId")),
+      templateId: formString(formData, "templateId"),
     });
   } catch (error) {
     errorRedirect(error);
@@ -119,7 +128,7 @@ export async function publishTemplateAction(formData: FormData) {
     await publishTemplate({
       actorUserId: session.user.id,
       orgId: organization.id,
-      templateId: String(formData.get("templateId")),
+      templateId: formString(formData, "templateId"),
     });
   } catch (error) {
     errorRedirect(error);

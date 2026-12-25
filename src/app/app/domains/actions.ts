@@ -72,6 +72,11 @@ function domainErrorMessage(error: unknown): string {
   throw error;
 }
 
+function formString(formData: FormData, key: string): string {
+  const value = formData.get(key);
+  return typeof value === "string" ? value : "";
+}
+
 function errorRedirect(error: unknown): never {
   redirect(`/app/domains?error=${encodeURIComponent(domainErrorMessage(error))}`);
 }
@@ -100,7 +105,7 @@ export async function verifyDomainAction(formData: FormData) {
   try {
     const result = await verifyDomain({
       actorUserId: session.user.id,
-      domainId: String(formData.get("domainId")),
+      domainId: formString(formData, "domainId"),
       orgId: organization.id,
     });
     verified = result.domain.status === "verified";
@@ -118,7 +123,7 @@ export async function deleteDomainAction(formData: FormData) {
   try {
     await deleteDomain({
       actorUserId: session.user.id,
-      domainId: String(formData.get("domainId")),
+      domainId: formString(formData, "domainId"),
       orgId: organization.id,
     });
   } catch (error) {
@@ -135,7 +140,7 @@ export async function setupDkimAction(formData: FormData) {
   try {
     await setupDomainDkim({
       actorUserId: session.user.id,
-      domainId: String(formData.get("domainId")),
+      domainId: formString(formData, "domainId"),
       orgId: organization.id,
     });
   } catch (error) {
@@ -152,7 +157,7 @@ export async function rotateDkimAction(formData: FormData) {
   try {
     await rotateDomainDkim({
       actorUserId: session.user.id,
-      domainId: String(formData.get("domainId")),
+      domainId: formString(formData, "domainId"),
       orgId: organization.id,
     });
   } catch (error) {
@@ -169,7 +174,7 @@ export async function finalizeDkimRotationAction(formData: FormData) {
   try {
     await finalizeDomainDkimRotation({
       actorUserId: session.user.id,
-      domainId: String(formData.get("domainId")),
+      domainId: formString(formData, "domainId"),
       orgId: organization.id,
     });
   } catch (error) {
@@ -186,11 +191,11 @@ export async function updateDomainClickTrackingAction(formData: FormData) {
   try {
     await updateDomainClickTracking({
       actorUserId: session.user.id,
-      domainId: String(formData.get("domainId")),
+      domainId: formString(formData, "domainId"),
       orgId: organization.id,
       payload: {
         enabled: formData.get("enabled") === "on",
-        tracking_subdomain: String(formData.get("trackingSubdomain") ?? ""),
+        tracking_subdomain: formString(formData, "trackingSubdomain"),
       },
     });
   } catch (error) {

@@ -64,12 +64,36 @@ test("console server actions and pages enforce auth, size caps, revalidation, an
     /updateDefaultOutboundProviderAction[\s\S]*revalidatePath\("\/app\/send"\)/,
   );
 
-  // Audience import authenticates before buffering/decoding uploaded file
+  // Audience and suppression imports check permissions before buffering/decoding uploaded files
   const importSection = audienceActions.slice(
     audienceActions.indexOf("export async function importContactsAction"),
   );
   assert.ok(
-    importSection.indexOf("await context()") < importSection.indexOf("upload.arrayBuffer()"),
+    importSection.indexOf("await context()") < importSection.indexOf('can(actor.role, "audiences.manage")') &&
+      importSection.indexOf('can(actor.role, "audiences.manage")') < importSection.indexOf("upload.arrayBuffer()"),
+  );
+  const suppressionActions = await readFile(
+    new URL("../src/app/app/suppressions/actions.ts", import.meta.url),
+    "utf8",
+  );
+  const suppressionImportSection = suppressionActions.slice(
+    suppressionActions.indexOf("export async function importSuppressionsAction"),
+  );
+  assert.ok(
+    suppressionImportSection.indexOf('can(organization.role, "suppressions.manage")') > 0 &&
+      suppressionImportSection.indexOf('can(organization.role, "suppressions.manage")') <
+        suppressionImportSection.indexOf("upload.arrayBuffer()"),
+  );
+
+  // Broadcast update rejects missing or slash-bearing IDs before building preview redirect paths
+  const updateBroadcastSection = broadcastActions.slice(
+    broadcastActions.indexOf("export async function updateBroadcastAction"),
+    broadcastActions.indexOf("function testSendErrorMessage"),
+  );
+  assert.ok(
+    updateBroadcastSection.indexOf("if (!broadcastId || /[/\\\\]/.test(broadcastId))") > 0 &&
+      updateBroadcastSection.indexOf("if (!broadcastId || /[/\\\\]/.test(broadcastId))") <
+        updateBroadcastSection.indexOf("parseNaturalLanguageSchedule"),
   );
 
   // Broadcasts and console send surface specific domain errors

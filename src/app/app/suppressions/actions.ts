@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { AuthorizationError } from "@/lib/authorization";
+import { AuthorizationError, can } from "@/lib/authorization";
 import { requireOrganization } from "@/lib/session";
 import {
   MAX_SUPPRESSION_CSV_BYTES,
@@ -46,6 +46,11 @@ function errorRedirect(error: unknown): never {
   );
 }
 
+function formString(formData: FormData, key: string): string {
+  const value = formData.get(key);
+  return typeof value === "string" ? value : "";
+}
+
 function suppressionPayload(formData: FormData) {
   return {
     email: formData.get("email"),
@@ -78,7 +83,7 @@ export async function updateSuppressionAction(formData: FormData) {
       actorUserId: session.user.id,
       orgId: organization.id,
       payload: suppressionPayload(formData),
-      suppressionId: String(formData.get("suppressionId")),
+      suppressionId: formString(formData, "suppressionId"),
     });
   } catch (error) {
     errorRedirect(error);
@@ -91,6 +96,10 @@ export async function updateSuppressionAction(formData: FormData) {
 export async function deleteSuppressionAction(formData: FormData) {
   const { organization, session } = await requireOrganization();
 
+  if (!can(organization.role, "suppressions.delete")) {
+    errorRedirect(new AuthorizationError("suppressions.delete"));
+  }
+
   if (formData.get("confirm") !== "yes") {
     redirect(
       "/app/suppressions?error=Confirm%20that%20this%20address%20may%20receive%20future%20mail.",
@@ -101,7 +110,7 @@ export async function deleteSuppressionAction(formData: FormData) {
     await deleteSuppression({
       actorUserId: session.user.id,
       orgId: organization.id,
-      suppressionId: String(formData.get("suppressionId")),
+      suppressionId: formString(formData, "suppressionId"),
     });
   } catch (error) {
     errorRedirect(error);
@@ -113,6 +122,9 @@ export async function deleteSuppressionAction(formData: FormData) {
 
 export async function importSuppressionsAction(formData: FormData) {
   const { organization, session } = await requireOrganization();
+  if (!can(organization.role, "suppressions.manage")) {
+    errorRedirect(new AuthorizationError("suppressions.manage"));
+  }
   const upload = formData.get("csv");
   let result: Awaited<ReturnType<typeof importSuppressions>>;
 
