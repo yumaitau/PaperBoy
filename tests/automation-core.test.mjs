@@ -98,6 +98,14 @@ test("payloads validate against definition schemas", () => {
     [{ field: "payload.seats", message: "Must be a number." }],
   );
   assert.deepEqual(validateEventPayload(null, { anything: 1 }), []);
+  // Schema keys matching Object.prototype members do not read inherited functions when omitted.
+  assert.deepEqual(
+    validateEventPayload(
+      { constructor: "string", toString: "string", plan: "string" },
+      { plan: "pro" },
+    ),
+    [],
+  );
 });
 
 test("automations require a trigger step with an event", () => {
@@ -126,6 +134,22 @@ test("automations require a trigger step with an event", () => {
   assert.equal(updated.status, "enabled");
   assert.throws(
     () => parseUpdateAutomationInput({}),
+    (error) => error instanceof AutomationError,
+  );
+  // Oversized step or connection graphs fail validation instead of bloating D1 rows.
+  assert.throws(
+    () =>
+      parseCreateAutomationInput({
+        name: "Oversized",
+        steps: [{ blob: "x".repeat(270_000), event: "signup", type: "trigger" }],
+      }),
+    (error) => error instanceof AutomationError,
+  );
+  assert.throws(
+    () =>
+      parseUpdateAutomationInput({
+        connections: [{ note: "y".repeat(270_000) }],
+      }),
     (error) => error instanceof AutomationError,
   );
 });

@@ -295,6 +295,7 @@ export function validateEventPayload(
 
   const issues: CustomEventValidationIssue[] = [];
   for (const [key, type] of Object.entries(schema)) {
+    if (!Object.hasOwn(payload, key)) continue;
     const entry = payload[key];
     if (entry === undefined) continue;
 

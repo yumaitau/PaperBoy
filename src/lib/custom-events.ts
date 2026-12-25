@@ -353,6 +353,6 @@ export async function listEventOccurrences(input: {
     })
     .from(customEventOccurrences)
     .where(eq(customEventOccurrences.orgId, input.orgId))
-    .orderBy(desc(customEventOccurrences.createdAt))
+    .orderBy(desc(customEventOccurrences.createdAt), desc(customEventOccurrences.id))
     .limit(limit);
 }

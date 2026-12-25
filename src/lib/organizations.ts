@@ -399,17 +399,6 @@ export async function inviteOrganizationMember(input: {
   orgId: string;
   role: unknown;
 }) {
-  const email = normalizeInviteEmail(input.email);
-  const role = input.role;
-
-  if (!email) {
-    throw new OrganizationError("INVALID_EMAIL");
-  }
-
-  if (!isInviteableOrgRole(role)) {
-    throw new OrganizationError("INVALID_ROLE");
-  }
-
   const [actor] = await db
     .select({ role: orgMembers.role })
     .from(orgMembers)
@@ -426,6 +415,17 @@ export async function inviteOrganizationMember(input: {
   }
 
   requirePermission(actor.role, "members.invite");
+
+  const email = normalizeInviteEmail(input.email);
+  const role = input.role;
+
+  if (!email) {
+    throw new OrganizationError("INVALID_EMAIL");
+  }
+
+  if (!isInviteableOrgRole(role)) {
+    throw new OrganizationError("INVALID_ROLE");
+  }
 
   const [existingMember] = await db
     .select({ id: orgMembers.id })
@@ -605,9 +605,6 @@ export async function renameOrganization(input: {
   name: unknown;
   orgId: string;
 }) {
-  const name = normalizeOrganizationName(input.name);
-  if (!name) throw new OrganizationError("INVALID_NAME");
-
   const [membership] = await db
     .select({ role: orgMembers.role })
     .from(orgMembers)
@@ -624,6 +621,10 @@ export async function renameOrganization(input: {
   }
 
   requirePermission(membership.role, "organizations.rename");
+
+  const name = normalizeOrganizationName(input.name);
+  if (!name) throw new OrganizationError("INVALID_NAME");
+
   const [updated] = await db
     .update(orgs)
     .set({ name, updatedAt: new Date() })
@@ -639,6 +640,27 @@ export async function removeOrganizationMember(input: {
   membershipId: string;
   orgId?: string;
 }) {
+  let actorRole: OrgRole | null = null;
+  if (input.orgId) {
+    const [actor] = await db
+      .select({ role: orgMembers.role })
+      .from(orgMembers)
+      .where(
+        and(
+          eq(orgMembers.orgId, input.orgId),
+          eq(orgMembers.userId, input.actorUserId),
+        ),
+      )
+      .limit(1);
+
+    if (!actor || !isOrgRole(actor.role)) {
+      throw new OrganizationError("MEMBERSHIP_REQUIRED");
+    }
+
+    requirePermission(actor.role, "members.remove");
+    actorRole = actor.role;
+  }
+
   const [target] = await db
     .select({
       orgId: orgMembers.orgId,
@@ -646,33 +668,38 @@ export async function removeOrganizationMember(input: {
       userId: orgMembers.userId,
     })
     .from(orgMembers)
-    .where(eq(orgMembers.id, input.membershipId))
+    .where(
+      input.orgId
+        ? and(
+            eq(orgMembers.id, input.membershipId),
+            eq(orgMembers.orgId, input.orgId),
+          )
+        : eq(orgMembers.id, input.membershipId),
+    )
     .limit(1);
 
   if (!target || !isOrgRole(target.role)) {
     throw new OrganizationError("MEMBERSHIP_REQUIRED");
   }
 
-  if (input.orgId && target.orgId !== input.orgId) {
-    throw new OrganizationError("MEMBERSHIP_REQUIRED");
+  if (!actorRole) {
+    const [actor] = await db
+      .select({ role: orgMembers.role })
+      .from(orgMembers)
+      .where(
+        and(
+          eq(orgMembers.orgId, target.orgId),
+          eq(orgMembers.userId, input.actorUserId),
+        ),
+      )
+      .limit(1);
+
+    if (!actor || !isOrgRole(actor.role)) {
+      throw new OrganizationError("MEMBERSHIP_REQUIRED");
+    }
+
+    requirePermission(actor.role, "members.remove");
   }
-
-  const [actor] = await db
-    .select({ role: orgMembers.role })
-    .from(orgMembers)
-    .where(
-      and(
-        eq(orgMembers.orgId, target.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
-    .limit(1);
-
-  if (!actor || !isOrgRole(actor.role)) {
-    throw new OrganizationError("MEMBERSHIP_REQUIRED");
-  }
-
-  requirePermission(actor.role, "members.remove");
 
   if (target.userId === input.actorUserId) {
     throw new OrganizationError("CANNOT_REMOVE_SELF");

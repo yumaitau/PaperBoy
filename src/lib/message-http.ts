@@ -53,6 +53,11 @@ export type MessageHttpServices = {
     attachmentId: string,
     origin: string,
   ) => Promise<{ expiresAt: Date; url: string }>;
+  signAttachmentDownloadUrl?: (
+    messageId: string,
+    attachmentId: string,
+    origin: string,
+  ) => { expiresAt: Date; url: string };
   share: (
     principal: ApiKeyPrincipal,
     messageId: string,
@@ -589,12 +594,18 @@ export async function handleListMessageAttachmentsRequest(
     );
     const data = await Promise.all(
       attachments.map(async (attachment) => {
-        const download = await dependencies.services.attachmentDownloadUrl(
-          authenticated,
-          messageId,
-          attachment.id,
-          origin,
-        );
+        const download = dependencies.services.signAttachmentDownloadUrl
+          ? dependencies.services.signAttachmentDownloadUrl(
+              attachment.messageId,
+              attachment.id,
+              origin,
+            )
+          : await dependencies.services.attachmentDownloadUrl(
+              authenticated,
+              messageId,
+              attachment.id,
+              origin,
+            );
         return serializeAttachment(attachment, download.url);
       }),
     );
@@ -623,12 +634,18 @@ export async function handleGetMessageAttachmentRequest(
       messageId,
       attachmentId,
     );
-    const download = await dependencies.services.attachmentDownloadUrl(
-      authenticated,
-      messageId,
-      attachmentId,
-      origin,
-    );
+    const download = dependencies.services.signAttachmentDownloadUrl
+      ? dependencies.services.signAttachmentDownloadUrl(
+          attachment.messageId,
+          attachment.id,
+          origin,
+        )
+      : await dependencies.services.attachmentDownloadUrl(
+          authenticated,
+          messageId,
+          attachmentId,
+          origin,
+        );
     return json(serializeAttachment(attachment, download.url), 200);
   } catch (error) {
     return failure(error);

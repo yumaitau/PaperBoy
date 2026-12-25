@@ -63,6 +63,19 @@ function automationStatus(value: unknown): "enabled" | "disabled" | null {
 }
 
 const MAX_AUTOMATION_CONNECTIONS = 500;
+export const MAX_AUTOMATION_GRAPH_BYTES = 256 * 1024;
+
+function withinGraphByteLimit(value: unknown): boolean {
+  try {
+    const serialized = JSON.stringify(value);
+    return (
+      typeof serialized === "string" &&
+      Buffer.byteLength(serialized, "utf8") <= MAX_AUTOMATION_GRAPH_BYTES
+    );
+  } catch {
+    return false;
+  }
+}
 
 function triggerEventFromSteps(steps: unknown[]): string | null {
   for (const step of steps) {
@@ -127,19 +140,23 @@ export function parseCreateAutomationInput(value: unknown): {
   if (!status) {
     issues.push(invalid("status", "Must be enabled or disabled."));
   }
-  if (!Array.isArray(connections) || connections.length > MAX_AUTOMATION_CONNECTIONS) {
+  if (
+    !Array.isArray(connections) ||
+    connections.length > MAX_AUTOMATION_CONNECTIONS ||
+    !withinGraphByteLimit(connections)
+  ) {
     issues.push(
       invalid(
         "connections",
-        `Use an array of at most ${MAX_AUTOMATION_CONNECTIONS} step connections.`,
+        `Use an array of at most ${MAX_AUTOMATION_CONNECTIONS} step connections (max 256 KiB).`,
       ),
     );
   }
-  if (!parsed) {
+  if (!parsed || !withinGraphByteLimit(parsed.steps)) {
     issues.push(
       invalid(
         "steps",
-        "Provide 1-150 steps including at least one trigger step with an event name.",
+        "Provide 1-150 steps (max 256 KiB) including at least one trigger step with an event name.",
       ),
     );
   }
@@ -202,14 +219,15 @@ export function parseUpdateAutomationInput(value: unknown): {
   if (Object.hasOwn(value, "connections")) {
     if (
       Array.isArray(value.connections) &&
-      value.connections.length <= MAX_AUTOMATION_CONNECTIONS
+      value.connections.length <= MAX_AUTOMATION_CONNECTIONS &&
+      withinGraphByteLimit(value.connections)
     ) {
       result.connections = value.connections;
     } else {
       issues.push(
         invalid(
           "connections",
-          `Use an array of at most ${MAX_AUTOMATION_CONNECTIONS} step connections.`,
+          `Use an array of at most ${MAX_AUTOMATION_CONNECTIONS} step connections (max 256 KiB).`,
         ),
       );
     }
@@ -217,14 +235,14 @@ export function parseUpdateAutomationInput(value: unknown): {
 
   if (Object.hasOwn(value, "steps")) {
     const parsed = parseSteps(value.steps);
-    if (parsed) {
+    if (parsed && withinGraphByteLimit(parsed.steps)) {
       result.steps = parsed.steps;
       result.triggerEvent = parsed.triggerEvent;
     } else {
       issues.push(
         invalid(
           "steps",
-          "Provide 1-150 steps including at least one trigger step with an event name.",
+          "Provide 1-150 steps (max 256 KiB) including at least one trigger step with an event name.",
         ),
       );
     }

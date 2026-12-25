@@ -274,6 +274,57 @@ export async function getMessageAttachment(input: {
   return row;
 }
 
+const ATTACHMENT_DOWNLOAD_TTL_SECONDS = 60 * 60;
+
+/**
+ * Sign a short-lived download URL for an outbound attachment that the caller
+ * has already authorized and loaded for the current tenant/environment.
+ */
+export function signMessageAttachmentDownloadUrl(input: {
+  attachmentId: string;
+  baseUrl?: string;
+  messageId: string;
+  now?: Date;
+}): { expiresAt: Date; url: string } {
+  const now = input.now ?? new Date();
+  const token = createShareToken({
+    expiresInSeconds: ATTACHMENT_DOWNLOAD_TTL_SECONDS,
+    now,
+    subject: { attachmentId: input.attachmentId, messageId: input.messageId },
+  });
+
+  return {
+    expiresAt: new Date(now.getTime() + ATTACHMENT_DOWNLOAD_TTL_SECONDS * 1000),
+    url: `${publicBaseUrl(input.baseUrl)}/api/v1/attachments/download?token=${token}`,
+  };
+}
+
+/**
+ * Sign a short-lived download URL for a received attachment that the caller
+ * has already authorized and loaded for the current tenant/environment.
+ */
+export function signReceivedAttachmentDownloadUrl(input: {
+  attachmentId: string;
+  baseUrl?: string;
+  now?: Date;
+  receivedEmailId: string;
+}): { expiresAt: Date; url: string } {
+  const now = input.now ?? new Date();
+  const token = createShareToken({
+    expiresInSeconds: ATTACHMENT_DOWNLOAD_TTL_SECONDS,
+    now,
+    subject: {
+      attachmentId: input.attachmentId,
+      receivedEmailId: input.receivedEmailId,
+    },
+  });
+
+  return {
+    expiresAt: new Date(now.getTime() + ATTACHMENT_DOWNLOAD_TTL_SECONDS * 1000),
+    url: `${publicBaseUrl(input.baseUrl)}/api/v1/attachments/download?token=${token}`,
+  };
+}
+
 export async function attachmentDownloadUrl(input: {
   actorUserId: string | null;
   environment: ApiKeyEnvironment;
@@ -310,18 +361,12 @@ export async function attachmentDownloadUrl(input: {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
-  const now = input.now ?? new Date();
-  const ttl = 60 * 60;
-  const token = createShareToken({
-    expiresInSeconds: ttl,
-    now,
-    subject: { attachmentId: row.id, messageId: message.id },
+  return signMessageAttachmentDownloadUrl({
+    attachmentId: row.id,
+    baseUrl: input.baseUrl,
+    messageId: message.id,
+    now: input.now,
   });
-
-  return {
-    expiresAt: new Date(now.getTime() + ttl * 1000),
-    url: `${publicBaseUrl(input.baseUrl)}/api/v1/attachments/download?token=${token}`,
-  };
 }
 
 export async function downloadSharedAttachment(input: {
@@ -435,19 +480,10 @@ export async function receivedAttachmentDownloadUrl(input: {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
-  const now = input.now ?? new Date();
-  const ttl = 60 * 60;
-  const token = createShareToken({
-    expiresInSeconds: ttl,
-    now,
-    subject: {
-      attachmentId: row.id,
-      receivedEmailId: input.receivedEmailId,
-    },
+  return signReceivedAttachmentDownloadUrl({
+    attachmentId: row.id,
+    baseUrl: input.baseUrl,
+    now: input.now,
+    receivedEmailId: input.receivedEmailId,
   });
-
-  return {
-    expiresAt: new Date(now.getTime() + ttl * 1000),
-    url: `${publicBaseUrl(input.baseUrl)}/api/v1/attachments/download?token=${token}`,
-  };
 }

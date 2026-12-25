@@ -212,24 +212,24 @@ function serializeReceivedAttachment(
   };
 }
 
-async function receivedAttachmentUrl(
-  principal: ApiKeyPrincipal,
-  receivedEmailId: string,
-  attachmentId: string,
+async function signReceivedAttachmentUrls(
+  attachments: ReceivedEmailAttachmentRecord[],
   origin: string,
-): Promise<string> {
-  const { receivedAttachmentDownloadUrl: downloadUrl } = await import(
+): Promise<ReturnType<typeof serializeReceivedAttachment>[]> {
+  if (attachments.length === 0) return [];
+  const { signReceivedAttachmentDownloadUrl } = await import(
     "@/lib/message-sharing"
   );
-  return (
-    await downloadUrl({
-      attachmentId,
-      baseUrl: origin,
-      environment: principal.environment,
-      orgId: principal.orgId,
-      receivedEmailId,
-    })
-  ).url;
+  return attachments.map((attachment) =>
+    serializeReceivedAttachment(
+      attachment,
+      signReceivedAttachmentDownloadUrl({
+        attachmentId: attachment.id,
+        baseUrl: origin,
+        receivedEmailId: attachment.receivedEmailId,
+      }).url,
+    ),
+  );
 }
 
 export async function handleListReceivedEmailAttachmentsRequest(
@@ -256,19 +256,7 @@ export async function handleListReceivedEmailAttachmentsRequest(
       });
     const attachments = await list(principal, receivedEmailId);
     const origin = new URL(request.url).origin;
-    const data = await Promise.all(
-      attachments.map(async (attachment) =>
-        serializeReceivedAttachment(
-          attachment,
-          await receivedAttachmentUrl(
-            principal,
-            receivedEmailId,
-            attachment.id,
-            origin,
-          ),
-        ),
-      ),
-    );
+    const data = await signReceivedAttachmentUrls(attachments, origin);
     return emailJson({ data, object: "list" }, 200);
   } catch (error) {
     return inboundFailure(error);
@@ -301,18 +289,8 @@ export async function handleGetReceivedEmailAttachmentRequest(
       });
     const attachment = await get(principal, receivedEmailId, attachmentId);
     const origin = new URL(request.url).origin;
-    return emailJson(
-      serializeReceivedAttachment(
-        attachment,
-        await receivedAttachmentUrl(
-          principal,
-          receivedEmailId,
-          attachment.id,
-          origin,
-        ),
-      ),
-      200,
-    );
+    const [serialized] = await signReceivedAttachmentUrls([attachment], origin);
+    return emailJson(serialized, 200);
   } catch (error) {
     return inboundFailure(error);
   }

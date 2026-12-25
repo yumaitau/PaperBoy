@@ -1,0 +1,381 @@
+import "./support/d1-test-env";
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import type { LocalDatabase } from "../src/db/local";
+import {
+  messageAttachments,
+  messages,
+  receivedEmailAttachments,
+  receivedEmails,
+} from "../src/db/schema";
+import { AuthorizationError } from "../src/lib/authorization";
+import {
+  createAutomation,
+  deleteAutomation,
+  duplicateAutomation,
+  getAutomation,
+  getAutomationRun,
+  listAutomationRuns,
+  listAutomations,
+  stopAutomation,
+  updateAutomation,
+} from "../src/lib/automations";
+import {
+  createEvent,
+  deleteEvent,
+  getEvent,
+  listEventOccurrences,
+  sendCustomEvent,
+  updateEvent,
+} from "../src/lib/custom-events";
+import {
+  handleListReceivedEmailAttachmentsRequest,
+} from "../src/lib/inbound-http";
+import { messageApiServices } from "../src/lib/message-api-services";
+import { handleListMessageAttachmentsRequest } from "../src/lib/message-http";
+import { verifyShareToken } from "../src/lib/share-links";
+import {
+  installD1TestDatabase,
+  rejection,
+  seedOrgUsers,
+} from "./d1-test-helpers";
+
+const organizations = await import("../src/lib/organizations");
+
+let local: LocalDatabase;
+const previousShareKey = process.env.PAPERBOY_SHARE_SIGNING_KEY;
+
+beforeEach(() => {
+  local = installD1TestDatabase();
+  process.env.PAPERBOY_SHARE_SIGNING_KEY = Buffer.alloc(32, 11).toString("base64");
+});
+
+afterEach(() => {
+  if (previousShareKey === undefined) delete process.env.PAPERBOY_SHARE_SIGNING_KEY;
+  else process.env.PAPERBOY_SHARE_SIGNING_KEY = previousShareKey;
+  local.close();
+});
+
+test("custom events trigger enabled automations atomically on D1 with tenant isolation", async () => {
+  const orgId = crypto.randomUUID();
+  const otherOrgId = crypto.randomUUID();
+  const adminId = crypto.randomUUID();
+  const otherAdminId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [
+      { orgId, role: "admin", userId: adminId },
+      { orgId: otherOrgId, role: "admin", userId: otherAdminId },
+    ],
+    orgs: [orgId, otherOrgId],
+  });
+
+  const event = await createEvent({
+    actorUserId: adminId,
+    orgId,
+    payload: {
+      name: "User.SignedUp",
+      schema: { plan: "string", toString: "string" },
+    },
+  });
+  expect((await getEvent({ actorUserId: adminId, identifier: "user.signedup", orgId })).id).toBe(event.id);
+
+  const enabled = await createAutomation({
+    actorUserId: adminId,
+    orgId,
+    payload: {
+      name: "Welcome Flow",
+      status: "enabled",
+      steps: [{ event: "user.signedup", type: "trigger" }],
+    },
+  });
+  const disabled = await createAutomation({
+    actorUserId: adminId,
+    orgId,
+    payload: {
+      name: "Draft Flow",
+      status: "disabled",
+      steps: [{ event: "User.SignedUp", type: "trigger" }],
+    },
+  });
+  const otherOrgFlow = await createAutomation({
+    actorUserId: otherAdminId,
+    orgId: otherOrgId,
+    payload: {
+      name: "Other Tenant Flow",
+      status: "enabled",
+      steps: [{ event: "User.SignedUp", type: "trigger" }],
+    },
+  });
+
+  expect((await getAutomation({ actorUserId: adminId, automationId: enabled.id, orgId })).name).toBe("Welcome Flow");
+  expect(await listAutomations({ actorUserId: adminId, orgId, status: "enabled" })).toHaveLength(1);
+
+  // Omitting prototype-named schema property `toString` succeeds instead of reading Object.prototype.toString.
+  const occurrence = await sendCustomEvent({
+    actorUserId: adminId,
+    now: new Date("2026-10-05T08:00:00.000Z"),
+    orgId,
+    payload: {
+      email: "reader@example.net",
+      event: "user.signedup",
+      payload: { plan: "pro" },
+    },
+  });
+  expect(occurrence.eventId).toBe(event.id);
+  expect(occurrence.name).toBe("User.SignedUp");
+
+  // Only the enabled automation in this org ran.
+  const enabledRuns = await listAutomationRuns({
+    actorUserId: adminId,
+    automationId: enabled.id,
+    orgId,
+  });
+  expect(enabledRuns).toHaveLength(1);
+  expect(enabledRuns[0].occurrenceId).toBe(occurrence.id);
+  expect(
+    (
+      await getAutomationRun({
+        actorUserId: adminId,
+        automationId: enabled.id,
+        orgId,
+        runId: enabledRuns[0].id,
+      })
+    ).status,
+  ).toBe("completed");
+  expect(
+    await listAutomationRuns({ actorUserId: adminId, automationId: disabled.id, orgId }),
+  ).toHaveLength(0);
+  expect(
+    await listAutomationRuns({ actorUserId: otherAdminId, automationId: otherOrgFlow.id, orgId: otherOrgId }),
+  ).toHaveLength(0);
+
+  // Duplicate creates a disabled copy, stop disables active flow, and cross-org access fails.
+  const copy = await duplicateAutomation({ actorUserId: adminId, automationId: enabled.id, orgId });
+  expect(copy.status).toBe("disabled");
+  expect(copy.name).toBe("Copy of Welcome Flow");
+
+  const stopped = await stopAutomation({ actorUserId: adminId, automationId: enabled.id, orgId });
+  expect(stopped.status).toBe("disabled");
+  await updateAutomation({
+    actorUserId: adminId,
+    automationId: copy.id,
+    orgId,
+    payload: { name: "Renamed Flow" },
+  });
+  await deleteAutomation({ actorUserId: adminId, automationId: copy.id, orgId });
+  await expect(
+    getAutomation({ actorUserId: otherAdminId, automationId: enabled.id, orgId: otherOrgId }),
+  ).rejects.toMatchObject({ code: "AUTOMATION_NOT_FOUND" });
+
+  // Event occurrences and update/delete complete cleanly.
+  expect(await listEventOccurrences({ actorUserId: adminId, orgId })).toHaveLength(1);
+  const updatedEvent = await updateEvent({
+    actorUserId: adminId,
+    identifier: event.id,
+    orgId,
+    payload: { name: "User.Onboarded" },
+  });
+  expect(updatedEvent.name).toBe("User.Onboarded");
+  await deleteEvent({ actorUserId: adminId, identifier: event.id, orgId });
+});
+
+test("organization invite, rename, and remove enforce authorization before validation or target lookup", async () => {
+  const orgId = crypto.randomUUID();
+  const memberId = crypto.randomUUID();
+  const adminId = crypto.randomUUID();
+  const outsiderId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [
+      { orgId, role: "admin", userId: adminId },
+      { orgId, role: "member", userId: memberId },
+    ],
+    orgs: [orgId],
+  });
+
+  // Member/outsider fail auth before email/role/name validation.
+  expect(
+    await rejection(
+      organizations.inviteOrganizationMember({
+        actorUserId: memberId,
+        email: "not-an-email",
+        orgId,
+        role: "owner",
+      }),
+    ),
+  ).toBeInstanceOf(AuthorizationError);
+  await expect(
+    organizations.inviteOrganizationMember({
+      actorUserId: outsiderId,
+      email: "not-an-email",
+      orgId,
+      role: "owner",
+    }),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+
+  expect(
+    await rejection(
+      organizations.renameOrganization({ actorUserId: memberId, name: "", orgId }),
+    ),
+  ).toBeInstanceOf(AuthorizationError);
+  await expect(
+    organizations.renameOrganization({ actorUserId: outsiderId, name: "", orgId }),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+
+  // Admin cannot probe membership IDs via removeOrganizationMember when orgId is scoped.
+  expect(
+    await rejection(
+      organizations.removeOrganizationMember({
+        actorUserId: adminId,
+        membershipId: crypto.randomUUID(),
+        orgId,
+      }),
+    ),
+  ).toBeInstanceOf(AuthorizationError);
+});
+
+test("outbound and received attachment listings sign URLs in constant D1 queries without N+1 lookups", async () => {
+  const orgId = crypto.randomUUID();
+  const adminId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [{ orgId, role: "admin", userId: adminId }],
+    orgs: [orgId],
+  });
+
+  const now = new Date("2026-10-05T09:00:00.000Z");
+  const messageId = crypto.randomUUID();
+  const receivedEmailId = crypto.randomUUID();
+  const attachmentIds = [
+    crypto.randomUUID(),
+    crypto.randomUUID(),
+    crypto.randomUUID(),
+  ];
+  await local.db.insert(messages).values({
+    createdAt: now,
+    deliveryMode: "test-sink",
+    environment: "test",
+    from: "news@example.com",
+    id: messageId,
+    nextAttemptAt: now,
+    orgId,
+    outboundProvider: "test-sink",
+    sentAt: now,
+    status: "sent",
+    subject: "With attachments",
+    textBody: "Hi",
+    to: ["reader@example.net"],
+    updatedAt: now,
+  });
+  await local.db.insert(messageAttachments).values(
+    attachmentIds.map((id, position) => ({
+      byteSize: 4 + position,
+      contentSha256: String(position).repeat(64),
+      contentType: "text/plain",
+      createdAt: now,
+      filename: `file-${position}.txt`,
+      id,
+      messageId,
+      position,
+      storageKey: `k-${position}`,
+    })),
+  );
+
+  await local.db.insert(receivedEmails).values({
+    bcc: [],
+    cc: [],
+    contentSha256: "f".repeat(64),
+    createdAt: now,
+    environment: "test",
+    from: "sender@example.com",
+    id: receivedEmailId,
+    orgId,
+    subject: "Inbound attachments",
+    textBody: "Hi",
+    to: ["inbox@example.net"],
+    updatedAt: now,
+  });
+  await local.db.insert(receivedEmailAttachments).values(
+    attachmentIds.map((id, position) => ({
+      byteSize: 4 + position,
+      contentSha256: String(position).repeat(64),
+      contentType: "text/plain",
+      createdAt: now,
+      filename: `rx-${position}.txt`,
+      id,
+      position,
+      receivedEmailId,
+      storageKey: `rx-${position}`,
+    })),
+  );
+
+  let selectCount = 0;
+  const originalSelect = local.db.select.bind(local.db);
+  (local.db as { select: unknown }).select = (...args: Parameters<typeof originalSelect>) => {
+    selectCount += 1;
+    return originalSelect(...args);
+  };
+
+  try {
+    const principal = {
+      actorUserId: adminId,
+      apiKeyId: crypto.randomUUID(),
+      environment: "test" as const,
+      orgId,
+      scopes: ["messages.read" as const],
+    };
+
+    const outboundResponse = await handleListMessageAttachmentsRequest(
+      new Request(`https://paperboy.test/api/v1/emails/${messageId}/attachments`),
+      messageId,
+      {
+        authenticate: async () => principal,
+        services: messageApiServices,
+      },
+    );
+    expect(outboundResponse.status).toBe(200);
+    // Only membership + message check + attachment list (3 queries total, not 3 + 3*N).
+    expect(selectCount).toBe(3);
+
+    const outboundBody = (await outboundResponse.json()) as {
+      data: Array<{ download_url: string; filename: string; id: string }>;
+    };
+    expect(outboundBody.data.map((item) => item.filename)).toEqual([
+      "file-0.txt",
+      "file-1.txt",
+      "file-2.txt",
+    ]);
+    for (const item of outboundBody.data) {
+      const token = new URL(item.download_url).searchParams.get("token") ?? "";
+      expect(verifyShareToken({ token })).toMatchObject({
+        attachmentId: item.id,
+        messageId,
+      });
+    }
+
+    selectCount = 0;
+    const inboundResponse = await handleListReceivedEmailAttachmentsRequest(
+      new Request(`https://paperboy.test/api/v1/received-emails/${receivedEmailId}/attachments`),
+      receivedEmailId,
+      { authenticate: async () => principal },
+    );
+    expect(inboundResponse.status).toBe(200);
+    // Only membership + received-email check + attachment list (3 queries total, not 3 + N).
+    expect(selectCount).toBe(3);
+
+    const inboundBody = (await inboundResponse.json()) as {
+      data: Array<{ download_url: string; filename: string; id: string }>;
+    };
+    expect(inboundBody.data.map((item) => item.filename)).toEqual([
+      "rx-0.txt",
+      "rx-1.txt",
+      "rx-2.txt",
+    ]);
+    for (const item of inboundBody.data) {
+      const token = new URL(item.download_url).searchParams.get("token") ?? "";
+      expect(verifyShareToken({ token })).toMatchObject({
+        attachmentId: item.id,
+        receivedEmailId,
+      });
+    }
+  } finally {
+    (local.db as { select: unknown }).select = originalSelect;
+  }
+});

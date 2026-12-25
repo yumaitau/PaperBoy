@@ -167,12 +167,19 @@ export async function getAutomation(input: {
   orgId: string;
 }): Promise<AutomationRecord> {
   await requireAutomationsPermission({ ...input, permission: "automations.read" });
-  const { id } = await readAutomation(input.orgId, input.automationId);
+  if (!UUID_PATTERN.test(input.automationId)) {
+    throw new AutomationError("AUTOMATION_NOT_FOUND");
+  }
 
   const [row] = await db
     .select(automationSelection)
     .from(automations)
-    .where(eq(automations.id, id))
+    .where(
+      and(
+        eq(automations.id, input.automationId),
+        eq(automations.orgId, input.orgId),
+      ),
+    )
     .limit(1);
 
   if (!row) {
@@ -240,12 +247,19 @@ export async function duplicateAutomation(input: {
   orgId: string;
 }): Promise<AutomationRecord> {
   await requireAutomationsPermission({ ...input, permission: "automations.manage" });
-  const { id } = await readAutomation(input.orgId, input.automationId);
+  if (!UUID_PATTERN.test(input.automationId)) {
+    throw new AutomationError("AUTOMATION_NOT_FOUND");
+  }
 
   const [source] = await db
     .select(automationSelection)
     .from(automations)
-    .where(eq(automations.id, id))
+    .where(
+      and(
+        eq(automations.id, input.automationId),
+        eq(automations.orgId, input.orgId),
+      ),
+    )
     .limit(1);
 
   if (!source) {
@@ -329,7 +343,7 @@ export async function listAutomationRuns(input: {
         eq(automationRuns.orgId, input.orgId),
       ),
     )
-    .orderBy(desc(automationRuns.createdAt))
+    .orderBy(desc(automationRuns.createdAt), desc(automationRuns.id))
     .limit(limit);
 
   return rows.map(toRun);

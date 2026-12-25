@@ -618,11 +618,12 @@ async function authenticated(
 
 function contactFilter(url: string): { limit?: number; segmentId?: string } {
   const query = new URL(url).searchParams;
-  const limit = Number(query.get("limit"));
+  const rawLimit = query.get("limit")?.trim() ?? "";
+  const limit = /^\d+$/.test(rawLimit) ? Number(rawLimit) : Number.NaN;
   const segmentId = query.get("segment_id") ?? undefined;
 
   return {
-    ...(Number.isInteger(limit) && limit >= 1
+    ...(Number.isSafeInteger(limit) && limit >= 1
       ? { limit: Math.min(limit, 100) }
       : {}),
     ...(segmentId ? { segmentId } : {}),

@@ -12,6 +12,7 @@ import {
   getMessageAttachment,
   listMessageAttachments,
   shareEmail,
+  signMessageAttachmentDownloadUrl,
 } from "@/lib/message-sharing";
 import {
   getMessageDeliveryOverview,
@@ -28,19 +29,24 @@ function context(principal: ApiKeyPrincipal, messageId: string) {
 }
 
 const MAX_LIST_PAGE = 1_000_000;
+const UNSIGNED_INT_PATTERN = /^\d+$/;
 
 function boundedPage(value: unknown): number {
-  if (typeof value !== "string" || value.trim() === "") return 1;
-  const page = Number(value);
-  return Number.isInteger(page) && page >= 1
+  if (typeof value !== "string") return 1;
+  const trimmed = value.trim();
+  if (!UNSIGNED_INT_PATTERN.test(trimmed)) return 1;
+  const page = Number(trimmed);
+  return Number.isSafeInteger(page) && page >= 1
     ? Math.min(page, MAX_LIST_PAGE)
     : 1;
 }
 
 function boundedLimit(value: unknown): number {
-  if (typeof value !== "string" || value.trim() === "") return 20;
-  const limit = Number(value);
-  if (!Number.isInteger(limit)) return 20;
+  if (typeof value !== "string") return 20;
+  const trimmed = value.trim();
+  if (!UNSIGNED_INT_PATTERN.test(trimmed)) return 20;
+  const limit = Number(trimmed);
+  if (!Number.isSafeInteger(limit)) return 20;
   return Math.max(1, Math.min(limit, 100));
 }
 
@@ -102,6 +108,12 @@ export const messageApiServices: MessageHttpServices = {
       baseUrl: origin,
     });
   },
+  signAttachmentDownloadUrl: (messageId, attachmentId, origin) =>
+    signMessageAttachmentDownloadUrl({
+      attachmentId,
+      baseUrl: origin,
+      messageId,
+    }),
   share: (principal, messageId, input) => {
     requireKeyScope(principal.scopes, "emails.share");
     return shareEmail({
