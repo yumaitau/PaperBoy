@@ -138,8 +138,7 @@ export function createContractClient(options: { key: string; origin: string }) {
     }
   }
 
-  // Responses are loosely typed: their shape is what the spec check verifies.
-  async function call(method: string, target: string, input: ContractCall = {}): Promise<any> {
+  async function send(method: string, target: string, input: ContractCall = {}): Promise<Response> {
     const url = new URL(target, options.origin);
     const route = routes.find(({ regex }) => regex.test(url.pathname));
     if (!route) throw new Error(`No route file serves ${url.pathname}`);
@@ -157,7 +156,7 @@ export function createContractClient(options: { key: string; origin: string }) {
     if (!raw && !headers.has("content-type")) headers.set("content-type", "application/json");
 
     const values = route.regex.exec(url.pathname)!.slice(1);
-    const response = await handler(
+    return handler(
       new Request(url, {
         body: raw ? (body as BodyInit | undefined) : JSON.stringify(body),
         headers,
@@ -171,8 +170,13 @@ export function createContractClient(options: { key: string; origin: string }) {
         ),
       },
     );
+  }
+
+  // Responses are loosely typed: their shape is what the spec check verifies.
+  async function call(method: string, target: string, input: ContractCall = {}): Promise<any> {
+    const response = await send(method, target, input);
     const text = await response.text();
-    check(method, url.pathname, response, text);
+    check(method, new URL(target, options.origin).pathname, response, text);
     if (input.status === undefined ? !response.ok : response.status !== input.status) {
       problems.push(
         `${method} ${target}: expected ${input.status ?? "success"}, got ${response.status}: ${text.slice(0, 240)}`,
@@ -198,6 +202,7 @@ export function createContractClient(options: { key: string; origin: string }) {
       }),
     ),
     problems,
+    send,
     uncovered: () =>
       operations
         .flatMap(({ template }) =>

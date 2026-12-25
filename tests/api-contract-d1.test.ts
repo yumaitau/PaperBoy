@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { installTestDatabase, type LocalDatabase } from "../src/db/local";
-import { apiKeys, messages, orgs } from "../src/db/schema";
+import { apiKeys, messages, orgMembers, orgs } from "../src/db/schema";
 import { generateApiKey } from "../src/lib/api-key-crypto";
 import {
   flushJobDispatches,
@@ -35,6 +35,7 @@ let local: LocalDatabase;
 let orgId: string;
 let client: ReturnType<typeof createContractClient>;
 let testKey: string;
+let memberKey: string;
 let unscopedKey: string;
 let attachments: string;
 let jobs: JobMessage[];
@@ -124,6 +125,9 @@ beforeAll(async () => {
   const userId = await seedMember(local.db, [orgId], undefined, "owner");
   testKey = await createKey("test", userId);
   unscopedKey = await createKey("live", userId, []);
+  const memberId = await seedMember(local.db, [orgId]);
+  await local.db.update(orgMembers).set({ role: "member" }).where(eq(orgMembers.userId, memberId));
+  memberKey = await createKey("live", memberId);
   client = createContractClient({ key: await createKey("live", userId), origin: ORIGIN });
 });
 
@@ -149,6 +153,22 @@ test("every private operation requires a key, and a key with its scope", async (
     await call(method, path, { body, key: unscopedKey, status: 403 });
   }
   expectContract();
+});
+
+test("a member's unrestricted key cannot change anything", async () => {
+  const accepted: string[] = [];
+  for (const { bodyTypes, isPublic, method, path } of client.operations) {
+    // Previewing a template only renders it, which members may do.
+    if (isPublic || method === "GET" || path.endsWith("/preview")) continue;
+    const [type] = bodyTypes;
+    const response = await client.send(method, path, {
+      body: type ? (path.endsWith("/batch") ? "[{}]" : "{}") : undefined,
+      headers: type ? { "content-type": type } : {},
+      key: memberKey,
+    });
+    if (response.status !== 403) accepted.push(`${method} ${path}: ${response.status}`);
+  }
+  expect(accepted).toEqual([]);
 });
 
 test("every operation with a body bounds it and rejects malformed JSON", async () => {
