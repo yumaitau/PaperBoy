@@ -1,18 +1,20 @@
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { createPaperBoyMcpServer } from "@/mcp/server";
 
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
 async function main() {
   const rawApiKey = process.env.PAPERBOY_API_KEY?.trim();
 
-  if (!rawApiKey) {
-    console.error("PaperBoy MCP requires PAPERBOY_API_KEY.");
+  if (!rawApiKey || CONTROL_CHARS.test(rawApiKey)) {
+    console.error("PaperBoy MCP requires a valid PAPERBOY_API_KEY.");
     process.exitCode = 1;
     return;
   }
 
   const databasePath = process.env.PAPERBOY_LOCAL_DATABASE_PATH?.trim();
 
-  if (!databasePath) {
+  if (!databasePath || CONTROL_CHARS.test(databasePath)) {
     console.error(
       "PaperBoy MCP stdio requires PAPERBOY_LOCAL_DATABASE_PATH pointing to a migrated local SQLite database.",
     );

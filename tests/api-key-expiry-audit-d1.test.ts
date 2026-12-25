@@ -1,18 +1,21 @@
 import "./support/d1-test-env";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { installTestDatabase, type LocalDatabase } from "../src/db/local";
 import { apiKeyAuditEvents, apiKeys, orgMembers, orgs, users } from "../src/db/schema";
 import { generateApiKey } from "../src/lib/api-key-crypto";
+import { AuthorizationError } from "../src/lib/authorization";
 import {
   ApiKeyError,
   authenticateApiKey,
   createApiKey,
+  deleteApiKey,
   listApiKeyAuditEvents,
   listApiKeys,
   revokeApiKey,
   updateApiKey,
 } from "../src/lib/api-keys";
+import { interleaveBeforeNextBatch } from "./d1-test-helpers";
 
 // organizations.ts imports "server-only"; load it after the test env mock.
 const { removeOrganizationMember } = await import("../src/lib/organizations");
@@ -222,4 +225,115 @@ test("createApiKey rejects control-char expiry padding and oversized scope lists
     scopes: ["messages.read", "messages.read", "apiKeys.read"],
   });
   expect(deduped.scopes).toEqual(["messages.read", "apiKeys.read"]);
+});
+
+test("API key mutations block concurrent demotion or membership removal atomically", async () => {
+  const { db } = local;
+  const { adminId, orgId, ownerId } = await seed();
+
+  // 1. Concurrent demotion before createApiKey write batch blocks minting and audit row.
+  const createRace = interleaveBeforeNextBatch(local, async () => {
+    await db
+      .update(orgMembers)
+      .set({ role: "member" })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+  });
+  try {
+    await expect(
+      createApiKey({
+        actorUserId: adminId,
+        environment: "live",
+        name: "Raced key",
+        orgId,
+      }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+  } finally {
+    createRace.restore();
+  }
+  expect(createRace.fired()).toBe(true);
+  expect(await db.select().from(apiKeys).where(eq(apiKeys.orgId, orgId))).toEqual([]);
+  expect(await db.select().from(apiKeyAuditEvents).where(eq(apiKeyAuditEvents.orgId, orgId))).toEqual([]);
+
+  // Restore admin role and create one key for update/revoke/delete race checks.
+  await db
+    .update(orgMembers)
+    .set({ role: "admin" })
+    .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+  const existing = await createApiKey({
+    actorUserId: adminId,
+    environment: "live",
+    name: "Steady key",
+    orgId,
+  });
+
+  // 2. Concurrent demotion before updateApiKey write batch leaves name & audit untouched.
+  const updateRace = interleaveBeforeNextBatch(local, async () => {
+    await db
+      .update(orgMembers)
+      .set({ role: "member" })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+  });
+  try {
+    await expect(
+      updateApiKey({
+        actorUserId: adminId,
+        apiKeyId: existing.id,
+        name: "Hijacked name",
+        orgId,
+      }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+  } finally {
+    updateRace.restore();
+  }
+  expect(updateRace.fired()).toBe(true);
+  const [afterUpdateRace] = await db.select().from(apiKeys).where(eq(apiKeys.id, existing.id));
+  expect(afterUpdateRace.name).toBe("Steady key");
+
+  // 3. Concurrent demotion before revokeApiKey write batch blocks revocation and throws.
+  await db
+    .update(orgMembers)
+    .set({ role: "admin" })
+    .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+  const revokeRace = interleaveBeforeNextBatch(local, async () => {
+    await db
+      .update(orgMembers)
+      .set({ role: "member" })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+  });
+  try {
+    await expect(
+      revokeApiKey({ actorUserId: adminId, apiKeyId: existing.id, orgId }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+  } finally {
+    revokeRace.restore();
+  }
+  expect(revokeRace.fired()).toBe(true);
+  const [afterRevokeRace] = await db.select().from(apiKeys).where(eq(apiKeys.id, existing.id));
+  expect(afterRevokeRace.revokedAt).toBeNull();
+
+  // 4. Concurrent demotion before deleteApiKey write batch blocks deletion.
+  await revokeApiKey({ actorUserId: ownerId, apiKeyId: existing.id, orgId });
+  await db
+    .update(orgMembers)
+    .set({ role: "admin" })
+    .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+  const deleteRace = interleaveBeforeNextBatch(local, async () => {
+    await db
+      .update(orgMembers)
+      .set({ role: "member" })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+  });
+  try {
+    await expect(
+      deleteApiKey({ actorUserId: adminId, apiKeyId: existing.id, orgId }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+  } finally {
+    deleteRace.restore();
+  }
+  expect(deleteRace.fired()).toBe(true);
+  const [stillPresent] = await db.select().from(apiKeys).where(eq(apiKeys.id, existing.id));
+  expect(stillPresent).toBeTruthy();
+  const auditActions = (await db.select().from(apiKeyAuditEvents).where(eq(apiKeyAuditEvents.apiKeyId, existing.id)))
+    .map((row) => row.action);
+  expect(auditActions).toEqual(["created", "revoked"]);
 });

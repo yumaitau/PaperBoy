@@ -270,4 +270,31 @@ test("API key operations enforce membership and permissions before validation or
       name: "CI",
     }),
   ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+
+  // Explicit environment: null is rejected rather than defaulting to principal.environment.
+  await expect(
+    apiKeyApiServices.create(adminPrincipal, {
+      environment: null,
+      name: "Null Env",
+    }),
+  ).rejects.toMatchObject({ code: "INVALID_ENVIRONMENT" });
+
+  // listApiKeys, getApiKey, and updateApiKey populate masked display strings.
+  const minted = await createApiKey({
+    actorUserId: adminId,
+    environment: "live",
+    name: "Display check",
+    orgId,
+  });
+  const [listed] = await listApiKeys({ actorUserId: adminId, orgId });
+  expect(listed.display).toBe(minted.display);
+  const fetched = await getApiKey({ actorUserId: adminId, apiKeyId: minted.id, orgId });
+  expect(fetched.display).toBe(minted.display);
+  const updated = await updateApiKey({
+    actorUserId: adminId,
+    apiKeyId: minted.id,
+    name: "Display renamed",
+    orgId,
+  });
+  expect(updated.display).toBe(minted.display);
 });

@@ -75,6 +75,8 @@ test("the stdio service graph loads outside the Next.js compiler", async () => {
     "utf8",
   );
   assert.match(stdioEntry, /PAPERBOY_LOCAL_DATABASE_PATH/);
+  assert.match(stdioEntry, /CONTROL_CHARS\.test\(rawApiKey\)/);
+  assert.match(stdioEntry, /CONTROL_CHARS\.test\(databasePath\)/);
   assert.match(stdioEntry, /openLocalDatabase\(databasePath\)/);
   assert.match(stdioEntry, /setDatabase\(local\.db\)/);
 });

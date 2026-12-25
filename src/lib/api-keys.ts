@@ -8,6 +8,7 @@ import {
   users,
 } from "@/db/schema";
 import {
+  formatApiKeyDisplay,
   generateApiKey,
   isApiKeyEnvironment,
 } from "@/lib/api-key-crypto";
@@ -210,11 +211,62 @@ function boundByCallingKey(
 }
 
 const ROLE_RANK: Record<OrgRole, number> = { member: 0, agency: 1, admin: 2, owner: 3 };
+const ROLES_AT_OR_BELOW: Record<OrgRole, readonly OrgRole[]> = {
+  member: ["member"],
+  agency: ["member", "agency"],
+  admin: ["member", "agency", "admin"],
+  owner: ["member", "agency", "admin", "owner"],
+};
 
 // Editing another member's key can disable it (scopes []), so it needs at least
 // that member's rank.
 function canManageKeysOf(actor: OrgRole, creator: OrgRole): boolean {
   return ROLE_RANK[actor] >= ROLE_RANK[creator];
+}
+
+function actorStillHasRole(input: {
+  actorUserId: string;
+  orgId: string;
+  role: OrgRole;
+}): SQL {
+  return sql`exists (select 1 from ${orgMembers}
+    where ${orgMembers.orgId} = ${input.orgId}
+      and ${orgMembers.userId} = ${input.actorUserId}
+      and ${orgMembers.role} = ${input.role})`;
+}
+
+function creatorStillManageable(input: {
+  actorRole: OrgRole;
+  actorUserId: string;
+  createdByUserId: string | null;
+  orgId: string;
+}): SQL {
+  if (
+    input.actorRole === "owner" ||
+    !input.createdByUserId ||
+    input.createdByUserId === input.actorUserId
+  ) {
+    return sql`1`;
+  }
+  const allowed = ROLES_AT_OR_BELOW[input.actorRole];
+  return sql`not exists (select 1 from ${orgMembers}
+    where ${orgMembers.orgId} = ${input.orgId}
+      and ${orgMembers.userId} = ${input.createdByUserId}
+      and ${orgMembers.role} not in (${sql.join(
+        allowed.map((role) => sql`${role}`),
+        sql`, `,
+      )}))`;
+}
+
+function withDisplay<T extends { environment: string; keyId: string }>(
+  row: T,
+): T & { display: string | null } {
+  return {
+    ...row,
+    display: isApiKeyEnvironment(row.environment)
+      ? formatApiKeyDisplay(row.environment, row.keyId)
+      : null,
+  };
 }
 
 function normalizeKeyName(value: unknown): string | null {
@@ -381,86 +433,105 @@ export async function createApiKey(input: {
   orgId: string;
   scopes?: unknown;
 }) {
-  const actorRole = await requireApiKeyRole({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "apiKeys.create",
-  });
+  for (let attempt = 1; ; attempt++) {
+    const actorRole = await requireApiKeyRole({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "apiKeys.create",
+    });
 
-  if (input.invalidInput) {
-    throw new ApiKeyError("INVALID_INPUT");
-  }
+    if (input.invalidInput) {
+      throw new ApiKeyError("INVALID_INPUT");
+    }
 
-  const name = normalizeKeyName(input.name);
-  const environment = input.environment;
+    const name = normalizeKeyName(input.name);
+    const environment = input.environment;
 
-  if (!name) {
-    throw new ApiKeyError("INVALID_NAME");
-  }
+    if (!name) {
+      throw new ApiKeyError("INVALID_NAME");
+    }
 
-  if (!isApiKeyEnvironment(environment)) {
-    throw new ApiKeyError("INVALID_ENVIRONMENT");
-  }
+    if (!isApiKeyEnvironment(environment)) {
+      throw new ApiKeyError("INVALID_ENVIRONMENT");
+    }
 
-  // A test key cannot mint a live key (or the reverse).
-  if (input.callingKey && input.callingKey.environment !== environment) {
-    throw new ApiKeyError("INVALID_ENVIRONMENT");
-  }
+    // A test key cannot mint a live key (or the reverse).
+    if (input.callingKey && input.callingKey.environment !== environment) {
+      throw new ApiKeyError("INVALID_ENVIRONMENT");
+    }
 
-  const expiresAt = normalizeExpiresAt(input.expiresAt, new Date());
-  const scopes = boundByCallingKey(
-    normalizeScopes(input.scopes, actorRole),
-    input.callingKey,
-  );
-  const generated = generateApiKey(environment);
+    const now = new Date();
+    const expiresAt = normalizeExpiresAt(input.expiresAt, now);
+    const scopes = boundByCallingKey(
+      normalizeScopes(input.scopes, actorRole),
+      input.callingKey,
+    );
+    const generated = generateApiKey(environment);
 
-  const id = crypto.randomUUID();
-  // The key and its "created" audit row commit together.
-  const [created] = await db.batch([
-    db
-      .insert(apiKeys)
-      .values({
-        createdByUserId: input.actorUserId,
+    const id = crypto.randomUUID();
+    const actorGuard = actorStillHasRole({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      role: actorRole,
+    });
+    const encodedScopes = scopes === null ? null : JSON.stringify(scopes);
+    // The key and its "created" audit row commit together only while the actor
+    // still holds the exact role validated above.
+    const [, , created] = await db.batch([
+      db.run(sql`
+        insert into ${apiKeys}
+          (id, org_id, name, key_id, key_hash, environment, scopes,
+           created_by_user_id, expires_at, created_at)
+        select ${id}, ${input.orgId}, ${name}, ${generated.keyId},
+          ${generated.keyHash}, ${environment}, ${encodedScopes},
+          ${input.actorUserId}, ${expiresAt ? expiresAt.getTime() : null},
+          ${now.getTime()}
+        where ${actorGuard}
+      `),
+      apiKeyAuditStatement(
+        apiKeyAuditRow({
+          action: "created",
+          actorUserId: input.actorUserId,
+          apiKeyId: id,
+          callingKey: input.callingKey,
+          key: {
+            environment,
+            expiresAt,
+            keyId: generated.keyId,
+            name,
+            orgId: input.orgId,
+            scopes,
+          },
+        }),
+        actorGuard,
+      ),
+      db
+        .select({ id: apiKeys.id })
+        .from(apiKeys)
+        .where(eq(apiKeys.id, id))
+        .limit(1),
+    ]);
+
+    if (created[0]) {
+      return {
+        ...generated,
         environment,
         expiresAt,
         id,
-        keyHash: generated.keyHash,
-        keyId: generated.keyId,
         name,
-        orgId: input.orgId,
         scopes,
-      })
-      .returning({ id: apiKeys.id }),
-    apiKeyAuditStatement(
-      apiKeyAuditRow({
-        action: "created",
+      };
+    }
+
+    if (attempt >= OPTIMISTIC_ATTEMPTS) {
+      await requireApiKeyRole({
         actorUserId: input.actorUserId,
-        apiKeyId: id,
-        callingKey: input.callingKey,
-        key: {
-          environment,
-          expiresAt,
-          keyId: generated.keyId,
-          name,
-          orgId: input.orgId,
-          scopes,
-        },
-      }),
-    ),
-  ]);
-
-  if (!created[0]) {
-    throw new ApiKeyError("KEY_NOT_FOUND");
+        orgId: input.orgId,
+        permission: "apiKeys.create",
+      });
+      throw new AuthorizationError("apiKeys.create");
+    }
   }
-
-  return {
-    ...generated,
-    environment,
-    expiresAt,
-    id,
-    name,
-    scopes,
-  };
 }
 
 export async function listApiKeys(input: {
@@ -486,7 +557,7 @@ export async function listApiKeys(input: {
       .orderBy(desc(apiKeys.createdAt), desc(apiKeys.id)),
   ]);
   assertApiKeyRole(membership, "apiKeys.read");
-  return rows;
+  return rows.map(withDisplay);
 }
 
 export async function getApiKey(input: {
@@ -533,7 +604,7 @@ export async function getApiKey(input: {
     throw new ApiKeyError("KEY_NOT_FOUND");
   }
 
-  return key;
+  return withDisplay(key);
 }
 
 export async function listApiKeyAuditEvents(input: {
@@ -695,9 +766,21 @@ async function tryUpdateApiKey(input: Parameters<typeof updateApiKey>[0]) {
     changes.scopes = { from: key.scopes, to: patch.scopes };
   }
 
-  // Both statements are guarded on the state read above: if another writer
-  // changed the key in between, neither applies and the caller retries.
-  const unchanged = keyUnchanged(input.apiKeyId, key);
+  // Both statements are guarded on the state and role authorization read above:
+  // if another writer changed the key or membership in between, neither applies
+  // and the caller retries.
+  const unchanged = sql`${keyUnchanged(input.apiKeyId, key)}
+    and ${actorStillHasRole({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      role: actorRole,
+    })}
+    and ${creatorStillManageable({
+      actorRole,
+      actorUserId: input.actorUserId,
+      createdByUserId: key.createdByUserId,
+      orgId: key.orgId,
+    })}`;
   const update = db
     .update(apiKeys)
     .set(patch)
@@ -746,7 +829,7 @@ async function tryUpdateApiKey(input: Parameters<typeof updateApiKey>[0]) {
     [updated] = await update;
   }
 
-  return updated ?? null;
+  return updated ? withDisplay(updated) : null;
 }
 
 export async function revokeApiKey(input: {
@@ -755,6 +838,17 @@ export async function revokeApiKey(input: {
   callingKey?: CallingApiKey;
   orgId?: string;
 }) {
+  for (let attempt = 1; ; attempt++) {
+    if (await tryRevokeApiKey(input)) return;
+    if (attempt >= OPTIMISTIC_ATTEMPTS) {
+      throw new AuthorizationError("apiKeys.revoke");
+    }
+  }
+}
+
+async function tryRevokeApiKey(
+  input: Parameters<typeof revokeApiKey>[0],
+): Promise<boolean> {
   if (!UUID_PATTERN.test(input.apiKeyId)) {
     if (input.orgId) {
       await requireApiKeyRole({
@@ -834,13 +928,27 @@ export async function revokeApiKey(input: {
   }
 
   // Re-revoking an already revoked key is a no-op and is not logged: the audit
-  // row and the update are both guarded on the key still being live.
+  // row and the update are both guarded on the key still being live and the
+  // actor still holding the validated role/rank.
+  const actorGuard = actorStillHasRole({
+    actorUserId: input.actorUserId,
+    orgId: key.orgId,
+    role: actorRole,
+  });
+  const creatorGuard = creatorStillManageable({
+    actorRole,
+    actorUserId: input.actorUserId,
+    createdByUserId: key.createdByUserId,
+    orgId: key.orgId,
+  });
   const live = sql`exists (select 1 from ${apiKeys}
     where ${apiKeys.id} = ${input.apiKeyId}
       and ${apiKeys.orgId} = ${key.orgId}
       and ${apiKeys.revokedAt} is null
-      and ${apiKeys.deletedAt} is null)`;
-  await db.batch([
+      and ${apiKeys.deletedAt} is null)
+    and ${actorGuard}
+    and ${creatorGuard}`;
+  const [, , [postMembership], postCreator] = await db.batch([
     apiKeyAuditStatement(
       apiKeyAuditRow({
         action: "revoked",
@@ -860,9 +968,25 @@ export async function revokeApiKey(input: {
           eq(apiKeys.orgId, key.orgId),
           isNull(apiKeys.revokedAt),
           isNull(apiKeys.deletedAt),
+          actorGuard,
+          creatorGuard,
         ),
       ),
+    membershipQuery({ actorUserId: input.actorUserId, orgId: key.orgId }),
+    key.createdByUserId && key.createdByUserId !== input.actorUserId
+      ? membershipQuery({ actorUserId: key.createdByUserId, orgId: key.orgId })
+      : db.select({ role: orgMembers.role }).from(orgMembers).where(sql`0`).limit(1),
   ]);
+  const currentActorRole = assertApiKeyRole(postMembership, "apiKeys.revoke");
+  const currentCreatorRole = postCreator[0]?.role;
+  if (
+    currentCreatorRole &&
+    isOrgRole(currentCreatorRole) &&
+    !canManageKeysOf(currentActorRole, currentCreatorRole)
+  ) {
+    throw new AuthorizationError("apiKeys.revoke");
+  }
+  return currentActorRole === actorRole;
 }
 
 export async function deleteApiKey(input: {
@@ -955,8 +1079,8 @@ async function tryDeleteApiKey(input: Parameters<typeof deleteApiKey>[0]) {
     throw new ApiKeyError("KEY_IN_USE");
   }
 
-  // Guard both statements on the state just checked, so a broadcast scheduled
-  // in between blocks the delete (and its audit row) instead of racing it.
+  // Guard both statements on the state and role authorization just checked, so
+  // a broadcast scheduled or membership revoked in between blocks the delete.
   const deletable = sql`exists (select 1 from ${apiKeys}
       where ${apiKeys.id} = ${input.apiKeyId}
         and ${apiKeys.orgId} = ${input.orgId}
@@ -964,7 +1088,18 @@ async function tryDeleteApiKey(input: Parameters<typeof deleteApiKey>[0]) {
         and ${apiKeys.revokedAt} is not null)
     and not exists (select 1 from ${broadcasts}
       where ${broadcasts.apiKeyId} = ${input.apiKeyId}
-        and ${inArray(broadcasts.status, [...pendingStatuses])})`;
+        and ${inArray(broadcasts.status, [...pendingStatuses])})
+    and ${actorStillHasRole({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      role: actorRole,
+    })}
+    and ${creatorStillManageable({
+      actorRole,
+      actorUserId: input.actorUserId,
+      createdByUserId: key.createdByUserId,
+      orgId: key.orgId,
+    })}`;
 
   // Hard delete. Broadcasts and request logs keep their rows with the key
   // reference cleared; the audit event keeps the key's identity.

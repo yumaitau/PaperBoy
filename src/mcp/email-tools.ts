@@ -1015,11 +1015,17 @@ export function registerPaperBoyEmailTools(input: {
 
 function publicOrigin(): string {
   const candidates = [
-    process.env.PAPERBOY_PUBLIC_URL?.trim(),
-    process.env.BETTER_AUTH_URL?.trim(),
+    process.env.PAPERBOY_PUBLIC_URL,
+    process.env.BETTER_AUTH_URL,
   ];
   for (const candidate of candidates) {
-    if (!candidate) continue;
+    if (
+      !candidate ||
+      candidate.trim() !== candidate ||
+      /[\u0000-\u001f\u007f]/.test(candidate)
+    ) {
+      continue;
+    }
     try {
       const parsed = new URL(candidate);
       const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(

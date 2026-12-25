@@ -372,6 +372,27 @@ test("contact imports accept JSON and multipart CSV uploads", async () => {
   );
   assert.equal(forbiddenImport.status, 403);
   assert.equal((await forbiddenImport.json()).error.code, "forbidden");
+
+  // Errored multipart body stream returns 400 invalid_multipart instead of invalid_json.
+  const brokenStream = new ReadableStream({
+    pull(controller) {
+      controller.error(new Error("connection reset"));
+    },
+  });
+  const brokenMultipartResponse = await handleCreateContactImportRequest(
+    new Request(contactsUrl + "/imports", {
+      body: brokenStream,
+      duplex: "half",
+      headers: {
+        Authorization: "Bearer valid",
+        "Content-Type": "multipart/form-data; boundary=----broken",
+      },
+      method: "POST",
+    }),
+    deps,
+  );
+  assert.equal(brokenMultipartResponse.status, 400);
+  assert.equal((await brokenMultipartResponse.json()).error.code, "invalid_multipart");
 });
 
 test("PHP contact updates encode empty maps as objects and preserve lists", async () => {

@@ -327,7 +327,11 @@ export const apiKeyApiServices: ApiKeyHttpServices = {
         environment: principal.environment,
         scopes: principal.scopes,
       },
-      environment: input ? (input["environment"] ?? principal.environment) : undefined,
+      environment: input
+        ? Object.hasOwn(input, "environment")
+          ? input["environment"]
+          : principal.environment
+        : undefined,
       expiresAt: input?.["expires_at"],
       invalidInput: input === null,
       name: input?.["name"],

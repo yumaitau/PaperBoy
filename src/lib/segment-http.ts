@@ -392,6 +392,9 @@ async function readBoundedBytes(
       }
       chunks.push(result.value);
     }
+  } catch (error) {
+    if (error instanceof SegmentError) throw error;
+    throw new InvalidMultipartError();
   } finally {
     reader.releaseLock();
   }
