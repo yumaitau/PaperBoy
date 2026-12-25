@@ -20,8 +20,15 @@ export function organizationInviteAcceptUrl(
 
   try {
     const base = new URL(raw);
+    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(
+      base.hostname.toLowerCase(),
+    );
+    const insecureLoopback =
+      base.protocol === "http:" &&
+      loopback &&
+      process.env.NODE_ENV !== "production";
     if (
-      (base.protocol !== "https:" && base.protocol !== "http:") ||
+      (base.protocol !== "https:" && !insecureLoopback) ||
       base.username ||
       base.password ||
       base.search ||
@@ -141,5 +148,6 @@ function escapeHtml(value: string): string {
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }

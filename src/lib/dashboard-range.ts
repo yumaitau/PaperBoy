@@ -24,10 +24,23 @@ export function isDashboardRangeDays(value: unknown): value is DashboardRangeDay
   return DASHBOARD_RANGE_PRESETS.includes(value as DashboardRangeDays);
 }
 
+const MAX_FORMATTER_CACHE_SIZE = 500;
 const localDateKeyFormatters = new Map<string, Intl.DateTimeFormat>();
 const displayDateFormatters = new Map<string, Intl.DateTimeFormat>();
 const displayMonthFormatters = new Map<string, Intl.DateTimeFormat>();
 const rangeLabelFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function setBoundedFormatter(
+  cache: Map<string, Intl.DateTimeFormat>,
+  key: string,
+  value: Intl.DateTimeFormat,
+): void {
+  if (cache.size >= MAX_FORMATTER_CACHE_SIZE) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, value);
+}
 
 export function parseDashboardRange(value: unknown): DashboardRange {
   if (typeof value !== "string") return 7;
@@ -53,7 +66,7 @@ export function localDateKey(value: Date, timeZone: string): string {
       timeZone: zone,
       year: "numeric",
     });
-    localDateKeyFormatters.set(zone, formatter);
+    setBoundedFormatter(localDateKeyFormatters, zone, formatter);
   }
   const parts = Object.fromEntries(
     formatter
@@ -103,7 +116,7 @@ export function displayDate(dateKey: string, timeZone: string): string {
       month: "short",
       timeZone: zone,
     });
-    displayDateFormatters.set(zone, formatter);
+    setBoundedFormatter(displayDateFormatters, zone, formatter);
   }
   return formatter.format(rangeBoundary(dateKey, zone));
 }
@@ -117,7 +130,7 @@ export function displayMonth(monthKey: string, timeZone: string): string {
       timeZone: zone,
       year: "numeric",
     });
-    displayMonthFormatters.set(zone, formatter);
+    setBoundedFormatter(displayMonthFormatters, zone, formatter);
   }
   return formatter.format(rangeBoundary(`${monthKey}-01`, zone));
 }
@@ -226,7 +239,7 @@ export function dashboardRangeLabel(input: {
       timeZone,
       year: "numeric",
     });
-    rangeLabelFormatters.set(timeZone, formatter);
+    setBoundedFormatter(rangeLabelFormatters, timeZone, formatter);
   }
   const startParts = Object.fromEntries(
     formatter

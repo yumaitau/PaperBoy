@@ -23,20 +23,30 @@ export type InboundEmailInput = {
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
 }
 
-function formattedAddresses(value: AddressObject | AddressObject[] | undefined) {
+export const MAX_INBOUND_MIME_RECIPIENTS = 500;
+
+function formattedAddresses(
+  value: AddressObject | AddressObject[] | undefined,
+  maxCount = MAX_INBOUND_MIME_RECIPIENTS,
+) {
   const groups = value === undefined ? [] : Array.isArray(value) ? value : [value];
-  return groups.flatMap((group) =>
-    (group.value ?? []).flatMap((entry) => {
-      if (!entry.address) return [];
+  const formatted: string[] = [];
+  for (const group of groups) {
+    for (const entry of group.value ?? []) {
+      if (formatted.length >= maxCount) return formatted;
+      if (!entry.address) continue;
       const parsed = parseEmailAddressField(
         entry.name ? `${entry.name} <${entry.address}>` : entry.address,
       );
-      return parsed ? [parsed.formatted] : [];
-    }),
-  );
+      if (parsed) formatted.push(parsed.formatted);
+    }
+  }
+  return formatted;
 }
 
 const MAX_INBOUND_JSON_RECIPIENTS = 100;
@@ -216,7 +226,7 @@ export async function parseInboundMime(raw: string): Promise<InboundEmailInput> 
     ]);
   }
 
-  const from = formattedAddresses(mail.from)[0];
+  const from = formattedAddresses(mail.from, 1)[0];
   const to = formattedAddresses(mail.to);
   const rawSubject =
     typeof mail.subject === "string" &&

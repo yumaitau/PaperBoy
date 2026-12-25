@@ -56,6 +56,10 @@ test("invite accept URL is a public invitation link", () => {
     organizationInviteAcceptUrl(invitationId, "https://paperboy.example"),
     `https://paperboy.example/invite/${invitationId}`,
   );
+  assert.equal(
+    organizationInviteAcceptUrl(invitationId, "http://127.0.0.1:3000"),
+    `http://127.0.0.1:3000/invite/${invitationId}`,
+  );
   assert.throws(
     () => organizationInviteAcceptUrl(invitationId, ""),
     (error) =>
@@ -63,10 +67,12 @@ test("invite accept URL is a public invitation link", () => {
       error.code === "ACCEPT_URL_UNAVAILABLE",
   );
   for (const invalidBase of [
+    "http://paperboy.example",
     "ftp://paperboy.example",
     "javascript:alert(1)",
     "https://user:pass@paperboy.example",
     "https://paperboy.example?next=evil",
+    "https://paperboy.example#frag",
   ]) {
     assert.throws(
       () => organizationInviteAcceptUrl(invitationId, invalidBase),
@@ -75,6 +81,28 @@ test("invite accept URL is a public invitation link", () => {
         error.code === "ACCEPT_URL_UNAVAILABLE",
     );
   }
+  const previousNodeEnv = process.env.NODE_ENV;
+  try {
+    process.env.NODE_ENV = "production";
+    assert.throws(
+      () => organizationInviteAcceptUrl(invitationId, "http://127.0.0.1:3000"),
+      (error) =>
+        error instanceof OrganizationInviteEmailError &&
+        error.code === "ACCEPT_URL_UNAVAILABLE",
+    );
+  } finally {
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
+  }
+  const quoted = organizationInviteMessage({
+    acceptUrl: `https://paperboy.example/invite/${invitationId}`,
+    from: organizationInviteFromAddress("rangeros.com.au"),
+    invitationId,
+    orgName: "O'Brien's <Lab>",
+    role: "admin",
+    to: "justin@yumait.com.au",
+  });
+  assert.match(quoted.html, /O&#39;Brien&#39;s &lt;Lab&gt;/);
   assert.throws(
     () => configuredPasskeys({ PAPERBOY_PASSKEY_ORIGIN: "ws://localhost:3000" }),
     /HTTPS origin/,

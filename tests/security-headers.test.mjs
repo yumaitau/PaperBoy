@@ -1,0 +1,137 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { withSecurityHeaders } from "../src/lib/security-headers.ts";
+
+test("withSecurityHeaders adds baseline hardening headers and HSTS on HTTPS", async () => {
+  const response = withSecurityHeaders(
+    new Request("https://paperboy.example/app"),
+    new Response("ok", {
+      headers: { "Content-Type": "text/plain" },
+      status: 200,
+    }),
+  );
+
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), "ok");
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(response.headers.get("x-frame-options"), "DENY");
+  assert.equal(
+    response.headers.get("referrer-policy"),
+    "strict-origin-when-cross-origin",
+  );
+  assert.match(response.headers.get("permissions-policy") ?? "", /camera=\(\)/);
+  assert.doesNotMatch(
+    response.headers.get("permissions-policy") ?? "",
+    /publickey-credentials/,
+  );
+  assert.equal(
+    response.headers.get("strict-transport-security"),
+    "max-age=31536000; includeSubDomains",
+  );
+});
+
+test("withSecurityHeaders omits HSTS on HTTP and preserves route overrides and Set-Cookie", () => {
+  const upstreamHeaders = new Headers({
+    Location: "https://target.example/page",
+    "Referrer-Policy": "no-referrer",
+  });
+  upstreamHeaders.append("Set-Cookie", "a=1; Path=/; HttpOnly");
+  upstreamHeaders.append("Set-Cookie", "b=2; Path=/; HttpOnly");
+
+  const response = withSecurityHeaders(
+    new Request("http://127.0.0.1:3000/c/sig"),
+    new Response(null, {
+      headers: upstreamHeaders,
+      status: 302,
+    }),
+  );
+
+  assert.equal(response.status, 302);
+  assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+  assert.equal(response.headers.get("strict-transport-security"), null);
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+  assert.deepEqual(response.headers.getSetCookie(), [
+    "a=1; Path=/; HttpOnly",
+    "b=2; Path=/; HttpOnly",
+  ]);
+});
+
+test("withSecurityHeaders handles null-body and WebSocket responses safely", () => {
+  const noContent = withSecurityHeaders(
+    new Request("https://paperboy.example/api/v1/test"),
+    new Response(null, { status: 204 }),
+  );
+  assert.equal(noContent.status, 204);
+  assert.equal(noContent.headers.get("x-frame-options"), "DENY");
+
+  const wsResponse = new Response(null, { status: 200 });
+  Object.defineProperty(wsResponse, "webSocket", { value: {} });
+  assert.equal(
+    withSecurityHeaders(
+      new Request("https://paperboy.example/ws"),
+      wsResponse,
+    ),
+    wsResponse,
+  );
+});
+
+test("worker fetch handler applies withSecurityHeaders to all HTTP responses", async () => {
+  const source = await readFile(
+    new URL("../worker/index.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(source, /import\s+\{\s*withSecurityHeaders\s*\}\s+from\s+"@\/lib\/security-headers"/);
+  assert.match(source, /return\s+withSecurityHeaders\(request,\s*response\)/);
+});
+
+test("signed share and attachment URLs require HTTPS outside non-production loopback", async () => {
+  const {
+    ShareConfigurationError,
+    signMessageAttachmentDownloadUrl,
+  } = await import("../src/lib/message-sharing.ts");
+  const prevSecret = process.env.PAPERBOY_SHARE_SIGNING_KEY;
+  const prevNodeEnv = process.env.NODE_ENV;
+  process.env.PAPERBOY_SHARE_SIGNING_KEY = Buffer.from("k".repeat(32)).toString("base64");
+  try {
+    const okHttps = signMessageAttachmentDownloadUrl({
+      attachmentId: "33333333-3333-4333-8333-333333333333",
+      baseUrl: "https://paperboy.example",
+      messageId: "22222222-2222-4222-8222-222222222222",
+    });
+    assert.ok(okHttps.url.startsWith("https://paperboy.example/api/v1/attachments/download?token="));
+
+    const okLoopback = signMessageAttachmentDownloadUrl({
+      attachmentId: "33333333-3333-4333-8333-333333333333",
+      baseUrl: "http://127.0.0.1:3000",
+      messageId: "22222222-2222-4222-8222-222222222222",
+    });
+    assert.ok(okLoopback.url.startsWith("http://127.0.0.1:3000/api/v1/attachments/download?token="));
+
+    assert.throws(
+      () =>
+        signMessageAttachmentDownloadUrl({
+          attachmentId: "33333333-3333-4333-8333-333333333333",
+          baseUrl: "http://paperboy.example",
+          messageId: "22222222-2222-4222-8222-222222222222",
+        }),
+      ShareConfigurationError,
+    );
+
+    process.env.NODE_ENV = "production";
+    assert.throws(
+      () =>
+        signMessageAttachmentDownloadUrl({
+          attachmentId: "33333333-3333-4333-8333-333333333333",
+          baseUrl: "http://127.0.0.1:3000",
+          messageId: "22222222-2222-4222-8222-222222222222",
+        }),
+      ShareConfigurationError,
+    );
+  } finally {
+    if (prevSecret === undefined) delete process.env.PAPERBOY_SHARE_SIGNING_KEY;
+    else process.env.PAPERBOY_SHARE_SIGNING_KEY = prevSecret;
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevNodeEnv;
+  }
+});

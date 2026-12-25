@@ -1,6 +1,7 @@
 import vinext from "vinext/server/fetch-handler";
 import { bindWorkerEnv } from "@/db";
 import { runWithExecutionContext, type JobMessage } from "@/lib/job-queue";
+import { withSecurityHeaders } from "@/lib/security-headers";
 
 /**
  * PaperBoy Worker entry.
@@ -29,7 +30,10 @@ function bind(env: Env): void {
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
     bind(env);
-    return runWithExecutionContext(ctx, () => vinext.fetch(request, env, ctx));
+    const response = await runWithExecutionContext(ctx, () =>
+      vinext.fetch(request, env, ctx),
+    );
+    return withSecurityHeaders(request, response);
   },
 
   async queue(batch: MessageBatch<JobMessage>, env: Env, ctx: ExecutionContext) {

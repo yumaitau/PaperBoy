@@ -122,8 +122,15 @@ function publicBaseUrl(baseUrl?: string): string {
   } catch {
     throw new ShareConfigurationError();
   }
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(
+    url.hostname.toLowerCase(),
+  );
+  const insecureLoopback =
+    url.protocol === "http:" &&
+    loopback &&
+    process.env.NODE_ENV !== "production";
   if (
-    (url.protocol !== "https:" && url.protocol !== "http:") ||
+    (url.protocol !== "https:" && !insecureLoopback) ||
     url.username ||
     url.password ||
     url.search ||

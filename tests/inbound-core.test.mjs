@@ -319,3 +319,30 @@ test("inbound JSON bounds recipient lists, validates cc/bcc together, and keeps 
     null,
   );
 });
+
+test("inbound MIME caps excessive recipient lists and rejects non-plain JSON objects", async () => {
+  const { MAX_INBOUND_MIME_RECIPIENTS } = await import(
+    "../src/lib/inbound-core.ts"
+  );
+  const recipients = Array.from(
+    { length: MAX_INBOUND_MIME_RECIPIENTS + 25 },
+    (_, i) => `u${i}@example.com`,
+  ).join(", ");
+  const hugeToMime = [
+    "From: Jane <jane@example.com>",
+    `To: ${recipients}`,
+    "Subject: Huge recipient list",
+    "MIME-Version: 1.0",
+    "Content-Type: text/plain; charset=utf-8",
+    "",
+    "Body",
+  ].join("\r\n");
+
+  const parsed = await parseInboundMime(hugeToMime);
+  assert.equal(parsed.to.length, MAX_INBOUND_MIME_RECIPIENTS);
+
+  await assert.rejects(
+    () => parseInboundEmailInput(new Date()),
+    (error) => error instanceof EmailError && error.code === "VALIDATION_ERROR",
+  );
+});

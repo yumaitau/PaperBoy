@@ -105,6 +105,56 @@ test("contact property keys are restricted and typed", () => {
     parseUpdateContactPropertyInput({ fallback_value: 42 }, "number"),
     { fallbackValue: "42" },
   );
+  assert.throws(
+    () =>
+      parseCreateContactPropertyInput({
+        fallback_value: "x".repeat(1001),
+        key: "plan",
+        type: "string",
+      }),
+    (error) => error instanceof SegmentError && error.code === "VALIDATION_ERROR",
+  );
+  assert.throws(
+    () =>
+      parseCreateContactPropertyInput({
+        fallback_value: "free\nline",
+        key: "plan",
+        type: "string",
+      }),
+    (error) => error instanceof SegmentError && error.code === "VALIDATION_ERROR",
+  );
+  assert.throws(
+    () =>
+      parseUpdateContactPropertyInput(
+        { fallback_value: "x".repeat(1001) },
+        "string",
+      ),
+    (error) => error instanceof SegmentError && error.code === "VALIDATION_ERROR",
+  );
+  assert.throws(
+    () =>
+      parseUpdateContactPropertyInput(
+        { fallback_value: "bad\u0000value" },
+        "string",
+      ),
+    (error) => error instanceof SegmentError && error.code === "VALIDATION_ERROR",
+  );
+  assert.throws(
+    () =>
+      parseTopLevelCreateContactInput({
+        email: "reader@example.net",
+        properties: { bio: "x".repeat(4001) },
+      }),
+    (error) => error instanceof SegmentError && error.code === "VALIDATION_ERROR",
+  );
+  assert.throws(
+    () =>
+      parseTopLevelCreateContactInput({
+        email: "reader@example.net",
+        properties: { bio: "hello\u0000world" },
+      }),
+    (error) => error instanceof SegmentError && error.code === "VALIDATION_ERROR",
+  );
 });
 
 test("top-level contacts accept Resend-shaped fields", () => {

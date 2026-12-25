@@ -1,8 +1,17 @@
 export const DEFAULT_TIME_ZONE = "Australia/Sydney";
 
+const MAX_TIME_CACHE_SIZE = 500;
 const calendarFormatters = new Map<string, Intl.DateTimeFormat>();
 const dateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
 const localDateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function setBoundedCache<V>(cache: Map<string, V>, key: string, value: V): void {
+  if (cache.size >= MAX_TIME_CACHE_SIZE) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, value);
+}
 const canonicalTimeZones = new Set([
   ...Intl.supportedValuesOf("timeZone"),
   "UTC",
@@ -66,7 +75,7 @@ export function canonicalTimeZone(value: unknown): string | null {
     const resolved = new Intl.DateTimeFormat("en-AU", {
       timeZone: listed,
     }).resolvedOptions().timeZone;
-    canonicalTimeZoneCache.set(value, resolved);
+    setBoundedCache(canonicalTimeZoneCache, value, resolved);
     return resolved;
   } catch {
     return null;
@@ -121,7 +130,7 @@ function calendarDateString(value: Date, timeZone: string): string {
       timeZone,
       year: "numeric",
     });
-    calendarFormatters.set(timeZone, formatter);
+    setBoundedCache(calendarFormatters, timeZone, formatter);
   }
   const values = Object.fromEntries(
     formatter
@@ -187,7 +196,7 @@ export function formatDateTime(
       timeZoneName: "short",
       year: "numeric",
     });
-    dateTimeFormatters.set(zone, formatter);
+    setBoundedCache(dateTimeFormatters, zone, formatter);
   }
   return formatter.format(new Date(value));
 }
@@ -241,7 +250,7 @@ function localDateTimeFormatter(timeZone: string): Intl.DateTimeFormat {
       timeZone,
       year: "numeric",
     });
-    localDateTimeFormatters.set(timeZone, formatter);
+    setBoundedCache(localDateTimeFormatters, timeZone, formatter);
   }
   return formatter;
 }

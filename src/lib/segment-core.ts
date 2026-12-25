@@ -7,6 +7,8 @@ export const MAX_SEGMENT_NAME_LENGTH = 120;
 export const MAX_TOPIC_NAME_LENGTH = 50;
 export const MAX_TOPIC_DESCRIPTION_LENGTH = 200;
 export const MAX_CONTACT_PROPERTY_KEY_LENGTH = 50;
+export const MAX_CONTACT_PROPERTY_FALLBACK_LENGTH = 1000;
+export const MAX_CONTACT_PROPERTY_STRING_LENGTH = 4000;
 export const MAX_CONTACT_PROPERTY_COUNT = 100;
 export const MAX_CONTACT_SEGMENT_REFS = 200;
 export const MAX_CONTACT_TOPIC_REFS = 200;
@@ -344,11 +346,24 @@ export function parseCreateContactPropertyInput(value: unknown): {
     issues.push(invalid("type", "Must be string or number."));
   }
   if (value.fallback_value !== undefined && value.fallback_value !== null) {
-    if (
-      (type === "string" && typeof value.fallback_value === "string") ||
-      (type === "number" &&
-        typeof value.fallback_value === "number" &&
-        Number.isFinite(value.fallback_value))
+    if (type === "string" && typeof value.fallback_value === "string") {
+      if (
+        value.fallback_value.length <= MAX_CONTACT_PROPERTY_FALLBACK_LENGTH &&
+        !/[\u0000-\u001f\u007f]/.test(value.fallback_value)
+      ) {
+        fallbackValue = value.fallback_value;
+      } else {
+        issues.push(
+          invalid(
+            "fallback_value",
+            `Must be at most ${MAX_CONTACT_PROPERTY_FALLBACK_LENGTH} characters without control characters.`,
+          ),
+        );
+      }
+    } else if (
+      type === "number" &&
+      typeof value.fallback_value === "number" &&
+      Number.isFinite(value.fallback_value)
     ) {
       fallbackValue = String(value.fallback_value);
     } else {
@@ -384,6 +399,7 @@ export function parseUpdateContactPropertyInput(
   }
 
   let fallbackValue: string | null | undefined;
+  let fallbackIssue: string | null = null;
   if (
     value.fallback_value === null ||
     value.fallback_value === undefined ||
@@ -394,7 +410,14 @@ export function parseUpdateContactPropertyInput(
     typeof value.fallback_value === "string" &&
     (expectedType === undefined || expectedType === "string")
   ) {
-    fallbackValue = value.fallback_value;
+    if (
+      value.fallback_value.length <= MAX_CONTACT_PROPERTY_FALLBACK_LENGTH &&
+      !/[\u0000-\u001f\u007f]/.test(value.fallback_value)
+    ) {
+      fallbackValue = value.fallback_value;
+    } else {
+      fallbackIssue = `Must be at most ${MAX_CONTACT_PROPERTY_FALLBACK_LENGTH} characters without control characters.`;
+    }
   } else if (
     typeof value.fallback_value === "number" &&
     Number.isFinite(value.fallback_value) &&
@@ -407,9 +430,10 @@ export function parseUpdateContactPropertyInput(
     issues.push(
       invalid(
         "fallback_value",
-        expectedType
-          ? `Must be a ${expectedType} or null.`
-          : "Must be a finite number, a string, or null.",
+        fallbackIssue ??
+          (expectedType
+            ? `Must be a ${expectedType} or null.`
+            : "Must be a finite number, a string, or null."),
       ),
     );
   }
@@ -453,7 +477,10 @@ export function parseContactProperties(
       (typeof entry !== "string" &&
         typeof entry !== "number" &&
         typeof entry !== "boolean") ||
-      (typeof entry === "number" && !Number.isFinite(entry))
+      (typeof entry === "number" && !Number.isFinite(entry)) ||
+      (typeof entry === "string" &&
+        (entry.length > MAX_CONTACT_PROPERTY_STRING_LENGTH ||
+          entry.includes("\u0000")))
     ) {
       return undefined;
     }

@@ -1020,10 +1020,19 @@ function publicOrigin(): string {
     if (!candidate) continue;
     try {
       const parsed = new URL(candidate);
+      const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(
+        parsed.hostname.toLowerCase(),
+      );
+      const insecureLoopback =
+        parsed.protocol === "http:" &&
+        loopback &&
+        process.env.NODE_ENV !== "production";
       if (
-        (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+        (parsed.protocol === "https:" || insecureLoopback) &&
         !parsed.username &&
-        !parsed.password
+        !parsed.password &&
+        !parsed.search &&
+        !parsed.hash
       ) {
         return parsed.origin;
       }

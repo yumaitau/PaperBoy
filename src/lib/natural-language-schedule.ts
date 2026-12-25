@@ -8,8 +8,22 @@ export type NaturalLanguageScheduleResult =
 const WEEKDAY_PATTERN =
   /\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i;
 
+const MAX_FORMATTER_CACHE_SIZE = 500;
 const scheduleLabelFormatters = new Map<string, Intl.DateTimeFormat>();
 const scheduleInputFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function setBoundedFormatter(
+  cache: Map<string, Intl.DateTimeFormat>,
+  key: string,
+  value: Intl.DateTimeFormat,
+): void {
+  if (cache.size >= MAX_FORMATTER_CACHE_SIZE) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, value);
+}
+
 const utcWeekdayFormatter = new Intl.DateTimeFormat("en-AU", {
   timeZone: "UTC",
   weekday: "long",
@@ -38,7 +52,7 @@ export function formatNaturalLanguageSchedule(
       weekday: "long",
       year: "numeric",
     });
-    scheduleLabelFormatters.set(zone, formatter);
+    setBoundedFormatter(scheduleLabelFormatters, zone, formatter);
   }
   return formatter.format(new Date(value));
 }
@@ -59,7 +73,7 @@ export function naturalLanguageScheduleInput(
       weekday: "long",
       year: "numeric",
     });
-    scheduleInputFormatters.set(zone, formatter);
+    setBoundedFormatter(scheduleInputFormatters, zone, formatter);
   }
   return formatter.format(new Date(value));
 }
