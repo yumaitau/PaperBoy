@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
-import { AuthorizationError } from "@/lib/authorization";
+import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
 import {
   decodeFeedbackReportBase64,
   FeedbackError,
@@ -118,6 +118,7 @@ export function registerPaperBoyFeedbackTools(input: {
       }
 
       try {
+        requireKeyScope(principal.scopes, "feedback.ingest");
         const results = await input.services.ingest(
           principal,
           decodeFeedbackReportBase64(rawReportBase64),

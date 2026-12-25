@@ -405,3 +405,110 @@ test("MCP domain services enforce API key scopes before membership lookup", asyn
   );
   expect(error).toBeInstanceOf(AuthorizationError);
 });
+
+test("MCP contact import infers canonical CSV headers when columnMap is omitted and send_event batches contact lookup", async () => {
+  const orgId = crypto.randomUUID();
+  const adminId = crypto.randomUUID();
+  const fixedNow = new Date("2026-12-25T06:00:00.000Z");
+
+  await seedOrgUsers(local, {
+    members: [{ orgId, role: "owner", userId: adminId }],
+    orgs: [orgId],
+  });
+
+  const principal = {
+    actorUserId: adminId,
+    apiKeyId: crypto.randomUUID(),
+    environment: "test" as const,
+    orgId,
+    scopes: null,
+  };
+
+  const server = createPaperBoyMcpServer({
+    apiKeys: paperBoyMcpApiKeyServices,
+    audiences: paperBoyMcpAudienceServices,
+    authorize: async () => principal,
+    automations: paperBoyMcpAutomationServices,
+    broadcasts: paperBoyMcpBroadcastServices,
+    deliveries: paperBoyMcpDeliveryServices,
+    domains: paperBoyMcpDomainServices,
+    emails: paperBoyMcpEmailServices,
+    events: paperBoyMcpEventServices,
+    feedback: paperBoyMcpFeedbackServices,
+    findOrganization: findOrganizationById,
+    invitations: paperBoyMcpInvitationServices,
+    logs: paperBoyMcpLogServices,
+    now: () => fixedNow,
+    openTracking: paperBoyMcpOpenTrackingServices,
+    outboundProviders: paperBoyMcpOutboundProviderServices,
+    rateLimits: paperBoyMcpRateLimitServices,
+    segments: paperBoyMcpSegmentServices,
+    suppressions: paperBoyMcpSuppressionServices,
+    templates: paperBoyMcpTemplateServices,
+    webhooks: paperBoyMcpWebhookServices,
+  });
+
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "paperboy-d1-import-events", version: "0.0.1" });
+  await Promise.all([
+    server.connect(serverTransport),
+    client.connect(clientTransport),
+  ]);
+
+  try {
+    const imported = await client.callTool({
+      arguments: {
+        csv: "email,first_name,last_name\ngrace@example.net,Grace,Hopper\n",
+      },
+      name: "paperboy_create_contact_import",
+    });
+    expect(imported.isError).toBeUndefined();
+    expect(
+      (
+        imported.structuredContent as {
+          contactImport: { createdRows: number; status: string };
+        }
+      ).contactImport,
+    ).toMatchObject({ createdRows: 1, status: "completed" });
+
+    const contactRes = await client.callTool({
+      arguments: { contactId: "grace@example.net" },
+      name: "paperboy_get_org_contact",
+    });
+    expect(contactRes.isError).toBeUndefined();
+    const contactId = (
+      contactRes.structuredContent as { contact: { id: string } }
+    ).contact.id;
+
+    const eventDef = await client.callTool({
+      arguments: {
+        name: "account.upgraded",
+        schema: { plan: "string" },
+      },
+      name: "paperboy_create_event",
+    });
+    expect(eventDef.isError).toBeUndefined();
+
+    const sent = await client.callTool({
+      arguments: {
+        contactId,
+        event: "account.upgraded",
+        payload: { plan: "scale" },
+      },
+      name: "paperboy_send_event",
+    });
+    expect(sent.isError).toBeUndefined();
+    expect(
+      (
+        sent.structuredContent as {
+          occurrence: { contactEmail: string; name: string };
+        }
+      ).occurrence,
+    ).toMatchObject({
+      contactEmail: "grace@example.net",
+      name: "account.upgraded",
+    });
+  } finally {
+    await Promise.all([client.close(), server.close()]);
+  }
+});

@@ -22,15 +22,17 @@ export const paperBoyMcpSegmentServices: PaperBoyMcpSegmentServices = {
   addContactToSegment: segmentApiServices.addContactToSegment,
   createContact: (principal, input) =>
     segmentApiServices.createContact(principal, contactPayload(input)),
-  createContactImport: (principal, input) =>
-    segmentApiServices.createContactImport(principal, {
-      column_map: input["columnMap"] ?? input["column_map"],
+  createContactImport: (principal, input) => {
+    const columnMap = input["columnMap"] ?? input["column_map"];
+    return segmentApiServices.createContactImport(principal, {
+      ...(columnMap === undefined ? {} : { column_map: columnMap }),
       csv: input["csv"],
       file_name: input["fileName"] ?? input["file_name"] ?? null,
       on_conflict: input["onConflict"] ?? input["on_conflict"] ?? "skip",
       segments: input["segments"] ?? [],
       topics: input["topics"] ?? [],
-    }),
+    });
+  },
   createContactProperty: (principal, input) =>
     segmentApiServices.createContactProperty(principal, {
       fallback_value: input["fallbackValue"] ?? input["fallback_value"] ?? null,

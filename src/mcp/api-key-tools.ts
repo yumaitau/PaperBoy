@@ -166,7 +166,7 @@ const createApiKeyInputSchema = z
     environment: z.enum(["live", "test"]).optional(),
     expiresAt: z.iso.datetime({ offset: true }).optional(),
     name: z.string().min(1).max(80),
-    scopes: z.array(z.string().min(1)).max(100).nullable().optional(),
+    scopes: z.array(z.string().min(1).max(64)).max(100).nullable().optional(),
   })
   .strict();
 
@@ -174,7 +174,7 @@ const updateApiKeyInputSchema = z
   .object({
     apiKeyId: z.string().uuid(),
     name: z.string().min(1).max(80).optional(),
-    scopes: z.array(z.string().min(1)).max(100).nullable().optional(),
+    scopes: z.array(z.string().min(1).max(64)).max(100).nullable().optional(),
   })
   .strict()
   .refine((value) => value.name !== undefined || value.scopes !== undefined, {
@@ -234,6 +234,13 @@ function errorResult(error: unknown) {
         break;
       case "INVALID_EXPIRY":
         message = "Choose an expiry in the future, or omit expiresAt.";
+        break;
+      case "KEY_NOT_REVOKED":
+        message = "Revoke this API key before deleting it.";
+        break;
+      case "KEY_IN_USE":
+        message =
+          "Cancel broadcasts sent with this API key before deleting it.";
         break;
       default:
         message =

@@ -277,7 +277,7 @@ export async function sendCustomEvent(input: {
     | undefined;
 
   if (definition.contactId) {
-    const [[contact], [foundEvent]] = await Promise.all([
+    const [[contact], [foundEvent]] = await db.batch([
       db
         .select({ email: contacts.email })
         .from(contacts)

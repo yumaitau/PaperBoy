@@ -409,7 +409,9 @@ function errorResult(error: unknown) {
         ? "No audience with that ID exists in this organization."
         : error.code === "MEMBERSHIP_REQUIRED"
           ? "Create a new API key from a current organization owner or admin."
-          : "The audience has no active subscribed contacts.";
+          : error.code === "AUDIENCE_EMPTY"
+            ? "The audience has no active subscribed contacts."
+            : error.issues[0]?.message ?? "Check the audience fields.";
   } else if (error instanceof UnsubscribeConfigurationError) {
     message = "The operator must configure PAPERBOY_UNSUBSCRIBE_SIGNING_KEY before sending broadcasts.";
   } else {

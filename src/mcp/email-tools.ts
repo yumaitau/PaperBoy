@@ -232,7 +232,7 @@ const headers = z
   // Custom checks are not emitted as JSON Schema constraints.
   .meta({ maxProperties: MAX_HEADERS })
   .optional();
-const scheduledAt = z.string().datetime({ offset: true }).optional();
+const scheduledAt = z.iso.datetime({ offset: true }).optional();
 
 const templateData = z.record(z.string(), z.unknown());
 const recipientLimitDescription =
@@ -522,16 +522,29 @@ function errorDetails(error: unknown) {
       };
     }
   } else if (error instanceof DomainError) {
-    details = {
-      code:
-        error.code === "INVALID_DOMAIN"
-          ? "invalid_from_domain"
-          : "domain_not_verified",
-      message:
-        error.code === "INVALID_DOMAIN"
-          ? "The From address must use a valid sending domain."
-          : "Verify the From domain before sending with a live API key.",
-    };
+    details =
+      error.code === "INVALID_DOMAIN"
+        ? {
+            code: "invalid_from_domain",
+            message: "The From address must use a valid sending domain.",
+          }
+        : error.code === "MEMBERSHIP_REQUIRED"
+          ? {
+              code: "membership_required",
+              message:
+                "Create a new API key from a current organization member.",
+            }
+          : error.code === "DNS_CONFIGURATION_INVALID"
+            ? {
+                code: "dns_configuration_invalid",
+                message:
+                  "The PaperBoy operator must correct PAPERBOY_SPF_RECORD.",
+              }
+            : {
+                code: "domain_not_verified",
+                message:
+                  "Verify the From domain before sending with a live API key.",
+              };
   } else if (error instanceof AttachmentStorageError) {
     details = {
       code: "attachment_storage_unavailable",
@@ -925,6 +938,22 @@ export function registerPaperBoyEmailTools(input: {
     },
   );
 
+  const metricsInputSchema = z
+    .object({
+      broadcastId: z.string().max(4000).optional(),
+      dimensions: z.string().max(200).optional(),
+      domainId: z.string().max(4000).optional(),
+      emailId: z.string().max(4000).optional(),
+      endDate: z.string().max(64).optional(),
+      granularity: z
+        .enum(["hourly", "daily", "weekly", "monthly"])
+        .optional(),
+      metrics: z.string().max(200).optional(),
+      startDate: z.string().max(64).optional(),
+      timezone: z.string().max(100).optional(),
+    })
+    .strict();
+
   input.server.registerTool(
     PAPERBOY_EMAIL_MCP_TOOL_NAMES[5],
     {
@@ -935,27 +964,12 @@ export function registerPaperBoyEmailTools(input: {
         readOnlyHint: true,
       },
       description: PAPERBOY_EMAIL_MCP_TOOL_DEFINITIONS[5].description,
-      inputSchema: z
-        .object({
-          broadcastId: z.string().max(4000).optional(),
-          dimensions: z.string().max(200).optional(),
-          domainId: z.string().max(4000).optional(),
-          emailId: z.string().max(4000).optional(),
-          endDate: z.string().max(64).optional(),
-          granularity: z
-            .enum(["hourly", "daily", "weekly", "monthly"])
-            .optional(),
-          metrics: z.string().max(200).optional(),
-          startDate: z.string().max(64).optional(),
-          timezone: z.string().max(100).optional(),
-        })
-        .strict(),
+      inputSchema: metricsInputSchema,
       outputSchema: metricsOutputSchema,
       title: "Get PaperBoy email metrics",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
-     
-    async (args: any) => {
+    async (args: z.infer<typeof metricsInputSchema>) => {
       const principal = await input.authorize();
       if (!principal) return unauthorizedResult();
 
@@ -972,7 +986,7 @@ export function registerPaperBoyEmailTools(input: {
           timezone: "timezone",
         };
         const query: Record<string, string> = {};
-        for (const [key, value] of Object.entries(args ?? {})) {
+        for (const [key, value] of Object.entries(args)) {
           const mappedKey = Object.hasOwn(keyMap, key)
             ? keyMap[key]
             : undefined;

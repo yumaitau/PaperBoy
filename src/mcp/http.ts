@@ -43,9 +43,12 @@ function principalFromRequestContext(
 
   if (
     (principal.actorUserId !== null &&
-      typeof principal.actorUserId !== "string") ||
+      (typeof principal.actorUserId !== "string" ||
+        principal.actorUserId.length === 0)) ||
     typeof principal.apiKeyId !== "string" ||
+    principal.apiKeyId.length === 0 ||
     typeof principal.orgId !== "string" ||
+    principal.orgId.length === 0 ||
     !isApiKeyEnvironment(principal.environment) ||
     !(
       principal.scopes === null ||

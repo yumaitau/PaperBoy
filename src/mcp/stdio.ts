@@ -77,56 +77,61 @@ async function main() {
     local.close();
   };
 
-  const principal = await authenticateApiKey(rawApiKey);
+  try {
+    const principal = await authenticateApiKey(rawApiKey);
 
-  if (!principal) {
+    if (!principal) {
+      closeLocal();
+      console.error("PaperBoy MCP could not authenticate the API key.");
+      process.exitCode = 1;
+      return;
+    }
+
+    process.once("exit", closeLocal);
+    process.once("SIGINT", () => {
+      closeLocal();
+      process.exit(0);
+    });
+    process.once("SIGTERM", () => {
+      closeLocal();
+      process.exit(0);
+    });
+
+    serveStdio(
+      () =>
+        createPaperBoyMcpServer({
+          authorize: () => authenticateApiKey(rawApiKey),
+          audiences: paperBoyMcpAudienceServices,
+          broadcasts: paperBoyMcpBroadcastServices,
+          deliveries: paperBoyMcpDeliveryServices,
+          domains: paperBoyMcpDomainServices,
+          emails: paperBoyMcpEmailServices,
+          feedback: paperBoyMcpFeedbackServices,
+          findOrganization: findOrganizationById,
+          invitations: paperBoyMcpInvitationServices,
+          openTracking: paperBoyMcpOpenTrackingServices,
+          outboundProviders: paperBoyMcpOutboundProviderServices,
+          rateLimits: paperBoyMcpRateLimitServices,
+          suppressions: paperBoyMcpSuppressionServices,
+          templates: paperBoyMcpTemplateServices,
+          webhooks: paperBoyMcpWebhookServices,
+          apiKeys: paperBoyMcpApiKeyServices,
+          segments: paperBoyMcpSegmentServices,
+          events: paperBoyMcpEventServices,
+          automations: paperBoyMcpAutomationServices,
+          logs: paperBoyMcpLogServices,
+        }),
+      {
+        onerror: () =>
+          console.error("PaperBoy MCP encountered a protocol error."),
+      },
+    );
+
+    console.error("PaperBoy MCP ready on stdio.");
+  } catch (error) {
     closeLocal();
-    console.error("PaperBoy MCP could not authenticate the API key.");
-    process.exitCode = 1;
-    return;
+    throw error;
   }
-
-  process.once("exit", closeLocal);
-  process.once("SIGINT", () => {
-    closeLocal();
-    process.exit(0);
-  });
-  process.once("SIGTERM", () => {
-    closeLocal();
-    process.exit(0);
-  });
-
-  serveStdio(
-    () =>
-      createPaperBoyMcpServer({
-        authorize: () => authenticateApiKey(rawApiKey),
-        audiences: paperBoyMcpAudienceServices,
-        broadcasts: paperBoyMcpBroadcastServices,
-        deliveries: paperBoyMcpDeliveryServices,
-        domains: paperBoyMcpDomainServices,
-        emails: paperBoyMcpEmailServices,
-        feedback: paperBoyMcpFeedbackServices,
-        findOrganization: findOrganizationById,
-        invitations: paperBoyMcpInvitationServices,
-        openTracking: paperBoyMcpOpenTrackingServices,
-        outboundProviders: paperBoyMcpOutboundProviderServices,
-        rateLimits: paperBoyMcpRateLimitServices,
-        suppressions: paperBoyMcpSuppressionServices,
-        templates: paperBoyMcpTemplateServices,
-        webhooks: paperBoyMcpWebhookServices,
-        apiKeys: paperBoyMcpApiKeyServices,
-        segments: paperBoyMcpSegmentServices,
-        events: paperBoyMcpEventServices,
-        automations: paperBoyMcpAutomationServices,
-        logs: paperBoyMcpLogServices,
-      }),
-    {
-      onerror: () =>
-        console.error("PaperBoy MCP encountered a protocol error."),
-    },
-  );
-
-  console.error("PaperBoy MCP ready on stdio.");
 }
 
 void main().catch(() => {

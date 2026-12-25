@@ -116,9 +116,32 @@ const sendOutput = z.object({ ...metadataSchema, occurrence: occurrenceSchema })
 
 const identifierInput = z.object({ identifier: z.string().min(1).max(254) }).strict();
 const schemaInput = z
-  .record(z.string(), z.enum(["string", "number", "boolean", "date"]))
+  .record(
+    z.string().regex(/^[A-Za-z0-9_]{1,50}$/),
+    z.enum(["string", "number", "boolean", "date"]),
+  )
+  .refine((value) => Object.keys(value).length <= 100, {
+    message: "Provide at most 100 event schema fields.",
+  })
+  .meta({ maxProperties: 100 })
   .nullable()
   .optional();
+
+const sendEventInput = z
+  .object({
+    contactId: z.string().uuid().optional(),
+    email: z.string().min(3).max(254).optional(),
+    event: z.string().min(1).max(120),
+    payload: z.record(z.string().min(1).max(128), z.unknown()).optional(),
+  })
+  .strict()
+  .refine(
+    (value) => Boolean(value.contactId) !== Boolean(value.email),
+    {
+      message: "Provide exactly one of contactId or email.",
+      path: ["contactId"],
+    },
+  );
 
 function serializeDefinition(record: EventDefinitionRecord) {
   return {
@@ -378,27 +401,12 @@ export function registerPaperBoyEventTools(input: {
         readOnlyHint: false,
       },
       description: PAPERBOY_EVENT_MCP_TOOL_DEFINITIONS[5].description,
-      inputSchema: z
-        .object({
-          contactId: z.string().uuid().optional(),
-          email: z.string().min(3).max(254).optional(),
-          event: z.string().min(1).max(120),
-          payload: z.record(z.string(), z.unknown()).optional(),
-        })
-        .strict()
-        .refine(
-          (value) => Boolean(value.contactId) !== Boolean(value.email),
-          {
-            message: "Provide exactly one of contactId or email.",
-            path: ["contactId"],
-          },
-        ),
+      inputSchema: sendEventInput,
       outputSchema: sendOutput,
       title: "Send PaperBoy event",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
-     
-    async (args: any) => {
+    async (args: z.infer<typeof sendEventInput>) => {
       const principal = await input.authorize();
       if (!principal) return unauthorizedResult();
 

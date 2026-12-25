@@ -294,7 +294,10 @@ export function registerPaperBoySuppressionTools(input: {
       },
       description: PAPERBOY_SUPPRESSION_MCP_TOOL_DEFINITIONS[2].description,
       inputSchema: z
-        .object({ email: z.email(), reason: suppressionReasonSchema.optional() })
+        .object({
+          email: z.email().max(254),
+          reason: suppressionReasonSchema.optional(),
+        })
         .strict(),
       outputSchema: itemOutputSchema,
       title: "Create a PaperBoy suppression",
@@ -327,7 +330,7 @@ export function registerPaperBoySuppressionTools(input: {
       description: PAPERBOY_SUPPRESSION_MCP_TOOL_DEFINITIONS[3].description,
       inputSchema: z
         .object({
-          email: z.email().optional(),
+          email: z.email().max(254).optional(),
           reason: suppressionReasonSchema.optional(),
           suppressionId: suppressionIdSchema,
         })

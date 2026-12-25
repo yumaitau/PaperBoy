@@ -4,7 +4,9 @@ import test from "node:test";
 import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { ApiKeyError } from "../src/lib/api-keys.ts";
+import { AudienceError } from "../src/lib/audience-core.ts";
 import { AuthorizationError } from "../src/lib/authorization.ts";
+import { DomainError } from "../src/lib/domain-core.ts";
 import {
   DNS_OPERATOR_GUIDE,
 } from "../src/lib/dns-operator-guide.ts";
@@ -3558,6 +3560,70 @@ test("MCP tools surface domain-specific errors and accept multi-broadcast metric
         name: "paperboy_update_template",
       });
       assert.equal(reactOnlyTemplateUpdate.isError, undefined);
+    },
+  );
+});
+
+test("MCP tools enforce scope before base64 decode and map domain/audience errors accurately", async () => {
+  await withClient(
+    dependencies({
+      authorize: async () => ({
+        ...firstPrincipal,
+        scopes: ["messages.read"],
+      }),
+      broadcasts: broadcastServices({
+        create: async () => {
+          throw new AudienceError("VALIDATION_ERROR", [
+            { field: "audience_id", message: "Audience ID must be a valid UUID." },
+          ]);
+        },
+      }),
+      emails: emailServices({
+        queue: async () => {
+          throw new DomainError("MEMBERSHIP_REQUIRED");
+        },
+      }),
+    }),
+    async (client) => {
+      // Under-scoped key gets role/scope denial instead of base64 validation error.
+      const feedbackDenied = await client.callTool({
+        arguments: { rawReportBase64: "!!!not-base64!!!" },
+        name: "paperboy_ingest_feedback",
+      });
+      assert.equal(feedbackDenied.isError, true);
+      assert.match(feedbackDenied.content[0].text, /does not allow feedback ingestion/i);
+
+      // DomainError MEMBERSHIP_REQUIRED does not report domain_not_verified.
+      const sendMembershipError = await client.callTool({
+        arguments: {
+          from: "sender@example.com",
+          subject: "Hello",
+          text: "Hi",
+          to: "reader@example.net",
+        },
+        name: "paperboy_send_email",
+      });
+      assert.equal(sendMembershipError.isError, true);
+      assert.match(
+        sendMembershipError.content[0].text,
+        /current organization member/i,
+      );
+
+      // AudienceError VALIDATION_ERROR surfaces its issue instead of AUDIENCE_EMPTY copy.
+      const broadcastAudienceValidation = await client.callTool({
+        arguments: {
+          audienceId: firstAudience.id,
+          from: "sender@example.com",
+          name: "Edition",
+          templateId: firstTemplate.id,
+        },
+        name: "paperboy_create_broadcast",
+      });
+      assert.equal(broadcastAudienceValidation.isError, true);
+      assert.match(
+        broadcastAudienceValidation.content[0].text,
+        /Audience ID must be a valid UUID/i,
+      );
     },
   );
 });

@@ -271,9 +271,13 @@ function errorResult(error: unknown) {
         message =
           "Wait for the in-progress webhook delivery to finish before replaying it.";
         break;
-      default:
+      case "CONFIGURATION_INVALID":
+      case "SECRET_UNAVAILABLE":
         message =
           "Webhook secret encryption is unavailable. Ask the operator to check PAPERBOY_WEBHOOK_ENCRYPTION_KEY.";
+        break;
+      default:
+        message = "The webhook operation failed.";
     }
   } else {
     console.error("PaperBoy MCP webhook operation failed.");

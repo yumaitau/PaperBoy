@@ -455,9 +455,14 @@ const topicUpdateInput = z
     },
   );
 
+const fallbackValueInput = z.union([
+  z.string().max(1000),
+  z.number().finite(),
+]);
+
 const propertyInput = z
   .object({
-    fallbackValue: z.union([z.string(), z.number()]).nullable().optional(),
+    fallbackValue: fallbackValueInput.nullable().optional(),
     key: z.string().regex(/^[A-Za-z0-9_]{1,50}$/),
     type: z.enum(["string", "number"]),
   })
@@ -465,7 +470,7 @@ const propertyInput = z
 
 const propertyUpdateInput = z
   .object({
-    fallbackValue: z.union([z.string(), z.number()]).nullable(),
+    fallbackValue: fallbackValueInput.nullable(),
     propertyId: z.string().uuid(),
   })
   .strict();
@@ -478,14 +483,17 @@ const topicRef = z
   })
   .strict();
 
+const contactPropertiesInput = z.record(
+  z.string().min(1).max(64),
+  z.union([z.string().max(4000), z.number().finite(), z.boolean()]),
+);
+
 const contactInput = z
   .object({
     email: z.string().min(3).max(254),
     firstName: z.string().min(1).max(200).nullable().optional(),
     lastName: z.string().min(1).max(200).nullable().optional(),
-    properties: z
-      .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
-      .optional(),
+    properties: contactPropertiesInput.optional(),
     segments: z.array(segmentRef).max(100).optional(),
     topics: z.array(topicRef).max(100).optional(),
     unsubscribed: z.boolean().optional(),
@@ -498,9 +506,7 @@ const contactUpdateInput = z
     email: z.string().min(3).max(254).optional(),
     firstName: z.string().min(1).max(200).nullable().optional(),
     lastName: z.string().min(1).max(200).nullable().optional(),
-    properties: z
-      .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
-      .optional(),
+    properties: contactPropertiesInput.optional(),
     unsubscribed: z.boolean().optional(),
   })
   .strict()
@@ -523,7 +529,9 @@ const contactTopicsUpdateInput = z
 
 const importInput = z
   .object({
-    columnMap: z.record(z.string(), z.string()).optional(),
+    columnMap: z
+      .record(z.string().min(1).max(64), z.string().min(1).max(200))
+      .optional(),
     csv: z.string().min(1).max(1024 * 1024),
     fileName: z.string().min(1).max(254).nullable().optional(),
     onConflict: z.enum(["skip", "upsert"]).default("skip"),
@@ -674,359 +682,17 @@ export function registerPaperBoySegmentTools(input: {
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
   });
 
-  const registrations: [
-    (typeof PAPERBOY_SEGMENT_MCP_TOOL_NAMES)[number],
-    string,
-    { destructive: boolean; readOnly: boolean },
-    z.ZodType,
-    z.ZodType,
-    (
+  function register<Schema extends z.ZodType>(
+    name: (typeof PAPERBOY_SEGMENT_MCP_TOOL_NAMES)[number],
+    title: string,
+    flags: { destructive: boolean; readOnly: boolean },
+    inputSchema: Schema,
+    outputSchema: z.ZodType,
+    run: (
       principal: ApiKeyPrincipal,
-       
-      args: any,
+      args: z.infer<Schema>,
     ) => Promise<Record<string, unknown>>,
-  ][] = [
-    [
-      PAPERBOY_SEGMENT_MCP_TOOL_NAMES[0],
-      "List PaperBoy segments",
-      { destructive: false, readOnly: true },
-      z.object({}).strict(),
-      segmentListOutput,
-      async (principal) => ({
-        segments: (await input.services.listSegments(principal)).map(serializeSegment),
-      }),
-    ],
-    [
-      PAPERBOY_SEGMENT_MCP_TOOL_NAMES[1],
-      "Create a PaperBoy segment",
-      { destructive: false, readOnly: false },
-      nameInput,
-      segmentResponseOutput,
-      async (principal, args) => ({
-        segment: serializeSegment(await input.services.createSegment(principal, args)),
-      }),
-    ],
-    [
-      PAPERBOY_SEGMENT_MCP_TOOL_NAMES[2],
-      "Get a PaperBoy segment",
-      { destructive: false, readOnly: true },
-      segmentIdInput,
-      segmentResponseOutput,
-      async (principal, args) => ({
-        segment: serializeSegment(
-          await input.services.getSegment(principal, args.segmentId),
-        ),
-      }),
-    ],
-    [
-      PAPERBOY_SEGMENT_MCP_TOOL_NAMES[3],
-      "Update a PaperBoy segment",
-      { destructive: false, readOnly: false },
-      nameInput.extend({ segmentId: z.string().uuid() }).strict(),
-      segmentResponseOutput,
-      async (principal, args) => ({
-        segment: serializeSegment(
-          await input.services.updateSegment(principal, args.segmentId, {
-            name: args.name,
-          }),
-        ),
-      }),
-    ],
-    [
-      PAPERBOY_SEGMENT_MCP_TOOL_NAMES[4],
-      "Delete a PaperBoy segment",
-      { destructive: true, readOnly: false },
-      segmentIdInput,
-      deleteOutput,
-      async (principal, args) => {
-        await input.services.deleteSegment(principal, args.segmentId);
-        return { deleted: true as const, id: args.segmentId };
-      },
-    ],
-    [
-      PAPERBOY_SEGMENT_MCP_TOOL_NAMES[5],
-      "List PaperBoy topics",
-      { destructive: false, readOnly: true },
-      z.object({}).strict(),
-      topicListOutput,
-      async (principal) => ({
-        topics: (await input.services.listTopics(principal)).map(serializeTopic),
-      }),
-    ],
-    [
-      PAPERBOY_SEGMENT_MCP_TOOL_NAMES[6],
-      "Create a PaperBoy topic",
-      { destructive: false, readOnly: false },
-      topicInput,
-      topicResponseOutput,
-      async (principal, args) => ({
-        topic: serializeTopic(await input.services.createTopic(principal, args)),
-      }),
-    ],
-    [
-      PAPERBOY_SEGMENT_MCP_TOOL_NAMES[7],
-      "Get a PaperBoy topic",
-      { destructive: false, readOnly: true },
-      topicIdInput,
-      topicResponseOutput,
-      async (principal, args) => ({
-        topic: serializeTopic(await input.services.getTopic(principal, args.topicId)),
-      }),
-    ],
-    [
-      PAPERBOY_SEGMENT_MCP_TOOL_NAMES[8],
-      "Update a PaperBoy topic",
-      { destructive: false, readOnly: false },
-      topicUpdateInput,
-      topicResponseOutput,
-      async (principal, args) => {
-        const { topicId, ...payload } = args;
-        return {
-          topic: serializeTopic(
-            await input.services.updateTopic(principal, topicId, payload),
-          ),
-        };
-      },
-    ],
-    [
-      PAPERBOY_SEGMENT_MCP_TOOL_NAMES[9],
-      "Delete a PaperBoy topic",
-      { destructive: true, readOnly: false },
-      topicIdInput,
-      deleteOutput,
-      async (principal, args) => {
-        await input.services.deleteTopic(principal, args.topicId);
-        return { deleted: true as const, id: args.topicId };
-      },
-    ],
-    [
-      PAPERBOY_SEGMENT_MCP_TOOL_NAMES[10],
-      "List PaperBoy contact properties",
-      { destructive: false, readOnly: true },
-      z.object({}).strict(),
-      propertyListOutput,
-      async (principal) => ({
-        contactProperties: (await input.services.listContactProperties(principal)).map(
-          serializeProperty,
-        ),
-      }),
-    ],
-    [
-      PAPERBOY_SEGMENT_MCP_TOOL_NAMES[11],
-      "Create a PaperBoy contact property",
-      { destructive: false, readOnly: false },
-      propertyInput,
-      propertyResponseOutput,
-      async (principal, args) => ({
-        contactProperty: serializeProperty(
-          await input.services.createContactProperty(principal, args),
-        ),
-      }),
-    ],
-    [
-      PAPERBOY_SEGMENT_MCP_TOOL_NAMES[12],
-      "Get a PaperBoy contact property",
-      { destructive: false, readOnly: true },
-      propertyIdInput,
-      propertyResponseOutput,
-      async (principal, args) => ({
-        contactProperty: serializeProperty(
-          await input.services.getContactProperty(principal, args.propertyId),
-        ),
-      }),
-    ],
-    [
-      PAPERBOY_SEGMENT_MCP_TOOL_NAMES[13],
-      "Update a PaperBoy contact property",
-      { destructive: false, readOnly: false },
-      propertyUpdateInput,
-      propertyResponseOutput,
-      async (principal, args) => ({
-        contactProperty: serializeProperty(
-          await input.services.updateContactProperty(
-            principal,
-            args.propertyId,
-            { fallbackValue: args.fallbackValue },
-          ),
-        ),
-      }),
-    ],
-    [
-      PAPERBOY_SEGMENT_MCP_TOOL_NAMES[14],
-      "Delete a PaperBoy contact property",
-      { destructive: true, readOnly: false },
-      propertyIdInput,
-      deleteOutput,
-      async (principal, args) => {
-        await input.services.deleteContactProperty(principal, args.propertyId);
-        return { deleted: true as const, id: args.propertyId };
-      },
-    ],
-    [
-      PAPERBOY_SEGMENT_MCP_TOOL_NAMES[15],
-      "List PaperBoy contacts",
-      { destructive: false, readOnly: true },
-      z.object({ limit: z.number().int().min(1).max(100).optional(), segmentId: z.string().uuid().optional() }).strict(),
-      contactListOutput,
-      async (principal, args) => ({
-        contacts: (await input.services.listContacts(principal, args)).map(serializeContact),
-      }),
-    ],
-    [
-      PAPERBOY_SEGMENT_MCP_TOOL_NAMES[16],
-      "Create a PaperBoy contact",
-      { destructive: false, readOnly: false },
-      contactInput,
-      contactResponseOutput,
-      async (principal, args) => ({
-        contact: serializeContact(await input.services.createContact(principal, args)),
-      }),
-    ],
-    [
-      PAPERBOY_SEGMENT_MCP_TOOL_NAMES[17],
-      "Get a PaperBoy contact",
-      { destructive: false, readOnly: true },
-      contactIdInput,
-      contactResponseOutput,
-      async (principal, args) => ({
-        contact: serializeContact(
-          await input.services.getContact(principal, args.contactId),
-        ),
-      }),
-    ],
-    [
-      PAPERBOY_SEGMENT_MCP_TOOL_NAMES[18],
-      "Update a PaperBoy contact",
-      { destructive: false, readOnly: false },
-      contactUpdateInput,
-      contactResponseOutput,
-      async (principal, args) => {
-        const { contactId, ...payload } = args;
-        return {
-          contact: serializeContact(
-            await input.services.updateContact(principal, contactId, payload),
-          ),
-        };
-      },
-    ],
-    [
-      PAPERBOY_SEGMENT_MCP_TOOL_NAMES[19],
-      "Delete a PaperBoy contact",
-      { destructive: true, readOnly: false },
-      contactIdInput,
-      deleteOutput,
-      async (principal, args) => {
-        await input.services.deleteContact(principal, args.contactId);
-        return { deleted: true as const, id: args.contactId };
-      },
-    ],
-    [
-      PAPERBOY_SEGMENT_MCP_TOOL_NAMES[20],
-      "List a contact's segments",
-      { destructive: false, readOnly: true },
-      contactIdInput,
-      contactSegmentsOutput,
-      async (principal, args) => {
-        const contact = await input.services.getContact(principal, args.contactId);
-        return { contactId: contact.id, segments: contact.segments };
-      },
-    ],
-    [
-      PAPERBOY_SEGMENT_MCP_TOOL_NAMES[21],
-      "Add a contact to a segment",
-      { destructive: false, readOnly: false },
-      contactIdInput.extend({ segmentId: z.string().uuid() }).strict(),
-      contactResponseOutput,
-      async (principal, args) => ({
-        contact: serializeContact(
-          await input.services.addContactToSegment(
-            principal,
-            args.contactId,
-            args.segmentId,
-          ),
-        ),
-      }),
-    ],
-    [
-      PAPERBOY_SEGMENT_MCP_TOOL_NAMES[22],
-      "Remove a contact from a segment",
-      { destructive: false, readOnly: false },
-      contactIdInput.extend({ segmentId: z.string().uuid() }).strict(),
-      contactResponseOutput,
-      async (principal, args) => ({
-        contact: serializeContact(
-          await input.services.removeContactFromSegment(
-            principal,
-            args.contactId,
-            args.segmentId,
-          ),
-        ),
-      }),
-    ],
-    [
-      PAPERBOY_SEGMENT_MCP_TOOL_NAMES[23],
-      "List a contact's topics",
-      { destructive: false, readOnly: true },
-      contactIdInput,
-      contactTopicsOutput,
-      async (principal, args) => {
-        const contact = await input.services.getContact(principal, args.contactId);
-        return { contactId: contact.id, topics: contact.topics };
-      },
-    ],
-    [
-      PAPERBOY_SEGMENT_MCP_TOOL_NAMES[24],
-      "Update a contact's topics",
-      { destructive: false, readOnly: false },
-      contactTopicsUpdateInput,
-      contactResponseOutput,
-      async (principal, args) => ({
-        contact: serializeContact(
-          await input.services.updateContactTopics(principal, args.contactId, {
-            topics: args.topics,
-          }),
-        ),
-      }),
-    ],
-    [
-      PAPERBOY_SEGMENT_MCP_TOOL_NAMES[25],
-      "Import PaperBoy contacts",
-      { destructive: false, readOnly: false },
-      importInput,
-      importResponseOutput,
-      async (principal, args) => ({
-        contactImport: serializeImport(
-          await input.services.createContactImport(principal, args),
-        ),
-      }),
-    ],
-    [
-      PAPERBOY_SEGMENT_MCP_TOOL_NAMES[26],
-      "List PaperBoy contact imports",
-      { destructive: false, readOnly: true },
-      z.object({}).strict(),
-      importListOutput,
-      async (principal) => ({
-        contactImports: (await input.services.listContactImports(principal)).map(
-          serializeImport,
-        ),
-      }),
-    ],
-    [
-      PAPERBOY_SEGMENT_MCP_TOOL_NAMES[27],
-      "Get a PaperBoy contact import",
-      { destructive: false, readOnly: true },
-      importIdInput,
-      importResponseOutput,
-      async (principal, args) => ({
-        contactImport: serializeImport(
-          await input.services.getContactImport(principal, args.importId),
-        ),
-      }),
-    ],
-  ];
-
-  for (const [name, title, flags, inputSchema, outputSchema, run] of registrations) {
+  ) {
     const definition = PAPERBOY_SEGMENT_MCP_TOOL_DEFINITIONS.find(
       (entry) => entry.name === name,
     );
@@ -1041,22 +707,368 @@ export function registerPaperBoySegmentTools(input: {
           readOnlyHint: flags.readOnly,
         },
         description: definition?.description ?? title,
-        inputSchema,
+        inputSchema: inputSchema as z.ZodType,
         outputSchema,
         title,
         _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
       },
-       
-      async (args: any) => {
+      async (args: unknown) => {
         const account = await input.authorize();
         if (!account) return unauthorizedResult();
 
         try {
-          return successResult({ ...metadata(), ...(await run(account, args)) });
+          return successResult({
+            ...metadata(),
+            ...(await run(account, args as z.infer<Schema>)),
+          });
         } catch (error) {
           return errorResult(error);
         }
       },
     );
   }
+
+  register(
+    PAPERBOY_SEGMENT_MCP_TOOL_NAMES[0],
+    "List PaperBoy segments",
+    { destructive: false, readOnly: true },
+    z.object({}).strict(),
+    segmentListOutput,
+    async (principal) => ({
+      segments: (await input.services.listSegments(principal)).map(serializeSegment),
+    }),
+  );
+  register(
+    PAPERBOY_SEGMENT_MCP_TOOL_NAMES[1],
+    "Create a PaperBoy segment",
+    { destructive: false, readOnly: false },
+    nameInput,
+    segmentResponseOutput,
+    async (principal, args) => ({
+      segment: serializeSegment(await input.services.createSegment(principal, args)),
+    }),
+  );
+  register(
+    PAPERBOY_SEGMENT_MCP_TOOL_NAMES[2],
+    "Get a PaperBoy segment",
+    { destructive: false, readOnly: true },
+    segmentIdInput,
+    segmentResponseOutput,
+    async (principal, args) => ({
+      segment: serializeSegment(
+        await input.services.getSegment(principal, args.segmentId),
+      ),
+    }),
+  );
+  register(
+    PAPERBOY_SEGMENT_MCP_TOOL_NAMES[3],
+    "Update a PaperBoy segment",
+    { destructive: false, readOnly: false },
+    nameInput.extend({ segmentId: z.string().uuid() }).strict(),
+    segmentResponseOutput,
+    async (principal, args) => ({
+      segment: serializeSegment(
+        await input.services.updateSegment(principal, args.segmentId, {
+          name: args.name,
+        }),
+      ),
+    }),
+  );
+  register(
+    PAPERBOY_SEGMENT_MCP_TOOL_NAMES[4],
+    "Delete a PaperBoy segment",
+    { destructive: true, readOnly: false },
+    segmentIdInput,
+    deleteOutput,
+    async (principal, args) => {
+      await input.services.deleteSegment(principal, args.segmentId);
+      return { deleted: true as const, id: args.segmentId };
+    },
+  );
+  register(
+    PAPERBOY_SEGMENT_MCP_TOOL_NAMES[5],
+    "List PaperBoy topics",
+    { destructive: false, readOnly: true },
+    z.object({}).strict(),
+    topicListOutput,
+    async (principal) => ({
+      topics: (await input.services.listTopics(principal)).map(serializeTopic),
+    }),
+  );
+  register(
+    PAPERBOY_SEGMENT_MCP_TOOL_NAMES[6],
+    "Create a PaperBoy topic",
+    { destructive: false, readOnly: false },
+    topicInput,
+    topicResponseOutput,
+    async (principal, args) => ({
+      topic: serializeTopic(await input.services.createTopic(principal, args)),
+    }),
+  );
+  register(
+    PAPERBOY_SEGMENT_MCP_TOOL_NAMES[7],
+    "Get a PaperBoy topic",
+    { destructive: false, readOnly: true },
+    topicIdInput,
+    topicResponseOutput,
+    async (principal, args) => ({
+      topic: serializeTopic(await input.services.getTopic(principal, args.topicId)),
+    }),
+  );
+  register(
+    PAPERBOY_SEGMENT_MCP_TOOL_NAMES[8],
+    "Update a PaperBoy topic",
+    { destructive: false, readOnly: false },
+    topicUpdateInput,
+    topicResponseOutput,
+    async (principal, args) => {
+      const { topicId, ...payload } = args;
+      return {
+        topic: serializeTopic(
+          await input.services.updateTopic(principal, topicId, payload),
+        ),
+      };
+    },
+  );
+  register(
+    PAPERBOY_SEGMENT_MCP_TOOL_NAMES[9],
+    "Delete a PaperBoy topic",
+    { destructive: true, readOnly: false },
+    topicIdInput,
+    deleteOutput,
+    async (principal, args) => {
+      await input.services.deleteTopic(principal, args.topicId);
+      return { deleted: true as const, id: args.topicId };
+    },
+  );
+  register(
+    PAPERBOY_SEGMENT_MCP_TOOL_NAMES[10],
+    "List PaperBoy contact properties",
+    { destructive: false, readOnly: true },
+    z.object({}).strict(),
+    propertyListOutput,
+    async (principal) => ({
+      contactProperties: (await input.services.listContactProperties(principal)).map(
+        serializeProperty,
+      ),
+    }),
+  );
+  register(
+    PAPERBOY_SEGMENT_MCP_TOOL_NAMES[11],
+    "Create a PaperBoy contact property",
+    { destructive: false, readOnly: false },
+    propertyInput,
+    propertyResponseOutput,
+    async (principal, args) => ({
+      contactProperty: serializeProperty(
+        await input.services.createContactProperty(principal, args),
+      ),
+    }),
+  );
+  register(
+    PAPERBOY_SEGMENT_MCP_TOOL_NAMES[12],
+    "Get a PaperBoy contact property",
+    { destructive: false, readOnly: true },
+    propertyIdInput,
+    propertyResponseOutput,
+    async (principal, args) => ({
+      contactProperty: serializeProperty(
+        await input.services.getContactProperty(principal, args.propertyId),
+      ),
+    }),
+  );
+  register(
+    PAPERBOY_SEGMENT_MCP_TOOL_NAMES[13],
+    "Update a PaperBoy contact property",
+    { destructive: false, readOnly: false },
+    propertyUpdateInput,
+    propertyResponseOutput,
+    async (principal, args) => ({
+      contactProperty: serializeProperty(
+        await input.services.updateContactProperty(
+          principal,
+          args.propertyId,
+          { fallbackValue: args.fallbackValue },
+        ),
+      ),
+    }),
+  );
+  register(
+    PAPERBOY_SEGMENT_MCP_TOOL_NAMES[14],
+    "Delete a PaperBoy contact property",
+    { destructive: true, readOnly: false },
+    propertyIdInput,
+    deleteOutput,
+    async (principal, args) => {
+      await input.services.deleteContactProperty(principal, args.propertyId);
+      return { deleted: true as const, id: args.propertyId };
+    },
+  );
+  register(
+    PAPERBOY_SEGMENT_MCP_TOOL_NAMES[15],
+    "List PaperBoy contacts",
+    { destructive: false, readOnly: true },
+    z
+      .object({
+        limit: z.number().int().min(1).max(100).optional(),
+        segmentId: z.string().uuid().optional(),
+      })
+      .strict(),
+    contactListOutput,
+    async (principal, args) => ({
+      contacts: (await input.services.listContacts(principal, args)).map(serializeContact),
+    }),
+  );
+  register(
+    PAPERBOY_SEGMENT_MCP_TOOL_NAMES[16],
+    "Create a PaperBoy contact",
+    { destructive: false, readOnly: false },
+    contactInput,
+    contactResponseOutput,
+    async (principal, args) => ({
+      contact: serializeContact(await input.services.createContact(principal, args)),
+    }),
+  );
+  register(
+    PAPERBOY_SEGMENT_MCP_TOOL_NAMES[17],
+    "Get a PaperBoy contact",
+    { destructive: false, readOnly: true },
+    contactIdInput,
+    contactResponseOutput,
+    async (principal, args) => ({
+      contact: serializeContact(
+        await input.services.getContact(principal, args.contactId),
+      ),
+    }),
+  );
+  register(
+    PAPERBOY_SEGMENT_MCP_TOOL_NAMES[18],
+    "Update a PaperBoy contact",
+    { destructive: false, readOnly: false },
+    contactUpdateInput,
+    contactResponseOutput,
+    async (principal, args) => {
+      const { contactId, ...payload } = args;
+      return {
+        contact: serializeContact(
+          await input.services.updateContact(principal, contactId, payload),
+        ),
+      };
+    },
+  );
+  register(
+    PAPERBOY_SEGMENT_MCP_TOOL_NAMES[19],
+    "Delete a PaperBoy contact",
+    { destructive: true, readOnly: false },
+    contactIdInput,
+    deleteOutput,
+    async (principal, args) => {
+      await input.services.deleteContact(principal, args.contactId);
+      return { deleted: true as const, id: args.contactId };
+    },
+  );
+  register(
+    PAPERBOY_SEGMENT_MCP_TOOL_NAMES[20],
+    "List a contact's segments",
+    { destructive: false, readOnly: true },
+    contactIdInput,
+    contactSegmentsOutput,
+    async (principal, args) => {
+      const contact = await input.services.getContact(principal, args.contactId);
+      return { contactId: contact.id, segments: contact.segments };
+    },
+  );
+  register(
+    PAPERBOY_SEGMENT_MCP_TOOL_NAMES[21],
+    "Add a contact to a segment",
+    { destructive: false, readOnly: false },
+    contactIdInput.extend({ segmentId: z.string().uuid() }).strict(),
+    contactResponseOutput,
+    async (principal, args) => ({
+      contact: serializeContact(
+        await input.services.addContactToSegment(
+          principal,
+          args.contactId,
+          args.segmentId,
+        ),
+      ),
+    }),
+  );
+  register(
+    PAPERBOY_SEGMENT_MCP_TOOL_NAMES[22],
+    "Remove a contact from a segment",
+    { destructive: false, readOnly: false },
+    contactIdInput.extend({ segmentId: z.string().uuid() }).strict(),
+    contactResponseOutput,
+    async (principal, args) => ({
+      contact: serializeContact(
+        await input.services.removeContactFromSegment(
+          principal,
+          args.contactId,
+          args.segmentId,
+        ),
+      ),
+    }),
+  );
+  register(
+    PAPERBOY_SEGMENT_MCP_TOOL_NAMES[23],
+    "List a contact's topics",
+    { destructive: false, readOnly: true },
+    contactIdInput,
+    contactTopicsOutput,
+    async (principal, args) => {
+      const contact = await input.services.getContact(principal, args.contactId);
+      return { contactId: contact.id, topics: contact.topics };
+    },
+  );
+  register(
+    PAPERBOY_SEGMENT_MCP_TOOL_NAMES[24],
+    "Update a contact's topics",
+    { destructive: false, readOnly: false },
+    contactTopicsUpdateInput,
+    contactResponseOutput,
+    async (principal, args) => ({
+      contact: serializeContact(
+        await input.services.updateContactTopics(principal, args.contactId, {
+          topics: args.topics,
+        }),
+      ),
+    }),
+  );
+  register(
+    PAPERBOY_SEGMENT_MCP_TOOL_NAMES[25],
+    "Import PaperBoy contacts",
+    { destructive: false, readOnly: false },
+    importInput,
+    importResponseOutput,
+    async (principal, args) => ({
+      contactImport: serializeImport(
+        await input.services.createContactImport(principal, args),
+      ),
+    }),
+  );
+  register(
+    PAPERBOY_SEGMENT_MCP_TOOL_NAMES[26],
+    "List PaperBoy contact imports",
+    { destructive: false, readOnly: true },
+    z.object({}).strict(),
+    importListOutput,
+    async (principal) => ({
+      contactImports: (await input.services.listContactImports(principal)).map(
+        serializeImport,
+      ),
+    }),
+  );
+  register(
+    PAPERBOY_SEGMENT_MCP_TOOL_NAMES[27],
+    "Get a PaperBoy contact import",
+    { destructive: false, readOnly: true },
+    importIdInput,
+    importResponseOutput,
+    async (principal, args) => ({
+      contactImport: serializeImport(
+        await input.services.getContactImport(principal, args.importId),
+      ),
+    }),
+  );
 }

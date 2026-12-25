@@ -316,8 +316,7 @@ export function registerPaperBoyAutomationTools(input: {
       title: "Create PaperBoy automation",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
-     
-    async (args: any) => {
+    async (args: z.infer<typeof automationInput>) => {
       const principal = await input.authorize();
       if (!principal) return unauthorizedResult();
 
@@ -379,8 +378,7 @@ export function registerPaperBoyAutomationTools(input: {
       title: "Update PaperBoy automation",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
-     
-    async ({ automationId, ...payload }: any) => {
+    async ({ automationId, ...payload }: z.infer<typeof automationUpdateInput>) => {
       const principal = await input.authorize();
       if (!principal) return unauthorizedResult();
 
