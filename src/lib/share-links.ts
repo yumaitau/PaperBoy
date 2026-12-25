@@ -208,7 +208,7 @@ export function parseShareExpiry(value: unknown): number | null {
     return MAX_SHARE_TTL_SECONDS;
   }
 
-  if (typeof value !== "string") return null;
+  if (typeof value !== "string" || value.length > 64) return null;
   const match = DURATION_PATTERN.exec(value);
   if (!match) return null;
 

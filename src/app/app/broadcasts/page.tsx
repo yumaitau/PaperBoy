@@ -38,6 +38,7 @@ const errorMessages: Record<string, string> = {
   "template-not-found": "That template is no longer available.",
   "template-not-published": "Publish the template before using it in a broadcast.",
   "unsubscribe-unavailable": "Public unsubscribe signing is not configured.",
+  unexpected: "That broadcast action could not be completed. Try again.",
   validation: "Check the broadcast name, sender, audience, template, and schedule.",
 };
 

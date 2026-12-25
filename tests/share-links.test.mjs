@@ -89,6 +89,7 @@ test("share expiry parsing caps at 48 hours", () => {
   assert.equal(parseShareExpiry("3 days"), 48 * 60 * 60);
   assert.equal(parseShareExpiry("10s"), null);
   assert.equal(parseShareExpiry("soon"), null);
+  assert.equal(parseShareExpiry(`${" ".repeat(100)}10m`), null);
 });
 
 test("metrics queries default sanely and reject bad combinations", () => {

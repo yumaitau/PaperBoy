@@ -69,7 +69,8 @@ function domainErrorMessage(error: unknown): string {
     return "That DKIM action could not be completed.";
   }
 
-  throw error;
+  console.error("PaperBoy console domain action failed.");
+  return "That domain action could not be completed. Try again.";
 }
 
 function formString(formData: FormData, key: string): string {
@@ -243,7 +244,8 @@ export async function updateDomainClickTrackingAction(formData: FormData) {
       );
     }
 
-    throw error;
+    console.error("PaperBoy console domain click-tracking action failed.");
+    redirect("/app/organization?error=unexpected");
   }
 
   revalidatePath("/app/domains");

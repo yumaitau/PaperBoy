@@ -64,6 +64,7 @@ const EDIT_ERROR_MESSAGES: Record<string, string> = {
   "invalid-schedule": "Type one unambiguous future date and time.",
   "invalid-transition": "This broadcast can no longer be edited.",
   "not-found": "That broadcast is no longer available.",
+  unexpected: "That broadcast update could not be completed. Try again.",
   validation: "Check the sender address, subject, HTML body, and schedule.",
 };
 

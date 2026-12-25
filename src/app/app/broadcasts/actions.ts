@@ -72,7 +72,8 @@ function errorCode(error: unknown): string {
     return error.code === "VALIDATION_ERROR" ? "validation" : "forbidden";
   }
 
-  throw error;
+  console.error("PaperBoy console broadcast action failed.");
+  return "unexpected";
 }
 
 function formString(formData: FormData, key: string): string {
@@ -293,7 +294,8 @@ function testSendErrorMessage(error: unknown): string {
     return providerConfigurationErrorMessage(error);
   }
 
-  throw error;
+  console.error("PaperBoy console broadcast test send failed.");
+  return "The test email could not be queued. Try again.";
 }
 
 export async function sendBroadcastTestEmailAction(

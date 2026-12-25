@@ -12,7 +12,11 @@ export function attachmentDownloadResponse(attachment: {
   contentType: string;
   filename: string;
 }): Response {
-  const filename = attachment.filename.toWellFormed().replace(/[\u0000-\u001f\u007f]/g, "") || "attachment";
+  const cleaned = attachment.filename
+    .toWellFormed()
+    .replace(/[\u0000-\u001f\u007f]/g, "");
+  const filename =
+    cleaned && cleaned !== "." && cleaned !== ".." ? cleaned : "attachment";
   const fallback = filename.replace(/[^\x20-\x7e]|["\\/]/g, "_");
   const encoded = encodeURIComponent(filename).replace(
     /['()*]/g,

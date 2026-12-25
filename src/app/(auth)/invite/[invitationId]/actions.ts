@@ -29,7 +29,8 @@ export async function acceptInvitationFromLinkAction(formData: FormData) {
     if (error instanceof OrganizationError) {
       redirect(`/invite/${invitationToken}?error=unavailable`);
     }
-    throw error;
+    console.error("PaperBoy invitation acceptance failed.");
+    redirect(`/invite/${invitationToken}?error=failed`);
   }
 
   revalidatePath("/app", "layout");

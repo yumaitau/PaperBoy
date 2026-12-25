@@ -43,6 +43,11 @@ export default async function UnsubscribePage({ searchParams }: Props) {
             </p>
             <p>No sign-in is required and no further action is needed.</p>
           </>
+        ) : status === "error" ? (
+          <p className="form-error" role="alert">
+            We could not save your unsubscribe request right now. Please reopen
+            the link from your email and try again.
+          </p>
         ) : status === "invalid" || !valid ? (
           <p className="form-error" role="alert">
             This unsubscribe link is invalid or no longer available. Use the

@@ -139,8 +139,43 @@ test("console server actions and pages enforce auth, size caps, revalidation, an
   const truncated = safeConsoleErrorMessage(`${"a".repeat(299)}🚀tail`);
   assert.ok(truncated && truncated.endsWith("…") && truncated.isWellFormed());
 
-  // Unexpected errors in template preview, settings, and organization actions degrade gracefully
+  // Unexpected errors in console and public server actions degrade gracefully
+  const [templateActions, unsubscribeActions, unsubscribePage, invitePage, broadcastWorkspace] =
+    await Promise.all([
+      readFile(new URL("../src/app/app/templates/actions.ts", import.meta.url), "utf8"),
+      readFile(new URL("../src/app/unsubscribe/actions.ts", import.meta.url), "utf8"),
+      readFile(new URL("../src/app/unsubscribe/page.tsx", import.meta.url), "utf8"),
+      readFile(new URL("../src/app/(auth)/invite/[invitationId]/page.tsx", import.meta.url), "utf8"),
+      readFile(
+        new URL("../src/components/broadcasts/broadcast-preview-workspace.tsx", import.meta.url),
+        "utf8",
+      ),
+    ]);
   assert.match(previewActions, /The template preview could not be rendered\./);
   assert.match(settingsActions, /\/app\/settings\?error=save-failed/);
   assert.match(orgActions, /\/app\/organization\?error=unexpected/);
+  assert.match(orgPage, /unexpected:/);
+  assert.match(broadcastPage, /unexpected:/);
+  assert.match(broadcastWorkspace, /unexpected:/);
+  assert.match(inviteActions, /error=failed/);
+  assert.match(invitePage, /error === "failed"/);
+  assert.match(unsubscribeActions, /\/unsubscribe\?status=error/);
+  assert.match(unsubscribePage, /status === "error"/);
+  for (const [label, source] of [
+    ["domains/actions.ts", domainActions],
+    ["send/actions.ts", sendActions],
+    ["api-keys/actions.ts", apiKeyActions],
+    ["templates/actions.ts", templateActions],
+    ["audiences/actions.ts", audienceActions],
+    ["suppressions/actions.ts", suppressionActions],
+    ["broadcasts/actions.ts", broadcastActions],
+    ["invite/actions.ts", inviteActions],
+    ["unsubscribe/actions.ts", unsubscribeActions],
+  ]) {
+    assert.doesNotMatch(
+      source,
+      /\bthrow error;/,
+      `${label} must map unexpected errors gracefully instead of rethrowing raw`,
+    );
+  }
 });

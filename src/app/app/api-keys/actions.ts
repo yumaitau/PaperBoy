@@ -38,7 +38,8 @@ function apiKeyErrorMessage(error: unknown): string {
     return "That API key action is no longer available.";
   }
 
-  throw error;
+  console.error("PaperBoy console API key action failed.");
+  return "That API key action could not be completed. Try again.";
 }
 
 function formString(formData: FormData, key: string): string {

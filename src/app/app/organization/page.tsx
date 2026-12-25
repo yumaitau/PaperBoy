@@ -85,6 +85,7 @@ const errorMessages: Record<string, string> = {
     "That sending domain is no longer available in this organisation.",
   rate_limit_configuration:
     "The operator must correct the configured live and test rate-limit defaults.",
+  unexpected: "That organisation change could not be completed. Try again.",
 };
 
 const successMessages: Record<string, string> = {

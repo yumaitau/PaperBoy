@@ -97,6 +97,10 @@ export default async function InvitePage({
           <p className="form-error" role="alert">
             That invitation is no longer available.
           </p>
+        ) : error === "failed" ? (
+          <p className="form-error" role="alert">
+            That invitation could not be accepted right now. Try again.
+          </p>
         ) : null}
         <form action={acceptInvitationFromLinkAction}>
           <input name="invitationToken" type="hidden" value={invitationId} />

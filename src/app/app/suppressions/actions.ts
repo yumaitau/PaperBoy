@@ -35,7 +35,8 @@ function suppressionErrorMessage(error: unknown): string {
     }
   }
 
-  throw error;
+  console.error("PaperBoy console suppression action failed.");
+  return "That suppression action could not be completed. Try again.";
 }
 
 function errorRedirect(error: unknown): never {

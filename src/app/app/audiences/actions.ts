@@ -46,7 +46,8 @@ function message(error: unknown): string {
       default: return "That segment action is no longer available.";
     }
   }
-  throw error;
+  console.error("PaperBoy console audience action failed.");
+  return "That audience action could not be completed. Try again.";
 }
 
 const UUID_PATTERN =

@@ -63,7 +63,8 @@ function sendErrorMessage(error: unknown): string {
     return providerConfigurationErrorMessage(error);
   }
 
-  throw error;
+  console.error("PaperBoy console test send failed.");
+  return "The test email could not be queued. Try again.";
 }
 
 function errorRedirect(error: unknown): never {

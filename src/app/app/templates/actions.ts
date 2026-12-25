@@ -29,7 +29,8 @@ function templateErrorMessage(error: unknown): string {
     return "That template action is no longer available.";
   }
 
-  throw error;
+  console.error("PaperBoy console template action failed.");
+  return "That template action could not be completed. Try again.";
 }
 
 function errorRedirect(error: unknown): never {

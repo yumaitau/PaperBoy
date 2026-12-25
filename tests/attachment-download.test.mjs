@@ -27,4 +27,12 @@ test("ASCII downloads retain a readable fallback name and sanitize slashes", () 
 
   const withSlash = attachmentDownloadResponse({ bytes: new Uint8Array(), contentType: "text/plain", filename: "q1/report.txt" });
   assert.equal(withSlash.headers.get("Content-Disposition"), "attachment; filename=\"q1_report.txt\"; filename*=UTF-8''q1%2Freport.txt");
+
+  for (const dot of [".", ".."]) {
+    const dotResponse = attachmentDownloadResponse({ bytes: new Uint8Array(), contentType: "text/plain", filename: dot });
+    assert.equal(
+      dotResponse.headers.get("Content-Disposition"),
+      "attachment; filename=\"attachment\"; filename*=UTF-8''attachment",
+    );
+  }
 });
