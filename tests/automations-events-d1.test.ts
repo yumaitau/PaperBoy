@@ -652,3 +652,152 @@ test("automation and custom-event mutations commit in a single D1 batch and enfo
     deleteEventRace.restore();
   }
 });
+
+test("inbound reads batch membership in one D1 round trip and ignore spoofed Host headers when PAPERBOY_PUBLIC_URL is set", async () => {
+  const { handleGetReceivedEmailRequest } = await import("../src/lib/inbound-http");
+  const { receivedAttachmentDownloadUrl } = await import("../src/lib/message-sharing");
+  const { messageApiServices } = await import("../src/lib/message-api-services");
+  const { handleShareEmailRequest } = await import("../src/lib/message-http");
+  const orgId = crypto.randomUUID();
+  const memberId = crypto.randomUUID();
+  const adminId = crypto.randomUUID();
+  const outsiderId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [
+      { orgId, role: "member", userId: memberId },
+      { orgId, role: "admin", userId: adminId },
+    ],
+    orgs: [orgId],
+  });
+
+  const receivedEmailId = crypto.randomUUID();
+  const attachmentId = crypto.randomUUID();
+  const messageId = crypto.randomUUID();
+  await local.db.insert(receivedEmails).values({
+    contentSha256: "b".repeat(64),
+    environment: "test",
+    from: "sender@example.net",
+    id: receivedEmailId,
+    orgId,
+    subject: "Inbound batched read",
+    textBody: "hello",
+    to: ["reply@example.com"],
+  });
+  await local.db.insert(receivedEmailAttachments).values({
+    byteSize: 4,
+    contentSha256: "c".repeat(64),
+    contentType: "text/plain",
+    filename: "note.txt",
+    id: attachmentId,
+    position: 0,
+    receivedEmailId,
+    storageKey: `${orgId}/${receivedEmailId}/${attachmentId}.blob`,
+  });
+  await local.db.insert(messages).values({
+    deliveryMode: "test-sink",
+    environment: "test",
+    from: "sender@example.com",
+    id: messageId,
+    orgId,
+    outboundProvider: "test-sink",
+    sentAt: new Date(),
+    status: "sent",
+    subject: "Share origin check",
+    textBody: "Body",
+    to: ["reader@example.net"],
+  });
+
+  const principal = {
+    actorUserId: memberId,
+    apiKeyId: crypto.randomUUID(),
+    environment: "test" as const,
+    orgId,
+    scopes: null,
+  };
+  const outsiderPrincipal = {
+    ...principal,
+    actorUserId: outsiderId,
+  };
+
+  // Non-members get 403 even on malformed IDs; receivedAttachmentDownloadUrl enforces membership.
+  const deniedInvalidId = await handleGetReceivedEmailRequest(
+    new Request("https://evil.example/api/v1/received-emails/not-a-uuid"),
+    "not-a-uuid",
+    { authenticate: async () => outsiderPrincipal },
+  );
+  expect(deniedInvalidId.status).toBe(403);
+  await expect(
+    receivedAttachmentDownloadUrl({
+      actorUserId: outsiderId,
+      attachmentId,
+      baseUrl: "https://configured.example",
+      environment: "test",
+      orgId,
+      receivedEmailId,
+    }),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+
+  // Single D1 batch call for handleListReceivedEmailAttachmentsRequest + configured origin wins over spoofed Host.
+  const prevShareKey = process.env.PAPERBOY_SHARE_SIGNING_KEY;
+  const prevPublicUrl = process.env.PAPERBOY_PUBLIC_URL;
+  process.env.PAPERBOY_SHARE_SIGNING_KEY = Buffer.alloc(32, 9).toString("base64");
+  process.env.PAPERBOY_PUBLIC_URL = "https://mail.configured.example";
+
+  let batchCalls = 0;
+  let standaloneSelects = 0;
+  let insideBatch = false;
+  const originalBatch = local.db.batch.bind(local.db);
+  const originalQuery = local.sqlite.query.bind(local.sqlite);
+  (local.db as unknown as { batch: typeof local.db.batch }).batch = (async (
+    statements: Parameters<typeof local.db.batch>[0],
+  ) => {
+    batchCalls += 1;
+    insideBatch = true;
+    try {
+      return await originalBatch(statements);
+    } finally {
+      insideBatch = false;
+    }
+  }) as unknown as typeof local.db.batch;
+  local.sqlite.query = ((...args: Parameters<typeof local.sqlite.query>) => {
+    if (!insideBatch) standaloneSelects += 1;
+    return originalQuery(...args);
+  }) as typeof local.sqlite.query;
+
+  try {
+    const listRes = await handleListReceivedEmailAttachmentsRequest(
+      new Request(`https://evil.example/api/v1/received-emails/${receivedEmailId}/attachments`),
+      receivedEmailId,
+      { authenticate: async () => principal },
+    );
+    expect(listRes.status).toBe(200);
+    expect(batchCalls).toBe(1);
+    expect(standaloneSelects).toBe(0);
+    const listBody = (await listRes.json()) as { data: Array<{ download_url: string }> };
+    expect(listBody.data[0]?.download_url.startsWith("https://mail.configured.example/api/v1/attachments/download?token=")).toBe(true);
+
+    // Outbound share endpoint also uses PAPERBOY_PUBLIC_URL instead of spoofed Host.
+    const shareRes = await handleShareEmailRequest(
+      new Request(`https://evil.example/api/v1/emails/${messageId}/share`, {
+        body: JSON.stringify({ expires_in: "1h" }),
+        headers: { "Content-Type": "application/json" },
+        method: "POST",
+      }),
+      messageId,
+      {
+        authenticate: async () => ({ ...principal, actorUserId: adminId }),
+        services: messageApiServices,
+      },
+    );
+    expect(shareRes.status).toBe(200);
+    const shareBody = (await shareRes.json()) as { url: string };
+    expect(shareBody.url.startsWith("https://mail.configured.example/share/")).toBe(true);
+  } finally {
+    (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
+    local.sqlite.query = originalQuery;
+    if (prevShareKey === undefined) delete process.env.PAPERBOY_SHARE_SIGNING_KEY;
+    else process.env.PAPERBOY_SHARE_SIGNING_KEY = prevShareKey;
+    if (prevPublicUrl === undefined) delete process.env.PAPERBOY_PUBLIC_URL;
+    else process.env.PAPERBOY_PUBLIC_URL = prevPublicUrl;
+  }
+});

@@ -39,26 +39,43 @@ import { receivedEmailWebhookBody } from "@/lib/webhook-core";
 
 const INBOUND_INGEST_ROLES = rolesWithPermission("feedback.ingest");
 
+function inboundActorMembershipQuery(input: {
+  actorUserId: string;
+  orgId: string;
+}) {
+  return db
+    .select({ role: orgMembers.role })
+    .from(orgMembers)
+    .where(
+      and(
+        eq(orgMembers.orgId, input.orgId),
+        eq(orgMembers.userId, input.actorUserId),
+      ),
+    )
+    .limit(1);
+}
+
+function assertInboundActor(
+  membership: { role: string } | undefined,
+  permission: OrgPermission,
+): void {
+  if (!membership || !isOrgRole(membership.role)) {
+    throw new AuthorizationError(permission);
+  }
+  requirePermission(membership.role, permission);
+}
+
 /** Received-mail API calls act for the key's creator, like every other key route. */
 export async function requireInboundActor(
   principal: Pick<ApiKeyPrincipal, "actorUserId" | "orgId">,
   permission: OrgPermission,
 ): Promise<void> {
   if (!principal.actorUserId) throw new AuthorizationError(permission);
-  const [membership] = await db
-    .select({ role: orgMembers.role })
-    .from(orgMembers)
-    .where(
-      and(
-        eq(orgMembers.orgId, principal.orgId),
-        eq(orgMembers.userId, principal.actorUserId),
-      ),
-    )
-    .limit(1);
-  if (!membership || !isOrgRole(membership.role)) {
-    throw new AuthorizationError(permission);
-  }
-  requirePermission(membership.role, permission);
+  const [membership] = await inboundActorMembershipQuery({
+    actorUserId: principal.actorUserId,
+    orgId: principal.orgId,
+  });
+  assertInboundActor(membership, permission);
 }
 
 export type ReceivedEmailRecord = {
@@ -542,15 +559,25 @@ export async function receiveInboundEmail(input: {
 }
 
 export async function getReceivedEmail(input: {
+  actorUserId?: string | null;
   orgId: string;
   receivedEmailId: string;
   environment: "live" | "test";
 }): Promise<ReceivedEmailRecord> {
+  if (input.actorUserId !== undefined && !input.actorUserId) {
+    throw new AuthorizationError("messages.read");
+  }
   if (!UUID_PATTERN.test(input.receivedEmailId)) {
+    if (input.actorUserId !== undefined) {
+      await requireInboundActor(
+        { actorUserId: input.actorUserId, orgId: input.orgId },
+        "messages.read",
+      );
+    }
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
-  const [row] = await db
+  const emailQuery = db
     .select()
     .from(receivedEmails)
     .where(
@@ -561,6 +588,21 @@ export async function getReceivedEmail(input: {
       ),
     )
     .limit(1);
+
+  let row: typeof receivedEmails.$inferSelect | undefined;
+  if (input.actorUserId !== undefined) {
+    const [[membership], [found]] = await db.batch([
+      inboundActorMembershipQuery({
+        actorUserId: input.actorUserId,
+        orgId: input.orgId,
+      }),
+      emailQuery,
+    ]);
+    assertInboundActor(membership, "messages.read");
+    row = found;
+  } else {
+    [row] = await emailQuery;
+  }
 
   if (!row) {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
@@ -596,35 +638,61 @@ const RECEIVED_ATTACHMENT_SELECTION = {
 };
 
 export async function listReceivedEmailAttachments(input: {
+  actorUserId?: string | null;
   environment: "live" | "test";
   orgId: string;
   receivedEmailId: string;
 }): Promise<ReceivedEmailAttachmentRecord[]> {
+  if (input.actorUserId !== undefined && !input.actorUserId) {
+    throw new AuthorizationError("messages.read");
+  }
   if (!UUID_PATTERN.test(input.receivedEmailId)) {
+    if (input.actorUserId !== undefined) {
+      await requireInboundActor(
+        { actorUserId: input.actorUserId, orgId: input.orgId },
+        "messages.read",
+      );
+    }
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
-  const [[email], attachments] = await db.batch([
-    db
-      .select({ id: receivedEmails.id })
-      .from(receivedEmails)
-      .where(
-        and(
-          eq(receivedEmails.id, input.receivedEmailId),
-          eq(receivedEmails.orgId, input.orgId),
-          eq(receivedEmails.environment, input.environment),
-        ),
-      )
-      .limit(1),
-    db
-      .select(RECEIVED_ATTACHMENT_SELECTION)
-      .from(receivedEmailAttachments)
-      .where(eq(receivedEmailAttachments.receivedEmailId, input.receivedEmailId))
-      .orderBy(
-        asc(receivedEmailAttachments.position),
-        asc(receivedEmailAttachments.id),
+  const emailQuery = db
+    .select({ id: receivedEmails.id })
+    .from(receivedEmails)
+    .where(
+      and(
+        eq(receivedEmails.id, input.receivedEmailId),
+        eq(receivedEmails.orgId, input.orgId),
+        eq(receivedEmails.environment, input.environment),
       ),
-  ]);
+    )
+    .limit(1);
+  const attachmentsQuery = db
+    .select(RECEIVED_ATTACHMENT_SELECTION)
+    .from(receivedEmailAttachments)
+    .where(eq(receivedEmailAttachments.receivedEmailId, input.receivedEmailId))
+    .orderBy(
+      asc(receivedEmailAttachments.position),
+      asc(receivedEmailAttachments.id),
+    );
+
+  let email: { id: string } | undefined;
+  let attachments: ReceivedEmailAttachmentRecord[];
+  if (input.actorUserId !== undefined) {
+    const [[membership], [foundEmail], foundAttachments] = await db.batch([
+      inboundActorMembershipQuery({
+        actorUserId: input.actorUserId,
+        orgId: input.orgId,
+      }),
+      emailQuery,
+      attachmentsQuery,
+    ]);
+    assertInboundActor(membership, "messages.read");
+    email = foundEmail;
+    attachments = foundAttachments;
+  } else {
+    [[email], attachments] = await db.batch([emailQuery, attachmentsQuery]);
+  }
 
   if (!email) {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
@@ -634,19 +702,29 @@ export async function listReceivedEmailAttachments(input: {
 }
 
 export async function getReceivedEmailAttachment(input: {
+  actorUserId?: string | null;
   attachmentId: string;
   environment: "live" | "test";
   orgId: string;
   receivedEmailId: string;
 }): Promise<ReceivedEmailAttachmentRecord> {
+  if (input.actorUserId !== undefined && !input.actorUserId) {
+    throw new AuthorizationError("messages.read");
+  }
   if (
     !UUID_PATTERN.test(input.receivedEmailId) ||
     !UUID_PATTERN.test(input.attachmentId)
   ) {
+    if (input.actorUserId !== undefined) {
+      await requireInboundActor(
+        { actorUserId: input.actorUserId, orgId: input.orgId },
+        "messages.read",
+      );
+    }
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
-  const [row] = await db
+  const attachmentQuery = db
     .select(RECEIVED_ATTACHMENT_SELECTION)
     .from(receivedEmailAttachments)
     .innerJoin(
@@ -662,6 +740,21 @@ export async function getReceivedEmailAttachment(input: {
       ),
     )
     .limit(1);
+
+  let row: ReceivedEmailAttachmentRecord | undefined;
+  if (input.actorUserId !== undefined) {
+    const [[membership], [found]] = await db.batch([
+      inboundActorMembershipQuery({
+        actorUserId: input.actorUserId,
+        orgId: input.orgId,
+      }),
+      attachmentQuery,
+    ]);
+    assertInboundActor(membership, "messages.read");
+    row = found;
+  } else {
+    [row] = await attachmentQuery;
+  }
 
   if (!row) {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");

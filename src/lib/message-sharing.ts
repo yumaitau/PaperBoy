@@ -132,7 +132,11 @@ async function requireMessageInOrg(input: {
 
 function publicBaseUrl(baseUrl?: string): string {
   const raw =
-    baseUrl ?? process.env.PAPERBOY_PUBLIC_URL ?? process.env.BETTER_AUTH_URL;
+    baseUrl !== undefined
+      ? baseUrl
+      : process.env.PAPERBOY_PUBLIC_URL !== undefined
+        ? process.env.PAPERBOY_PUBLIC_URL
+        : process.env.BETTER_AUTH_URL;
   if (!raw || raw !== raw.trim() || /[\u0000-\u001f\u007f]/.test(raw)) {
     throw new ShareConfigurationError();
   }
@@ -160,6 +164,26 @@ function publicBaseUrl(baseUrl?: string): string {
     throw new ShareConfigurationError();
   }
   return url.toString().replace(/\/+$/, "");
+}
+
+/**
+ * Resolve the trusted public origin for signed share and attachment download
+ * URLs. Always prefers operator-configured `PAPERBOY_PUBLIC_URL` (then
+ * `BETTER_AUTH_URL`) over an untrusted HTTP request Host/origin so Host-header
+ * spoofing cannot redirect signed bearer tokens to an attacker origin. In
+ * production, fails closed if neither environment variable is configured.
+ */
+export function resolveShareOrigin(fallbackOrigin?: string): string {
+  if (process.env.PAPERBOY_PUBLIC_URL !== undefined) {
+    return publicBaseUrl(process.env.PAPERBOY_PUBLIC_URL);
+  }
+  if (process.env.BETTER_AUTH_URL !== undefined) {
+    return publicBaseUrl(process.env.BETTER_AUTH_URL);
+  }
+  if (process.env.NODE_ENV === "production") {
+    throw new ShareConfigurationError();
+  }
+  return publicBaseUrl(fallbackOrigin);
 }
 
 export async function shareEmail(input: {
@@ -525,6 +549,7 @@ export async function downloadSharedAttachment(input: {
 }
 
 export async function receivedAttachmentDownloadUrl(input: {
+  actorUserId?: string | null;
   attachmentId: string;
   baseUrl?: string;
   environment: "live" | "test";
@@ -532,14 +557,24 @@ export async function receivedAttachmentDownloadUrl(input: {
   orgId: string;
   receivedEmailId: string;
 }): Promise<{ expiresAt: Date; url: string }> {
+  if (input.actorUserId !== undefined && !input.actorUserId) {
+    throw new MessageStatusError("MEMBERSHIP_REQUIRED");
+  }
   if (
     !UUID_PATTERN.test(input.receivedEmailId) ||
     !UUID_PATTERN.test(input.attachmentId)
   ) {
+    if (input.actorUserId !== undefined) {
+      await requireMessagePermission({
+        actorUserId: input.actorUserId,
+        orgId: input.orgId,
+        permission: "messages.read",
+      });
+    }
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
-  const [row] = await db
+  const attachmentQuery = db
     .select({ id: receivedEmailAttachments.id })
     .from(receivedEmailAttachments)
     .innerJoin(
@@ -555,6 +590,18 @@ export async function receivedAttachmentDownloadUrl(input: {
       ),
     )
     .limit(1);
+
+  let row: { id: string } | undefined;
+  if (input.actorUserId !== undefined) {
+    const [[membership], [found]] = await db.batch([
+      membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+      attachmentQuery,
+    ]);
+    assertMessagePermission(membership, "messages.read");
+    row = found;
+  } else {
+    [row] = await attachmentQuery;
+  }
 
   if (!row) {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");

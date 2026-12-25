@@ -179,9 +179,9 @@ export async function handleGetReceivedEmailRequest(
     const get =
       dependencies.get ??
       (async (actor, id) => {
-        const { getReceivedEmail, requireInboundActor } = await import("@/lib/inbound");
-        await requireInboundActor(actor, "messages.read");
+        const { getReceivedEmail } = await import("@/lib/inbound");
         return getReceivedEmail({
+          actorUserId: actor.actorUserId,
           environment: actor.environment,
           orgId: actor.orgId,
           receivedEmailId: id,
@@ -212,15 +212,16 @@ async function signReceivedAttachmentUrls(
   origin: string,
 ): Promise<ReturnType<typeof serializeReceivedAttachment>[]> {
   if (attachments.length === 0) return [];
-  const { signReceivedAttachmentDownloadUrl } = await import(
+  const { resolveShareOrigin, signReceivedAttachmentDownloadUrl } = await import(
     "@/lib/message-sharing"
   );
+  const baseUrl = resolveShareOrigin(origin);
   return attachments.map((attachment) =>
     serializeReceivedAttachment(
       attachment,
       signReceivedAttachmentDownloadUrl({
         attachmentId: attachment.id,
-        baseUrl: origin,
+        baseUrl,
         receivedEmailId: attachment.receivedEmailId,
       }).url,
     ),
@@ -241,9 +242,9 @@ export async function handleListReceivedEmailAttachmentsRequest(
     const list =
       dependencies.listAttachments ??
       (async (actor, id) => {
-        const { listReceivedEmailAttachments, requireInboundActor } = await import("@/lib/inbound");
-        await requireInboundActor(actor, "messages.read");
+        const { listReceivedEmailAttachments } = await import("@/lib/inbound");
         return listReceivedEmailAttachments({
+          actorUserId: actor.actorUserId,
           environment: actor.environment,
           orgId: actor.orgId,
           receivedEmailId: id,
@@ -273,9 +274,9 @@ export async function handleGetReceivedEmailAttachmentRequest(
     const get =
       dependencies.getAttachment ??
       (async (actor, id, attachment) => {
-        const { getReceivedEmailAttachment, requireInboundActor } = await import("@/lib/inbound");
-        await requireInboundActor(actor, "messages.read");
+        const { getReceivedEmailAttachment } = await import("@/lib/inbound");
         return getReceivedEmailAttachment({
+          actorUserId: actor.actorUserId,
           attachmentId: attachment,
           environment: actor.environment,
           orgId: actor.orgId,

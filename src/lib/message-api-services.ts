@@ -11,6 +11,7 @@ import {
   attachmentDownloadUrl,
   getMessageAttachment,
   listMessageAttachments,
+  resolveShareOrigin,
   shareEmail,
   signMessageAttachmentDownloadUrl,
 } from "@/lib/message-sharing";
@@ -106,20 +107,20 @@ export const messageApiServices: MessageHttpServices = {
     return attachmentDownloadUrl({
       ...context(principal, messageId),
       attachmentId,
-      baseUrl: origin,
+      baseUrl: resolveShareOrigin(origin),
     });
   },
   signAttachmentDownloadUrl: (messageId, attachmentId, origin) =>
     signMessageAttachmentDownloadUrl({
       attachmentId,
-      baseUrl: origin,
+      baseUrl: resolveShareOrigin(origin),
       messageId,
     }),
   share: (principal, messageId, input) => {
     requireKeyScope(principal.scopes, "emails.share");
     return shareEmail({
       ...context(principal, messageId),
-      baseUrl: input.origin,
+      baseUrl: resolveShareOrigin(input.origin),
       expiresIn: input.expiresIn,
     });
   },

@@ -88,10 +88,13 @@ test("worker fetch handler applies withSecurityHeaders to all HTTP responses", a
 test("signed share and attachment URLs require HTTPS outside non-production loopback", async () => {
   const {
     ShareConfigurationError,
+    resolveShareOrigin,
     signMessageAttachmentDownloadUrl,
   } = await import("../src/lib/message-sharing.ts");
   const prevSecret = process.env.PAPERBOY_SHARE_SIGNING_KEY;
   const prevNodeEnv = process.env.NODE_ENV;
+  const prevPublicUrl = process.env.PAPERBOY_PUBLIC_URL;
+  const prevAuthUrl = process.env.BETTER_AUTH_URL;
   process.env.PAPERBOY_SHARE_SIGNING_KEY = Buffer.from("k".repeat(32)).toString("base64");
   try {
     const okHttps = signMessageAttachmentDownloadUrl({
@@ -118,7 +121,24 @@ test("signed share and attachment URLs require HTTPS outside non-production loop
       ShareConfigurationError,
     );
 
+    // resolveShareOrigin prefers configured PAPERBOY_PUBLIC_URL / BETTER_AUTH_URL over request Host.
+    process.env.PAPERBOY_PUBLIC_URL = "https://configured.example";
+    process.env.BETTER_AUTH_URL = "https://auth.example";
+    assert.equal(resolveShareOrigin("https://spoofed-host.example"), "https://configured.example");
+
+    // Invalid explicit PAPERBOY_PUBLIC_URL fails closed rather than falling back to BETTER_AUTH_URL or Host.
+    process.env.PAPERBOY_PUBLIC_URL = "http://insecure.example";
+    assert.throws(() => resolveShareOrigin("https://spoofed-host.example"), ShareConfigurationError);
+
+    delete process.env.PAPERBOY_PUBLIC_URL;
+    assert.equal(resolveShareOrigin("https://spoofed-host.example"), "https://auth.example");
+
+    // Unconfigured fallback works in non-production, but fails closed in production.
+    delete process.env.BETTER_AUTH_URL;
+    assert.equal(resolveShareOrigin("http://127.0.0.1:3000"), "http://127.0.0.1:3000");
+
     process.env.NODE_ENV = "production";
+    assert.throws(() => resolveShareOrigin("https://spoofed-host.example"), ShareConfigurationError);
     assert.throws(
       () =>
         signMessageAttachmentDownloadUrl({
@@ -133,5 +153,9 @@ test("signed share and attachment URLs require HTTPS outside non-production loop
     else process.env.PAPERBOY_SHARE_SIGNING_KEY = prevSecret;
     if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = prevNodeEnv;
+    if (prevPublicUrl === undefined) delete process.env.PAPERBOY_PUBLIC_URL;
+    else process.env.PAPERBOY_PUBLIC_URL = prevPublicUrl;
+    if (prevAuthUrl === undefined) delete process.env.BETTER_AUTH_URL;
+    else process.env.BETTER_AUTH_URL = prevAuthUrl;
   }
 });
