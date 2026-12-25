@@ -20,6 +20,13 @@ export type ApiKeyPrincipal = {
   scopes: OrgPermission[] | null;
 };
 
+/**
+ * "Last used" is recorded at most once a minute per key. It is an audit hint,
+ * and writing it on every request would add a D1 round trip and a billed row
+ * write to every API call.
+ */
+const LAST_USED_RESOLUTION_MS = 60_000;
+
 export async function authenticateApiKey(
   rawKey: unknown,
 ): Promise<ApiKeyPrincipal | null> {
@@ -37,6 +44,7 @@ export async function authenticateApiKey(
       id: apiKeys.id,
       expiresAt: apiKeys.expiresAt,
       keyHash: apiKeys.keyHash,
+      lastUsedAt: apiKeys.lastUsedAt,
       orgId: apiKeys.orgId,
       revokedAt: apiKeys.revokedAt,
       scopes: apiKeys.scopes,
@@ -58,22 +66,26 @@ export async function authenticateApiKey(
     return null;
   }
 
-  const [authenticated] = await db
-    .update(apiKeys)
-    .set({ lastUsedAt: now })
-    .where(
-      and(
-        eq(apiKeys.id, candidate.id),
-        eq(apiKeys.keyHash, candidate.keyHash),
-        isNull(apiKeys.deletedAt),
-        isNull(apiKeys.revokedAt),
-        or(isNull(apiKeys.expiresAt), gt(apiKeys.expiresAt, now)),
-      ),
-    )
-    .returning({ id: apiKeys.id });
+  const lastUsedAt = candidate.lastUsedAt?.getTime() ?? 0;
+  // Either direction, so a timestamp from a fast clock cannot freeze the value.
+  if (Math.abs(now.getTime() - lastUsedAt) >= LAST_USED_RESOLUTION_MS) {
+    const [authenticated] = await db
+      .update(apiKeys)
+      .set({ lastUsedAt: now })
+      .where(
+        and(
+          eq(apiKeys.id, candidate.id),
+          eq(apiKeys.keyHash, candidate.keyHash),
+          isNull(apiKeys.deletedAt),
+          isNull(apiKeys.revokedAt),
+          or(isNull(apiKeys.expiresAt), gt(apiKeys.expiresAt, now)),
+        ),
+      )
+      .returning({ id: apiKeys.id });
 
-  if (!authenticated) {
-    return null;
+    if (!authenticated) {
+      return null;
+    }
   }
 
   return {

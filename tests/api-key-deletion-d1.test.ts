@@ -298,3 +298,37 @@ test("API key operations enforce membership and permissions before validation or
   });
   expect(updated.display).toBe(minted.display);
 });
+
+test("last use is written at most once a minute, and revocation still applies at once", async () => {
+  const { db } = local;
+  const orgId = crypto.randomUUID();
+  const actorUserId = crypto.randomUUID();
+  await db.insert(orgs).values({ id: orgId, name: "Key use" });
+  await db.insert(users).values({ email: "use@example.com", id: actorUserId, name: "Key user" });
+  await db.insert(orgMembers).values({ orgId, role: "admin", userId: actorUserId });
+  const key = await createApiKey({ actorUserId, environment: "test", name: "Busy", orgId });
+  const lastUsed = async () =>
+    (await db.select({ at: apiKeys.lastUsedAt }).from(apiKeys).where(eq(apiKeys.id, key.id)))[0].at;
+  const setLastUsed = (at: Date) =>
+    db.update(apiKeys).set({ lastUsedAt: at }).where(eq(apiKeys.id, key.id));
+
+  expect(await lastUsed()).toBeNull();
+  expect(await authenticateApiKey(key.rawKey)).toBeTruthy();
+  expect(await lastUsed()).toBeInstanceOf(Date);
+
+  const recent = new Date(Date.now() - 30_000);
+  await setLastUsed(recent);
+  expect(await authenticateApiKey(key.rawKey)).toBeTruthy();
+  expect(await lastUsed()).toEqual(recent);
+
+  // Older than the resolution, or ahead of the clock: record this use.
+  for (const stale of [-120_000, 120_000]) {
+    const at = new Date(Date.now() + stale);
+    await setLastUsed(at);
+    expect(await authenticateApiKey(key.rawKey)).toBeTruthy();
+    expect(await lastUsed()).not.toEqual(at);
+  }
+
+  await revokeApiKey({ actorUserId, apiKeyId: key.id, orgId });
+  expect(await authenticateApiKey(key.rawKey)).toBeNull();
+});
