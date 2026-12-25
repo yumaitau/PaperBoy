@@ -8,6 +8,38 @@ import { browserTimeZone } from "@/lib/time";
 
 type AuthMode = "sign-in" | "sign-up";
 
+function safeAuthSwitchHref(value: unknown, fallback: string): string {
+  if (
+    typeof value !== "string" ||
+    value.length > 2048 ||
+    !value.startsWith("/") ||
+    value.startsWith("//") ||
+    /[\u0000-\u001f\u007f\\]/.test(value)
+  ) {
+    return fallback;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(value, "https://paperboy.invalid");
+  } catch {
+    return fallback;
+  }
+  if (parsed.origin !== "https://paperboy.invalid") {
+    return fallback;
+  }
+  const path = parsed.pathname;
+  if (
+    path !== "/sign-in" &&
+    path !== "/sign-up" &&
+    path !== "/app" &&
+    !path.startsWith("/app/") &&
+    !path.startsWith("/invite/")
+  ) {
+    return fallback;
+  }
+  return `${path}${parsed.search}${parsed.hash}`;
+}
+
 const copy = {
   "sign-in": {
     title: "Sign in",
@@ -52,6 +84,7 @@ export function AuthForm({
   const mountedRef = useRef(true);
   const pendingRef = useRef(false);
   const labels = copy[mode];
+  const resolvedSwitchHref = safeAuthSwitchHref(switchHref, labels.linkHref);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -240,7 +273,7 @@ export function AuthForm({
       {mode === "sign-up" || allowSignUp ? (
         <p className="auth-switch">
           {labels.prompt}{" "}
-          <Link href={switchHref ?? labels.linkHref}>{labels.linkLabel}</Link>
+          <Link href={resolvedSwitchHref}>{labels.linkLabel}</Link>
         </p>
       ) : null}
     </section>

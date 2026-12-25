@@ -572,9 +572,16 @@ func TestCheckRedirectAndFileBounds(t *testing.T) {
 		{"--api-key=", "templates", "list"},
 		{"-k", "pb_test with space", "templates", "list"},
 		{"-k", "pb_test_café", "templates", "list"},
+		{"-k", "test-key", "suppressions", "import", "--file", "list.csv", "--set", "ignored=true"},
+		{"-k", "test-key", "audiences", "import", "aud-1", "--file", "list.csv", "--set", "ignored=true"},
 	} {
 		if _, _, err := ParseArgs(args); err == nil {
 			t.Fatalf("expected usage error for %v", args)
 		}
+	}
+	// Multipart form uploads still accept --set fields.
+	_, invForm := mustParse(t, []string{"contacts", "import", "--file", "list.csv", "--set", "audience_id=aud-1"})
+	if len(invForm.Sets) != 1 {
+		t.Fatalf("expected contacts import to accept --set, got inv=%+v", invForm)
 	}
 }

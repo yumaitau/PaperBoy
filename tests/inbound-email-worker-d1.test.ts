@@ -235,3 +235,50 @@ test("malformed envelope recipient is rejected without querying D1 or reading th
     (local.db as { select: unknown }).select = originalSelect;
   }
 });
+
+test("non-finite or negative rawSize is rejected before touching the lazy raw stream", async () => {
+  for (const rawSize of [Number.NaN, Number.POSITIVE_INFINITY, -1]) {
+    const { message, rejections, streamRead } = fakeMessage(
+      mime("a@example.net"),
+      "a@example.net",
+      rawSize,
+    );
+    await handleInboundEmail(message);
+    expect(rejections).toEqual([
+      "Message exceeds the PaperBoy inbound size limit.",
+    ]);
+    expect(streamRead()).toBe(false);
+  }
+});
+
+test("mid-stream read error cancels the inbound reader before propagating", async () => {
+  const orgId = await seedOrg(local.db);
+  const domain = `${orgId}.example.net`;
+  await seedVerifiedDomain(local.db, orgId, domain);
+  let cancelled = false;
+  let released = false;
+  const message: InboundEmailMessage = {
+    raw: {
+      getReader: () => ({
+        cancel: async () => {
+          cancelled = true;
+        },
+        read: async () => {
+          throw new Error("transient stream reset");
+        },
+        releaseLock: () => {
+          released = true;
+        },
+      }),
+    } as unknown as ReadableStream<Uint8Array>,
+    rawSize: 64,
+    setReject: () => {},
+    to: `in@${domain}`,
+  };
+
+  await expect(handleInboundEmail(message)).rejects.toThrow(
+    "transient stream reset",
+  );
+  expect(cancelled).toBe(true);
+  expect(released).toBe(true);
+});

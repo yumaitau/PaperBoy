@@ -329,7 +329,7 @@ func (inv *Invocation) validate() error {
 			"too many arguments for %s %s",
 			inv.Resource.Name, inv.Action.Name)}
 	}
-	if len(inv.Sets) > 0 && !inv.Action.HasBody && inv.Action.Upload == "" {
+	if len(inv.Sets) > 0 && !inv.Action.HasBody && !strings.HasPrefix(inv.Action.Upload, "form:") {
 		return &usageError{msg: "action does not accept --set"}
 	}
 	if len(inv.Queries) > 0 && !inv.Action.HasQuery {

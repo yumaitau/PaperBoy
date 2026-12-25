@@ -194,6 +194,7 @@ function endpointBase(value: string): string {
 
   if (
     (url.protocol !== "http:" && url.protocol !== "https:") ||
+    !url.hostname ||
     url.username ||
     url.password ||
     url.search ||
@@ -323,6 +324,9 @@ async function readBoundedResponseText(
       }
       text += decoder.decode();
       return text;
+    } catch (error) {
+      await reader.cancel?.().catch(() => undefined);
+      throw error;
     } finally {
       reader.releaseLock?.();
     }

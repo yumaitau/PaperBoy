@@ -64,7 +64,7 @@ export function parseUpdateDomainClickTrackingInput(value: unknown): {
   }
   const issues: ClickTrackingValidationIssue[] = [];
   for (const field of Object.keys(value)) {
-    if (field !== "enabled" && field !== "tracking_subdomain") {
+    if (field !== "enabled" && field !== "tracking_subdomain" && issues.length < 100) {
       issues.push({ field, message: "This field is not supported." });
     }
   }
@@ -97,7 +97,7 @@ export function parseUpdateDomainClickTrackingInput(value: unknown): {
     }
   }
   if (issues.length > 0) {
-    throw new ClickTrackingError("VALIDATION_ERROR", issues);
+    throw new ClickTrackingError("VALIDATION_ERROR", issues.slice(0, 100));
   }
   return {
     enabled: value.enabled as boolean,
@@ -137,6 +137,9 @@ export function verifyClickTrackingSignature(input: {
   targetUrl: string;
 }): boolean {
   if (
+    typeof input.messageId !== "string" ||
+    typeof input.signature !== "string" ||
+    typeof input.targetUrl !== "string" ||
     !UUID_PATTERN.test(input.messageId) ||
     input.signature.length > 128 ||
     input.targetUrl.length === 0 ||

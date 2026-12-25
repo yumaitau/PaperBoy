@@ -343,3 +343,21 @@ test("SecuritySettings changePassword and addPasskey do not echo raw backend err
     assert.doesNotMatch(errorMessage, /INTERNAL_/);
   }
 });
+
+test("AuthForm safeAuthSwitchHref rejects external, javascript, and protocol-relative targets", () => {
+  const safeAuthSwitchHref = handlerFromFile(
+    "../src/components/auth-form.tsx",
+    "safeAuthSwitchHref",
+    {},
+  );
+  assert.equal(
+    safeAuthSwitchHref("/invite/11111111-1111-4111-8111-111111111111?mode=sign-in", "/sign-in"),
+    "/invite/11111111-1111-4111-8111-111111111111?mode=sign-in",
+  );
+  assert.equal(safeAuthSwitchHref("/sign-up", "/sign-in"), "/sign-up");
+  assert.equal(safeAuthSwitchHref("https://evil.example/phish", "/sign-in"), "/sign-in");
+  assert.equal(safeAuthSwitchHref("//evil.example/phish", "/sign-in"), "/sign-in");
+  assert.equal(safeAuthSwitchHref("javascript:alert(1)", "/sign-in"), "/sign-in");
+  assert.equal(safeAuthSwitchHref("/invite/abc\\evil", "/sign-in"), "/sign-in");
+  assert.equal(safeAuthSwitchHref("/other-page", "/sign-in"), "/sign-in");
+});

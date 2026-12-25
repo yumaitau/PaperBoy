@@ -177,7 +177,7 @@ export async function parseInboundEmailInput(
   const bcc = parseAddressInput(value.bcc, "bcc", issues);
 
   if (issues.length > 0 || !from || !subject) {
-    throw new EmailError("VALIDATION_ERROR", issues);
+    throw new EmailError("VALIDATION_ERROR", issues.slice(0, 100));
   }
 
   const parsed = {
@@ -257,7 +257,7 @@ export async function parseInboundMime(raw: string): Promise<InboundEmailInput> 
   }
 
   if (issues.length > 0 || !from || !subject) {
-    throw new EmailError("VALIDATION_ERROR", issues);
+    throw new EmailError("VALIDATION_ERROR", issues.slice(0, 100));
   }
 
   const parsed = {

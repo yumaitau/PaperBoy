@@ -528,3 +528,41 @@ test("TypeScript SDK rejects whitespace in apiKey/idempotencyKey and refuses HTT
     });
   }
 });
+
+test("TypeScript SDK cancels response stream reader on mid-stream read errors", async () => {
+  let cancelled = false;
+  let released = false;
+  const client = new PaperBoy({
+    apiKey: "pb_test_ok",
+    baseUrl: "https://paperboy.test",
+    fetch: async () => ({
+      body: {
+        getReader: () => ({
+          cancel: async () => {
+            cancelled = true;
+          },
+          read: async () => {
+            throw new Error("socket reset mid-stream");
+          },
+          releaseLock: () => {
+            released = true;
+          },
+        }),
+      },
+      headers: new Headers(),
+      ok: true,
+      status: 200,
+      text: async () => "{}",
+    }),
+  });
+
+  await assert.rejects(
+    () => client.get(messageId),
+    (error) =>
+      error instanceof PaperBoyError &&
+      error.code === "network_error" &&
+      error.status === 0,
+  );
+  assert.equal(cancelled, true);
+  assert.equal(released, true);
+});

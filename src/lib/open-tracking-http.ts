@@ -145,10 +145,14 @@ export async function handleUpdateOpenTrackingRequest(
   dependencies: OpenTrackingHttpDependencies,
 ): Promise<Response> {
   const authenticated = await principal(request, dependencies);
-  if (authenticated instanceof Response) return authenticated;
+  if (authenticated instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return authenticated;
+  }
   try {
     requireKeyScope(authenticated.scopes, "openTracking.manage");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return failure(error);
   }
   const parsed = await readBoundedJsonOrResponse(request, {

@@ -46,6 +46,9 @@ async function readBoundedText(
       }
       chunks.push(value);
     }
+  } catch (error) {
+    await reader.cancel().catch(() => undefined);
+    throw error;
   } finally {
     reader.releaseLock();
   }
@@ -78,7 +81,11 @@ export async function handleInboundEmail(
       JSON.stringify({ inbound: result, domain: recipientDomain, ...(detail ? { detail } : {}) }),
     );
 
-  if (message.rawSize > MAX_INBOUND_RAW_BYTES) {
+  if (
+    !Number.isFinite(message.rawSize) ||
+    message.rawSize < 0 ||
+    message.rawSize > MAX_INBOUND_RAW_BYTES
+  ) {
     outcome("rejected", "message exceeds inbound size limit");
     message.setReject("Message exceeds the PaperBoy inbound size limit.");
     return;

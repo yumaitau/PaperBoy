@@ -46,16 +46,19 @@ export function parseUpdateOpenTrackingInput(value: unknown): {
     ]);
   }
 
-  const issues = Object.keys(value)
-    .filter((field) => field !== "enabled")
-    .map((field) => ({ field, message: "This field is not supported." }));
+  const issues: OpenTrackingValidationIssue[] = [];
+  for (const field of Object.keys(value)) {
+    if (field !== "enabled" && issues.length < 100) {
+      issues.push({ field, message: "This field is not supported." });
+    }
+  }
   if (!Object.hasOwn(value, "enabled")) {
     issues.push({ field: "enabled", message: "Choose true or false." });
   } else if (typeof value.enabled !== "boolean") {
     issues.push({ field: "enabled", message: "Must be true or false." });
   }
   if (issues.length > 0) {
-    throw new OpenTrackingSettingsError("VALIDATION_ERROR", issues);
+    throw new OpenTrackingSettingsError("VALIDATION_ERROR", issues.slice(0, 100));
   }
   return { enabled: value.enabled as boolean };
 }
@@ -139,7 +142,12 @@ export function verifyOpenTrackingSignature(input: {
   messageId: string;
   signature: string;
 }): boolean {
-  if (!UUID_PATTERN.test(input.messageId) || input.signature.length > 128) {
+  if (
+    typeof input.messageId !== "string" ||
+    typeof input.signature !== "string" ||
+    !UUID_PATTERN.test(input.messageId) ||
+    input.signature.length > 128
+  ) {
     return false;
   }
   let actual: Buffer;

@@ -188,6 +188,7 @@ impl PaperBoyClient {
             || path.contains("://")
             || path.starts_with("//")
             || path.contains('\\')
+            || path.contains('#')
             || path.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
         {
             return Err(anyhow!("PaperBoy path must be relative to PAPERBOY_BASE_URL"));
@@ -327,6 +328,7 @@ mod tests {
         assert!(prefixed.url("").is_err());
         assert!(prefixed.url(" /api/v1/emails").is_err());
         assert!(prefixed.url("/\\\\evil.example/steal").is_err());
+        assert!(prefixed.url("/api/v1/emails#fragment").is_err());
     }
 
     #[test]
