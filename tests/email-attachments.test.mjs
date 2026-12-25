@@ -506,3 +506,45 @@ test("local attachment store refuses symlinks and oversized blobs via fd checks"
     await rm(root, { force: true, recursive: true });
   }
 });
+
+test("R2 attachment store cancels stream readers on mid-stream errors", async () => {
+  const { createR2AttachmentStore } = await import("../src/lib/attachment-storage.ts");
+  let cancelled = false;
+  let reads = 0;
+  const storageKey = attachmentStorageKey({
+    attachmentId: "44444444-4444-4444-8444-444444444444",
+    messageId: "22222222-2222-4222-8222-222222222222",
+    orgId: "11111111-1111-4111-8111-111111111111",
+  });
+  const store = createR2AttachmentStore({
+    bucket: {
+      delete: async () => undefined,
+      get: async () => ({
+        arrayBuffer: async () => new ArrayBuffer(0),
+        body: {
+          getReader: () => ({
+            read: async () => {
+              reads += 1;
+              if (reads === 1) return { done: false, value: new Uint8Array([1, 2]) };
+              throw new Error("socket reset");
+            },
+            cancel: async () => {
+              cancelled = true;
+            },
+            releaseLock() {},
+          }),
+        },
+        size: 16,
+      }),
+      put: async () => ({}),
+    },
+    prefix: "attachments",
+  });
+
+  await assert.rejects(
+    store.read(storageKey),
+    (error) =>
+      error instanceof AttachmentStorageError && error.code === "READ_FAILED",
+  );
+  assert.equal(cancelled, true);
+});

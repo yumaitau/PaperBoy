@@ -40,6 +40,7 @@ export async function handleSendEmailBatchRequest(
   const principal = await dependencies.authenticate(request);
 
   if (!principal) {
+    await request.body?.cancel().catch(() => undefined);
     return emailJson(
       {
         error: {
@@ -53,6 +54,7 @@ export async function handleSendEmailBatchRequest(
   }
 
   if (!isKeyScopeGranted(principal.scopes, "messages.send")) {
+    await request.body?.cancel().catch(() => undefined);
     return emailJson(
       {
         error: {
@@ -66,6 +68,7 @@ export async function handleSendEmailBatchRequest(
   }
 
   if (request.headers.has("Idempotency-Key")) {
+    await request.body?.cancel().catch(() => undefined);
     return emailJson(
       {
         error: {

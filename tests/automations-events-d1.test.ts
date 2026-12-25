@@ -292,6 +292,14 @@ test("organization invite, rename, and remove enforce authorization before valid
   } finally {
     (local.db as { select: unknown }).select = originalSelect;
   }
+
+  // Malformed custom-event identifiers (control chars or >120 chars) fail cleanly before SQL lookup.
+  await expect(
+    getEvent({ actorUserId: adminId, identifier: "bad\u0000name", orgId }),
+  ).rejects.toMatchObject({ code: "EVENT_NOT_FOUND" });
+  await expect(
+    deleteEvent({ actorUserId: adminId, identifier: "a".repeat(121), orgId }),
+  ).rejects.toMatchObject({ code: "EVENT_NOT_FOUND" });
 });
 
 test("outbound and received attachment listings sign URLs in constant D1 queries without N+1 lookups", async () => {

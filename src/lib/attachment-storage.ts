@@ -210,7 +210,9 @@ export function createLocalAttachmentStore(
 
       const { constants, open } = await fs();
       const flags =
-        (constants?.O_RDONLY ?? 0) | (constants?.O_NOFOLLOW ?? 0);
+        (constants?.O_RDONLY ?? 0) |
+        (constants?.O_NOFOLLOW ?? 0) |
+        (constants?.O_NONBLOCK ?? 0);
       let handle: Awaited<ReturnType<typeof open>>;
       try {
         handle = await open(path, flags);
@@ -360,6 +362,7 @@ export function createR2AttachmentStore(
             totalBytes += value.byteLength;
           }
         } catch (error) {
+          await reader.cancel().catch(() => undefined);
           if (error instanceof AttachmentStorageError) throw error;
           throw new AttachmentStorageError("READ_FAILED");
         } finally {

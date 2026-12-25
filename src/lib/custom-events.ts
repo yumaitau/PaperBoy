@@ -109,24 +109,40 @@ function boundedLimit(limit?: number): number {
     : 100;
 }
 
-function definitionLookupQuery(orgId: string, identifier: string) {
-  const isUuid = UUID_PATTERN.test(identifier);
+function parseEventIdentifier(identifier: string): {
+  isUuid: boolean;
+  name: string;
+} | null {
+  if (UUID_PATTERN.test(identifier)) {
+    return { isUuid: true, name: identifier };
+  }
+  if (/[\u0000-\u001f\u007f]/.test(identifier)) {
+    return null;
+  }
   const name = identifier.trim();
-  if (!isUuid && !name) {
+  if (!name || name.length > 120) {
+    return null;
+  }
+  return { isUuid: false, name };
+}
+
+function definitionLookupQuery(orgId: string, identifier: string) {
+  const parsed = parseEventIdentifier(identifier);
+  if (!parsed) {
     return null;
   }
   return db
     .select(definitionSelection)
     .from(customEvents)
     .where(
-      isUuid
+      parsed.isUuid
         ? and(
             eq(customEvents.id, identifier),
             eq(customEvents.orgId, orgId),
           )
         : and(
             eq(customEvents.orgId, orgId),
-            sql`lower(${customEvents.name}) = lower(${name})`,
+            sql`lower(${customEvents.name}) = lower(${parsed.name})`,
           ),
     )
     .limit(1);
@@ -246,12 +262,12 @@ export async function updateEvent(input: {
   if (!input.actorUserId) {
     throw new CustomEventError("MEMBERSHIP_REQUIRED");
   }
-  const isUuid = UUID_PATTERN.test(input.identifier);
-  const name = input.identifier.trim();
-  if (!isUuid && !name) {
+  const parsedIdentifier = parseEventIdentifier(input.identifier);
+  if (!parsedIdentifier) {
     await requireEventsPermission({ ...input, permission: "events.manage" });
     throw new CustomEventError("EVENT_NOT_FOUND");
   }
+  const { isUuid, name } = parsedIdentifier;
 
   let definition: ReturnType<typeof parseUpdateEventInput>;
   try {
@@ -315,12 +331,12 @@ export async function deleteEvent(input: {
   if (!input.actorUserId) {
     throw new CustomEventError("MEMBERSHIP_REQUIRED");
   }
-  const isUuid = UUID_PATTERN.test(input.identifier);
-  const name = input.identifier.trim();
-  if (!isUuid && !name) {
+  const parsedIdentifier = parseEventIdentifier(input.identifier);
+  if (!parsedIdentifier) {
     await requireEventsPermission({ ...input, permission: "events.delete" });
     throw new CustomEventError("EVENT_NOT_FOUND");
   }
+  const { isUuid, name } = parsedIdentifier;
 
   const [[membership], deleted] = await db.batch([
     eventMembershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),

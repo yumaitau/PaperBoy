@@ -225,4 +225,57 @@ test("batch rate limits preserve accepted neighbors and expose retry timing", as
   );
   assert.equal(capped.status, 429);
   assert.equal(capped.headers.get("Retry-After"), "20");
+
+  // Early 401/403/422 rejections cancel streaming request bodies.
+  const { handleSendEmailRequest } = await import("../src/lib/email-http.ts");
+  const makeStreamReq = (headers = {}) => {
+    let cancelled = false;
+    const body = new ReadableStream({
+      pull(controller) {
+        controller.enqueue(new Uint8Array([91, 93]));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    return {
+      isCancelled: () => cancelled,
+      request: new Request("https://paperboy.test/api/v1/emails/batch", {
+        body,
+        duplex: "half",
+        headers: { "Content-Type": "application/json", ...headers },
+        method: "POST",
+      }),
+    };
+  };
+
+  const batch401 = makeStreamReq();
+  assert.equal(
+    (await handleSendEmailBatchRequest(batch401.request, {
+      authenticate: async () => null,
+      queueBatch: async () => assert.fail("must not queue"),
+    })).status,
+    401,
+  );
+  assert.equal(batch401.isCancelled(), true);
+
+  const batch422 = makeStreamReq({ "Idempotency-Key": "batch-cancel" });
+  assert.equal(
+    (await handleSendEmailBatchRequest(batch422.request, {
+      authenticate: async () => ({ ...context.principal, scopes: ["messages.send"] }),
+      queueBatch: async () => assert.fail("must not queue"),
+    })).status,
+    422,
+  );
+  assert.equal(batch422.isCancelled(), true);
+
+  const single403 = makeStreamReq();
+  assert.equal(
+    (await handleSendEmailRequest(single403.request, {
+      authenticate: async () => ({ ...context.principal, scopes: ["messages.read"] }),
+      queue: async () => assert.fail("must not queue"),
+    })).status,
+    403,
+  );
+  assert.equal(single403.isCancelled(), true);
 });

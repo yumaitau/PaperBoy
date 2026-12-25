@@ -82,7 +82,12 @@ export function normalizeOrganizationName(value: unknown): string | null {
   return name.length >= 1 && name.length <= 120 ? name : null;
 }
 
-export async function ensureDefaultOrganization(user: UserOrganizationSeed) {
+const MAX_DEFAULT_ORG_PROVISION_ATTEMPTS = 3;
+
+export async function ensureDefaultOrganization(
+  user: UserOrganizationSeed,
+  attempt = 0,
+) {
   if (user.defaultOrgId && user.activeOrgId) {
     return {
       activeOrgId: user.activeOrgId,
@@ -150,12 +155,18 @@ export async function ensureDefaultOrganization(user: UserOrganizationSeed) {
   }
 
   // Another request provisioned first; use its organisation.
-  return ensureDefaultOrganization({
-    activeOrgId: null,
-    defaultOrgId: null,
-    id: user.id,
-    name: user.name,
-  });
+  if (attempt + 1 >= MAX_DEFAULT_ORG_PROVISION_ATTEMPTS) {
+    throw new OrganizationError("MEMBERSHIP_REQUIRED");
+  }
+  return ensureDefaultOrganization(
+    {
+      activeOrgId: null,
+      defaultOrgId: null,
+      id: user.id,
+      name: user.name,
+    },
+    attempt + 1,
+  );
 }
 
 async function findOrganizationContext(

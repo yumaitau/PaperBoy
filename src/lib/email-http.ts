@@ -364,6 +364,7 @@ export async function handleSendEmailRequest(
   const principal = await dependencies.authenticate(request);
 
   if (!principal) {
+    await request.body?.cancel().catch(() => undefined);
     return emailJson(
       {
         error: {
@@ -377,6 +378,7 @@ export async function handleSendEmailRequest(
   }
 
   if (!isKeyScopeGranted(principal.scopes, "messages.send")) {
+    await request.body?.cancel().catch(() => undefined);
     return emailJson(
       {
         error: {
@@ -417,9 +419,11 @@ export async function handleSendEmailRequest(
 function unexpectedErrorSummary(error: unknown): string {
   const describe = (value: unknown): string => {
     if (!(value instanceof Error)) return typeof value;
-    const firstLine = value.message.split("\n")[0] ?? "";
+    const firstLine = value.message.split(/\r?\n/, 1)[0] ?? "";
     const scrubbed = firstLine
+      .replace(/[\u0000-\u001f\u007f]+/g, " ")
       .replace(/[^\s@<>"']+@[^\s@<>"']+/g, "<address>")
+      .replace(/\b(?:pb_(?:live|test)_[A-Za-z0-9_-]+|whsec_[A-Za-z0-9+/=_-]+)\b/g, "<redacted>")
       .replace(/params:.*$/i, "params: <redacted>")
       .slice(0, 300);
     return `${value.name}: ${scrubbed}`;
