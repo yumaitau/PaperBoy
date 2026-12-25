@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AuthForm } from "@/components/auth-form";
+import { firstSearchParam } from "@/lib/console-flash";
 import { findOrganizationInvitationForLink } from "@/lib/organizations";
 import { organizationInvitePath } from "@/lib/organization-invite-access";
 import { getSession } from "@/lib/session";
@@ -14,7 +15,7 @@ export const metadata: Metadata = {
 
 type InvitePageProps = {
   params: Promise<{ invitationId: string }>;
-  searchParams: Promise<{ error?: string; mode?: string }>;
+  searchParams: Promise<{ error?: string | string[]; mode?: string | string[] }>;
 };
 
 export default async function InvitePage({
@@ -26,6 +27,8 @@ export default async function InvitePage({
     searchParams,
     getSession(),
   ]);
+  const error = firstSearchParam(status.error);
+  const requestedMode = firstSearchParam(status.mode);
   const invitation = await findOrganizationInvitationForLink(invitationId);
 
   if (!invitation || invitation.revokedAt) {
@@ -90,7 +93,7 @@ export default async function InvitePage({
           You were invited as {invitation.role}. Accept to make this your
           active organization.
         </p>
-        {status.error === "unavailable" ? (
+        {error === "unavailable" ? (
           <p className="form-error" role="alert">
             That invitation is no longer available.
           </p>
@@ -118,7 +121,7 @@ export default async function InvitePage({
     );
   }
 
-  const mode = status.mode === "sign-in" ? "sign-in" : "sign-up";
+  const mode = requestedMode === "sign-in" ? "sign-in" : "sign-up";
 
   return (
     <AuthForm

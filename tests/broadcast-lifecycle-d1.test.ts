@@ -2,13 +2,14 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { LocalDatabase } from "../src/db/local";
 import {
+  broadcastRecipients,
   contacts,
   emailSuppressions,
   events,
   messages,
   webhookDeliveries,
 } from "../src/db/schema";
-import { createAudience, importContacts } from "../src/lib/audiences";
+import { createAudience, createContact, importContacts } from "../src/lib/audiences";
 import {
   cancelBroadcast,
   createBroadcast,
@@ -434,4 +435,134 @@ test("webhook delivery store fences ownership, skips disabled endpoints, reclaim
     webhookId: endpoint.id,
   });
   expect(replayed.status).toBe("queued");
+});
+
+test("listBroadcastClickedLinks reports clicked dynamic URLs even when template has no static http links", async () => {
+  const { db } = local;
+  const orgId = crypto.randomUUID();
+  const adminId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [{ orgId, role: "admin", userId: adminId }],
+    orgs: [orgId],
+  });
+  const audience = await createAudience({
+    actorUserId: adminId,
+    orgId,
+    payload: { name: "Dynamic readers" },
+  });
+  await createContact({
+    actorUserId: adminId,
+    audienceId: audience.id,
+    orgId,
+    payload: { email: "alice@example.net", name: "Alice" },
+  });
+  await createContact({
+    actorUserId: adminId,
+    audienceId: audience.id,
+    orgId,
+    payload: { email: "bob@example.net", name: "Bob" },
+  });
+  const template = await createTemplate({
+    actorUserId: adminId,
+    orgId,
+    payload: {
+      html: '<p>Hello {{name}} <a href="{{unsubscribe_url}}">Manage</a></p>',
+      name: "Variable link",
+      subject: "Issue",
+      text: "Hello {{name}}",
+    },
+  });
+  await publishTemplate({
+    actorUserId: adminId,
+    orgId,
+    templateId: template.id,
+  });
+  const fixedNow = new Date("2026-10-10T10:00:00.000Z");
+  const scheduledFor = new Date("2026-10-10T11:00:00.000Z");
+  const broadcast = await createBroadcast(
+    {
+      payload: {
+        audience_id: audience.id,
+        from: "news@example.com",
+        name: "Dynamic Issue",
+        scheduled_for: scheduledFor.toISOString(),
+        template_id: template.id,
+      },
+      principal: {
+        actorUserId: adminId,
+        apiKeyId: null,
+        environment: "test",
+        orgId,
+        scopes: null,
+      },
+    },
+    {
+      now: () => fixedNow,
+      unsubscribeUrl: (id) => `https://paperboy.test/unsubscribe?c=${id}`,
+    },
+  );
+  const [aliceMsg, bobMsg] = await db
+    .insert(messages)
+    .values([
+      {
+        createdAt: fixedNow,
+        from: "news@example.com",
+        orgId,
+        sentAt: fixedNow,
+        status: "sent",
+        subject: "Issue",
+        textBody: "Hello Alice",
+        to: ["alice@example.net"],
+      },
+      {
+        createdAt: fixedNow,
+        from: "news@example.com",
+        orgId,
+        sentAt: fixedNow,
+        status: "sent",
+        subject: "Issue",
+        textBody: "Hello Bob",
+        to: ["bob@example.net"],
+      },
+    ])
+    .returning({ id: messages.id });
+  const recipientRows = await db
+    .select({ email: broadcastRecipients.email, id: broadcastRecipients.id })
+    .from(broadcastRecipients)
+    .where(eq(broadcastRecipients.broadcastId, broadcast.id));
+  const aliceRecipient = recipientRows.find((r) => r.email === "alice@example.net")!;
+  const bobRecipient = recipientRows.find((r) => r.email === "bob@example.net")!;
+  await db
+    .update(broadcastRecipients)
+    .set({ messageId: aliceMsg.id, status: "queued" })
+    .where(eq(broadcastRecipients.id, aliceRecipient.id));
+  await db
+    .update(broadcastRecipients)
+    .set({ messageId: bobMsg.id, status: "queued" })
+    .where(eq(broadcastRecipients.id, bobRecipient.id));
+  await db.insert(events).values([
+    {
+      createdAt: new Date("2026-10-10T11:05:00.000Z"),
+      data: { url: "https://example.com/offer/fall" },
+      messageId: aliceMsg.id,
+      sequence: 1,
+      type: "clicked",
+    },
+    {
+      createdAt: new Date("2026-10-10T11:06:00.000Z"),
+      data: { url: "https://example.com/offer/fall" },
+      messageId: bobMsg.id,
+      sequence: 1,
+      type: "clicked",
+    },
+  ]);
+
+  const clicked = await listBroadcastClickedLinks({
+    actorUserId: adminId,
+    broadcastId: broadcast.id,
+    orgId,
+  });
+  expect(clicked).toEqual([
+    { clickCount: 2, uniqueClicks: 2, url: "https://example.com/offer/fall" },
+  ]);
 });

@@ -78,7 +78,6 @@ async function requireOrganizationPermission(input: {
 type BatchStatement = Parameters<typeof db.batch>[0][number];
 
 // D1 caps bound parameters per statement at 100.
-const EMAILS_PER_STATEMENT = 90;
 const SUPPRESSION_ROWS_PER_INSERT = 12;
 
 function chunks<T>(items: T[], size: number): T[][] {
@@ -106,7 +105,7 @@ function markContactsUnsubscribedStatements(
       .update(contacts)
       .set({
         unsubscribedAt: sql`coalesce(${contacts.unsubscribedAt}, ${now.getTime()})`,
-        updatedAt: now,
+        updatedAt: sql`case when ${contacts.unsubscribedAt} is null then ${now.getTime()} else ${contacts.updatedAt} end`,
       })
       .where(
         and(
@@ -158,7 +157,11 @@ export async function listSuppressions(input: {
     .select(suppressionSelection)
     .from(emailSuppressions)
     .where(and(...conditions))
-    .orderBy(desc(emailSuppressions.updatedAt), asc(emailSuppressions.email))
+    .orderBy(
+      desc(emailSuppressions.updatedAt),
+      asc(emailSuppressions.email),
+      asc(emailSuppressions.id),
+    )
     .limit(filter.limit);
 }
 
@@ -314,7 +317,7 @@ export async function updateSuppression(input: {
                 .update(contacts)
                 .set({
                   unsubscribedAt: sql`coalesce(${contacts.unsubscribedAt}, ${now.getTime()})`,
-                  updatedAt: now,
+                  updatedAt: sql`case when ${contacts.unsubscribedAt} is null then ${now.getTime()} else ${contacts.updatedAt} end`,
                 })
                 .where(
                   and(
@@ -376,24 +379,21 @@ export async function importSuppressions(input: {
   const parsed = parseSuppressionCsv(input.csv);
   const now = input.now ?? new Date();
 
-  const existing = (
-    await Promise.all(
-      chunks(
-        parsed.rows.map((row) => row.email),
-        EMAILS_PER_STATEMENT,
-      ).map((group) =>
-        db
+  const existing =
+    parsed.rows.length > 0
+      ? await db
           .select({ email: emailSuppressions.email, reason: emailSuppressions.reason })
           .from(emailSuppressions)
           .where(
             and(
               eq(emailSuppressions.orgId, input.orgId),
-              inArray(emailSuppressions.email, group),
+              inArray(
+                emailSuppressions.email,
+                jsonValues(parsed.rows.map((row) => row.email)),
+              ),
             ),
-          ),
-      ),
-    )
-  ).flat();
+          )
+      : [];
   const existingByEmail = new Map(existing.map((row) => [row.email, row.reason]));
   const created = parsed.rows.filter((row) => !existingByEmail.has(row.email)).length;
   const updated = parsed.rows.filter((row) => {

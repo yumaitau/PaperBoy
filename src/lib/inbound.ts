@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   attachmentStorageKey,
@@ -104,33 +104,30 @@ async function findExistingReceivedEmail(input: {
   orgId: string;
   rfc822MessageId: string | null;
 }) {
-  const [byHash] = await db
-    .select()
-    .from(receivedEmails)
-    .where(
-      and(
-        eq(receivedEmails.orgId, input.orgId),
-        eq(receivedEmails.environment, input.environment),
+  const matchPredicate = input.rfc822MessageId
+    ? or(
         eq(receivedEmails.contentSha256, input.contentSha256),
-      ),
-    )
-    .limit(1);
-  if (byHash) return byHash;
+        eq(receivedEmails.rfc822MessageId, input.rfc822MessageId),
+      )
+    : eq(receivedEmails.contentSha256, input.contentSha256);
 
-  if (!input.rfc822MessageId) return null;
-
-  const [byMessageId] = await db
+  const rows = await db
     .select()
     .from(receivedEmails)
     .where(
       and(
         eq(receivedEmails.orgId, input.orgId),
         eq(receivedEmails.environment, input.environment),
-        eq(receivedEmails.rfc822MessageId, input.rfc822MessageId),
+        matchPredicate,
       ),
     )
-    .limit(1);
-  return byMessageId ?? null;
+    .limit(2);
+
+  return (
+    rows.find((row) => row.contentSha256 === input.contentSha256) ??
+    rows[0] ??
+    null
+  );
 }
 
 async function authorizeInboundRecipient(input: {
@@ -498,7 +495,7 @@ export async function listReceivedEmailAttachments(input: {
     .select(RECEIVED_ATTACHMENT_SELECTION)
     .from(receivedEmailAttachments)
     .where(eq(receivedEmailAttachments.receivedEmailId, email.id))
-    .orderBy(asc(receivedEmailAttachments.position));
+    .orderBy(asc(receivedEmailAttachments.position), asc(receivedEmailAttachments.id));
 }
 
 export async function getReceivedEmailAttachment(input: {
@@ -507,19 +504,26 @@ export async function getReceivedEmailAttachment(input: {
   orgId: string;
   receivedEmailId: string;
 }): Promise<ReceivedEmailAttachmentRecord> {
-  const email = await requireReceivedEmail(input);
-
-  if (!UUID_PATTERN.test(input.attachmentId)) {
+  if (
+    !UUID_PATTERN.test(input.receivedEmailId) ||
+    !UUID_PATTERN.test(input.attachmentId)
+  ) {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
   const [row] = await db
     .select(RECEIVED_ATTACHMENT_SELECTION)
     .from(receivedEmailAttachments)
+    .innerJoin(
+      receivedEmails,
+      eq(receivedEmails.id, receivedEmailAttachments.receivedEmailId),
+    )
     .where(
       and(
         eq(receivedEmailAttachments.id, input.attachmentId),
-        eq(receivedEmailAttachments.receivedEmailId, email.id),
+        eq(receivedEmailAttachments.receivedEmailId, input.receivedEmailId),
+        eq(receivedEmails.orgId, input.orgId),
+        eq(receivedEmails.environment, input.environment),
       ),
     )
     .limit(1);

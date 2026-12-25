@@ -10,6 +10,16 @@ const WEEKDAY_PATTERN =
 
 const scheduleLabelFormatters = new Map<string, Intl.DateTimeFormat>();
 const scheduleInputFormatters = new Map<string, Intl.DateTimeFormat>();
+const utcWeekdayFormatter = new Intl.DateTimeFormat("en-AU", {
+  timeZone: "UTC",
+  weekday: "long",
+});
+const utcCalendarFormatter = new Intl.DateTimeFormat("en-AU", {
+  day: "numeric",
+  month: "long",
+  timeZone: "UTC",
+  year: "numeric",
+});
 
 export function formatNaturalLanguageSchedule(
   value: Date | string,
@@ -174,17 +184,9 @@ export function parseNaturalLanguageSchedule(
     const calendarDate = new Date(
       Date.UTC(localParts.year, localParts.month - 1, localParts.day),
     );
-    const actualWeekday = new Intl.DateTimeFormat("en-AU", {
-      timeZone: "UTC",
-      weekday: "long",
-    }).format(calendarDate);
+    const actualWeekday = utcWeekdayFormatter.format(calendarDate);
     if (requestedWeekday.toLowerCase() !== actualWeekday.toLowerCase()) {
-      const calendarLabel = new Intl.DateTimeFormat("en-AU", {
-        day: "numeric",
-        month: "long",
-        timeZone: "UTC",
-        year: "numeric",
-      }).format(calendarDate);
+      const calendarLabel = utcCalendarFormatter.format(calendarDate);
       return {
         date: null,
         error: `${calendarLabel} is ${actualWeekday}, not ${requestedWeekday}.`,

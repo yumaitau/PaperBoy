@@ -266,3 +266,56 @@ test("inbound parsing rejects control-char subjects, bounds MIME subjects, and r
     "auto_reply",
   );
 });
+
+test("inbound JSON bounds recipient lists, validates cc/bcc together, and keeps truncated bodies well-formed", async () => {
+  const { MAX_INBOUND_RAW_BYTES, sesEnvelopeRecipient } = await import(
+    "../src/lib/inbound-core.ts"
+  );
+
+  await assert.rejects(
+    () =>
+      parseInboundEmailInput({
+        from: "jane@example.com",
+        subject: "Oversized",
+        text: "Body",
+        to: Array.from({ length: 101 }, (_, i) => `r${i}@example.com`),
+      }),
+    (error) =>
+      error instanceof EmailError &&
+      error.code === "VALIDATION_ERROR" &&
+      error.issues.some((issue) => issue.field === "to"),
+  );
+
+  await assert.rejects(
+    () =>
+      parseInboundEmailInput({
+        cc: "bad-cc",
+        from: "bad-from",
+        subject: "Hello",
+        text: "Body",
+        to: ["ok@example.com"],
+      }),
+    (error) =>
+      error instanceof EmailError &&
+      error.code === "VALIDATION_ERROR" &&
+      error.issues.some((issue) => issue.field === "from") &&
+      error.issues.some((issue) => issue.field === "cc.0"),
+  );
+
+  const boundaryText = `${"a".repeat(MAX_INBOUND_RAW_BYTES - 1)}😀`;
+  const parsed = await parseInboundEmailInput({
+    from: "jane@example.com",
+    subject: "Boundary",
+    text: boundaryText,
+    to: ["reply@example.com"],
+  });
+  assert.equal(parsed.text.length, MAX_INBOUND_RAW_BYTES - 1);
+  assert.equal(parsed.text.isWellFormed(), true);
+
+  assert.equal(
+    sesEnvelopeRecipient(
+      "Received: from mx.example.org by inbound-smtp.us-east-1.amazonaws.com for <not..valid@bad>; Mon, 1 Jan 2026 00:00:00 +0000\r\n\r\nHi",
+    ),
+    null,
+  );
+});

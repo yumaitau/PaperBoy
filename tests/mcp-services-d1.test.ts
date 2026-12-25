@@ -374,7 +374,8 @@ test("MCP attachment listing and detail sign download URLs in constant D1 SELECT
     expect(detailBody.attachment.downloadUrl).toStartWith(
       "https://paperboy.example.com/api/v1/attachments/download?token=",
     );
-    expect(selectCount).toBe(3);
+    // 2 SELECTs: orgMembers -> inner-joined messageAttachments + messages.
+    expect(selectCount).toBe(2);
   } finally {
     await Promise.all([client.close(), server.close()]);
     if (previousShareKey === undefined) {

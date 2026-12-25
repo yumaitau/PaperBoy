@@ -918,7 +918,7 @@ export async function updateScheduledBroadcast(
     const editTime = new Date(
       Math.max(now.getTime(), current.updatedAt.getTime() + 1),
     );
-    const applied = sql`exists (select 1 from ${broadcasts} where ${broadcasts.id} = ${input.broadcastId} and ${broadcasts.status} = 'scheduled' and ${broadcasts.updatedAt} = ${editTime.getTime()})`;
+    const applied = sql`exists (select 1 from ${broadcasts} where ${broadcasts.id} = ${input.broadcastId} and ${broadcasts.orgId} = ${input.orgId} and ${broadcasts.status} = 'scheduled' and ${broadcasts.updatedAt} = ${editTime.getTime()})`;
     const [updatedRows] = await db.batch([
       db
         .update(broadcasts)
@@ -1061,14 +1061,20 @@ export async function processNextScheduledBroadcast(
           lte(broadcasts.scheduledFor, now),
         ),
       )
-      .orderBy(asc(broadcasts.scheduledFor), asc(broadcasts.createdAt))
+      .orderBy(asc(broadcasts.scheduledFor), asc(broadcasts.createdAt), asc(broadcasts.id))
       .limit(1);
 
     if (!due) break;
     const [updated] = await db
       .update(broadcasts)
       .set({ status: "running", updatedAt: now })
-      .where(and(eq(broadcasts.id, due.id), eq(broadcasts.status, "scheduled")))
+      .where(
+        and(
+          eq(broadcasts.id, due.id),
+          eq(broadcasts.status, "scheduled"),
+          lte(broadcasts.scheduledFor, now),
+        ),
+      )
       .returning({ id: broadcasts.id, orgId: broadcasts.orgId });
     claimed = updated ?? null;
   }
@@ -1113,17 +1119,18 @@ async function setBroadcastStatus(input: {
   orgId: string;
   target: "paused" | "running" | "cancelled";
   now?: () => Date;
-}): Promise<void> {
+}): Promise<typeof broadcasts.$inferSelect> {
   await requireOrganizationPermission({
     ...input,
     permission: "broadcasts.control",
   });
   requireBroadcastId(input.broadcastId);
   const now = input.now?.() ?? new Date();
+  let updatedRow: typeof broadcasts.$inferSelect | null = null;
 
   for (let attempt = 0; ; attempt += 1) {
     const [current] = await db
-      .select({ status: broadcasts.status })
+      .select()
       .from(broadcasts)
       .where(
         and(
@@ -1138,11 +1145,11 @@ async function setBroadcastStatus(input: {
     }
 
     if (current.status === input.target) {
-      return;
+      return current;
     }
 
     if (input.target === "running" && current.status === "completed") {
-      return;
+      return current;
     }
 
     const allowed =
@@ -1175,7 +1182,7 @@ async function setBroadcastStatus(input: {
             eq(broadcasts.status, current.status),
           ),
         )
-        .returning({ id: broadcasts.id }),
+        .returning(),
       ...(input.target === "cancelled"
         ? [
             db
@@ -1185,13 +1192,16 @@ async function setBroadcastStatus(input: {
                 and(
                   eq(broadcastRecipients.broadcastId, input.broadcastId),
                   eq(broadcastRecipients.status, "pending"),
-                  sql`exists (select 1 from ${broadcasts} where ${broadcasts.id} = ${input.broadcastId} and ${broadcasts.status} = 'cancelled')`,
+                  sql`exists (select 1 from ${broadcasts} where ${broadcasts.id} = ${input.broadcastId} and ${broadcasts.orgId} = ${input.orgId} and ${broadcasts.status} = 'cancelled')`,
                 ),
               ),
           ]
         : []),
     ]);
-    if (changed.length === 1) break;
+    if (changed.length === 1) {
+      updatedRow = changed[0];
+      break;
+    }
     if (attempt >= CLAIM_ATTEMPTS) throw new BroadcastError("INVALID_TRANSITION");
   }
 
@@ -1202,6 +1212,8 @@ async function setBroadcastStatus(input: {
       runAt: now,
     });
   }
+
+  return updatedRow;
 }
 
 export async function pauseBroadcast(input: {
@@ -1209,8 +1221,8 @@ export async function pauseBroadcast(input: {
   broadcastId: string;
   orgId: string;
 }): Promise<BroadcastRecord> {
-  await setBroadcastStatus({ ...input, target: "paused" });
-  return getBroadcast(input);
+  const updated = await setBroadcastStatus({ ...input, target: "paused" });
+  return recordFromRow(updated);
 }
 
 export async function resumeBroadcast(
@@ -1221,11 +1233,16 @@ export async function resumeBroadcast(
   },
   dependencies: ProcessBroadcastDependencies = {},
 ): Promise<BroadcastRecord> {
-  await setBroadcastStatus({ ...input, target: "running", now: dependencies.now });
+  const updated = await setBroadcastStatus({
+    ...input,
+    target: "running",
+    now: dependencies.now,
+  });
   if (dependencies.queue) {
     await processBroadcast(input, dependencies);
+    return recordFromRow(await readBroadcastRow(input));
   }
-  return getBroadcast(input);
+  return recordFromRow(updated);
 }
 
 export async function cancelBroadcast(input: {
@@ -1233,8 +1250,8 @@ export async function cancelBroadcast(input: {
   broadcastId: string;
   orgId: string;
 }): Promise<BroadcastRecord> {
-  await setBroadcastStatus({ ...input, target: "cancelled" });
-  return getBroadcast(input);
+  const updated = await setBroadcastStatus({ ...input, target: "cancelled" });
+  return recordFromRow(updated);
 }
 
 // Running or paused broadcasts must be cancelled first so no recipient job is
@@ -1344,7 +1361,7 @@ export async function sendBroadcast(
         inArray(broadcasts.status, ["scheduled", "paused"]),
       ),
     )
-    .returning({ id: broadcasts.id });
+    .returning();
 
   if (started.length === 0) {
     await readBroadcastRow(input);
@@ -1357,7 +1374,7 @@ export async function sendBroadcast(
     runAt: scheduledAt ?? now,
   });
 
-  return getBroadcast(input);
+  return recordFromRow(started[0]);
 }
 
 export const BROADCAST_RECIPIENT_EVENT_TYPES = [
@@ -1480,9 +1497,10 @@ export async function listBroadcastRecipients(input: {
     .limit(eventType || bounceType ? 1000 : limit);
 
   const messageIds = [...new Set(rows.map((row) => row.messageId).filter((id) => id !== null))] as string[];
-  const eventRows =
+  const emails = [...new Set(rows.map((row) => row.email))];
+  const [eventRows, suppressionRows, unsubscribedContactRows] = await Promise.all([
     messageIds.length > 0
-      ? await db
+      ? db
           .select({
             createdAt: events.createdAt,
             data: events.data,
@@ -1492,7 +1510,32 @@ export async function listBroadcastRecipients(input: {
           .from(events)
           .where(inArray(events.messageId, jsonValues(messageIds)))
           .orderBy(asc(events.createdAt), asc(events.sequence))
-      : [];
+      : Promise.resolve([]),
+    emails.length > 0
+      ? db
+          .select({ email: emailSuppressions.email })
+          .from(emailSuppressions)
+          .where(
+            and(
+              eq(emailSuppressions.orgId, input.orgId),
+              eq(emailSuppressions.reason, "unsubscribed"),
+              inArray(emailSuppressions.email, jsonValues(emails)),
+            ),
+          )
+      : Promise.resolve([]),
+    emails.length > 0
+      ? db
+          .select({ email: contacts.email })
+          .from(contacts)
+          .where(
+            and(
+              eq(contacts.orgId, input.orgId),
+              isNotNull(contacts.unsubscribedAt),
+              inArray(contacts.email, jsonValues(emails)),
+            ),
+          )
+      : Promise.resolve([]),
+  ]);
 
   const eventsByMessage = new Map<string, Map<string, { createdAt: Date; data: Record<string, unknown> }>>();
   for (const event of eventRows) {
@@ -1505,32 +1548,6 @@ export async function listBroadcastRecipients(input: {
     });
   }
 
-  const emails = [...new Set(rows.map((row) => row.email))];
-  const [suppressionRows, unsubscribedContactRows] =
-    emails.length > 0
-      ? await Promise.all([
-          db
-            .select({ email: emailSuppressions.email })
-            .from(emailSuppressions)
-            .where(
-              and(
-                eq(emailSuppressions.orgId, input.orgId),
-                eq(emailSuppressions.reason, "unsubscribed"),
-                inArray(emailSuppressions.email, jsonValues(emails)),
-              ),
-            ),
-          db
-            .select({ email: contacts.email })
-            .from(contacts)
-            .where(
-              and(
-                eq(contacts.orgId, input.orgId),
-                isNotNull(contacts.unsubscribedAt),
-                inArray(contacts.email, jsonValues(emails)),
-              ),
-            ),
-        ])
-      : [[], []];
   const unsubscribedEmails = new Set([
     ...suppressionRows.map((row) => row.email),
     ...unsubscribedContactRows.map((row) => row.email),
@@ -1636,11 +1653,7 @@ export async function listBroadcastClickedLinks(input: {
   });
 
   const limit = boundedLimit(input.limit);
-  const links = extractLinks(broadcast.templateHtml, broadcast.templateText).slice(0, limit);
-
-  if (links.length === 0) {
-    return [];
-  }
+  const templateLinks = extractLinks(broadcast.templateHtml, broadcast.templateText);
 
   const clickRows = await db
     .select({ data: events.data, messageId: events.messageId })
@@ -1669,6 +1682,16 @@ export async function listBroadcastClickedLinks(input: {
     }
     uniqueMessages.add(row.messageId);
   }
+
+  const templateLinkSet = new Set(templateLinks);
+  const dynamicClickedLinks = [...totalClicksByUrl.keys()]
+    .filter((url) => !templateLinkSet.has(url))
+    .sort(
+      (left, right) =>
+        (totalClicksByUrl.get(right) ?? 0) - (totalClicksByUrl.get(left) ?? 0) ||
+        left.localeCompare(right),
+    );
+  const links = [...templateLinks, ...dynamicClickedLinks].slice(0, limit);
 
   return links.map((url) => ({
     clickCount: totalClicksByUrl.get(url) ?? 0,

@@ -421,3 +421,21 @@ test("unquoted display-name address-list injection and control bytes are rejecte
     );
   }
 });
+
+test("oversized to arrays cap per-recipient validation issues at 50 entries", () => {
+  const oversized = Array.from({ length: 200 }, () => "not-an-email");
+  assert.throws(
+    () =>
+      parseSendEmailInput({
+        from: "sender@example.com",
+        subject: "Hello",
+        text: "Body",
+        to: oversized,
+      }),
+    (error) =>
+      error instanceof EmailError &&
+      error.code === "VALIDATION_ERROR" &&
+      error.issues.some((issue) => issue.field === "to") &&
+      error.issues.length <= 51,
+  );
+});

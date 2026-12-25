@@ -39,6 +39,8 @@ function formattedAddresses(value: AddressObject | AddressObject[] | undefined) 
   );
 }
 
+const MAX_INBOUND_JSON_RECIPIENTS = 100;
+
 function parseAddressInput(
   value: unknown,
   field: string,
@@ -48,6 +50,13 @@ function parseAddressInput(
   const values = typeof value === "string" ? [value] : Array.isArray(value) ? value : null;
   if (!values) {
     issues.push({ field, message: "Enter one address or an array of addresses." });
+    return [];
+  }
+  if (values.length > MAX_INBOUND_JSON_RECIPIENTS) {
+    issues.push({
+      field,
+      message: `Provide at most ${MAX_INBOUND_JSON_RECIPIENTS} addresses.`,
+    });
     return [];
   }
 
@@ -79,9 +88,9 @@ function normalizeMessageId(value: unknown): string | null {
 
 function boundedBody(value: unknown): string | null {
   if (typeof value !== "string") return null;
-  return value.length > MAX_INBOUND_RAW_BYTES
-    ? value.slice(0, MAX_INBOUND_RAW_BYTES)
-    : value;
+  if (value.length <= MAX_INBOUND_RAW_BYTES) return value;
+  const sliced = value.slice(0, MAX_INBOUND_RAW_BYTES);
+  return /[\ud800-\udbff]$/.test(sliced) ? sliced.slice(0, -1) : sliced;
 }
 
 export function inboundEmailHash(
@@ -156,14 +165,17 @@ export async function parseInboundEmailInput(
     });
   }
 
+  const cc = parseAddressInput(value.cc, "cc", issues);
+  const bcc = parseAddressInput(value.bcc, "bcc", issues);
+
   if (issues.length > 0 || !from || !subject) {
     throw new EmailError("VALIDATION_ERROR", issues);
   }
 
   const parsed = {
     attachments: [],
-    bcc: parseAddressInput(value.bcc, "bcc", issues),
-    cc: parseAddressInput(value.cc, "cc", issues),
+    bcc,
+    cc,
     from: from.formatted,
     html,
     rfc822MessageId: normalizeMessageId(value.message_id),
@@ -171,10 +183,6 @@ export async function parseInboundEmailInput(
     text,
     to,
   };
-
-  if (issues.length > 0) {
-    throw new EmailError("VALIDATION_ERROR", issues);
-  }
 
   return {
     ...parsed,
@@ -461,7 +469,8 @@ export function sesEnvelopeRecipient(raw: string): string | null {
   if (!sesHop) return null;
   const afterSesHop = top.slice(sesHop.index + sesHop[0].length);
   const match = /\bfor\s+<?([^\s<>;]+@[^\s<>;]+)>?\s*;/i.exec(afterSesHop);
-  return match?.[1]?.toLowerCase() ?? null;
+  if (!match?.[1]) return null;
+  return parseEmailAddressField(match[1])?.address.toLowerCase() ?? null;
 }
 
 function bounceLocalPart(from: string | null): boolean {

@@ -58,7 +58,7 @@ export function verifyUnsubscribeToken(input: {
   key?: Buffer;
   token: string;
 }): string | null {
-  if (input.token.length > 512) return null;
+  if (typeof input.token !== "string" || input.token.length > 512) return null;
   const parts = input.token.split(".");
   if (parts.length !== 3) return null;
   const [prefix, payload, encodedSignature] = parts;

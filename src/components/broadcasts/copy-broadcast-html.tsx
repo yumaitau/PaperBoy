@@ -5,10 +5,13 @@ import { useEffect, useRef, useState } from "react";
 
 export function CopyBroadcastHtml({ html }: { html: string }) {
   const [copied, setCopied] = useState(false);
+  const mountedRef = useRef(true);
   const timerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current);
       }
@@ -18,16 +21,17 @@ export function CopyBroadcastHtml({ html }: { html: string }) {
   async function copy() {
     try {
       await navigator.clipboard.writeText(html);
+      if (!mountedRef.current) return;
       setCopied(true);
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current);
       }
       timerRef.current = window.setTimeout(() => {
-        setCopied(false);
+        if (mountedRef.current) setCopied(false);
         timerRef.current = null;
       }, 1_500);
     } catch {
-      setCopied(false);
+      if (mountedRef.current) setCopied(false);
     }
   }
 

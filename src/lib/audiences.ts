@@ -42,7 +42,6 @@ const contactSelection = {
 type BatchStatement = Parameters<typeof db.batch>[0][number];
 
 // D1 caps bound parameters at 100 per statement.
-const EMAILS_PER_STATEMENT = 90;
 const CONTACT_ROWS_PER_INSERT = 8; // 11 columns per row
 
 export type ContactImportResult = {
@@ -188,7 +187,7 @@ export async function listAudiences(input: {
           : undefined,
       ),
     )
-    .orderBy(desc(audiences.updatedAt), asc(audiences.name));
+    .orderBy(desc(audiences.updatedAt), asc(audiences.name), asc(audiences.id));
   const counts = await countsByAudienceIds(rows.map((row) => row.id));
   return rows.map((row) => ({
     ...row,
@@ -291,7 +290,7 @@ export async function listContacts(input: {
           : undefined,
       ),
     )
-    .orderBy(asc(contacts.email));
+    .orderBy(asc(contacts.email), asc(contacts.id));
 }
 
 export async function getContact(input: {
@@ -374,6 +373,7 @@ export async function updateContact(input: {
             and(
               eq(contacts.id, input.contactId),
               eq(contacts.audienceId, input.audienceId),
+              eq(contacts.orgId, input.orgId),
             ),
           )
           .returning(contactSelection),
@@ -387,6 +387,7 @@ export async function updateContact(input: {
             and(
               eq(contacts.id, input.contactId),
               eq(contacts.audienceId, input.audienceId),
+              eq(contacts.orgId, input.orgId),
               sql`exists (select 1 from ${emailSuppressions} where ${emailSuppressions.orgId} = ${input.orgId} and ${emailSuppressions.email} = ${changes.email} and ${emailSuppressions.reason} = 'unsubscribed')`,
             ),
           )
@@ -404,6 +405,7 @@ export async function updateContact(input: {
         and(
           eq(contacts.id, input.contactId),
           eq(contacts.audienceId, input.audienceId),
+          eq(contacts.orgId, input.orgId),
         ),
       )
       .returning(contactSelection);
@@ -430,6 +432,7 @@ export async function deleteContact(input: {
       and(
         eq(contacts.id, input.contactId),
         eq(contacts.audienceId, input.audienceId),
+        eq(contacts.orgId, input.orgId),
       ),
     )
     .returning({ id: contacts.id });
@@ -449,6 +452,7 @@ export async function deleteUnsubscribedContacts(input: {
     .where(
       and(
         eq(contacts.audienceId, input.audienceId),
+        eq(contacts.orgId, input.orgId),
         isNotNull(contacts.unsubscribedAt),
       ),
     )
@@ -469,30 +473,34 @@ export async function importContacts(input: {
   const now = input.now ?? new Date();
 
   await readAudience(input);
-  const existing = await db
-    .select(contactSelection)
-    .from(contacts)
-    .where(eq(contacts.audienceId, input.audienceId));
-  const existingByEmail = new Map(existing.map((contact) => [contact.email, contact]));
-  const suppressedUnsubscribed = new Set<string>();
-  for (let offset = 0; offset < parsed.rows.length; offset += EMAILS_PER_STATEMENT) {
-    const rows = await db
-      .select({ email: emailSuppressions.email })
-      .from(emailSuppressions)
+  const [existing, suppressedRows] = await Promise.all([
+    db
+      .select(contactSelection)
+      .from(contacts)
       .where(
         and(
-          eq(emailSuppressions.orgId, input.orgId),
-          eq(emailSuppressions.reason, "unsubscribed"),
-          inArray(
-            emailSuppressions.email,
-            parsed.rows
-              .slice(offset, offset + EMAILS_PER_STATEMENT)
-              .map((row) => row.email),
-          ),
+          eq(contacts.audienceId, input.audienceId),
+          eq(contacts.orgId, input.orgId),
         ),
-      );
-    for (const row of rows) suppressedUnsubscribed.add(row.email);
-  }
+      ),
+    parsed.rows.length > 0
+      ? db
+          .select({ email: emailSuppressions.email })
+          .from(emailSuppressions)
+          .where(
+            and(
+              eq(emailSuppressions.orgId, input.orgId),
+              eq(emailSuppressions.reason, "unsubscribed"),
+              inArray(
+                emailSuppressions.email,
+                jsonValues(parsed.rows.map((row) => row.email)),
+              ),
+            ),
+          )
+      : Promise.resolve([]),
+  ]);
+  const existingByEmail = new Map(existing.map((contact) => [contact.email, contact]));
+  const suppressedUnsubscribed = new Set(suppressedRows.map((row) => row.email));
 
   let created = 0;
   let updated = 0;
@@ -527,7 +535,7 @@ export async function importContacts(input: {
               : {}),
             updatedAt: now,
           })
-          .where(eq(contacts.id, current.id)),
+          .where(and(eq(contacts.id, current.id), eq(contacts.orgId, input.orgId))),
       );
       updated += 1;
     } else unchanged += 1;

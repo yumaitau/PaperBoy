@@ -709,7 +709,7 @@ export function parseSendEmailInput(
     issues.push({ field: "to", message: "Provide at most 50 recipients." });
   }
 
-  const recipients = recipientValues.flatMap((recipient, index) => {
+  const recipients = recipientValues.slice(0, MAX_RECIPIENTS).flatMap((recipient, index) => {
     const parsed = parseAddress(recipient);
 
     if (!parsed) {

@@ -39,7 +39,7 @@ export async function unsubscribe(input: {
 
   // Contact state and the suppression commit together. coalesce() keeps the
   // first unsubscribe time, so a concurrent duplicate is harmless.
-  await db.batch([
+  const [updatedContacts] = await db.batch([
     db
       .update(contacts)
       .set({
@@ -51,7 +51,8 @@ export async function unsubscribe(input: {
           eq(contacts.orgId, target.orgId),
           eq(contacts.email, target.email),
         ),
-      ),
+      )
+      .returning({ id: contacts.id, unsubscribedAt: contacts.unsubscribedAt }),
     db
       .insert(emailSuppressions)
       .values({
@@ -80,12 +81,7 @@ export async function unsubscribe(input: {
   if (target.unsubscribedAt) {
     return { replayed: true, unsubscribedAt: target.unsubscribedAt };
   }
-  // Report the stored time in case a concurrent request won the race.
-  const [stored] = await db
-    .select({ unsubscribedAt: contacts.unsubscribedAt })
-    .from(contacts)
-    .where(eq(contacts.id, contactId))
-    .limit(1);
+  const stored = updatedContacts.find((row) => row.id === contactId);
   const unsubscribedAt = stored?.unsubscribedAt ?? now;
   return {
     replayed: unsubscribedAt.getTime() !== now.getTime(),

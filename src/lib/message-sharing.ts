@@ -52,13 +52,11 @@ export type MessageAttachmentRecord = {
   messageId: string;
 };
 
-async function requireMessageInOrg(input: {
+async function requireMessagePermission(input: {
   actorUserId: string | null;
-  environment: ApiKeyEnvironment;
-  messageId: string;
   orgId: string;
   permission: "emails.share" | "messages.read";
-}): Promise<{ environment: "live" | "test"; id: string }> {
+}): Promise<void> {
   if (!input.actorUserId) {
     throw new MessageStatusError("MEMBERSHIP_REQUIRED");
   }
@@ -79,6 +77,16 @@ async function requireMessageInOrg(input: {
   }
 
   requirePermission(membership.role, input.permission);
+}
+
+async function requireMessageInOrg(input: {
+  actorUserId: string | null;
+  environment: ApiKeyEnvironment;
+  messageId: string;
+  orgId: string;
+  permission: "emails.share" | "messages.read";
+}): Promise<{ environment: "live" | "test"; id: string }> {
+  await requireMessagePermission(input);
 
   if (!UUID_PATTERN.test(input.messageId)) {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
@@ -234,7 +242,7 @@ export async function listMessageAttachments(input: {
     .select(attachmentSelection)
     .from(messageAttachments)
     .where(eq(messageAttachments.messageId, message.id))
-    .orderBy(asc(messageAttachments.position));
+    .orderBy(asc(messageAttachments.position), asc(messageAttachments.id));
 }
 
 export async function getMessageAttachment(input: {
@@ -244,25 +252,29 @@ export async function getMessageAttachment(input: {
   messageId: string;
   orgId: string;
 }): Promise<MessageAttachmentRecord> {
-  const message = await requireMessageInOrg({
+  await requireMessagePermission({
     actorUserId: input.actorUserId,
-    environment: input.environment,
-    messageId: input.messageId,
     orgId: input.orgId,
     permission: "messages.read",
   });
 
-  if (!UUID_PATTERN.test(input.attachmentId)) {
+  if (
+    !UUID_PATTERN.test(input.messageId) ||
+    !UUID_PATTERN.test(input.attachmentId)
+  ) {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
   const [row] = await db
     .select(attachmentSelection)
     .from(messageAttachments)
+    .innerJoin(messages, eq(messages.id, messageAttachments.messageId))
     .where(
       and(
         eq(messageAttachments.id, input.attachmentId),
-        eq(messageAttachments.messageId, message.id),
+        eq(messageAttachments.messageId, input.messageId),
+        eq(messages.orgId, input.orgId),
+        eq(messages.environment, input.environment),
       ),
     )
     .limit(1);
@@ -334,25 +346,29 @@ export async function attachmentDownloadUrl(input: {
   now?: Date;
   orgId: string;
 }): Promise<{ expiresAt: Date; url: string }> {
-  const message = await requireMessageInOrg({
+  await requireMessagePermission({
     actorUserId: input.actorUserId,
-    environment: input.environment,
-    messageId: input.messageId,
     orgId: input.orgId,
     permission: "messages.read",
   });
 
-  if (!UUID_PATTERN.test(input.attachmentId)) {
+  if (
+    !UUID_PATTERN.test(input.messageId) ||
+    !UUID_PATTERN.test(input.attachmentId)
+  ) {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
   const [row] = await db
-    .select({ id: messageAttachments.id })
+    .select({ id: messageAttachments.id, messageId: messageAttachments.messageId })
     .from(messageAttachments)
+    .innerJoin(messages, eq(messages.id, messageAttachments.messageId))
     .where(
       and(
         eq(messageAttachments.id, input.attachmentId),
-        eq(messageAttachments.messageId, message.id),
+        eq(messageAttachments.messageId, input.messageId),
+        eq(messages.orgId, input.orgId),
+        eq(messages.environment, input.environment),
       ),
     )
     .limit(1);
@@ -364,7 +380,7 @@ export async function attachmentDownloadUrl(input: {
   return signMessageAttachmentDownloadUrl({
     attachmentId: row.id,
     baseUrl: input.baseUrl,
-    messageId: message.id,
+    messageId: row.messageId,
     now: input.now,
   });
 }

@@ -131,6 +131,8 @@ export async function rescheduleEmail(input: {
     .where(
       and(
         eq(messages.id, row.id),
+        eq(messages.orgId, input.principal.orgId),
+        eq(messages.environment, input.principal.environment),
         eq(messages.status, "queued"),
         eq(messages.attemptCount, row.attemptCount),
         eq(messages.nextAttemptAt, row.nextAttemptAt),
@@ -168,6 +170,8 @@ export async function cancelEmail(input: {
   const row = await readQueuedMessage(input.principal, input.messageId, "NOT_CANCELLABLE");
   const queued = and(
     eq(messages.id, row.id),
+    eq(messages.orgId, input.principal.orgId),
+    eq(messages.environment, input.principal.environment),
     eq(messages.status, "queued"),
     eq(messages.attemptCount, row.attemptCount),
   );

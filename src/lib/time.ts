@@ -44,6 +44,8 @@ for (const [current, former] of timeZoneRenames) {
   else if (canonicalTimeZones.has(former)) timeZoneAliases.set(current, former);
 }
 
+const canonicalTimeZoneCache = new Map<string, string>();
+
 export function canonicalTimeZone(value: unknown): string | null {
   if (
     typeof value !== "string" ||
@@ -54,12 +56,18 @@ export function canonicalTimeZone(value: unknown): string | null {
     return null;
   }
 
+  const cached = canonicalTimeZoneCache.get(value);
+  if (cached) return cached;
+
   const listed = canonicalTimeZones.has(value) ? value : timeZoneAliases.get(value);
   if (!listed) return null;
 
   try {
-    return new Intl.DateTimeFormat("en-AU", { timeZone: listed }).resolvedOptions()
-      .timeZone;
+    const resolved = new Intl.DateTimeFormat("en-AU", {
+      timeZone: listed,
+    }).resolvedOptions().timeZone;
+    canonicalTimeZoneCache.set(value, resolved);
+    return resolved;
   } catch {
     return null;
   }
