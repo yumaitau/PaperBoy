@@ -102,10 +102,11 @@ export function queueDelaySeconds(
 function reconcileLimit(
   environment: Readonly<Record<string, string | undefined>>,
 ): number {
-  const parsed = Number(
-    environment.PAPERBOY_JOB_RECONCILE_LIMIT ?? DEFAULT_RECONCILE_LIMIT,
-  );
-  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 5_000
+  const raw = environment.PAPERBOY_JOB_RECONCILE_LIMIT;
+  if (raw === undefined) return DEFAULT_RECONCILE_LIMIT;
+  const trimmed = raw.trim();
+  const parsed = /^\d+$/.test(trimmed) ? Number(trimmed) : Number.NaN;
+  return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= 5_000
     ? parsed
     : DEFAULT_RECONCILE_LIMIT;
 }
@@ -190,9 +191,13 @@ function activeExecutionContext(): ExecutionContext | undefined {
 }
 
 function track(promise: Promise<void>): void {
-  pendingDispatches.add(promise);
-  void promise.finally(() => pendingDispatches.delete(promise));
-  activeExecutionContext()?.waitUntil(promise);
+  let tracked: Promise<void>;
+  const cleanup = () => {
+    pendingDispatches.delete(tracked);
+  };
+  tracked = promise.then(cleanup, cleanup);
+  pendingDispatches.add(tracked);
+  activeExecutionContext()?.waitUntil(tracked);
 }
 
 /** Register best-effort post-response work with Workers ExecutionContext.waitUntil. */
@@ -202,7 +207,9 @@ export function waitUntilBackground(promise: Promise<void>): void {
 
 /** Await in-flight fire-and-forget dispatches (tests and non-request entry points). */
 export async function flushJobDispatches(): Promise<void> {
-  await Promise.allSettled([...pendingDispatches]);
+  while (pendingDispatches.size > 0) {
+    await Promise.allSettled([...pendingDispatches]);
+  }
 }
 
 export function requestMessageJob(input: {

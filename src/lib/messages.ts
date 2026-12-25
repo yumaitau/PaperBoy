@@ -62,7 +62,10 @@ import {
   appendOpenTrackingPixel,
   createOpenTrackingUrl,
 } from "@/lib/open-tracking-core";
-import { rewriteHtmlLinksForMessage } from "@/lib/click-tracking-core";
+import {
+  parseTrackingSubdomain,
+  rewriteHtmlLinksForMessage,
+} from "@/lib/click-tracking-core";
 import {
   isOutboundProvider,
   type OutboundProvider,
@@ -445,33 +448,44 @@ async function persistQueuedMessage(input: {
     orgId: principal.orgId,
   });
   await window.precheck();
-  requireRecipientsNotSuppressed(
-    recipients,
-    await readRecipientSuppressions(principal.orgId, input.normalizedRecipients),
-  );
+  const [suppressions, orgRows, domainRows] = await Promise.all([
+    readRecipientSuppressions(principal.orgId, input.normalizedRecipients),
+    db
+      .select({ openTrackingEnabled: orgs.openTrackingEnabled })
+      .from(orgs)
+      .where(eq(orgs.id, principal.orgId))
+      .limit(1),
+    input.domain.domainId
+      ? db
+          .select({
+            clickTrackingSubdomain: domains.clickTrackingSubdomain,
+            enabled: domains.clickTrackingEnabled,
+          })
+          .from(domains)
+          .where(eq(domains.id, input.domain.domainId))
+          .limit(1)
+      : Promise.resolve([]),
+  ]);
+  requireRecipientsNotSuppressed(recipients, suppressions);
 
-  const [organization] = await db
-    .select({ openTrackingEnabled: orgs.openTrackingEnabled })
-    .from(orgs)
-    .where(eq(orgs.id, principal.orgId))
-    .limit(1);
+  const [organization] = orgRows;
   if (!organization) {
     throw new Error("Message organization is unavailable.");
   }
-  let domainClickEnabled = false;
-  if (input.domain.domainId) {
-    const [domainRow] = await db
-      .select({ enabled: domains.clickTrackingEnabled })
-      .from(domains)
-      .where(eq(domains.id, input.domain.domainId))
-      .limit(1);
-    domainClickEnabled = domainRow?.enabled === true;
-  }
+  const [domainRow] = domainRows;
+  const domainClickEnabled = domainRow?.enabled === true;
+  const trackingSubdomain = domainClickEnabled
+    ? parseTrackingSubdomain(domainRow?.clickTrackingSubdomain)
+    : null;
   const isInvitation = isOrganizationInviteMessage(email);
   let html = email.html;
   let clickTrackingEnabled = false;
   if (!isInvitation && domainClickEnabled && html !== null) {
-    const rewritten = rewriteHtmlLinksForMessage({ html, messageId });
+    const rewritten = rewriteHtmlLinksForMessage({
+      baseUrl: trackingSubdomain ? `https://${trackingSubdomain}` : undefined,
+      html,
+      messageId,
+    });
     if (rewritten.rewritten > 0) {
       html = rewritten.html;
       clickTrackingEnabled = true;
@@ -736,33 +750,45 @@ export async function queueEmail(input: {
   const storedKeys: string[] = [];
 
   try {
-    const preparedAttachments: Array<{
-      attachment: (typeof email.attachments)[number];
-      attachmentId: string;
-      position: number;
-      storageKey: string;
-    }> = [];
+    const uploadResults = await Promise.allSettled(
+      email.attachments.map(async (attachment, position) => {
+        const attachmentId = randomUUID();
+        const storageKey = attachmentStorageKey({
+          attachmentId,
+          messageId,
+          orgId: input.principal.orgId,
+        });
 
-    for (const [position, attachment] of email.attachments.entries()) {
-      const attachmentId = randomUUID();
-      const storageKey = attachmentStorageKey({
-        attachmentId,
-        messageId,
-        orgId: input.principal.orgId,
-      });
-
-      await attachmentStore.put({
-        content: attachment.content,
-        storageKey,
-      });
-      storedKeys.push(storageKey);
-      preparedAttachments.push({
-        attachment,
-        attachmentId,
-        position,
-        storageKey,
-      });
+        await attachmentStore.put({
+          content: attachment.content,
+          storageKey,
+        });
+        storedKeys.push(storageKey);
+        return {
+          attachment,
+          attachmentId,
+          position,
+          storageKey,
+        };
+      }),
+    );
+    const failedUpload = uploadResults.find(
+      (result): result is PromiseRejectedResult => result.status === "rejected",
+    );
+    if (failedUpload) {
+      throw failedUpload.reason;
     }
+    const preparedAttachments = uploadResults.map(
+      (result) =>
+        (
+          result as PromiseFulfilledResult<{
+            attachment: (typeof email.attachments)[number];
+            attachmentId: string;
+            position: number;
+            storageKey: string;
+          }>
+        ).value,
+    );
 
     const created = await persistQueuedMessage({
       apiKeyId,
