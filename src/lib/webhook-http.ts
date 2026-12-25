@@ -189,7 +189,20 @@ function failure(error: unknown): Response {
       );
     }
 
-    if (error.code === "INVALID_INPUT" || error.code === "INVALID_URL") {
+    if (error.code === "INVALID_INPUT") {
+      return json(
+        {
+          error: {
+            code: "validation_error",
+            message:
+              "Send only documented webhook fields: url, and enabled (true or false) when creating or updating.",
+          },
+        },
+        422,
+      );
+    }
+
+    if (error.code === "INVALID_URL") {
       return json(
         {
           error: {

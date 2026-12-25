@@ -256,6 +256,8 @@ function errorResult(error: unknown) {
         message = "Create a new API key from a current organization admin.";
         break;
       case "INVALID_INPUT":
+        message = "Send only url and enabled (true or false), with at least one of them.";
+        break;
       case "INVALID_URL":
         message =
           "Provide one public HTTPS webhook URL without embedded credentials or a fragment. Private, loopback, and link-local addresses are not allowed.";

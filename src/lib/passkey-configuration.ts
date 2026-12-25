@@ -10,18 +10,19 @@ function exactEnvironmentValue(
   return value;
 }
 
-function passkeyOrigin(value: string, isProduction: boolean): URL {
+function passkeyOrigin(value: string): URL {
   let origin: URL;
   try {
     origin = new URL(value);
   } catch {
     throw new Error(
-      "PAPERBOY_PASSKEY_ORIGIN must be an HTTPS origin without a path, except for loopback development.",
+      "PAPERBOY_PASSKEY_ORIGIN must be an HTTPS origin without a path, except for loopback addresses.",
     );
   }
   const isHttps = origin.protocol === "https:";
+  // Browsers treat loopback as a secure context, so a production build served
+  // locally (`bun run start`) can use passkeys over plain HTTP.
   const isLoopbackHttp =
-    !isProduction &&
     origin.protocol === "http:" &&
     ["localhost", "127.0.0.1"].includes(origin.hostname);
   if (
@@ -31,7 +32,7 @@ function passkeyOrigin(value: string, isProduction: boolean): URL {
     (!isHttps && !isLoopbackHttp)
   ) {
     throw new Error(
-      "PAPERBOY_PASSKEY_ORIGIN must be an HTTPS origin without a path, except for loopback development.",
+      "PAPERBOY_PASSKEY_ORIGIN must be an HTTPS origin without a path, except for loopback addresses.",
     );
   }
   return origin;
@@ -49,9 +50,7 @@ export function configuredPasskeys(
       "PAPERBOY_PASSKEY_ORIGIN, PAPERBOY_PUBLIC_URL, or BETTER_AUTH_URL is required for passkeys.",
     );
   }
-  const isProduction =
-    (environment.NODE_ENV ?? process.env.NODE_ENV) === "production";
-  const origin = passkeyOrigin(originValue, isProduction);
+  const origin = passkeyOrigin(originValue);
   const rpID =
     exactEnvironmentValue("PAPERBOY_PASSKEY_RP_ID", environment) ??
     origin.hostname;

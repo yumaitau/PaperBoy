@@ -255,6 +255,8 @@ paths:
           $ref: '#/components/responses/InvalidJson'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -346,6 +348,10 @@ paths:
           $ref: '#/components/responses/InvalidJson'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -373,6 +379,8 @@ paths:
                 $ref: '#/components/schemas/ReceivedEmail'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/received-emails/{emailId}/attachments:
@@ -394,6 +402,8 @@ paths:
                 $ref: '#/components/schemas/RetrievedEmailAttachmentListEnvelope'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
@@ -415,9 +425,11 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/EmailAttachment'
+                $ref: '#/components/schemas/RetrievedEmailAttachment'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
@@ -483,6 +495,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -513,6 +527,15 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '422':
+          description: The email is no longer queued. Sent, failed, and cancelled emails are final.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '500':
           $ref: '#/components/responses/InternalError'
   /api/v1/emails/metrics:
@@ -622,6 +645,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -670,7 +695,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/EmailAttachment'
+                $ref: '#/components/schemas/RetrievedEmailAttachment'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -721,16 +746,16 @@ paths:
             type: string
       responses:
         '200':
-          description: Attachment bytes.
+          description: Attachment bytes, served with the attachment's stored content type.
           content:
-            application/octet-stream:
+            '*/*':
               schema:
                 type: string
                 format: binary
         '404':
           $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
   /api/v1/emails/{emailId}/events:
     parameters:
       - $ref: '#/components/parameters/EmailId'
@@ -820,6 +845,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -908,6 +935,10 @@ paths:
           description: Verified click recorded; redirect to the original URL.
         '404':
           description: Invalid signature, untracked message, or disallowed target.
+          content:
+            text/plain:
+              schema:
+                type: string
   /api/v1/providers:
     get:
       operationId: getOutboundProviders
@@ -965,6 +996,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -999,6 +1032,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           description: Credentials are missing or invalid, the adapter is unavailable, or the connection failed.
           headers:
@@ -1084,14 +1119,30 @@ paths:
       responses:
         '202':
           description: Signed notification accepted or safely replayed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SnsReceipt'
         '204':
           description: Signed subscription confirmation completed or unsubscribe confirmation acknowledged.
         '403':
           description: Topic or SNS signature verification failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SnsReceipt'
         '404':
           description: Organization SNS endpoint is not configured.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SnsReceipt'
         '422':
           description: Signed notification does not contain a valid matching SES event.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SnsReceipt'
         '500':
           $ref: '#/components/responses/InternalError'
   /api/v1/webhooks:
@@ -1143,6 +1194,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -1178,6 +1231,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -1221,14 +1276,14 @@ paths:
               $ref: '#/components/schemas/WebhookUpdateInput'
       responses:
         '200':
-          description: Updated webhook.
+          description: Updated webhook. The signing secret is never returned again.
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Webhook'
+                $ref: '#/components/schemas/WebhookUpdateEnvelope'
         '400':
           $ref: '#/components/responses/InvalidJson'
         '401':
@@ -1237,6 +1292,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -1413,6 +1470,10 @@ paths:
           $ref: '#/components/responses/InvalidJson'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '429':
@@ -1487,6 +1548,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -1549,6 +1612,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -1615,6 +1680,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -1672,6 +1739,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -1782,6 +1851,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -1839,6 +1910,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -1921,6 +1994,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -1987,6 +2062,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -2069,6 +2146,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -2135,6 +2214,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -2217,6 +2298,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -2274,6 +2357,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -2371,6 +2456,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -2437,6 +2524,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -2526,6 +2615,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -2681,6 +2772,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -2741,6 +2834,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -2773,6 +2868,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -2844,6 +2941,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -2926,6 +3025,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -2983,6 +3084,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -3235,6 +3338,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -3301,6 +3406,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -3389,6 +3496,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -3447,6 +3556,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -3516,6 +3627,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '415':
+          description: The request body is not text/csv.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -3573,6 +3693,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -3636,6 +3758,17 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: The broadcast has already started and can no longer be edited.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -3658,7 +3791,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/DeletedResource'
+                $ref: '#/components/schemas/DeletedBroadcastEnvelope'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -3699,8 +3832,15 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
-        '422':
-          $ref: '#/components/responses/ValidationFailed'
+        '409':
+          description: Only a sending broadcast can be paused.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '500':
           $ref: '#/components/responses/InternalError'
   /api/v1/broadcasts/{broadcastId}/resume:
@@ -3726,8 +3866,15 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
-        '422':
-          $ref: '#/components/responses/ValidationFailed'
+        '409':
+          description: Only a paused broadcast can be resumed.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '500':
           $ref: '#/components/responses/InternalError'
   /api/v1/broadcasts/{broadcastId}/cancel:
@@ -3754,8 +3901,15 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
-        '422':
-          $ref: '#/components/responses/ValidationFailed'
+        '409':
+          description: The broadcast has already finished.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '500':
           $ref: '#/components/responses/InternalError'
   /api/v1/broadcasts/{broadcastId}/send:
@@ -3801,6 +3955,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -3950,6 +4106,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -4007,6 +4165,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -4063,6 +4223,15 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '413':
           description: CSV exceeds 1 MiB or 5,000 rows.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '415':
+          description: The request body is not text/csv.
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
@@ -4319,6 +4488,15 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
+    PayloadTooLarge:
+      description: Request body exceeds the operation's size limit.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
     ValidationFailed:
       description: One or more request fields are invalid or the recipient/domain is unavailable.
       headers:
@@ -4481,7 +4659,8 @@ components:
           enum: [sandbox, production]
         region:
           type: string
-          pattern: '^[a-z]{2}(?:-[a-z0-9]+)+-[0-9]$'
+          pattern: '^(?:global|[a-z]{2}(?:-[a-z0-9]+)+-[0-9])$'
+          description: AWS region, or `global` for a provider without regions.
         sending_enabled:
           type: boolean
         verified_domains:
@@ -4496,6 +4675,12 @@ components:
       type: object
       additionalProperties: true
       description: One SES event, SNS notification envelope, or EventBridge event. Maximum encoded size is 512 KiB.
+    SnsReceipt:
+      type: object
+      required: [accepted]
+      properties:
+        accepted:
+          type: boolean
     AwsSnsEnvelope:
       type: object
       additionalProperties: true
@@ -5318,6 +5503,26 @@ components:
           type: string
           format: uri
           maxLength: 2048
+    WebhookUpdateEnvelope:
+      type: object
+      additionalProperties: false
+      required: [created_at, enabled, id, signing_secret, updated_at, url]
+      properties:
+        created_at:
+          $ref: '#/components/schemas/UtcDateTime'
+        enabled:
+          type: boolean
+        id:
+          type: string
+          format: uuid
+        signing_secret:
+          type: 'null'
+          description: Always null. The secret is returned only on creation.
+        updated_at:
+          $ref: '#/components/schemas/UtcDateTime'
+        url:
+          type: string
+          format: uri
     WebhookDelivery:
       type: object
       additionalProperties: false
@@ -5409,10 +5614,12 @@ components:
     WebhookConfiguredEndpoint:
       type: object
       additionalProperties: false
-      required: [created_at, id, signing_secret, updated_at, url]
+      required: [created_at, enabled, id, signing_secret, updated_at, url]
       properties:
         created_at:
           $ref: '#/components/schemas/UtcDateTime'
+        enabled:
+          type: boolean
         id:
           type: string
           format: uuid
@@ -6681,6 +6888,13 @@ components:
         id:
           type: string
           format: uuid
+    DeletedBroadcastEnvelope:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/DeletedResource'
     UtcDateTime:
       type: string
       format: date-time
@@ -6724,6 +6938,8 @@ components:
             limit:
               type: integer
               minimum: 1
+            provider:
+              $ref: '#/components/schemas/OutboundProvider'
             retry_after_seconds:
               type: integer
               minimum: 1

@@ -44,23 +44,27 @@ test("passkeys reject insecure public origins and unrelated RP IDs", () => {
     configuredPasskeys({ BETTER_AUTH_URL: "http://127.0.0.1:3000" }).rpID,
     "127.0.0.1",
   );
-  // Production refuses insecure loopback origins and bare-TLD parent RP IDs.
-  assert.throws(
-    () =>
-      configuredPasskeys({
-        BETTER_AUTH_URL: "http://127.0.0.1:3000",
-        NODE_ENV: "production",
-      }),
-    /HTTPS origin/,
+  // Loopback is a secure context, so `bun run start` works with .env.example.
+  assert.equal(
+    configuredPasskeys({
+      BETTER_AUTH_URL: "http://localhost:3000",
+      NODE_ENV: "production",
+    }).origin,
+    "http://localhost:3000",
   );
-  assert.throws(
-    () =>
-      configuredPasskeys({
-        NODE_ENV: "production",
-        PAPERBOY_PASSKEY_ORIGIN: "http://localhost:3000",
-      }),
-    /HTTPS origin/,
-  );
+  for (const origin of [
+    "http://paperboy.example.com",
+    "http://localhost.example.com",
+    "http://user@localhost:3000",
+    "ftp://localhost",
+  ]) {
+    assert.throws(
+      () => configuredPasskeys({ PAPERBOY_PASSKEY_ORIGIN: origin }),
+      /HTTPS origin/,
+      origin,
+    );
+  }
+  // A bare TLD cannot be the relying party.
   assert.throws(
     () =>
       configuredPasskeys({
