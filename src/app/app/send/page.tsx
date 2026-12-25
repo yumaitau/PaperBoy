@@ -3,6 +3,7 @@ import Link from "next/link";
 import { sendTestEmailAction } from "./actions";
 import { TemplateHtmlEditor } from "@/components/templates/template-html-editor";
 import { can } from "@/lib/authorization";
+import { safeConsoleErrorMessage } from "@/lib/console-flash";
 import { listDomains } from "@/lib/domains";
 import { MessageStatusError } from "@/lib/message-status-core";
 import { getMessageDeliveryStatus } from "@/lib/message-statuses";
@@ -80,6 +81,8 @@ export default async function Send({ searchParams }: SendPageProps) {
     }
   }
 
+  const errorMessage = safeConsoleErrorMessage(status.error);
+
   return (
     <section>
       <h1 className="page-title">Send a test email</h1>
@@ -88,9 +91,9 @@ export default async function Send({ searchParams }: SendPageProps) {
         delivery times use <code>{session.user.timezone}</code>.
       </p>
 
-      {status.error ? (
+      {errorMessage ? (
         <p className="form-error" role="alert">
-          {status.error}
+          {errorMessage}
         </p>
       ) : null}
       {sent ? (

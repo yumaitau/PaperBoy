@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { safeConsoleErrorMessage } from "../src/lib/console-flash.ts";
 
 test("console server actions and pages enforce auth, size caps, revalidation, and accessibility", async () => {
   const [
@@ -84,4 +85,22 @@ test("console server actions and pages enforce auth, size caps, revalidation, an
 
   // Organization tables declare column header scope for screen readers
   assert.doesNotMatch(orgPage, /<th>/);
+
+  // Remaining console tables declare scope="col", parallelize independent loads, and bound query errors
+  const [apiKeysPage, audiencesPage, suppressionsPage] = await Promise.all([
+    readFile(new URL("../src/app/app/api-keys/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../src/app/app/audiences/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../src/app/app/suppressions/page.tsx", import.meta.url), "utf8"),
+  ]);
+  assert.doesNotMatch(apiKeysPage, /<th>/);
+  assert.match(apiKeysPage, /safeConsoleErrorMessage/);
+  assert.doesNotMatch(audiencesPage, /<th>/);
+  assert.match(audiencesPage, /Promise\.all\(\[\s*canReadSegments/);
+  assert.doesNotMatch(suppressionsPage, /<th>/);
+
+  assert.equal(safeConsoleErrorMessage(undefined), null);
+  assert.equal(safeConsoleErrorMessage("   \r\n  "), null);
+  assert.equal(safeConsoleErrorMessage("Bad\r\ninput"), "Bad input");
+  const truncated = safeConsoleErrorMessage(`${"a".repeat(299)}🚀tail`);
+  assert.ok(truncated && truncated.endsWith("…") && truncated.isWellFormed());
 });

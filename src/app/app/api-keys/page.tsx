@@ -8,6 +8,7 @@ import {
   isApiKeyEnvironment,
 } from "@/lib/api-key-crypto";
 import { can } from "@/lib/authorization";
+import { safeConsoleErrorMessage } from "@/lib/console-flash";
 import { requireOrganization } from "@/lib/session";
 import { formatDateTime } from "@/lib/time";
 
@@ -80,6 +81,7 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
     : [[], []];
   const now = new Date();
   const columnCount = canRevoke ? 7 : 6;
+  const errorMessage = safeConsoleErrorMessage(status.error);
 
   return (
     <section className="dashboard-wide">
@@ -93,9 +95,9 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
           API key revoked. Requests using it now receive 401.
         </p>
       ) : null}
-      {status.error ? (
+      {errorMessage ? (
         <p className="form-error" role="alert">
-          {status.error}
+          {errorMessage}
         </p>
       ) : null}
 
@@ -128,13 +130,13 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
             <table className="table api-key-table">
               <thead>
                 <tr>
-                  <th>Name</th>
-                  <th>Key</th>
-                  <th>Created</th>
-                  <th>Expires</th>
-                  <th>Last used</th>
-                  <th>Status</th>
-                  {canRevoke ? <th>Action</th> : null}
+                  <th scope="col">Name</th>
+                  <th scope="col">Key</th>
+                  <th scope="col">Created</th>
+                  <th scope="col">Expires</th>
+                  <th scope="col">Last used</th>
+                  <th scope="col">Status</th>
+                  {canRevoke ? <th scope="col">Action</th> : null}
                 </tr>
               </thead>
               <tbody>
@@ -244,11 +246,11 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
             <table className="table api-key-table">
               <thead>
                 <tr>
-                  <th>When</th>
-                  <th>Event</th>
-                  <th>Key</th>
-                  <th>Actor</th>
-                  <th>Details</th>
+                  <th scope="col">When</th>
+                  <th scope="col">Event</th>
+                  <th scope="col">Key</th>
+                  <th scope="col">Actor</th>
+                  <th scope="col">Details</th>
                 </tr>
               </thead>
               <tbody>

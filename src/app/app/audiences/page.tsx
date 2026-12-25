@@ -18,6 +18,7 @@ import {
 } from "@/lib/audience-core";
 import { getAudience, listAudiences, listContacts } from "@/lib/audiences";
 import { can } from "@/lib/authorization";
+import { safeConsoleErrorMessage } from "@/lib/console-flash";
 import { listSegments } from "@/lib/segments";
 import { requireOrganization } from "@/lib/session";
 import { formatDateTime } from "@/lib/time";
@@ -83,18 +84,21 @@ export default async function AudiencesPage({ searchParams }: Props) {
   const canReadSegments = can(organization.role, "segments.read");
   const canManageSegments = can(organization.role, "segments.manage");
   const canDeleteSegments = can(organization.role, "segments.delete");
-  const segments = canReadSegments
-    ? await listSegments({ actorUserId: session.user.id, orgId: organization.id })
-    : [];
   const audienceQuery = parseAudienceSearch(status.audienceQuery);
   const contactQuery = parseAudienceSearch(status.contactQuery);
-  const records = canRead
-    ? await listAudiences({
-        actorUserId: session.user.id,
-        orgId: organization.id,
-        search: audienceQuery,
-      })
-    : [];
+  const [segments, records] = await Promise.all([
+    canReadSegments
+      ? listSegments({ actorUserId: session.user.id, orgId: organization.id })
+      : Promise.resolve([]),
+    canRead
+      ? listAudiences({
+          actorUserId: session.user.id,
+          orgId: organization.id,
+          search: audienceQuery,
+        })
+      : Promise.resolve([]),
+  ]);
+  const errorMessage = safeConsoleErrorMessage(status.error);
   const matched = records.find((record) => record.id === status.audience) ?? null;
   const selected =
     matched
@@ -144,7 +148,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
         an audience by ID. Times use <code>{session.user.timezone}</code>.
       </p>
       {saved ? <p className="form-success" role="status">{saved}</p> : null}
-      {status.error ? <p className="form-error" role="alert">{status.error}</p> : null}
+      {errorMessage ? <p className="form-error" role="alert">{errorMessage}</p> : null}
 
       <div className="card">
         <h2>Create audience</h2>
@@ -356,7 +360,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
                   </form>
                   <div className="table-scroll">
                     <table className="table contact-table">
-                      <thead><tr><th>Email</th><th>Name</th><th>Status</th><th>Updated</th>{canMutate ? <th>Manage</th> : null}</tr></thead>
+                      <thead><tr><th scope="col">Email</th><th scope="col">Name</th><th scope="col">Status</th><th scope="col">Updated</th>{canMutate ? <th scope="col">Manage</th> : null}</tr></thead>
                       <tbody>
                         {contacts.length === 0 ? (
                           <tr><td colSpan={canMutate ? 5 : 4}>{contactQuery ? "No contacts match that search." : "No contacts in this audience."}</td></tr>
@@ -432,10 +436,10 @@ export default async function AudiencesPage({ searchParams }: Props) {
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Name</th>
-                    <th>Contacts</th>
-                    <th>Updated</th>
-                    {canDeleteSegments ? <th>Action</th> : null}
+                    <th scope="col">Name</th>
+                    <th scope="col">Contacts</th>
+                    <th scope="col">Updated</th>
+                    {canDeleteSegments ? <th scope="col">Action</th> : null}
                   </tr>
                 </thead>
                 <tbody>

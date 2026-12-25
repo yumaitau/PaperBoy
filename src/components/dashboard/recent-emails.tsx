@@ -11,7 +11,9 @@ function statusLabel(status: DashboardEmailStatus): string {
 }
 
 function ageLabel(value: string, now: Date): string {
-  const elapsed = Math.max(0, now.getTime() - new Date(value).getTime());
+  const rawElapsed = now.getTime() - new Date(value).getTime();
+  if (!Number.isFinite(rawElapsed)) return "just now";
+  const elapsed = Math.max(0, rawElapsed);
   const minutes = Math.floor(elapsed / 60_000);
   if (minutes < 1) return "just now";
   if (minutes < 60) return `${minutes}m ago`;

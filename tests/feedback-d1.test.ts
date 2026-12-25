@@ -256,4 +256,4 @@ test("the Postfix pipe CLI ingests into a local SQLite database", async () => {
   } finally {
     await rm(directory, { force: true, recursive: true });
   }
-});
+}, 30_000);

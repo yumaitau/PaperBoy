@@ -7,6 +7,7 @@ import {
 import Link from "next/link";
 import { TemplateHtmlEditor } from "@/components/templates/template-html-editor";
 import { can } from "@/lib/authorization";
+import { safeConsoleErrorMessage } from "@/lib/console-flash";
 import { requireOrganization } from "@/lib/session";
 import { formatDateTime } from "@/lib/time";
 import { listTemplates } from "@/lib/templates";
@@ -42,6 +43,7 @@ export default async function TemplatesPage({
         orgId: organization.id,
       })
     : [];
+  const errorMessage = safeConsoleErrorMessage(status.error);
 
   return (
     <section className="dashboard-wide">
@@ -56,9 +58,9 @@ export default async function TemplatesPage({
           {savedMessages[status.saved]}
         </p>
       ) : null}
-      {status.error ? (
+      {errorMessage ? (
         <p className="form-error" role="alert">
-          {status.error}
+          {errorMessage}
         </p>
       ) : null}
 

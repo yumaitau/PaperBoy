@@ -6,6 +6,7 @@ import {
   updateSuppressionAction,
 } from "./actions";
 import { can } from "@/lib/authorization";
+import { safeConsoleErrorMessage } from "@/lib/console-flash";
 import { requireOrganization } from "@/lib/session";
 import {
   isSuppressionReason,
@@ -58,6 +59,7 @@ export default async function SuppressionsPage({
         orgId: organization.id,
       })
     : [];
+  const errorMessage = safeConsoleErrorMessage(status.error);
   const savedMessage =
     status.saved === "created"
       ? "Address suppressed. New sends will stop before provider delivery."
@@ -84,9 +86,9 @@ export default async function SuppressionsPage({
           {savedMessage}
         </p>
       ) : null}
-      {status.error ? (
+      {errorMessage ? (
         <p className="form-error" role="alert">
-          {status.error}
+          {errorMessage}
         </p>
       ) : null}
 
@@ -204,11 +206,11 @@ export default async function SuppressionsPage({
             <table className="table suppression-table">
               <thead>
                 <tr>
-                  <th>Email</th>
-                  <th>Reason</th>
-                  <th>Created</th>
-                  <th>Updated</th>
-                  {canMutate ? <th>Manage</th> : null}
+                  <th scope="col">Email</th>
+                  <th scope="col">Reason</th>
+                  <th scope="col">Created</th>
+                  <th scope="col">Updated</th>
+                  {canMutate ? <th scope="col">Manage</th> : null}
                 </tr>
               </thead>
               <tbody>
