@@ -22,6 +22,17 @@ test("passkeys reject insecure public origins and unrelated RP IDs", () => {
     /HTTPS origin/,
   );
   assert.throws(
+    () => configuredPasskeys({ PAPERBOY_PASSKEY_ORIGIN: "not a url" }),
+    /HTTPS origin/,
+  );
+  assert.throws(
+    () =>
+      configuredPasskeys({
+        PAPERBOY_PASSKEY_ORIGIN: "https://user:pass@paperboy.example.com",
+      }),
+    /HTTPS origin/,
+  );
+  assert.throws(
     () =>
       configuredPasskeys({
         PAPERBOY_PASSKEY_ORIGIN: "https://paperboy.example.com",

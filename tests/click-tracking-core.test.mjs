@@ -50,6 +50,8 @@ test("tracking subdomains normalise to lowercase hostnames", () => {
     "click.example.com",
   );
   assert.equal(parseTrackingSubdomain("not a host!!"), null);
+  assert.equal(parseTrackingSubdomain("localhost"), null);
+  assert.equal(parseTrackingSubdomain("127.0.0.1"), null);
 });
 
 test("click-tracking signatures bind one message to one URL", () => {
@@ -182,6 +184,8 @@ test("non-http targets are never trackable", () => {
     "/relative/path",
     "cid:image001",
     "https://example.com/\r\nSet-Cookie: a=1",
+    "https://user:pass@example.com/path",
+    "https://trusted.com@evil.example/path",
     `https://example.com/${"a".repeat(2040)}`,
   ]) {
     assert.equal(isTrackableUrl(value), false);

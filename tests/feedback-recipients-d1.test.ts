@@ -189,3 +189,74 @@ for (const provider of ["smtp", "aws-ses"] as const) {
     expect(JSON.stringify(timeline).includes("@example.net")).toBe(false);
   });
 }
+
+test("multi-recipient DSN feedback ingests in constant D1 SELECT count", async () => {
+  const { db } = local;
+  const orgId = await seedOrg(db, "Bulk DSN feedback");
+  const userId = await seedMember(db, [orgId]);
+  const messageId = crypto.randomUUID();
+  const recipients = ["a@example.net", "b@example.net", "c@example.net", "d@example.net"];
+
+  await db.insert(messages).values({
+    bcc: [],
+    cc: [],
+    deliveryMode: "live",
+    environment: "live",
+    from: "sender@example.com",
+    id: messageId,
+    orgId,
+    outboundProvider: "smtp",
+    sentAt: new Date(),
+    status: "sent",
+    subject: "Bulk DSN",
+    textBody: "Body",
+    to: recipients,
+  });
+
+  const blocks = recipients
+    .map(
+      (recipient) =>
+        `Final-Recipient: rfc822; ${recipient}\r\nAction: failed\r\nStatus: 5.1.1`,
+    )
+    .join("\r\n\r\n");
+  const raw = Buffer.from(
+    [
+      'From: MAILER-DAEMON@mx.example.net',
+      'To: bounces@example.com',
+      'Subject: Delivery Status Notification (Failure)',
+      'MIME-Version: 1.0',
+      'Content-Type: multipart/report; report-type=delivery-status; boundary="dsn-bulk"',
+      '',
+      '--dsn-bulk',
+      'Content-Type: text/plain',
+      '',
+      'Delivery failed.',
+      '--dsn-bulk',
+      'Content-Type: message/delivery-status',
+      '',
+      `Original-Envelope-Id: ${messageId}`,
+      '',
+      blocks,
+      '--dsn-bulk--',
+      '',
+    ].join('\r\n'),
+  );
+
+  let selectCount = 0;
+  const originalSelect = db.select.bind(db);
+  db.select = ((...args: Parameters<typeof db.select>) => {
+    selectCount += 1;
+    return originalSelect(...args);
+  }) as typeof db.select;
+  let ingested: Awaited<ReturnType<typeof ingestFeedbackReport>>;
+  try {
+    ingested = await ingestFeedbackReport({ actorUserId: userId, orgId, raw });
+  } finally {
+    db.select = originalSelect;
+  }
+
+  expect(ingested).toHaveLength(4);
+  expect(ingested.every((item) => !item.replayed && item.suppressed)).toBe(true);
+  // 1 orgMembers lookup + 1 messages lookup + 1 feedbackIngestions lookup regardless of recipient count.
+  expect(selectCount).toBe(3);
+});

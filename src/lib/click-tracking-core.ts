@@ -37,6 +37,8 @@ export function parseTrackingSubdomain(value: unknown): string | null {
   if (input.length === 0 || input.length > 253) return null;
   const labels = input.split(".");
   if (
+    labels.length < 2 ||
+    /^\d+$/.test(labels[labels.length - 1] ?? "") ||
     labels.some(
       (label) =>
         label.length === 0 ||
@@ -181,7 +183,11 @@ export function isTrackableUrl(value: string): boolean {
   }
   try {
     const parsed = new URL(value);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
+    return (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      !parsed.username &&
+      !parsed.password
+    );
   } catch {
     return false;
   }

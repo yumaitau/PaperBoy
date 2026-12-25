@@ -183,9 +183,12 @@ export function appendOpenTrackingPixel(input: {
   url: string;
 }): string {
   const pixel = `<img src="${escapeHtmlAttribute(input.url)}" alt="" width="1" height="1" aria-hidden="true" style="display:none!important;width:1px;height:1px;border:0" />`;
-  const bodyClose = /<\/body\s*>/i.exec(input.html);
-  if (!bodyClose || bodyClose.index === undefined) {
+  let bodyCloseIndex = -1;
+  for (const match of input.html.matchAll(/<\/body\s*>/gi)) {
+    if (match.index !== undefined) bodyCloseIndex = match.index;
+  }
+  if (bodyCloseIndex < 0) {
     return `${input.html}\n${pixel}`;
   }
-  return `${input.html.slice(0, bodyClose.index)}${pixel}\n${input.html.slice(bodyClose.index)}`;
+  return `${input.html.slice(0, bodyCloseIndex)}${pixel}\n${input.html.slice(bodyCloseIndex)}`;
 }

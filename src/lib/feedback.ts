@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   emailSuppressions,
@@ -7,6 +7,7 @@ import {
   orgMembers,
 } from "@/db/schema";
 import { isOrgRole, requirePermission } from "@/lib/authorization";
+import { jsonValues } from "@/lib/d1-bulk";
 import { normalizeEmailAddress } from "@/lib/email-core";
 import {
   FeedbackError,
@@ -84,6 +85,65 @@ async function ingestParsedReport(
   const statements: BatchStatement[] = [];
   const newEventIds: string[] = [];
   const seen = new Set<string>();
+  const uniqueMessageIds = [
+    ...new Set(parsed.outcomes.map((outcome) => outcome.messageId)),
+  ];
+
+  const [messageRows, existingRows] =
+    uniqueMessageIds.length > 0
+      ? await Promise.all([
+          db
+            .select({
+              bcc: messages.bcc,
+              cc: messages.cc,
+              id: messages.id,
+              to: messages.to,
+            })
+            .from(messages)
+            .where(
+              and(
+                eq(messages.orgId, orgId),
+                inArray(messages.id, jsonValues(uniqueMessageIds)),
+              ),
+            ),
+          db
+            .select({
+              classification: feedbackIngestions.classification,
+              createdAt: feedbackIngestions.createdAt,
+              eventId: feedbackIngestions.eventId,
+              messageId: feedbackIngestions.messageId,
+              recipient: feedbackIngestions.recipient,
+            })
+            .from(feedbackIngestions)
+            .where(
+              and(
+                eq(feedbackIngestions.orgId, orgId),
+                eq(feedbackIngestions.reportSha256, parsed.reportSha256),
+                inArray(
+                  feedbackIngestions.messageId,
+                  jsonValues(uniqueMessageIds),
+                ),
+              ),
+            ),
+        ])
+      : [[], []];
+
+  const recipientSetsByMessageId = new Map<string, Set<string>>();
+  for (const row of messageRows) {
+    const normalized = new Set<string>();
+    for (const recipient of [...row.to, ...row.cc, ...row.bcc]) {
+      const address = normalizeEmailAddress(recipient);
+      if (address) normalized.add(address);
+    }
+    recipientSetsByMessageId.set(row.id, normalized);
+  }
+
+  const existingByKey = new Map(
+    existingRows.map((row) => [
+      `${row.messageId}\0${row.recipient}\0${row.classification}`,
+      row,
+    ]),
+  );
 
   for (const outcome of parsed.outcomes) {
     const dedupKey = `${outcome.messageId}\0${outcome.recipient}\0${outcome.classification}`;
@@ -91,47 +151,20 @@ async function ingestParsedReport(
       continue;
     }
     seen.add(dedupKey);
-    const [message] = await db
-      .select({
-        id: messages.id,
-        to: messages.to,
-        cc: messages.cc,
-        bcc: messages.bcc,
-      })
-      .from(messages)
-      .where(and(eq(messages.id, outcome.messageId), eq(messages.orgId, orgId)))
-      .limit(1);
+    const recipients = recipientSetsByMessageId.get(outcome.messageId);
 
-    if (
-      !message ||
-      ![...message.to, ...message.cc, ...message.bcc].some(
-        (recipient) => normalizeEmailAddress(recipient) === outcome.recipient,
-      )
-    ) {
+    if (!recipients || !recipients.has(outcome.recipient)) {
       continue;
     }
 
-    const [existing] = await db
-      .select({
-        classification: feedbackIngestions.classification,
-        createdAt: feedbackIngestions.createdAt,
-        eventId: feedbackIngestions.eventId,
-        messageId: feedbackIngestions.messageId,
-      })
-      .from(feedbackIngestions)
-      .where(
-        and(
-          eq(feedbackIngestions.reportSha256, parsed.reportSha256),
-          eq(feedbackIngestions.messageId, message.id),
-          eq(feedbackIngestions.recipient, outcome.recipient),
-          eq(feedbackIngestions.classification, outcome.classification),
-        ),
-      )
-      .limit(1);
+    const existing = existingByKey.get(dedupKey);
 
     if (existing) {
       results.push({
-        ...existing,
+        classification: existing.classification,
+        createdAt: existing.createdAt,
+        eventId: existing.eventId,
+        messageId: existing.messageId,
         replayed: true,
         suppressed: addsSuppression(existing.classification),
       });
@@ -144,7 +177,7 @@ async function ingestParsedReport(
         classification: outcome.classification,
         ...(outcome.status ? { status: outcome.status } : {}),
       },
-      messageId: message.id,
+      messageId: outcome.messageId,
       type: outcome.classification === "complaint" ? "complained" : "bounced",
     });
     statements.push(...event.statements);
@@ -178,7 +211,7 @@ async function ingestParsedReport(
         classification: outcome.classification,
         createdAt: now,
         eventId: event.eventId,
-        messageId: message.id,
+        messageId: outcome.messageId,
         orgId,
         recipient: outcome.recipient,
         reportSha256: parsed.reportSha256,
@@ -189,7 +222,7 @@ async function ingestParsedReport(
       classification: outcome.classification,
       createdAt: now,
       eventId: event.eventId,
-      messageId: message.id,
+      messageId: outcome.messageId,
       replayed: false,
       suppressed: addsSuppression(outcome.classification),
     });

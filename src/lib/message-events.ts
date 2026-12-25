@@ -16,6 +16,10 @@ import {
 } from "@/lib/message-event-core";
 import {
   getMessageDeliveryStatus,
+  MESSAGE_ID_PATTERN,
+  requireMessageRead,
+  statusRecordFromRow,
+  statusSelection,
   type MessageDeliveryStatusRecord,
 } from "@/lib/message-statuses";
 import { MessageStatusError } from "@/lib/message-status-core";
@@ -162,10 +166,16 @@ export async function insertMessageEvent(input: {
 export async function getMessageDetail(
   input: MessageReadContext,
 ): Promise<MessageDetailRecord> {
-  const delivery = await getMessageDeliveryStatus(input);
+  await requireMessageRead(input);
+
+  if (!MESSAGE_ID_PATTERN.test(input.messageId)) {
+    throw new MessageStatusError("MESSAGE_NOT_FOUND");
+  }
+
   const [rows, attachments] = await Promise.all([
     db
       .select({
+        ...statusSelection,
         bcc: messages.bcc,
         cc: messages.cc,
         clickTrackingEnabled: messages.clickTrackingEnabled,
@@ -206,7 +216,21 @@ export async function getMessageDetail(
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
-  return { ...delivery, ...message, ...publicMessageContent(message), attachments };
+  const delivery = statusRecordFromRow(message);
+  return {
+    ...delivery,
+    attachments,
+    bcc: message.bcc,
+    cc: message.cc,
+    clickTrackingEnabled: message.clickTrackingEnabled,
+    from: message.from,
+    headers: message.headers,
+    openTrackingEnabled: message.openTrackingEnabled,
+    subject: message.subject,
+    tags: message.tags,
+    to: message.to,
+    ...publicMessageContent(message),
+  };
 }
 
 export async function listMessageEvents(

@@ -5,6 +5,7 @@ import {
   ClickTrackingError,
   parseTrackingSubdomain,
   parseUpdateDomainClickTrackingInput,
+  verifyClickTrackingSignature,
 } from "@/lib/click-tracking-core";
 import {
   openTrackingPublicUrl,
@@ -14,6 +15,9 @@ import { isOrgRole, requirePermission } from "@/lib/authorization";
 import { MessageEventError } from "@/lib/message-event-core";
 import { recordMessageEvent } from "@/lib/message-events";
 import { MessageStatusError } from "@/lib/message-status-core";
+
+const DOMAIN_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export type DomainClickTrackingSettings = {
   enabled: boolean;
@@ -48,6 +52,9 @@ export async function getDomainClickTracking(input: {
   orgId: string;
 }): Promise<DomainClickTrackingSettings> {
   await requireDomainPermission({ ...input, permission: "domains.read" });
+  if (!DOMAIN_ID_PATTERN.test(input.domainId)) {
+    throw new ClickTrackingError("NOT_FOUND");
+  }
   const [row] = await db
     .select({
       enabled: domains.clickTrackingEnabled,
@@ -77,6 +84,9 @@ export async function updateDomainClickTracking(input: {
     orgId: input.orgId,
     permission: "domains.verify",
   });
+  if (!DOMAIN_ID_PATTERN.test(input.domainId)) {
+    throw new ClickTrackingError("NOT_FOUND");
+  }
   const changes = parseUpdateDomainClickTrackingInput(input.payload);
   const now = input.now ?? new Date();
   if (changes.enabled) {
@@ -116,9 +126,6 @@ export async function recordClickTrackingHit(input: {
   signature: string;
   targetUrl: string;
 }): Promise<boolean> {
-  const { verifyClickTrackingSignature } = await import(
-    "@/lib/click-tracking-core"
-  );
   if (
     !verifyClickTrackingSignature({
       messageId: input.messageId,

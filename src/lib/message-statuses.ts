@@ -23,10 +23,10 @@ export type {
   MessageDeliveryStatusRecord,
 } from "@/lib/message-status-core";
 
-const MESSAGE_ID_PATTERN =
+export const MESSAGE_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-const statusSelection = {
+export const statusSelection = {
   attemptCount: messages.attemptCount,
   createdAt: messages.createdAt,
   deliveryMode: messages.deliveryMode,
@@ -114,6 +114,10 @@ function overviewFromRow(row: OverviewRow): MessageDeliveryOverviewRecord {
     subject: row.subject,
     to: Array.isArray(row.to) ? row.to.map(String) : [],
   };
+}
+
+export function statusRecordFromRow(row: StatusRow): MessageDeliveryStatusRecord {
+  return recordFromRow(row);
 }
 
 function recordFromRow(row: StatusRow): MessageDeliveryStatusRecord {

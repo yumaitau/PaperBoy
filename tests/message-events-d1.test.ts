@@ -203,11 +203,24 @@ test('stores an ordered tenant-safe message timeline with open opt-in', async ()
     authenticate: async () => principal,
     services: messageApiServices,
   };
-  const detailResponse = await handleGetMessageRequest(
-    new Request(`https://paperboy.test/api/v1/emails/${queued.id}`),
-    queued.id,
-    dependencies,
-  );
+  let selectCount = 0;
+  const originalSelect = db.select.bind(db);
+  db.select = ((...args: Parameters<typeof db.select>) => {
+    selectCount += 1;
+    return originalSelect(...args);
+  }) as typeof db.select;
+  let detailResponse: Response;
+  try {
+    detailResponse = await handleGetMessageRequest(
+      new Request(`https://paperboy.test/api/v1/emails/${queued.id}`),
+      queued.id,
+      dependencies,
+    );
+  } finally {
+    db.select = originalSelect;
+  }
+  // 1 auth membership check + 1 message read + 1 attachments read (no duplicate messages query).
+  assert.equal(selectCount, 3);
   const eventsResponse = await handleListMessageEventsRequest(
     new Request(`https://paperboy.test/api/v1/emails/${queued.id}/events`),
     queued.id,
