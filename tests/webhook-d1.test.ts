@@ -344,6 +344,23 @@ test("replayWebhookEvent returns event types for both outbound and inbound webho
       webhookId: endpoint.id,
     }),
   ).rejects.toMatchObject({ code: "ENDPOINT_DISABLED" });
+  // Non-UUID event IDs still check missing/disabled endpoints before EVENT_NOT_FOUND.
+  await expect(
+    replayWebhookEvent({
+      actorUserId: userId,
+      eventId: "not-a-uuid",
+      orgId,
+      webhookId: endpoint.id,
+    }),
+  ).rejects.toMatchObject({ code: "ENDPOINT_DISABLED" });
+  await expect(
+    replayWebhookEvent({
+      actorUserId: userId,
+      eventId: "not-a-uuid",
+      orgId,
+      webhookId: crypto.randomUUID(),
+    }),
+  ).rejects.toMatchObject({ code: "WEBHOOK_NOT_FOUND" });
   const [stillFailed] = await db
     .select({ status: webhookDeliveries.status })
     .from(webhookDeliveries)

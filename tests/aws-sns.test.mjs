@@ -117,3 +117,43 @@ test("SNS verification maps non-RSA certificate crypto errors to INVALID_SIGNATU
       error.code === "INVALID_SIGNATURE",
   );
 });
+
+test("SNS parser rejects newline smuggling in single-line envelope fields and non-plain objects", () => {
+  assert.throws(
+    () => parseAwsSnsEnvelope(new Date()),
+    (error) =>
+      error instanceof AwsSnsVerificationError &&
+      error.code === "INVALID_MESSAGE",
+  );
+  for (const field of ["MessageId", "Subject", "Timestamp"]) {
+    assert.throws(
+      () =>
+        parseAwsSnsEnvelope({
+          ...payload,
+          [field]: `${payload[field]}\nMessageId\nforged`,
+        }),
+      (error) =>
+        error instanceof AwsSnsVerificationError &&
+        error.code === "INVALID_MESSAGE",
+    );
+  }
+  assert.throws(
+    () =>
+      parseAwsSnsEnvelope({
+        ...payload,
+        Type: "SubscriptionConfirmation",
+        SubscribeURL:
+          "https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription",
+        Token: "tok\nTopicArn\nforged",
+      }),
+    (error) =>
+      error instanceof AwsSnsVerificationError &&
+      error.code === "INVALID_MESSAGE",
+  );
+  // Multiline JSON Message remains valid.
+  const multiline = parseAwsSnsEnvelope({
+    ...payload,
+    Message: '{\n  "eventType": "Delivery"\n}',
+  });
+  assert.equal(multiline.Message, '{\n  "eventType": "Delivery"\n}');
+});

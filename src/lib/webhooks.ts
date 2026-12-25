@@ -121,11 +121,16 @@ export async function configureWebhookEndpoint(input: {
 
   // Authorization is a plain read (D1 has no row locks); the single-endpoint
   // invariant the org lock protected is enforced by a conditional insert below.
-  await requireWebhookPermission({
-    actorUserId,
-    orgId: input.orgId,
-    permission: "webhooks.manage",
-  });
+  const [[membership], [existing]] = await db.batch([
+    membershipQuery({ actorUserId, orgId: input.orgId }),
+    db
+      .select({ id: webhookEndpoints.id })
+      .from(webhookEndpoints)
+      .where(eq(webhookEndpoints.orgId, input.orgId))
+      .orderBy(asc(webhookEndpoints.createdAt), asc(webhookEndpoints.id))
+      .limit(1),
+  ]);
+  assertWebhookPermission(membership, "webhooks.manage");
   const { url } = parseWebhookConfigurationInput(input.payload, {
     allowInsecureLoopback:
       input.allowInsecureLoopback ?? process.env.NODE_ENV !== "production",
@@ -150,13 +155,6 @@ export async function configureWebhookEndpoint(input: {
 
     return { endpoint: endpointFromRow(updated), signingSecret: null };
   };
-
-  const [existing] = await db
-    .select({ id: webhookEndpoints.id })
-    .from(webhookEndpoints)
-    .where(eq(webhookEndpoints.orgId, input.orgId))
-    .orderBy(asc(webhookEndpoints.createdAt), asc(webhookEndpoints.id))
-    .limit(1);
 
   if (existing) {
     return updateExisting(existing.id);
@@ -671,10 +669,9 @@ export async function replayWebhookEvent(input: {
   if (!input.actorUserId) {
     throw new WebhookError("MEMBERSHIP_REQUIRED");
   }
-  if (!UUID_PATTERN.test(input.webhookId) || !UUID_PATTERN.test(input.eventId)) {
+  if (!UUID_PATTERN.test(input.webhookId)) {
     await requireWebhookPermission({ ...input, permission: "webhooks.manage" });
-    requireWebhookId(input.webhookId);
-    throw new WebhookError("EVENT_NOT_FOUND");
+    throw new WebhookError("WEBHOOK_NOT_FOUND");
   }
 
   const now = input.now ?? new Date();
@@ -691,6 +688,10 @@ export async function replayWebhookEvent(input: {
 
   if (!endpoint.enabled) {
     throw new WebhookError("ENDPOINT_DISABLED");
+  }
+
+  if (!UUID_PATTERN.test(input.eventId)) {
+    throw new WebhookError("EVENT_NOT_FOUND");
   }
 
   const scoped = and(

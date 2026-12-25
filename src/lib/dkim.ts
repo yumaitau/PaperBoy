@@ -57,12 +57,12 @@ export function normalizeDkimKeyRow(row: {
   };
 }
 
-async function requireDkimRole(input: {
+function dkimRoleQuery(input: {
   actorUserId: string;
   domainId: string;
   orgId: string;
-}): Promise<OrgRole> {
-  const [row] = await db
+}) {
+  return db
     .select({ domainId: domains.id, role: orgMembers.role })
     .from(orgMembers)
     .leftJoin(
@@ -76,18 +76,32 @@ async function requireDkimRole(input: {
       ),
     )
     .limit(1);
+}
 
+function assertDkimRole(
+  row: { domainId: string | null; role: string } | undefined,
+  domainId: string,
+): OrgRole {
   if (!row || !isOrgRole(row.role)) {
     throw new DomainError("MEMBERSHIP_REQUIRED");
   }
 
   requirePermission(row.role, "domains.manageDkim");
 
-  if (!UUID_PATTERN.test(input.domainId) || !row.domainId) {
+  if (!UUID_PATTERN.test(domainId) || !row.domainId) {
     throw new DomainError("DOMAIN_NOT_FOUND");
   }
 
   return row.role;
+}
+
+async function requireDkimRole(input: {
+  actorUserId: string;
+  domainId: string;
+  orgId: string;
+}): Promise<OrgRole> {
+  const [row] = await dkimRoleQuery(input);
+  return assertDkimRole(row, input.domainId);
 }
 
 /** SQL predicate: the domain still exists in this org. */
@@ -103,11 +117,12 @@ function domainInOrg(input: { domainId: string; orgId: string }) {
  */
 function insertPendingKeyStatement(input: {
   domainId: string;
+  now?: Date;
   orgId: string;
   prepared: Awaited<ReturnType<typeof prepareEncryptedDkimKey>>;
   requireActive: boolean;
 }) {
-  const now = Date.now();
+  const now = (input.now ?? new Date()).getTime();
   const activeGuard = input.requireActive
     ? sql`and exists (select 1 from ${domainDkimKeys}
         where ${domainDkimKeys.domainId} = ${input.domainId}
@@ -175,18 +190,25 @@ export async function setupDomainDkim(input: {
   now?: Date;
   orgId: string;
 }): Promise<void> {
-  await requireDkimRole(input);
+  if (!UUID_PATTERN.test(input.domainId)) {
+    await requireDkimRole(input);
+    return;
+  }
 
-  const [existing] = await db
-    .select({ id: domainDkimKeys.id })
-    .from(domainDkimKeys)
-    .where(
-      and(
-        eq(domainDkimKeys.domainId, input.domainId),
-        ne(domainDkimKeys.status, "retired"),
-      ),
-    )
-    .limit(1);
+  const [[roleRow], [existing]] = await db.batch([
+    dkimRoleQuery(input),
+    db
+      .select({ id: domainDkimKeys.id })
+      .from(domainDkimKeys)
+      .where(
+        and(
+          eq(domainDkimKeys.domainId, input.domainId),
+          ne(domainDkimKeys.status, "retired"),
+        ),
+      )
+      .limit(1),
+  ]);
+  assertDkimRole(roleRow, input.domainId);
 
   if (existing) {
     return;
@@ -202,6 +224,7 @@ export async function setupDomainDkim(input: {
   await requireDkimRole(input);
   await insertPendingKeyStatement({
     domainId: input.domainId,
+    now: input.now,
     orgId: input.orgId,
     prepared,
     requireActive: false,
@@ -215,16 +238,24 @@ export async function rotateDomainDkim(input: {
   now?: Date;
   orgId: string;
 }): Promise<void> {
-  await requireDkimRole(input);
-  const currentKeys = await db
-    .select({ status: domainDkimKeys.status })
-    .from(domainDkimKeys)
-    .where(
-      and(
-        eq(domainDkimKeys.domainId, input.domainId),
-        ne(domainDkimKeys.status, "retired"),
+  if (!UUID_PATTERN.test(input.domainId)) {
+    await requireDkimRole(input);
+    return;
+  }
+
+  const [[roleRow], currentKeys] = await db.batch([
+    dkimRoleQuery(input),
+    db
+      .select({ status: domainDkimKeys.status })
+      .from(domainDkimKeys)
+      .where(
+        and(
+          eq(domainDkimKeys.domainId, input.domainId),
+          ne(domainDkimKeys.status, "retired"),
+        ),
       ),
-    );
+  ]);
+  assertDkimRole(roleRow, input.domainId);
 
   if (!currentKeys.some((key) => key.status === "active")) {
     throw new DkimError("KEY_NOT_ACTIVE");
@@ -246,6 +277,7 @@ export async function rotateDomainDkim(input: {
   await requireDkimRole(input);
   const inserted = await insertPendingKeyStatement({
     domainId: input.domainId,
+    now: input.now,
     orgId: input.orgId,
     prepared,
     requireActive: true,
@@ -275,16 +307,24 @@ export async function finalizeDomainDkimRotation(input: {
 }): Promise<void> {
   const retiredAt = input.now ?? new Date();
 
-  await requireDkimRole(input);
-  const keys = await db
-    .select({ id: domainDkimKeys.id, status: domainDkimKeys.status })
-    .from(domainDkimKeys)
-    .where(
-      and(
-        eq(domainDkimKeys.domainId, input.domainId),
-        ne(domainDkimKeys.status, "retired"),
+  if (!UUID_PATTERN.test(input.domainId)) {
+    await requireDkimRole(input);
+    return;
+  }
+
+  const [[roleRow], keys] = await db.batch([
+    dkimRoleQuery(input),
+    db
+      .select({ id: domainDkimKeys.id, status: domainDkimKeys.status })
+      .from(domainDkimKeys)
+      .where(
+        and(
+          eq(domainDkimKeys.domainId, input.domainId),
+          ne(domainDkimKeys.status, "retired"),
+        ),
       ),
-    );
+  ]);
+  assertDkimRole(roleRow, input.domainId);
 
   if (
     keys.some((key) => key.status === "pending") ||

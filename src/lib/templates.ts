@@ -38,7 +38,9 @@ const templateSelection = {
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
 }
 
 function isUniqueViolation(error: unknown): boolean {
@@ -200,16 +202,30 @@ export async function updateTemplate(input: {
   payload: unknown;
   templateId: string;
 }): Promise<TemplateRecord> {
-  await requireOrganizationPermission({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "templates.update",
-  });
-  requireTemplateId(input.templateId);
+  if (!TEMPLATE_ID_PATTERN.test(input.templateId)) {
+    await requireOrganizationPermission({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "templates.update",
+    });
+    throw new TemplateError("TEMPLATE_NOT_FOUND");
+  }
+
+  const [[membership], [initial]] = await db.batch([
+    membershipQuery(input),
+    templateRowQuery(input),
+  ]);
+  assertOrganizationPermission(membership, "templates.update");
 
   try {
     for (let attempt = 0; attempt < TEMPLATE_WRITE_ATTEMPTS; attempt += 1) {
-      const current = await readTemplateRow(input);
+      const current =
+        attempt === 0
+          ? initial
+          : await readTemplateRow(input);
+      if (!current) {
+        throw new TemplateError("TEMPLATE_NOT_FOUND");
+      }
       const definition = parseUpdateTemplateInput(input.payload, current);
       const [updated] = await db
         .update(emailTemplates)
@@ -253,16 +269,30 @@ export async function publishTemplate(input: {
   orgId: string;
   templateId: string;
 }): Promise<TemplateRecord> {
-  await requireOrganizationPermission({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "templates.update",
-  });
-  requireTemplateId(input.templateId);
+  if (!TEMPLATE_ID_PATTERN.test(input.templateId)) {
+    await requireOrganizationPermission({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "templates.update",
+    });
+    throw new TemplateError("TEMPLATE_NOT_FOUND");
+  }
+
+  const [[membership], [initial]] = await db.batch([
+    membershipQuery(input),
+    templateRowQuery(input),
+  ]);
+  assertOrganizationPermission(membership, "templates.update");
   const now = input.now ?? new Date();
 
   for (let attempt = 0; attempt < TEMPLATE_WRITE_ATTEMPTS; attempt += 1) {
-    const template = await readTemplateRow(input);
+    const template =
+      attempt === 0
+        ? initial
+        : await readTemplateRow(input);
+    if (!template) {
+      throw new TemplateError("TEMPLATE_NOT_FOUND");
+    }
     if (template.status === "published") {
       return template;
     }

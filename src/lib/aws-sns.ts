@@ -42,7 +42,9 @@ const certificateCache = new Map<
 >();
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
 }
 
 function requiredString(
@@ -57,18 +59,30 @@ function requiredString(
     : null;
 }
 
+function requiredLine(
+  value: unknown,
+  maximum: number,
+): string | null {
+  return typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= maximum &&
+    !/[\u0000\r\n]/.test(value)
+    ? value
+    : null;
+}
+
 export function parseAwsSnsEnvelope(payload: unknown): AwsSnsEnvelope {
   if (!isRecord(payload)) {
     throw new AwsSnsVerificationError("INVALID_MESSAGE");
   }
-  const type = requiredString(payload.Type, 64);
+  const type = requiredLine(payload.Type, 64);
   const message = requiredString(payload.Message, AWS_SES_MAX_EVENT_BYTES);
-  const messageId = requiredString(payload.MessageId, 128);
-  const topicArn = requiredString(payload.TopicArn, 512);
-  const timestamp = requiredString(payload.Timestamp, 64);
-  const signatureVersion = requiredString(payload.SignatureVersion, 1);
-  const signature = requiredString(payload.Signature, 4096);
-  const signingCertURL = requiredString(payload.SigningCertURL, 2048);
+  const messageId = requiredLine(payload.MessageId, 128);
+  const topicArn = requiredLine(payload.TopicArn, 512);
+  const timestamp = requiredLine(payload.Timestamp, 64);
+  const signatureVersion = requiredLine(payload.SignatureVersion, 1);
+  const signature = requiredLine(payload.Signature, 4096);
+  const signingCertURL = requiredLine(payload.SigningCertURL, 2048);
   if (
     (type !== "Notification" &&
       type !== "SubscriptionConfirmation" &&
@@ -88,18 +102,18 @@ export function parseAwsSnsEnvelope(payload: unknown): AwsSnsEnvelope {
   const subject =
     payload.Subject === undefined
       ? undefined
-      : requiredString(payload.Subject, 1000);
+      : requiredLine(payload.Subject, 1000);
   if (payload.Subject !== undefined && !subject) {
     throw new AwsSnsVerificationError("INVALID_MESSAGE");
   }
   const subscribeURL =
     payload.SubscribeURL === undefined
       ? undefined
-      : requiredString(payload.SubscribeURL, 2048);
+      : requiredLine(payload.SubscribeURL, 2048);
   const token =
     payload.Token === undefined
       ? undefined
-      : requiredString(payload.Token, 4096);
+      : requiredLine(payload.Token, 4096);
   if (
     type !== "Notification" &&
     (!subscribeURL || !token)

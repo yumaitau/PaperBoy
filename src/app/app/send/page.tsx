@@ -122,7 +122,7 @@ export default async function Send({ searchParams }: SendPageProps) {
           <h2>No provider-ready sender identity</h2>
           <p>
             {providerIdentityError
-              ? "Amazon SES identity lookup failed. Test the provider connection for details."
+              ? "Provider sender identity lookup failed. Test the provider connection for details."
               : "No verified sender identity was returned by the active email provider."}
           </p>
           <p className="card-actions">

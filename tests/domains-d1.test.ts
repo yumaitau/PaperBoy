@@ -213,3 +213,21 @@ test("domain and DKIM operations enforce membership and permissions before valid
     rotateDomainDkim({ actorUserId: ownerId, domainId: "not-a-uuid", orgId: ownerOrg!.orgId }),
   ).rejects.toMatchObject({ code: "DOMAIN_NOT_FOUND" });
 });
+
+test("setupDomainDkim and rotateDomainDkim honor caller-supplied now timestamps and listDomains returns batched keys", async () => {
+  const { listDomains } = await import("../src/lib/domains");
+  const { orgId, ownerId } = await seed();
+  const actor = { actorUserId: ownerId, orgId };
+  const domain = await createDomain({ ...actor, name: "timestamps.example.com" });
+  const [first] = await nonRetiredKeys(domain.id);
+  await verifyDomain({ ...actor, domainId: domain.id, resolveTxt: resolverFor(domain, [first]) });
+
+  const rotatedAt = new Date("2026-09-15T12:34:56.000Z");
+  await rotateDomainDkim({ ...actor, domainId: domain.id, now: rotatedAt });
+  const listed = await listDomains(actor);
+  expect(listed).toHaveLength(1);
+  const pendingKey = listed[0]!.dkimKeys.find((key) => key.status === "pending");
+  expect(pendingKey).toBeDefined();
+  expect(pendingKey!.createdAt.getTime()).toBe(rotatedAt.getTime());
+  expect(pendingKey!.updatedAt.getTime()).toBe(rotatedAt.getTime());
+});

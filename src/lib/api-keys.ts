@@ -585,39 +585,46 @@ export async function updateApiKey(input: {
 
 /** One optimistic attempt; null means a concurrent change won and we must re-read. */
 async function tryUpdateApiKey(input: Parameters<typeof updateApiKey>[0]) {
-  const actorRole = await requireApiKeyRole({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "apiKeys.update",
-  });
-
-  if (input.invalidInput) {
-    throw new ApiKeyError("INVALID_INPUT");
+  if (input.invalidInput || !UUID_PATTERN.test(input.apiKeyId)) {
+    await requireApiKeyRole({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "apiKeys.update",
+    });
+    throw new ApiKeyError(input.invalidInput ? "INVALID_INPUT" : "KEY_NOT_FOUND");
   }
 
-  if (!UUID_PATTERN.test(input.apiKeyId)) {
-    throw new ApiKeyError("KEY_NOT_FOUND");
-  }
-
-  const [key] = await db
-    .select({
-      createdByUserId: apiKeys.createdByUserId,
-      environment: apiKeys.environment,
-      expiresAt: apiKeys.expiresAt,
-      keyId: apiKeys.keyId,
-      name: apiKeys.name,
-      orgId: apiKeys.orgId,
-      scopes: apiKeys.scopes,
-    })
-    .from(apiKeys)
-    .where(
-      and(
-        eq(apiKeys.id, input.apiKeyId),
-        eq(apiKeys.orgId, input.orgId),
-        isNull(apiKeys.deletedAt),
-      ),
-    )
-    .limit(1);
+  const [[membership], [key]] = await db.batch([
+    membershipQuery(input),
+    db
+      .select({
+        createdByUserId: apiKeys.createdByUserId,
+        creatorRole: orgMembers.role,
+        environment: apiKeys.environment,
+        expiresAt: apiKeys.expiresAt,
+        keyId: apiKeys.keyId,
+        name: apiKeys.name,
+        orgId: apiKeys.orgId,
+        scopes: apiKeys.scopes,
+      })
+      .from(apiKeys)
+      .leftJoin(
+        orgMembers,
+        and(
+          eq(orgMembers.orgId, apiKeys.orgId),
+          eq(orgMembers.userId, apiKeys.createdByUserId),
+        ),
+      )
+      .where(
+        and(
+          eq(apiKeys.id, input.apiKeyId),
+          eq(apiKeys.orgId, input.orgId),
+          isNull(apiKeys.deletedAt),
+        ),
+      )
+      .limit(1),
+  ]);
+  const actorRole = assertApiKeyRole(membership, "apiKeys.update");
 
   if (!key) {
     throw new ApiKeyError("KEY_NOT_FOUND");
@@ -646,27 +653,20 @@ async function tryUpdateApiKey(input: Parameters<typeof updateApiKey>[0]) {
     );
     // A key runs with its creator's role, so an editor may only rescope keys
     // of members they outrank or match, and only within their own role.
-    if (key.createdByUserId && key.createdByUserId !== input.actorUserId) {
-      const [creator] = await db
-        .select({ role: orgMembers.role })
-        .from(orgMembers)
-        .where(
-          and(
-            eq(orgMembers.orgId, key.orgId),
-            eq(orgMembers.userId, key.createdByUserId),
-          ),
+    if (
+      key.createdByUserId &&
+      key.createdByUserId !== input.actorUserId &&
+      key.creatorRole &&
+      isOrgRole(key.creatorRole)
+    ) {
+      const creatorRole = key.creatorRole;
+      if (
+        !canManageKeysOf(actorRole, creatorRole) ||
+        !effectivePermissions(creatorRole, scopes).every((permission) =>
+          can(actorRole, permission),
         )
-        .limit(1);
-      if (creator && isOrgRole(creator.role)) {
-        const creatorRole = creator.role;
-        if (
-          !canManageKeysOf(actorRole, creatorRole) ||
-          !effectivePermissions(creatorRole, scopes).every((permission) =>
-            can(actorRole, permission),
-          )
-        ) {
-          throw new ApiKeyError("INVALID_SCOPES");
-        }
+      ) {
+        throw new ApiKeyError("INVALID_SCOPES");
       }
     }
     patch.scopes = scopes;
@@ -746,22 +746,21 @@ export async function revokeApiKey(input: {
   callingKey?: CallingApiKey;
   orgId?: string;
 }) {
-  let actorRole: OrgRole | null = null;
-  if (input.orgId) {
-    actorRole = await requireApiKeyRole({
-      actorUserId: input.actorUserId,
-      orgId: input.orgId,
-      permission: "apiKeys.revoke",
-    });
-  }
-
   if (!UUID_PATTERN.test(input.apiKeyId)) {
+    if (input.orgId) {
+      await requireApiKeyRole({
+        actorUserId: input.actorUserId,
+        orgId: input.orgId,
+        permission: "apiKeys.revoke",
+      });
+    }
     throw new ApiKeyError("KEY_NOT_FOUND");
   }
 
-  const [key] = await db
+  const keyQuery = db
     .select({
       createdByUserId: apiKeys.createdByUserId,
+      creatorRole: orgMembers.role,
       environment: apiKeys.environment,
       expiresAt: apiKeys.expiresAt,
       keyId: apiKeys.keyId,
@@ -770,6 +769,13 @@ export async function revokeApiKey(input: {
       scopes: apiKeys.scopes,
     })
     .from(apiKeys)
+    .leftJoin(
+      orgMembers,
+      and(
+        eq(orgMembers.orgId, apiKeys.orgId),
+        eq(orgMembers.userId, apiKeys.createdByUserId),
+      ),
+    )
     .where(
       and(
         eq(apiKeys.id, input.apiKeyId),
@@ -778,6 +784,19 @@ export async function revokeApiKey(input: {
       ),
     )
     .limit(1);
+
+  let actorRole: OrgRole | null = null;
+  let key;
+  if (input.orgId) {
+    const [[membership], [row]] = await db.batch([
+      membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+      keyQuery,
+    ]);
+    actorRole = assertApiKeyRole(membership, "apiKeys.revoke");
+    key = row;
+  } else {
+    [key] = await keyQuery;
+  }
 
   if (!key) {
     throw new ApiKeyError("KEY_NOT_FOUND");
@@ -795,24 +814,14 @@ export async function revokeApiKey(input: {
     });
   }
 
-  if (key.createdByUserId && key.createdByUserId !== input.actorUserId) {
-    const [creator] = await db
-      .select({ role: orgMembers.role })
-      .from(orgMembers)
-      .where(
-        and(
-          eq(orgMembers.orgId, key.orgId),
-          eq(orgMembers.userId, key.createdByUserId),
-        ),
-      )
-      .limit(1);
-    if (
-      creator &&
-      isOrgRole(creator.role) &&
-      !canManageKeysOf(actorRole, creator.role)
-    ) {
-      throw new AuthorizationError("apiKeys.revoke");
-    }
+  if (
+    key.createdByUserId &&
+    key.createdByUserId !== input.actorUserId &&
+    key.creatorRole &&
+    isOrgRole(key.creatorRole) &&
+    !canManageKeysOf(actorRole, key.creatorRole)
+  ) {
+    throw new AuthorizationError("apiKeys.revoke");
   }
 
   // Re-revoking an already revoked key is a no-op and is not logged: the audit
@@ -877,6 +886,7 @@ async function tryDeleteApiKey(input: Parameters<typeof deleteApiKey>[0]) {
     db
       .select({
         createdByUserId: apiKeys.createdByUserId,
+        creatorRole: orgMembers.role,
         environment: apiKeys.environment,
         expiresAt: apiKeys.expiresAt,
         keyId: apiKeys.keyId,
@@ -886,6 +896,13 @@ async function tryDeleteApiKey(input: Parameters<typeof deleteApiKey>[0]) {
         scopes: apiKeys.scopes,
       })
       .from(apiKeys)
+      .leftJoin(
+        orgMembers,
+        and(
+          eq(orgMembers.orgId, apiKeys.orgId),
+          eq(orgMembers.userId, apiKeys.createdByUserId),
+        ),
+      )
       .where(
         and(
           eq(apiKeys.id, input.apiKeyId),
@@ -911,24 +928,14 @@ async function tryDeleteApiKey(input: Parameters<typeof deleteApiKey>[0]) {
     throw new ApiKeyError("KEY_NOT_FOUND");
   }
 
-  if (key.createdByUserId && key.createdByUserId !== input.actorUserId) {
-    const [creator] = await db
-      .select({ role: orgMembers.role })
-      .from(orgMembers)
-      .where(
-        and(
-          eq(orgMembers.orgId, key.orgId),
-          eq(orgMembers.userId, key.createdByUserId),
-        ),
-      )
-      .limit(1);
-    if (
-      creator &&
-      isOrgRole(creator.role) &&
-      !canManageKeysOf(actorRole, creator.role)
-    ) {
-      throw new AuthorizationError("apiKeys.revoke");
-    }
+  if (
+    key.createdByUserId &&
+    key.createdByUserId !== input.actorUserId &&
+    key.creatorRole &&
+    isOrgRole(key.creatorRole) &&
+    !canManageKeysOf(actorRole, key.creatorRole)
+  ) {
+    throw new AuthorizationError("apiKeys.revoke");
   }
 
   if (!key.revokedAt) {
