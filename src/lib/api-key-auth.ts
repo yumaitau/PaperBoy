@@ -1,4 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, gt, isNull, or } from "drizzle-orm";
 import { db } from "@/db";
 import { apiKeys } from "@/db/schema";
 import {
@@ -32,6 +32,7 @@ export async function authenticateApiKey(
   const [candidate] = await db
     .select({
       actorUserId: apiKeys.createdByUserId,
+      deletedAt: apiKeys.deletedAt,
       environment: apiKeys.environment,
       id: apiKeys.id,
       expiresAt: apiKeys.expiresAt,
@@ -44,10 +45,12 @@ export async function authenticateApiKey(
     .where(eq(apiKeys.keyId, parsed.keyId))
     .limit(1);
 
+  const now = new Date();
   if (
     !candidate ||
+    candidate.deletedAt ||
     candidate.revokedAt ||
-    (candidate.expiresAt && candidate.expiresAt.getTime() <= Date.now()) ||
+    (candidate.expiresAt && candidate.expiresAt.getTime() <= now.getTime()) ||
     candidate.environment !== parsed.environment ||
     !isApiKeyEnvironment(candidate.environment) ||
     !verifyApiKeyHash(rawKey, candidate.keyHash)
@@ -57,12 +60,14 @@ export async function authenticateApiKey(
 
   const [authenticated] = await db
     .update(apiKeys)
-    .set({ lastUsedAt: new Date() })
+    .set({ lastUsedAt: now })
     .where(
       and(
         eq(apiKeys.id, candidate.id),
         eq(apiKeys.keyHash, candidate.keyHash),
+        isNull(apiKeys.deletedAt),
         isNull(apiKeys.revokedAt),
+        or(isNull(apiKeys.expiresAt), gt(apiKeys.expiresAt, now)),
       ),
     )
     .returning({ id: apiKeys.id });

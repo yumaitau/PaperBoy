@@ -29,6 +29,7 @@ test("webhook URLs cannot target private, loopback, or reserved networks", () =>
   for (const address of [
     "127.0.0.1", "10.0.0.5", "172.20.1.1", "192.168.0.1", "169.254.169.254",
     "100.64.1.1", "0.0.0.0", "::1", "fd00::1", "fe80::1", "::ffff:10.0.0.1", "64:ff9b::a00:1",
+    "::ffff:0:10.0.0.1", "64:ff9b:1::8.8.8.8", "100::1", "fec0::1",
   ]) {
     assert.equal(isNonPublicAddress(address), true, address);
   }
@@ -40,11 +41,50 @@ test("webhook URLs cannot target private, loopback, or reserved networks", () =>
     "https://2130706433/",
     "https://[::ffff:127.0.0.1]/",
     "https://localhost/",
+    `https://hooks.example.com/${"ü".repeat(700)}`,
   ]) {
     assert.throws(() => parseWebhookUrl(url, { allowPrivateNetwork: false }), url);
   }
   assert.ok(parseWebhookUrl("https://hooks.example.com/x", { allowPrivateNetwork: false }));
   assert.ok(parseWebhookUrl("https://10.0.0.5/x", { allowPrivateNetwork: true }));
+});
+
+test("webhook delivery fails closed on empty or non-IP resolver results", async () => {
+  const encryptionKey = Buffer.alloc(32, 9);
+  const endpointId = "11111111-1111-4111-8111-111111111111";
+  const orgId = "22222222-2222-4222-8222-222222222222";
+  for (const resolved of [[], ["not-an-ip"]]) {
+    let fetched = false;
+    await assert.rejects(
+      postWebhook({
+        claim: {
+          attemptCount: 1,
+          body: "{}",
+          encryptedSecret: encryptWebhookSigningSecret({
+            context: { endpointId, orgId },
+            encryptionKey,
+            secret: createWebhookSigningSecret(),
+          }),
+          endpointId,
+          eventId: "33333333-3333-4333-8333-333333333333",
+          id: "44444444-4444-4444-8444-444444444444",
+          orgId,
+          url: "https://hooks.example.com/hook",
+        },
+        encryptionKey,
+        fetch: async () => {
+          fetched = true;
+          return new Response(null, { status: 200 });
+        },
+        resolve: async () => resolved,
+      }),
+      (error) =>
+        error instanceof WebhookDeliveryError &&
+        error.failure.code === "webhook_destination_blocked" &&
+        error.failure.retryable === false,
+    );
+    assert.equal(fetched, false);
+  }
 });
 
 test("webhook delivery refuses hosts that resolve to private addresses", async () => {

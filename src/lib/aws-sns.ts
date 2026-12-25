@@ -166,6 +166,7 @@ async function boundedResponseText(
     /^\d+$/.test(declaredLength) &&
     Number(declaredLength) > maximumBytes
   ) {
+    await response.body?.cancel().catch(() => undefined);
     throw new Error("Response is too large.");
   }
   if (!response.body) return "";
@@ -216,7 +217,10 @@ async function certificate(
   fetcher: Fetch,
 ): Promise<X509Certificate> {
   const url = amazonSnsUrl(envelope.SigningCertURL, envelope.TopicArn);
-  if (!/^\/SimpleNotificationService-[A-Za-z0-9]+\.pem$/.test(url.pathname)) {
+  if (
+    url.search !== "" ||
+    !/^\/SimpleNotificationService-[A-Za-z0-9]+\.pem$/.test(url.pathname)
+  ) {
     throw new AwsSnsVerificationError("INVALID_MESSAGE");
   }
   let response: Response;
@@ -230,6 +234,7 @@ async function certificate(
     throw new AwsSnsVerificationError("CERTIFICATE_UNAVAILABLE");
   }
   if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
     throw new AwsSnsVerificationError("CERTIFICATE_UNAVAILABLE");
   }
   let pem: string;
@@ -292,6 +297,7 @@ export async function confirmAwsSnsSubscription(input: {
       redirect: "error",
       signal: AbortSignal.timeout(5000),
     });
+    await response.body?.cancel().catch(() => undefined);
     if (!response.ok) {
       throw new Error("Confirmation failed");
     }

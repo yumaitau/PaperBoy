@@ -110,3 +110,63 @@ test("a stored production key authenticates unchanged after a row copy", async (
   });
   expect(await authenticateApiKey(`${generated.rawKey}x`)).toBeNull();
 });
+
+test("legacy soft-deleted API keys are rejected everywhere and admins cannot delete owner keys", async () => {
+  const { db } = local;
+  const { getApiKey, updateApiKey } = await import("../src/lib/api-keys");
+  const { generateApiKey } = await import("../src/lib/api-key-crypto");
+  const orgId = crypto.randomUUID();
+  const ownerId = crypto.randomUUID();
+  const adminId = crypto.randomUUID();
+  await db.insert(orgs).values({ id: orgId, name: "Key hardening" });
+  await db.insert(users).values([
+    { email: `${ownerId}@example.com`, id: ownerId, name: "Owner" },
+    { email: `${adminId}@example.com`, id: adminId, name: "Admin" },
+  ]);
+  await db.insert(orgMembers).values([
+    { orgId, role: "owner", userId: ownerId },
+    { orgId, role: "admin", userId: adminId },
+  ]);
+
+  // Legacy soft-deleted row with deletedAt set (and revokedAt null) must not authenticate or be read/mutated.
+  const softDeleted = generateApiKey("live");
+  const [softRow] = await db
+    .insert(apiKeys)
+    .values({
+      createdByUserId: ownerId,
+      deletedAt: new Date(),
+      environment: "live",
+      keyHash: softDeleted.keyHash,
+      keyId: softDeleted.keyId,
+      name: "Soft deleted",
+      orgId,
+    })
+    .returning({ id: apiKeys.id });
+
+  expect(await authenticateApiKey(softDeleted.rawKey)).toBeNull();
+  await expect(
+    getApiKey({ actorUserId: ownerId, apiKeyId: softRow.id, orgId }),
+  ).rejects.toMatchObject({ code: "KEY_NOT_FOUND" });
+  await expect(
+    updateApiKey({ actorUserId: ownerId, apiKeyId: softRow.id, name: "Nope", orgId }),
+  ).rejects.toMatchObject({ code: "KEY_NOT_FOUND" });
+  await expect(
+    revokeApiKey({ actorUserId: ownerId, apiKeyId: softRow.id, orgId }),
+  ).rejects.toMatchObject({ code: "KEY_NOT_FOUND" });
+  await expect(
+    deleteApiKey({ actorUserId: ownerId, apiKeyId: softRow.id, orgId }),
+  ).rejects.toMatchObject({ code: "KEY_NOT_FOUND" });
+
+  // An admin cannot delete a revoked key created by an owner.
+  const ownerKey = await createApiKey({
+    actorUserId: ownerId,
+    environment: "live",
+    name: "Owner key",
+    orgId,
+  });
+  await revokeApiKey({ actorUserId: ownerId, apiKeyId: ownerKey.id, orgId });
+  await expect(
+    deleteApiKey({ actorUserId: adminId, apiKeyId: ownerKey.id, orgId }),
+  ).rejects.toThrow();
+  await deleteApiKey({ actorUserId: ownerId, apiKeyId: ownerKey.id, orgId });
+});

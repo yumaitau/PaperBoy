@@ -15,6 +15,11 @@ test("invite callback paths stay on PaperBoy", () => {
   assert.equal(safeAuthCallbackPath("https://evil.example/invite"), "/app");
   assert.equal(safeAuthCallbackPath("//evil.example"), "/app");
   assert.equal(safeAuthCallbackPath("/sign-in"), "/app");
+  assert.equal(safeAuthCallbackPath("/app/../sign-in"), "/app");
+  assert.equal(safeAuthCallbackPath("/invite/../sign-in"), "/app");
+  assert.equal(safeAuthCallbackPath("/app/\\evil"), "/app");
+  assert.equal(safeAuthCallbackPath("/app\r\nX-Test: 1"), "/app");
+  assert.equal(safeAuthCallbackPath("/app/logs?page=2"), "/app/logs?page=2");
 });
 
 test("closed signup still lets an invited address create an account", async () => {

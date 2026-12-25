@@ -17,6 +17,7 @@ import {
 } from "@/lib/domains";
 import { ClickTrackingError } from "@/lib/click-tracking-core";
 import { updateDomainClickTracking } from "@/lib/click-tracking";
+import { OpenTrackingConfigurationError } from "@/lib/open-tracking-core";
 import { requireOrganization } from "@/lib/session";
 
 function domainErrorMessage(error: unknown): string {
@@ -202,6 +203,10 @@ export async function updateDomainClickTrackingAction(formData: FormData) {
           ? "/app/organization?error=membership_required"
           : "/app/organization?error=provider_domain_not_found",
       );
+    }
+
+    if (error instanceof OpenTrackingConfigurationError) {
+      redirect("/app/organization?error=open_tracking_configuration");
     }
 
     if (error instanceof ClickTrackingError) {

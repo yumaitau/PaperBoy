@@ -1,6 +1,7 @@
 import {
   configuredWebhookEncryptionKey,
   decryptWebhookSigningSecret,
+  isIpAddressLiteral,
   isNonPublicAddress,
   signWebhook,
   webhookPrivateNetworksAllowed,
@@ -144,7 +145,7 @@ export function createDohResolver(
       signal: AbortSignal.timeout(options.timeoutMs ?? DOH_TIMEOUT_MS),
     });
     if (!response.ok) {
-      await response.body?.cancel();
+      await response.body?.cancel().catch(() => undefined);
       throw new Error(`DNS-over-HTTPS lookup failed with HTTP ${response.status}.`);
     }
     const body = (await response.json()) as DohResponse;
@@ -153,7 +154,7 @@ export function createDohResolver(
       throw new Error("DNS-over-HTTPS lookup failed.");
     }
     const wanted = type === "A" ? DNS_TYPE_A : DNS_TYPE_AAAA;
-    return (body.Answer ?? [])
+    return (Array.isArray(body.Answer) ? body.Answer : [])
       .filter((answer) => answer.type === wanted && typeof answer.data === "string")
       .map((answer) => answer.data as string);
   }
@@ -199,8 +200,15 @@ async function assertDeliverableDestination(
   }
   const devLoopbackOnly =
     process.env.NODE_ENV !== "production" &&
+    addresses.length > 0 &&
     addresses.every((address) => address === "::1" || address.startsWith("127."));
-  if (!devLoopbackOnly && addresses.some(isNonPublicAddress)) {
+  if (
+    addresses.length === 0 ||
+    (!devLoopbackOnly &&
+      addresses.some(
+        (address) => !isIpAddressLiteral(address) || isNonPublicAddress(address),
+      ))
+  ) {
     throw new WebhookDeliveryError({
       code: "webhook_destination_blocked",
       reason: "Webhook endpoint resolves to a private or reserved network address.",

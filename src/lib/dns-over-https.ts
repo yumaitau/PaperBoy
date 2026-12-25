@@ -110,6 +110,7 @@ export function createDohTxtResolver(
       throw new DnsLookupError("ECONNREFUSED", hostname);
     }
     if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
       throw new DnsLookupError("ESERVFAIL", hostname);
     }
 

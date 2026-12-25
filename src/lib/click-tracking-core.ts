@@ -147,11 +147,13 @@ export function verifyClickTrackingSignature(input: {
     return false;
   }
   if (actual.toString("base64url") !== input.signature) return false;
-  const expected = signature(
-    input.messageId,
-    input.targetUrl,
-    input.key ?? parseOpenTrackingSigningKey(),
-  );
+  let key: Buffer;
+  try {
+    key = input.key ?? parseOpenTrackingSigningKey();
+  } catch {
+    return false;
+  }
+  const expected = signature(input.messageId, input.targetUrl, key);
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 

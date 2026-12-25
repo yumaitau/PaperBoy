@@ -37,6 +37,13 @@ test("share tokens round-trip and expire", () => {
     null,
   );
   assert.equal(verifyShareToken({ key, now, token: "bogus" }), null);
+  assert.equal(verifyShareToken({ key, now, token: `${token}.` }), null);
+  assert.throws(() =>
+    createShareToken({ expiresInSeconds: Number.NaN, key, now, subject: { messageId } }),
+  );
+  assert.throws(() =>
+    createShareToken({ expiresInSeconds: Number.POSITIVE_INFINITY, key, now, subject: { messageId } }),
+  );
 });
 
 test("share attachment tokens carry the attachment subject", () => {

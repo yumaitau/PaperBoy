@@ -47,10 +47,14 @@ export function createShareToken(input: {
 }): string {
   const key = input.key ?? parseShareSigningKey();
   const now = Math.floor((input.now ?? new Date()).getTime() / 1000);
-  const ttl = Math.max(
-    60,
-    Math.min(input.expiresInSeconds ?? MAX_SHARE_TTL_SECONDS, MAX_SHARE_TTL_SECONDS),
-  );
+  const requestedTtl =
+    input.expiresInSeconds === undefined
+      ? MAX_SHARE_TTL_SECONDS
+      : input.expiresInSeconds;
+  if (!Number.isFinite(requestedTtl)) {
+    throw new TypeError("A finite expiry duration in seconds is required.");
+  }
+  const ttl = Math.max(60, Math.min(Math.floor(requestedTtl), MAX_SHARE_TTL_SECONDS));
 
   const subject = input.subject;
 
@@ -92,8 +96,10 @@ export function verifyShareToken(input: {
   token: string;
 }): (ShareTokenSubject & { expiresAt: Date }) | null {
   if (input.token.length > 1024) return null;
-  const [prefix, payload, encodedSignature, extra] = input.token.split(".");
-  if (prefix !== TOKEN_PREFIX || !payload || !encodedSignature || extra) {
+  const parts = input.token.split(".");
+  if (parts.length !== 3) return null;
+  const [prefix, payload, encodedSignature] = parts;
+  if (prefix !== TOKEN_PREFIX || !payload || !encodedSignature) {
     return null;
   }
 

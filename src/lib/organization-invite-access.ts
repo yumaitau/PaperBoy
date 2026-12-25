@@ -18,11 +18,27 @@ export function organizationInvitePath(invitationToken: string): string {
 }
 
 export function safeAuthCallbackPath(value: unknown): string {
-  if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//")) {
+  if (
+    typeof value !== "string" ||
+    !value.startsWith("/") ||
+    value.startsWith("//") ||
+    /[\u0000-\u001f\u007f\\]/.test(value)
+  ) {
     return "/app";
   }
 
-  const [path] = value.split(/[?#]/);
+  let parsed: URL;
+  try {
+    parsed = new URL(value, "https://paperboy.invalid");
+  } catch {
+    return "/app";
+  }
+
+  if (parsed.origin !== "https://paperboy.invalid") {
+    return "/app";
+  }
+
+  const path = parsed.pathname;
   if (
     path !== "/app" &&
     !path.startsWith("/app/") &&
@@ -31,5 +47,5 @@ export function safeAuthCallbackPath(value: unknown): string {
     return "/app";
   }
 
-  return value;
+  return `${path}${parsed.search}${parsed.hash}`;
 }

@@ -150,6 +150,7 @@ export function revokeMemberApiKeysStatements(input: {
     from ${apiKeys}
     where ${apiKeys.orgId} = ${input.orgId}
       and ${apiKeys.createdByUserId} = ${input.userId}
+      and ${apiKeys.deletedAt} is null
       and ${apiKeys.revokedAt} is null
       and ${guard}
   `);
@@ -160,6 +161,7 @@ export function revokeMemberApiKeysStatements(input: {
       and(
         eq(apiKeys.orgId, input.orgId),
         eq(apiKeys.createdByUserId, input.userId),
+        isNull(apiKeys.deletedAt),
         isNull(apiKeys.revokedAt),
         guard,
       ),
@@ -453,7 +455,13 @@ export async function getApiKey(input: {
       scopes: apiKeys.scopes,
     })
     .from(apiKeys)
-    .where(and(eq(apiKeys.id, input.apiKeyId), eq(apiKeys.orgId, input.orgId)))
+    .where(
+      and(
+        eq(apiKeys.id, input.apiKeyId),
+        eq(apiKeys.orgId, input.orgId),
+        isNull(apiKeys.deletedAt),
+      ),
+    )
     .limit(1);
 
   if (!key) {
@@ -540,7 +548,7 @@ async function tryUpdateApiKey(input: Parameters<typeof updateApiKey>[0]) {
       scopes: apiKeys.scopes,
     })
     .from(apiKeys)
-    .where(eq(apiKeys.id, input.apiKeyId))
+    .where(and(eq(apiKeys.id, input.apiKeyId), isNull(apiKeys.deletedAt)))
     .limit(1);
 
   if (!key || key.orgId !== input.orgId) {
@@ -692,7 +700,7 @@ export async function revokeApiKey(input: {
       scopes: apiKeys.scopes,
     })
     .from(apiKeys)
-    .where(eq(apiKeys.id, input.apiKeyId))
+    .where(and(eq(apiKeys.id, input.apiKeyId), isNull(apiKeys.deletedAt)))
     .limit(1);
 
   if (!key || (input.orgId && key.orgId !== input.orgId)) {
@@ -793,6 +801,7 @@ async function tryDeleteApiKey(input: Parameters<typeof deleteApiKey>[0]) {
 
   const [key] = await db
     .select({
+      createdByUserId: apiKeys.createdByUserId,
       environment: apiKeys.environment,
       expiresAt: apiKeys.expiresAt,
       keyId: apiKeys.keyId,
@@ -802,12 +811,39 @@ async function tryDeleteApiKey(input: Parameters<typeof deleteApiKey>[0]) {
       scopes: apiKeys.scopes,
     })
     .from(apiKeys)
-    .where(and(eq(apiKeys.id, input.apiKeyId), eq(apiKeys.orgId, input.orgId)))
+    .where(
+      and(
+        eq(apiKeys.id, input.apiKeyId),
+        eq(apiKeys.orgId, input.orgId),
+        isNull(apiKeys.deletedAt),
+      ),
+    )
     .limit(1);
 
   if (!key) {
     throw new ApiKeyError("KEY_NOT_FOUND");
   }
+
+  if (key.createdByUserId && key.createdByUserId !== input.actorUserId) {
+    const [creator] = await db
+      .select({ role: orgMembers.role })
+      .from(orgMembers)
+      .where(
+        and(
+          eq(orgMembers.orgId, key.orgId),
+          eq(orgMembers.userId, key.createdByUserId),
+        ),
+      )
+      .limit(1);
+    if (
+      creator &&
+      isOrgRole(creator.role) &&
+      !canManageKeysOf(membership.role, creator.role)
+    ) {
+      throw new AuthorizationError("apiKeys.revoke");
+    }
+  }
+
   if (!key.revokedAt) {
     throw new ApiKeyError("KEY_NOT_REVOKED");
   }

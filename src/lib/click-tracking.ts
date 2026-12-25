@@ -6,6 +6,10 @@ import {
   parseTrackingSubdomain,
   parseUpdateDomainClickTrackingInput,
 } from "@/lib/click-tracking-core";
+import {
+  openTrackingPublicUrl,
+  parseOpenTrackingSigningKey,
+} from "@/lib/open-tracking-core";
 import { isOrgRole, requirePermission } from "@/lib/authorization";
 import { MessageEventError } from "@/lib/message-event-core";
 import { recordMessageEvent } from "@/lib/message-events";
@@ -84,6 +88,10 @@ export async function updateDomainClickTracking(input: {
     throw new ClickTrackingError("MEMBERSHIP_REQUIRED");
   }
   requirePermission(membership.role, "domains.verify");
+  if (changes.enabled) {
+    parseOpenTrackingSigningKey();
+    openTrackingPublicUrl();
+  }
   // Normalise once more before writing.
   const trackingSubdomain =
     changes.trackingSubdomain === null

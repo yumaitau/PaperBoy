@@ -251,6 +251,11 @@ function ipv6Groups(address: string): number[] | null {
   return groups.length === 8 && groups.every((group) => Number.isInteger(group)) ? groups : null;
 }
 
+/** True when `address` parses as an IPv4 or IPv6 literal. */
+export function isIpAddressLiteral(address: string): boolean {
+  return ipv4Octets(address) !== null || ipv6Groups(address) !== null;
+}
+
 /** True for any address a tenant webhook must not reach by default. */
 export function isNonPublicAddress(address: string): boolean {
   const v4 = ipv4Octets(address);
@@ -262,10 +267,21 @@ export function isNonPublicAddress(address: string): boolean {
     // ::ffff:a.b.c.d, ::a.b.c.d, ::1 and ::
     return g[5] === 0 && g[6] === 0 && g[7] <= 1 ? true : isNonPublicIpv4(embedded);
   }
+  // ::ffff:0:a.b.c.d (RFC 2765 IPv4-translated addresses)
+  if (g.slice(0, 4).every((x) => x === 0) && g[4] === 0xffff && g[5] === 0) {
+    return isNonPublicIpv4(embedded);
+  }
+  // 64:ff9b:1::/48 (RFC 8215 local-use NAT64) is always private
+  if (g[0] === 0x64 && g[1] === 0xff9b && g[2] === 1) return true;
+  // 64:ff9b::/96 (RFC 6052 well-known NAT64 prefix)
   if (g[0] === 0x64 && g[1] === 0xff9b) return isNonPublicIpv4(embedded);
   return (
+    // 100::/64 (RFC 6666 discard-only)
+    (g[0] === 0x0100 && g[1] === 0 && g[2] === 0 && g[3] === 0) ||
     (g[0] & 0xfe00) === 0xfc00 ||
     (g[0] & 0xffc0) === 0xfe80 ||
+    // fec0::/10 (deprecated site-local)
+    (g[0] & 0xffc0) === 0xfec0 ||
     (g[0] & 0xff00) === 0xff00 ||
     (g[0] === 0x2001 && g[1] === 0x0db8)
   );
@@ -332,7 +348,12 @@ export function parseWebhookUrl(
     throw new WebhookError("INVALID_URL");
   }
 
-  return url.toString();
+  const normalized = url.toString();
+  if (normalized.length > WEBHOOK_URL_MAX_LENGTH) {
+    throw new WebhookError("INVALID_URL");
+  }
+
+  return normalized;
 }
 
 export function parseWebhookConfigurationInput(
