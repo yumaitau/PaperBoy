@@ -18,6 +18,8 @@ fn redirect_policy() -> RedirectPolicy {
             attempt.error("stopped after 10 redirects")
         } else if attempt.url().scheme() != "http" && attempt.url().scheme() != "https" {
             attempt.error("refusing redirect to non-HTTP(S) URL")
+        } else if !attempt.url().username().is_empty() || attempt.url().password().is_some() {
+            attempt.error("refusing redirect containing embedded credentials")
         } else if attempt
             .previous()
             .iter()
@@ -141,6 +143,14 @@ impl PaperBoyClient {
             .send()
             .context("PaperBoy could not be reached")?;
         let status = response.status();
+        if response
+            .content_length()
+            .is_some_and(|len| len > MAX_RESPONSE_BYTES as u64)
+        {
+            return Err(anyhow!(
+                "PaperBoy response exceeded {MAX_RESPONSE_BYTES} bytes"
+            ));
+        }
         let mut bytes = Vec::new();
         response
             .take((MAX_RESPONSE_BYTES + 1) as u64)

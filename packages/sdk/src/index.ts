@@ -219,6 +219,9 @@ function parseBody(text: string): unknown {
 function parseRetryAfterHeader(value: string | null | undefined): number | undefined {
   if (!value) return undefined;
   const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 128 || hasControlChars(trimmed)) {
+    return undefined;
+  }
   if (/^\d+$/.test(trimmed)) {
     const seconds = Number(trimmed);
     return Number.isSafeInteger(seconds) ? seconds : undefined;
@@ -278,7 +281,7 @@ function declaredContentLength(response: FetchResponse): number | null {
   const header = response.headers?.get("content-length")?.trim();
   if (!header || !/^\d+$/.test(header)) return null;
   const parsed = Number(header);
-  return Number.isSafeInteger(parsed) ? parsed : null;
+  return Number.isSafeInteger(parsed) ? parsed : Number.POSITIVE_INFINITY;
 }
 
 async function readBoundedResponseText(
@@ -350,6 +353,10 @@ export class PaperBoy {
       hasControlChars(options.apiKey)
     ) {
       throw new TypeError("PaperBoy apiKey must be a non-empty unpadded string.");
+    }
+
+    if (options.fetch !== undefined && typeof options.fetch !== "function") {
+      throw new TypeError("PaperBoy fetch must be a function.");
     }
 
     this.#apiKey = options.apiKey;
@@ -452,13 +459,17 @@ export class PaperBoy {
       if (
         typeof options.idempotencyKey !== "string" ||
         !options.idempotencyKey ||
+        options.idempotencyKey.length > 256 ||
         options.idempotencyKey.trim() !== options.idempotencyKey ||
         hasControlChars(options.idempotencyKey)
       ) {
         throw new TypeError(
-          "PaperBoy idempotencyKey must be a non-empty unpadded string without control characters.",
+          "PaperBoy idempotencyKey must be a non-empty unpadded string of at most 256 characters without control characters.",
         );
       }
+    }
+    if (options.signal !== undefined && !(options.signal instanceof AbortSignal)) {
+      throw new TypeError("PaperBoy signal must be an AbortSignal.");
     }
 
     return this.#request<QueuedEmail>("api/v1/emails", {
@@ -481,6 +492,9 @@ export class PaperBoy {
       Array.isArray(options)
     ) {
       throw new TypeError("PaperBoy get options must be an object.");
+    }
+    if (options.signal !== undefined && !(options.signal instanceof AbortSignal)) {
+      throw new TypeError("PaperBoy signal must be an AbortSignal.");
     }
     if (
       typeof id !== "string" ||

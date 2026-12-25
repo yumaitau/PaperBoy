@@ -105,3 +105,13 @@ fn oversized_response_body_is_rejected_without_printing_stdout() {
     assert!(output.stdout.is_empty());
     assert!(String::from_utf8_lossy(&output.stderr).contains("exceeded"));
 }
+
+#[test]
+fn oversized_declared_content_length_fails_fast_without_reading_body() {
+    let output = request(
+        b"HTTP/1.1 200 OK\r\nContent-Length: 99999999999\r\nConnection: close\r\n\r\n",
+    );
+    assert!(!output.status.success(), "unexpected success: {output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("exceeded"));
+}

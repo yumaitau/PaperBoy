@@ -488,4 +488,33 @@ func TestCheckRedirectAndFileBounds(t *testing.T) {
 	if out.String() != "{\"id\":\"1\"}\n" {
 		t.Fatalf("unexpected compact PrintJSON output: %q", out.String())
 	}
+
+	// Pretty PrintJSON preserves large 64-bit integer precision without float64 rounding.
+	out.Reset()
+	if err := PrintJSON(&out, []byte(`{"big":9007199254740993,"first":1}`), false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `"big": 9007199254740993`) {
+		t.Fatalf("pretty PrintJSON corrupted 64-bit integer: %s", out.String())
+	}
+
+	// Explicit --help=<bool> and --version=<bool> validate boolean values.
+	if _, _, err := ParseArgs([]string{"--help=maybe", "templates", "list"}); err == nil {
+		t.Fatal("expected error for invalid --help boolean value")
+	}
+	if _, _, err := ParseArgs([]string{"--version=maybe", "templates", "list"}); err == nil {
+		t.Fatal("expected error for invalid --version boolean value")
+	}
+	_, invNoHelp := mustParse(t, []string{"--help=false", "--version=false", "templates", "list"})
+	if invNoHelp.Resource == nil || invNoHelp.Resource.Name != "templates" {
+		t.Fatalf("expected --help=false --version=false to proceed to templates list, got %+v", invNoHelp)
+	}
+
+	// sanitizeMultipartFilename strips control chars and falls back on empty/dot segments.
+	if got := sanitizeMultipartFilename("bad\r\nname.csv"); got != "badname.csv" {
+		t.Fatalf("unexpected sanitized filename: %q", got)
+	}
+	if got := sanitizeMultipartFilename("\r\n"); got != "upload" {
+		t.Fatalf("expected upload fallback, got %q", got)
+	}
 }

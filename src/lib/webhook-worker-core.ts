@@ -128,10 +128,7 @@ async function readBoundedDohJson(response: Response): Promise<unknown> {
   const rawLength = response.headers.get("content-length")?.trim();
   const contentLength =
     rawLength && /^\d+$/.test(rawLength) ? Number(rawLength) : Number.NaN;
-  if (
-    Number.isFinite(contentLength) &&
-    contentLength > MAX_DOH_RESPONSE_BYTES
-  ) {
+  if (contentLength > MAX_DOH_RESPONSE_BYTES) {
     await response.body?.cancel().catch(() => undefined);
     throw new Error("DNS-over-HTTPS response exceeded size limit.");
   }

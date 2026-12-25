@@ -309,4 +309,29 @@ test("createDohResolver handles null/non-object DoH responses and malformed Answ
     },
   });
   assert.deepEqual(await mixedResolver("hooks.example.com"), ["93.184.216.34"]);
+
+  let overflowCancelled = false;
+  let overflowRead = false;
+  const overflowResolver = createDohResolver({
+    fetch: async () => ({
+      body: {
+        cancel: async () => {
+          overflowCancelled = true;
+        },
+        getReader: () => {
+          overflowRead = true;
+          throw new Error("should not read oversized DoH stream");
+        },
+      },
+      headers: new Headers({ "content-length": "9".repeat(400) }),
+      ok: true,
+      status: 200,
+    }),
+  });
+  await assert.rejects(
+    () => overflowResolver("hooks.example.com"),
+    /DNS-over-HTTPS response exceeded size limit/,
+  );
+  assert.equal(overflowCancelled, true);
+  assert.equal(overflowRead, false);
 });

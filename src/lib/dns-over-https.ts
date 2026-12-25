@@ -102,8 +102,16 @@ async function readBoundedDohJson(
 
   if (!response.body) {
     try {
+      if (typeof response.text === "function") {
+        const text = await response.text();
+        if (new TextEncoder().encode(text).byteLength > MAX_DOH_RESPONSE_BYTES) {
+          throw new DnsLookupError("EBADRESP", hostname);
+        }
+        return JSON.parse(text) as DohResponse;
+      }
       return (await response.json()) as DohResponse;
-    } catch {
+    } catch (error) {
+      if (error instanceof DnsLookupError) throw error;
       throw new DnsLookupError("EBADRESP", hostname);
     }
   }

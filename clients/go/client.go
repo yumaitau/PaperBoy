@@ -85,6 +85,19 @@ func hasControlChars(value string) bool {
 	return false
 }
 
+func sanitizeMultipartFilename(name string) string {
+	cleaned := strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, name)
+	if cleaned == "" || cleaned == "." || cleaned == ".." {
+		return "upload"
+	}
+	return cleaned
+}
+
 // ParseArgs parses global flags plus resource/action/inputs.
 // Flags may appear in any order: the first two non-flag arguments are the
 // resource and action, remaining non-flag arguments fill positional slots.
@@ -181,9 +194,27 @@ func ParseArgs(args []string) (Config, *Invocation, error) {
 		case "file":
 			inv.File = value
 		case "V", "version":
-			return cfg, &Invocation{}, nil
+			if !hasExplicitValue {
+				return cfg, &Invocation{}, nil
+			}
+			parsedBool, err := strconv.ParseBool(value)
+			if err != nil {
+				return cfg, nil, &usageError{msg: "--version requires true or false when given a value"}
+			}
+			if parsedBool {
+				return cfg, &Invocation{}, nil
+			}
 		case "h", "help":
-			return cfg, nil, &usageError{msg: "help requested"}
+			if !hasExplicitValue {
+				return cfg, nil, &usageError{msg: "help requested"}
+			}
+			parsedBool, err := strconv.ParseBool(value)
+			if err != nil {
+				return cfg, nil, &usageError{msg: "--help requires true or false when given a value"}
+			}
+			if parsedBool {
+				return cfg, nil, &usageError{msg: "help requested"}
+			}
 		default:
 			return cfg, nil, &usageError{msg: "unknown flag --" + key}
 		}
@@ -411,6 +442,9 @@ func (inv *Invocation) buildFileBody() ([]byte, string, error) {
 		}
 		slices.Sort(keys)
 		for _, k := range keys {
+			if hasControlChars(k) {
+				return nil, "", &usageError{msg: "form field names must not contain control characters"}
+			}
 			if err := writer.WriteField(k, inv.Sets[k]); err != nil {
 				return nil, "", err
 			}
@@ -419,7 +453,7 @@ func (inv *Invocation) buildFileBody() ([]byte, string, error) {
 		if err != nil {
 			return nil, "", fmt.Errorf("cannot read --file: %w", err)
 		}
-		part, err := writer.CreateFormFile(param, filepath.Base(inv.File))
+		part, err := writer.CreateFormFile(param, sanitizeMultipartFilename(filepath.Base(inv.File)))
 		if err != nil {
 			return nil, "", err
 		}
@@ -498,6 +532,9 @@ func (inv *Invocation) Do(cfg Config) ([]byte, int, error) {
 	}
 	defer response.Body.Close()
 	const maxResponseBytes = 20 << 20
+	if response.ContentLength > maxResponseBytes {
+		return nil, response.StatusCode, fmt.Errorf("response exceeds %d-byte limit", maxResponseBytes)
+	}
 	payload, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
 	if err != nil {
 		return nil, 0, err
@@ -527,13 +564,9 @@ func PrintJSON(out io.Writer, payload []byte, compact bool) error {
 	if compact || len(trimmed) == 0 {
 		return writeLine(out, trimmed)
 	}
-	var decoded any
-	if err := json.Unmarshal(payload, &decoded); err != nil {
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, trimmed, "", "  "); err != nil {
 		return writeLine(out, trimmed)
 	}
-	pretty, err := json.MarshalIndent(decoded, "", "  ")
-	if err != nil {
-		return err
-	}
-	return writeLine(out, pretty)
+	return writeLine(out, pretty.Bytes())
 }

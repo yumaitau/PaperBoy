@@ -367,3 +367,81 @@ test("TypeScript SDK enforces streaming response size bounds without Content-Len
   );
   assert.equal(streamCancelled, true);
 });
+
+test("TypeScript SDK rejects overflowing Content-Length, non-function fetch, non-AbortSignal signal, and >256-char idempotencyKey", async () => {
+  assert.throws(
+    () => new PaperBoy({ apiKey: "pb_test_ok", baseUrl: "https://paperboy.test", fetch: "nope" }),
+    TypeError,
+  );
+
+  let cancelledOverflow = false;
+  let readAttempted = false;
+  const client = new PaperBoy({
+    apiKey: "pb_test_ok",
+    baseUrl: "https://paperboy.test",
+    fetch: async (url) => {
+      if (url.endsWith("/api/v1/emails/overflow-cl")) {
+        return {
+          body: {
+            cancel: async () => {
+              cancelledOverflow = true;
+            },
+            getReader: () => {
+              readAttempted = true;
+              throw new Error("should not read body");
+            },
+          },
+          headers: new Headers({ "content-length": "999999999999999999999999999999999" }),
+          ok: true,
+          status: 200,
+          text: async () => {
+            readAttempted = true;
+            return "{}";
+          },
+        };
+      }
+      return {
+        headers: new Headers({ "Retry-After": "9".repeat(200) }),
+        ok: false,
+        status: 429,
+        text: async () => "Too Many Requests",
+      };
+    },
+  });
+
+  assert.throws(() => client.get("id-1", { signal: { aborted: false } }), TypeError);
+  assert.throws(
+    () =>
+      client.send(
+        { from: "a@example.com", subject: "Hi", text: "Hi", to: "b@example.net" },
+        { signal: "not-a-signal" },
+      ),
+    TypeError,
+  );
+  assert.throws(
+    () =>
+      client.send(
+        { from: "a@example.com", subject: "Hi", text: "Hi", to: "b@example.net" },
+        { idempotencyKey: "k".repeat(257) },
+      ),
+    TypeError,
+  );
+
+  await assert.rejects(
+    () => client.get("overflow-cl"),
+    (error) =>
+      error instanceof PaperBoyError &&
+      error.code === "response_too_large" &&
+      error.status === 200,
+  );
+  assert.equal(cancelledOverflow, true);
+  assert.equal(readAttempted, false);
+
+  await assert.rejects(
+    () => client.get("huge-retry-after"),
+    (error) =>
+      error instanceof PaperBoyError &&
+      error.status === 429 &&
+      error.retryAfterSeconds === null,
+  );
+});
