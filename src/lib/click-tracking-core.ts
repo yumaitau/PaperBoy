@@ -171,7 +171,14 @@ export function createClickTrackingUrl(input: {
 }
 
 export function isTrackableUrl(value: string): boolean {
-  if (!/^https?:\/\//i.test(value)) return false;
+  if (
+    value.length === 0 ||
+    value.length > 2048 ||
+    /[\u0000-\u001f\u007f]/.test(value) ||
+    !/^https?:\/\//i.test(value)
+  ) {
+    return false;
+  }
   try {
     const parsed = new URL(value);
     return parsed.protocol === "http:" || parsed.protocol === "https:";

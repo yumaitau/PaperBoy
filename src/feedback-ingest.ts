@@ -66,13 +66,19 @@ async function main() {
   if (!databasePath) {
     throw new Error("Set PAPERBOY_LOCAL_DATABASE_PATH to the local SQLite database.");
   }
-  const [{ setDatabase }, { openLocalDatabase }, { authenticateApiKey }, { ingestFeedbackReport }] =
-    await Promise.all([
-      import("@/db"),
-      import("@/db/local"),
-      import("@/lib/api-key-auth"),
-      import("@/lib/feedback"),
-    ]);
+  const [
+    { setDatabase },
+    { openLocalDatabase },
+    { authenticateApiKey },
+    { requireKeyScope },
+    { ingestFeedbackReport },
+  ] = await Promise.all([
+    import("@/db"),
+    import("@/db/local"),
+    import("@/lib/api-key-auth"),
+    import("@/lib/authorization"),
+    import("@/lib/feedback"),
+  ]);
   const local = openLocalDatabase(databasePath);
   setDatabase(local.db);
 
@@ -82,6 +88,8 @@ async function main() {
     if (!principal) {
       throw new Error("PaperBoy feedback API key could not authenticate.");
     }
+
+    requireKeyScope(principal.scopes, "feedback.ingest");
 
     const results = await ingestFeedbackReport({
       actorUserId: principal.actorUserId,

@@ -83,13 +83,14 @@ test("oversize mail is rejected before the stream is read", async () => {
   expect(await local.db.select().from(receivedEmails)).toHaveLength(0);
 });
 
-test("unknown recipients are rejected", async () => {
-  const { message, rejections } = fakeMessage(
+test("unknown recipients are rejected before the stream is read", async () => {
+  const { message, rejections, streamRead } = fakeMessage(
     mime("nobody@unowned.example.org"),
     "nobody@unowned.example.org",
   );
   await handleInboundEmail(message);
   expect(rejections).toEqual(["Unknown recipient."]);
+  expect(streamRead()).toBe(false);
   expect(await local.db.select().from(receivedEmails)).toHaveLength(0);
 });
 

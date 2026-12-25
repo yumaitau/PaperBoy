@@ -181,6 +181,8 @@ test("non-http targets are never trackable", () => {
     "data:text/html,<p>x</p>",
     "/relative/path",
     "cid:image001",
+    "https://example.com/\r\nSet-Cookie: a=1",
+    `https://example.com/${"a".repeat(2040)}`,
   ]) {
     assert.equal(isTrackableUrl(value), false);
   }

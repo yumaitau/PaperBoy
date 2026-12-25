@@ -67,23 +67,13 @@ export async function updateOpenTrackingSettings(input: {
   orgId: string;
   payload: unknown;
 }): Promise<OpenTrackingSettings> {
+  await requireOrganizationPermission({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+    permission: "openTracking.manage",
+  });
   const changes = parseUpdateOpenTrackingInput(input.payload);
   const now = input.now ?? new Date();
-
-  const [membership] = await db
-    .select({ role: orgMembers.role })
-    .from(orgMembers)
-    .where(
-      and(
-        eq(orgMembers.orgId, input.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
-    .limit(1);
-  if (!membership || !isOrgRole(membership.role)) {
-    throw new OpenTrackingSettingsError("MEMBERSHIP_REQUIRED");
-  }
-  requirePermission(membership.role, "openTracking.manage");
   if (changes.enabled) {
     parseOpenTrackingSigningKey();
     openTrackingPublicUrl();

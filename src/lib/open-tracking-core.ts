@@ -64,8 +64,17 @@ export function parseOpenTrackingSigningKey(
   raw = process.env.PAPERBOY_OPEN_TRACKING_SIGNING_KEY,
 ): Buffer {
   if (!raw) throw new OpenTrackingConfigurationError();
-  const key = Buffer.from(raw, "base64");
-  if (key.length !== 32 || key.toString("base64") !== raw) {
+  const hasStandard = /[+/=]/.test(raw);
+  const hasUrlSafe = /[-_]/.test(raw);
+  if (hasStandard && hasUrlSafe) {
+    throw new OpenTrackingConfigurationError();
+  }
+  const encoding = hasUrlSafe ? "base64url" : "base64";
+  const key = Buffer.from(raw, encoding);
+  if (
+    key.length !== 32 ||
+    (key.toString("base64") !== raw && key.toString("base64url") !== raw)
+  ) {
     throw new OpenTrackingConfigurationError();
   }
   return key;
@@ -92,6 +101,7 @@ export function openTrackingPublicUrl(
     (url.protocol !== "https:" && !insecureLoopback) ||
     url.username ||
     url.password ||
+    url.search ||
     url.hash
   ) {
     throw new OpenTrackingConfigurationError();
@@ -137,10 +147,13 @@ export function verifyOpenTrackingSignature(input: {
     return false;
   }
   if (actual.toString("base64url") !== input.signature) return false;
-  const expected = signature(
-    input.messageId,
-    input.key ?? parseOpenTrackingSigningKey(),
-  );
+  let key: Buffer;
+  try {
+    key = input.key ?? parseOpenTrackingSigningKey();
+  } catch {
+    return false;
+  }
+  const expected = signature(input.messageId, key);
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 

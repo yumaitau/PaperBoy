@@ -30,7 +30,18 @@ test("open-tracking setting input is strict", () => {
 
 test("open-tracking signing requires a dedicated canonical 32-byte key", () => {
   assert.deepEqual(parseOpenTrackingSigningKey(key.toString("base64")), key);
-  for (const value of [undefined, "", Buffer.alloc(31).toString("base64"), "not base64"] ) {
+  const urlKey = Buffer.from(
+    "00fbff0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d",
+    "hex",
+  );
+  assert.deepEqual(parseOpenTrackingSigningKey(urlKey.toString("base64url")), urlKey);
+  for (const value of [
+    undefined,
+    "",
+    Buffer.alloc(31).toString("base64"),
+    "not base64",
+    `${urlKey.toString("base64url")}=`,
+  ]) {
     assert.throws(
       () => parseOpenTrackingSigningKey(value),
       OpenTrackingConfigurationError,
@@ -49,6 +60,10 @@ test("open-tracking public URLs require HTTPS outside local development", () => 
   );
   assert.throws(
     () => openTrackingPublicUrl("https://paperboy.example/#fragment"),
+    OpenTrackingConfigurationError,
+  );
+  assert.throws(
+    () => openTrackingPublicUrl("https://paperboy.example/?query=1"),
     OpenTrackingConfigurationError,
   );
 });
@@ -71,6 +86,18 @@ test("open-tracking signatures are bound to one message", () => {
     }),
     false,
   );
+  const previous = process.env.PAPERBOY_OPEN_TRACKING_SIGNING_KEY;
+  delete process.env.PAPERBOY_OPEN_TRACKING_SIGNING_KEY;
+  try {
+    assert.equal(
+      verifyOpenTrackingSignature({ messageId, signature }),
+      false,
+    );
+  } finally {
+    if (previous !== undefined) {
+      process.env.PAPERBOY_OPEN_TRACKING_SIGNING_KEY = previous;
+    }
+  }
 });
 
 test("open-tracking URL is first-party and the pixel is inserted before body close", () => {

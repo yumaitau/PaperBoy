@@ -84,6 +84,13 @@ export async function handleInboundEmail(
       JSON.stringify({ inbound: result, domain: recipientDomain, ...(detail ? { detail } : {}) }),
     );
 
+  const orgId = await findLiveOrgForInboundRecipients([recipient]);
+  if (!orgId) {
+    outcome("rejected", "no organisation owns this recipient domain");
+    message.setReject("Unknown recipient.");
+    return;
+  }
+
   const raw = await readBoundedText(message.raw, MAX_INBOUND_RAW_BYTES);
   if (raw === null) {
     outcome("rejected", "message exceeds inbound size limit");
@@ -95,13 +102,6 @@ export async function handleInboundEmail(
   if (sinkhole) {
     outcome("discarded", sinkhole);
     return; // Bounces and auto-replies are accepted and dropped, as before.
-  }
-
-  const orgId = await findLiveOrgForInboundRecipients([recipient]);
-  if (!orgId) {
-    outcome("rejected", "no organisation owns this recipient domain");
-    message.setReject("Unknown recipient.");
-    return;
   }
 
   try {

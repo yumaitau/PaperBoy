@@ -486,7 +486,7 @@ function parseHeaders(
       headerValue.length === 0 ||
       // Match JSON Schema maxLength: supplementary characters count once.
       [...headerValue].length > MAX_HEADER_VALUE_LENGTH ||
-      /[\r\n]/.test(headerValue)
+      /[\u0000-\u0008\u000a-\u001f\u007f]/.test(headerValue)
     ) {
       issues.push({
         field: `headers.${name}`,

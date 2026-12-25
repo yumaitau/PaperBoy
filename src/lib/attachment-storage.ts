@@ -22,7 +22,7 @@ export class AttachmentStorageError extends Error {
 }
 
 const UUID_SOURCE =
-  "[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
+  "[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
 const UUID_PATTERN = new RegExp(`^${UUID_SOURCE}$`, "i");
 const STORAGE_KEY_PATTERN = new RegExp(
   `^${UUID_SOURCE}/${UUID_SOURCE}/${UUID_SOURCE}\\.blob$`,
@@ -91,7 +91,11 @@ function storedPath(root: string, storageKey: string): string {
 function objectPrefix(value: string | undefined): string {
   const configured = (value ?? "attachments").trim().replace(/\/+$/, "");
 
-  if (!configured || !OBJECT_PREFIX_PATTERN.test(configured)) {
+  if (
+    !configured ||
+    configured.includes("//") ||
+    !OBJECT_PREFIX_PATTERN.test(configured)
+  ) {
     throw new AttachmentStorageError("CONFIGURATION_INVALID");
   }
 

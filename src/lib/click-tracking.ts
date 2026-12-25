@@ -72,22 +72,13 @@ export async function updateDomainClickTracking(input: {
   orgId: string;
   payload: unknown;
 }): Promise<DomainClickTrackingSettings> {
+  await requireDomainPermission({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+    permission: "domains.verify",
+  });
   const changes = parseUpdateDomainClickTrackingInput(input.payload);
   const now = input.now ?? new Date();
-  const [membership] = await db
-    .select({ role: orgMembers.role })
-    .from(orgMembers)
-    .where(
-      and(
-        eq(orgMembers.orgId, input.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
-    .limit(1);
-  if (!membership || !isOrgRole(membership.role)) {
-    throw new ClickTrackingError("MEMBERSHIP_REQUIRED");
-  }
-  requirePermission(membership.role, "domains.verify");
   if (changes.enabled) {
     parseOpenTrackingSigningKey();
     openTrackingPublicUrl();

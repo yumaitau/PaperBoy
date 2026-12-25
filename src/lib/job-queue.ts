@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { and, asc, eq, inArray, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, exists, inArray, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { broadcasts, messages, webhookDeliveries } from "@/db/schema";
+import { broadcasts, messages, webhookDeliveries, webhookEndpoints } from "@/db/schema";
 import { jsonValues } from "@/lib/d1-bulk";
 
 /**
@@ -344,7 +344,22 @@ export async function enqueuePendingWebhook(deliveryId: string): Promise<void> {
       status: webhookDeliveries.status,
     })
     .from(webhookDeliveries)
-    .where(eq(webhookDeliveries.id, deliveryId))
+    .where(
+      and(
+        eq(webhookDeliveries.id, deliveryId),
+        exists(
+          db
+            .select({ one: sql`1` })
+            .from(webhookEndpoints)
+            .where(
+              and(
+                eq(webhookEndpoints.id, webhookDeliveries.endpointId),
+                eq(webhookEndpoints.enabled, true),
+              ),
+            ),
+        ),
+      ),
+    )
     .limit(1);
 
   if (!delivery) return;
@@ -432,14 +447,27 @@ export async function reconcilePendingJobs(
       })
       .from(webhookDeliveries)
       .where(
-        or(
-          and(
-            eq(webhookDeliveries.status, "queued"),
-            lte(webhookDeliveries.nextAttemptAt, horizon),
+        and(
+          or(
+            and(
+              eq(webhookDeliveries.status, "queued"),
+              lte(webhookDeliveries.nextAttemptAt, horizon),
+            ),
+            and(
+              eq(webhookDeliveries.status, "sending"),
+              lte(webhookDeliveries.leaseExpiresAt, now),
+            ),
           ),
-          and(
-            eq(webhookDeliveries.status, "sending"),
-            lte(webhookDeliveries.leaseExpiresAt, now),
+          exists(
+            db
+              .select({ one: sql`1` })
+              .from(webhookEndpoints)
+              .where(
+                and(
+                  eq(webhookEndpoints.id, webhookDeliveries.endpointId),
+                  eq(webhookEndpoints.enabled, true),
+                ),
+              ),
           ),
         ),
       )

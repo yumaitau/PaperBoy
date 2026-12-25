@@ -172,3 +172,83 @@ test("received-email routes require the matching key scope", async () => {
 test("a send refused for the key creator's role maps to 403", () => {
   assert.equal(describeEmailFailure(new AuthorizationError("messages.send")).status, 403);
 });
+
+test("webhook delivery rejects bogus 127.* resolver hostnames and survives body cancel errors on 200", async () => {
+  const { encryptWebhookSigningSecret } =
+    await import("../src/lib/webhook-core.ts");
+  const encryptionKey = Buffer.alloc(32, 9);
+  const endpointId = "11111111-1111-4111-8111-111111111111";
+  const orgId = "22222222-2222-4222-8222-222222222222";
+  const claim = {
+    attemptCount: 1,
+    body: '{"type":"email.delivered"}',
+    encryptedSecret: encryptWebhookSigningSecret({
+      context: { endpointId, orgId },
+      encryptionKey,
+      secret: `whsec_${Buffer.alloc(32, 3).toString("base64")}`,
+    }),
+    endpointId,
+    eventId: "33333333-3333-4333-8333-333333333333",
+    id: "44444444-4444-4444-8444-444444444444",
+    orgId,
+    url: "https://hooks.example.com/events",
+  };
+
+  await assert.rejects(
+    postWebhook({
+      claim,
+      encryptionKey,
+      fetch: async () => assert.fail("must not connect to bogus resolver output"),
+      resolve: async () => ["127.evil.example"],
+    }),
+    (error) => error?.failure?.code === "webhook_destination_blocked",
+  );
+
+  const status = await postWebhook({
+    claim,
+    encryptionKey,
+    fetch: async () =>
+      ({
+        body: {
+          cancel: async () => {
+            throw new Error("connection reset during cancel");
+          },
+        },
+        status: 200,
+      }) ,
+    resolve: async () => ["93.184.216.34"],
+  });
+  assert.equal(status, 200);
+});
+
+test("custom email headers reject NUL/control characters and feedback CLI enforces key scopes", async () => {
+  const { parseSendEmailInput } = await import("../src/lib/email-core.ts");
+  const { attachmentStorageKey } = await import("../src/lib/attachment-storage.ts");
+  const { readFile } = await import("node:fs/promises");
+
+  assert.throws(
+    () =>
+      parseSendEmailInput({
+        from: "sender@example.com",
+        headers: { "X-Custom": "ok\u0000bad" },
+        subject: "Hi",
+        text: "Body",
+        to: ["reader@example.net"],
+      }),
+    (error) => error?.code === "VALIDATION_ERROR",
+  );
+
+  // UUIDv7 IDs are accepted for attachment storage keys
+  const key = attachmentStorageKey({
+    attachmentId: "0194f2a0-1234-7abc-8def-1234567890ab",
+    messageId: "0194f2a0-1234-7abc-8def-1234567890ac",
+    orgId: "0194f2a0-1234-7abc-8def-1234567890ad",
+  });
+  assert.match(key, /\.blob$/);
+
+  const feedbackCli = await readFile(
+    new URL("../src/feedback-ingest.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(feedbackCli, /requireKeyScope\(principal\.scopes,\s*"feedback\.ingest"\)/);
+});

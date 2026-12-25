@@ -201,7 +201,11 @@ async function assertDeliverableDestination(
   const devLoopbackOnly =
     process.env.NODE_ENV !== "production" &&
     addresses.length > 0 &&
-    addresses.every((address) => address === "::1" || address.startsWith("127."));
+    addresses.every(
+      (address) =>
+        isIpAddressLiteral(address) &&
+        (address === "::1" || address.startsWith("127.")),
+    );
   if (
     addresses.length === 0 ||
     (!devLoopbackOnly &&
@@ -257,7 +261,7 @@ export async function postWebhook(input: {
     redirect: "manual",
     signal: AbortSignal.timeout(input.timeoutMs ?? WEBHOOK_HTTP_TIMEOUT_MS),
   });
-  await response.body?.cancel();
+  await response.body?.cancel().catch(() => undefined);
 
   if (response.status >= 200 && response.status < 300) {
     return response.status;
