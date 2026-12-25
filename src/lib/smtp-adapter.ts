@@ -386,7 +386,11 @@ export function createSmtpAdapter(
         ].map(normalizeEmailAddress)),
       ];
 
-      if (!envelopeFrom || envelopeTo.some((address) => !address)) {
+      if (
+        !envelopeFrom ||
+        envelopeTo.length === 0 ||
+        envelopeTo.some((address) => !address)
+      ) {
         throw new OutboundDeliveryError({
           code: "invalid_envelope",
           reason: "The queued SMTP envelope is invalid.",

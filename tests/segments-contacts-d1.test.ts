@@ -1,0 +1,298 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import type { LocalDatabase } from "../src/db/local";
+import { audiences, contactImports, contacts, emailSuppressions } from "../src/db/schema";
+import { AuthorizationError } from "../src/lib/authorization";
+import { SegmentError } from "../src/lib/segment-core";
+import {
+  addContactToSegment,
+  createContactImport,
+  createSegment,
+  createTopLevelContact,
+  createTopic,
+  deleteSegment,
+  deleteTopLevelContact,
+  getContactImport,
+  getSegment,
+  getTopLevelContact,
+  getTopic,
+  listTopLevelContacts,
+  removeContactFromSegment,
+  removeContactTopic,
+  setContactTopic,
+  updateSegment,
+  updateTopLevelContact,
+  updateTopic,
+  updateContactTopics,
+} from "../src/lib/segments";
+import {
+  handleCreateContactImportRequest,
+  segmentApiServices,
+} from "../src/lib/segment-http";
+import {
+  installD1TestDatabase,
+  rejection,
+  seedOrgUsers,
+} from "./d1-test-helpers";
+
+let local: LocalDatabase;
+let orgId: string;
+let otherOrgId: string;
+let adminId: string;
+let memberId: string;
+let outsiderId: string;
+
+beforeEach(async () => {
+  local = installD1TestDatabase();
+  orgId = crypto.randomUUID();
+  otherOrgId = crypto.randomUUID();
+  adminId = crypto.randomUUID();
+  memberId = crypto.randomUUID();
+  outsiderId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [
+      { orgId, role: "admin", userId: adminId },
+      { orgId, role: "member", userId: memberId },
+      { orgId: otherOrgId, role: "admin", userId: outsiderId },
+    ],
+    orgs: [orgId, otherOrgId],
+  });
+});
+
+afterEach(() => local.close());
+
+test("segments, topics, and top-level contacts enforce CRUD, tenant isolation, and unsubscribe suppressions", async () => {
+  const segA = await createSegment({
+    actorUserId: adminId,
+    orgId,
+    payload: { name: "VIPs" },
+  });
+  const segB = await createSegment({
+    actorUserId: adminId,
+    orgId,
+    payload: { name: "Beta" },
+  });
+  const topicA = await createTopic({
+    actorUserId: adminId,
+    orgId,
+    payload: { default_subscription: "opt_in", name: "Product News" },
+  });
+  const topicB = await createTopic({
+    actorUserId: adminId,
+    orgId,
+    payload: { default_subscription: "opt_out", name: "Alerts" },
+  });
+  const otherOrgSeg = await createSegment({
+    actorUserId: outsiderId,
+    orgId: otherOrgId,
+    payload: { name: "Other Org" },
+  });
+
+  // Cross-tenant segment/topic attachment must fail cleanly.
+  await expect(
+    createTopLevelContact({
+      actorUserId: adminId,
+      orgId,
+      payload: {
+        email: "cross@example.net",
+        segments: [{ id: otherOrgSeg.id }],
+      },
+    }),
+  ).rejects.toMatchObject({ code: "SEGMENT_NOT_FOUND" });
+
+  // Multi-segment & multi-topic creation validates all IDs cleanly in batches.
+  const created = await createTopLevelContact({
+    actorUserId: adminId,
+    orgId,
+    payload: {
+      email: "Ada@Example.NET",
+      first_name: "Ada",
+      properties: { tier: "pro" },
+      segments: [{ id: segA.id }, { id: segB.id }],
+      topics: [
+        { id: topicA.id, subscription: "opt_in" },
+        { id: topicB.id, subscription: "opt_out" },
+      ],
+    },
+  });
+  expect(created.email).toBe("ada@example.net");
+  expect(created.segments.map((s) => s.name)).toEqual(["Beta", "VIPs"]);
+  expect(created.topics.map((t) => [t.name, t.subscription])).toEqual([
+    ["Alerts", "opt_out"],
+    ["Product News", "opt_in"],
+  ]);
+
+  // Updating contact email to an unsubscribed-suppressed address marks unsubscribedAt atomically.
+  const suppressTime = new Date("2026-10-01T00:00:00.000Z");
+  await local.db.insert(emailSuppressions).values({
+    createdAt: suppressTime,
+    email: "opted-out@example.net",
+    orgId,
+    reason: "unsubscribed",
+    updatedAt: suppressTime,
+  });
+  const movedAt = new Date("2026-10-02T00:00:00.000Z");
+  const moved = await updateTopLevelContact({
+    actorUserId: adminId,
+    contactId: created.id,
+    now: movedAt,
+    orgId,
+    payload: { email: "opted-out@example.net", unsubscribed: false },
+  });
+  expect(moved.email).toBe("opted-out@example.net");
+  expect(moved.unsubscribedAt?.toISOString()).toBe(movedAt.toISOString());
+
+  // Segment & topic membership mutations work by email or UUID.
+  const removedSeg = await removeContactFromSegment({
+    actorUserId: adminId,
+    contactId: "opted-out@example.net",
+    orgId,
+    segmentId: segB.id,
+  });
+  expect(removedSeg.segments.map((s) => s.id)).toEqual([segA.id]);
+
+  const readded = await addContactToSegment({
+    actorUserId: adminId,
+    contactId: created.id,
+    orgId,
+    segmentId: segB.id,
+  });
+  expect(readded.segments).toHaveLength(2);
+
+  const topicUpdated = await setContactTopic({
+    actorUserId: adminId,
+    contactId: created.id,
+    orgId,
+    payload: { subscription: "opt_in" },
+    topicId: topicB.id,
+  });
+  expect(
+    topicUpdated.topics.find((t) => t.id === topicB.id)?.subscription,
+  ).toBe("opt_in");
+
+  const bulkTopics = await updateContactTopics({
+    actorUserId: adminId,
+    contactId: created.id,
+    orgId,
+    payload: {
+      topics: [
+        { id: topicA.id, subscription: "opt_out" },
+        { id: topicB.id, subscription: "opt_out" },
+      ],
+    },
+  });
+  expect(bulkTopics.topics.every((t) => t.subscription === "opt_out")).toBe(
+    true,
+  );
+
+  const topicRemoved = await removeContactTopic({
+    actorUserId: adminId,
+    contactId: created.id,
+    orgId,
+    topicId: topicA.id,
+  });
+  expect(topicRemoved.topics.map((t) => t.id)).toEqual([topicB.id]);
+
+  // Member role can read but cannot mutate; outsider is rejected with MEMBERSHIP_REQUIRED.
+  const listed = await listTopLevelContacts({
+    actorUserId: memberId,
+    orgId,
+    segmentId: segA.id,
+  });
+  expect(listed.map((c) => c.id)).toEqual([created.id]);
+  expect((await getSegment({ actorUserId: memberId, orgId, segmentId: segA.id })).contactCount).toBe(1);
+  expect((await getTopic({ actorUserId: memberId, orgId, topicId: topicA.id })).name).toBe("Product News");
+
+  await expect(
+    updateSegment({ actorUserId: memberId, orgId, payload: { name: "Renamed" }, segmentId: segA.id }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  await expect(
+    updateTopic({ actorUserId: memberId, orgId, payload: { name: "Renamed" }, topicId: topicA.id }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  await expect(
+    deleteSegment({ actorUserId: memberId, orgId, segmentId: segA.id }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  await expect(
+    deleteTopLevelContact({ actorUserId: outsiderId, contactId: created.id, orgId }),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+
+  await deleteTopLevelContact({ actorUserId: adminId, contactId: created.id, orgId });
+  await expect(
+    getTopLevelContact({ actorUserId: adminId, contactId: created.id, orgId }),
+  ).rejects.toMatchObject({ code: "CONTACT_NOT_FOUND" });
+});
+
+test("email lookup deterministically prefers the top-level contact even with more than 10 audiences", async () => {
+  const email = "shared@example.net";
+  for (let index = 0; index < 12; index += 1) {
+    const [audience] = await local.db
+      .insert(audiences)
+      .values({ name: `Audience ${index}`, orgId })
+      .returning();
+    await local.db.insert(contacts).values({
+      audienceId: audience!.id,
+      createdAt: new Date(1_700_000_000_000 + index * 1000),
+      email,
+      orgId,
+      updatedAt: new Date(1_700_000_000_000 + index * 1000),
+    });
+  }
+  const topLevel = await createTopLevelContact({
+    actorUserId: adminId,
+    now: new Date(1_800_000_000_000),
+    orgId,
+    payload: { email, first_name: "TopLevel" },
+  });
+
+  const resolved = await getTopLevelContact({
+    actorUserId: adminId,
+    contactId: email,
+    orgId,
+  });
+  expect(resolved.id).toBe(topLevel.id);
+  expect(resolved.audienceId).toBeNull();
+  expect(resolved.firstName).toBe("TopLevel");
+});
+
+test("malformed CSV in contact imports throws SegmentError VALIDATION_ERROR and returns HTTP 422", async () => {
+  const error = await rejection(
+    createContactImport({
+      actorUserId: adminId,
+      orgId,
+      payload: { csv: 'email,first_name\n"unterminated,Ada\n' },
+    }),
+  );
+  expect(error instanceof SegmentError && error.code === "VALIDATION_ERROR").toBe(true);
+  const [failedImport] = await local.db.select().from(contactImports);
+  expect(failedImport?.status).toBe("failed");
+  expect(failedImport?.error).toBe("Correct the CSV rows and try again.");
+  const fetched = await getContactImport({
+    actorUserId: adminId,
+    importId: failedImport!.id,
+    orgId,
+  });
+  expect(fetched.error).toBe("Correct the CSV rows and try again.");
+
+  const response = await handleCreateContactImportRequest(
+    new Request("https://paperboy.test/api/v1/contacts/imports", {
+      body: JSON.stringify({ csv: 'email\n"unterminated' }),
+      headers: {
+        Authorization: "Bearer valid",
+        "Content-Type": "application/json",
+      },
+      method: "POST",
+    }),
+    {
+      authenticate: async () => ({
+        actorUserId: adminId,
+        apiKeyId: crypto.randomUUID(),
+        environment: "live",
+        orgId,
+        scopes: null,
+      }),
+      services: segmentApiServices,
+    },
+  );
+  expect(response.status).toBe(422);
+  const body = (await response.json()) as { error: { code: string } };
+  expect(body.error.code).toBe("validation_error");
+});

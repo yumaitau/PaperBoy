@@ -534,5 +534,12 @@ test("SMTP adapter rejects test-sink messages", async () => {
       error.code === "adapter_mode_mismatch" &&
       error.retryable === false,
   );
+  await assert.rejects(
+    adapter.send(message({ bcc: [], cc: [], to: [] })),
+    (error) =>
+      error instanceof OutboundDeliveryError &&
+      error.code === "invalid_envelope" &&
+      error.retryable === false,
+  );
   assert.equal(fake.calls.length, 0);
 });

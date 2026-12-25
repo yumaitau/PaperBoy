@@ -116,18 +116,19 @@ export async function readySenderDomains(input: {
       ].filter(managed),
     ),
   ];
-  const providerReady = new Map<LiveOutboundProvider, string[]>();
-  for (const provider of managedProviders) {
-    providerReady.set(
-      provider,
-      await providerVerifiedSenderDomains({
-        environment: input.environment,
-        orgId: input.orgId,
+  const providerReady = new Map<LiveOutboundProvider, string[]>(
+    await Promise.all(
+      managedProviders.map(async (provider): Promise<[LiveOutboundProvider, string[]]> => [
         provider,
-        testConnection: input.testConnection,
-      }),
-    );
-  }
+        await providerVerifiedSenderDomains({
+          environment: input.environment,
+          orgId: input.orgId,
+          provider,
+          testConnection: input.testConnection,
+        }),
+      ]),
+    ),
+  );
   const localDomains = input.domains
     .filter((domain) => {
       const provider = effectiveProviders.get(domain.id);

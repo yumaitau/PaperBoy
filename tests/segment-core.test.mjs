@@ -179,4 +179,23 @@ test("contact imports accept JSON and string-encoded references", () => {
       }),
     (error) => error instanceof SegmentError && error.code === "VALIDATION_ERROR",
   );
+  for (const reserved of ["__proto__", "constructor", "prototype"]) {
+    assert.throws(
+      () => parseCreateContactPropertyInput({ key: reserved, type: "string" }),
+      (error) => error instanceof SegmentError && error.code === "VALIDATION_ERROR",
+    );
+    const props = JSON.parse(`{"${reserved}":"x"}`);
+    assert.throws(
+      () =>
+        parseTopLevelCreateContactInput({
+          email: "reader@example.net",
+          properties: props,
+        }),
+      (error) => error instanceof SegmentError && error.code === "VALIDATION_ERROR",
+    );
+    assert.throws(
+      () => parseTopLevelUpdateContactInput({ properties: props }),
+      (error) => error instanceof SegmentError && error.code === "VALIDATION_ERROR",
+    );
+  }
 });

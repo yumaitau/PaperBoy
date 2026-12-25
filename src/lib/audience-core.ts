@@ -107,9 +107,13 @@ function contactName(value: unknown): string | null | undefined {
  */
 export function parseAudienceSearch(value: unknown): string | null {
   if (typeof value !== "string") return null;
-  const term = value.trim();
+  const term = value.toWellFormed().trim();
   if (!term) return null;
-  return term.slice(0, MAX_AUDIENCE_SEARCH_LENGTH);
+  let bounded = term.slice(0, MAX_AUDIENCE_SEARCH_LENGTH);
+  if (/[\ud800-\udbff]$/.test(bounded)) {
+    bounded = bounded.slice(0, -1);
+  }
+  return bounded || null;
 }
 
 export function parseCreateAudienceInput(value: unknown): { name: string } {

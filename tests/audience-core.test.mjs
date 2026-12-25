@@ -129,5 +129,10 @@ test("audience search terms are trimmed, bounded, and case-preserving", () => {
     parseAudienceSearch("x".repeat(MAX_AUDIENCE_SEARCH_LENGTH + 40)).length,
     MAX_AUDIENCE_SEARCH_LENGTH,
   );
+  const emojiBoundary = parseAudienceSearch(
+    `${"x".repeat(MAX_AUDIENCE_SEARCH_LENGTH - 1)}🚀`,
+  );
+  assert.equal(emojiBoundary.length, MAX_AUDIENCE_SEARCH_LENGTH - 1);
+  assert.equal(emojiBoundary.isWellFormed(), true);
   assert.equal(parseAudienceSearch(" %_\\ "), "%_\\");
 });

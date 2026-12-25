@@ -301,6 +301,15 @@ export function parseUpdateTopicInput(value: unknown): {
 }
 
 const PROPERTY_KEY_PATTERN = /^[A-Za-z0-9_]{1,50}$/;
+const RESERVED_PROPERTY_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function isValidPropertyKey(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    PROPERTY_KEY_PATTERN.test(value) &&
+    !RESERVED_PROPERTY_KEYS.has(value)
+  );
+}
 
 export function parseCreateContactPropertyInput(value: unknown): {
   fallbackValue: string | null;
@@ -317,10 +326,7 @@ export function parseCreateContactPropertyInput(value: unknown): {
     value,
     new Set(["fallback_value", "key", "type"]),
   );
-  const key =
-    typeof value.key === "string" && PROPERTY_KEY_PATTERN.test(value.key)
-      ? value.key
-      : null;
+  const key = isValidPropertyKey(value.key) ? value.key : null;
   const type = value.type === "string" || value.type === "number" ? value.type : null;
   let fallbackValue: string | null = null;
 
@@ -440,7 +446,7 @@ export function parseContactProperties(
 
   const result: Record<string, string | number | boolean> = {};
   for (const [key, entry] of entries) {
-    if (!PROPERTY_KEY_PATTERN.test(key)) return undefined;
+    if (!isValidPropertyKey(key)) return undefined;
     if (
       (typeof entry !== "string" &&
         typeof entry !== "number" &&
@@ -750,10 +756,11 @@ export function parseContactImportInput(value: unknown): {
         parsed = null;
       }
     }
-    if (!Array.isArray(parsed) || parsed.map(parseSegmentRef).some((e) => !e)) {
+    const mapped = Array.isArray(parsed) ? parsed.map(parseSegmentRef) : null;
+    if (!mapped || mapped.some((entry) => !entry)) {
       issues.push(invalid("segments", "Each entry needs a valid segment ID."));
     } else {
-      segments = parsed.map(parseSegmentRef) as { id: string }[];
+      segments = mapped as { id: string }[];
     }
   }
 
@@ -767,7 +774,8 @@ export function parseContactImportInput(value: unknown): {
         parsed = null;
       }
     }
-    if (!Array.isArray(parsed) || parsed.map(parseTopicRef).some((e) => !e)) {
+    const mapped = Array.isArray(parsed) ? parsed.map(parseTopicRef) : null;
+    if (!mapped || mapped.some((entry) => !entry)) {
       issues.push(
         invalid(
           "topics",
@@ -775,7 +783,7 @@ export function parseContactImportInput(value: unknown): {
         ),
       );
     } else {
-      topics = parsed.map(parseTopicRef) as {
+      topics = mapped as {
         id: string;
         subscription: "opt_in" | "opt_out";
       }[];
@@ -784,7 +792,10 @@ export function parseContactImportInput(value: unknown): {
 
   let fileName: string | null = null;
   if (typeof value.file_name === "string") {
-    const cleaned = value.file_name.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+    const cleaned = value.file_name
+      .toWellFormed()
+      .replace(/[\u0000-\u001f\u007f]+/g, " ")
+      .trim();
     if (cleaned) {
       fileName = cleaned.slice(0, 254);
       if (/[\ud800-\udbff]$/.test(fileName)) {

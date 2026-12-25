@@ -16,7 +16,7 @@ import {
   requirePermission,
   type OrgPermission,
 } from "@/lib/authorization";
-import { parseCsvTable } from "@/lib/audience-core";
+import { AudienceError, parseCsvTable } from "@/lib/audience-core";
 import { jsonValues } from "@/lib/d1-bulk";
 import {
   SegmentError,
@@ -242,7 +242,7 @@ async function membershipsForContacts(
           eq(segments.orgId, orgId),
         ),
       )
-      .orderBy(asc(segments.name)),
+      .orderBy(asc(segments.name), asc(segments.id)),
     db
       .select({
         contactId: contactTopics.contactId,
@@ -258,7 +258,7 @@ async function membershipsForContacts(
           eq(topics.orgId, orgId),
         ),
       )
-      .orderBy(asc(topics.name)),
+      .orderBy(asc(topics.name), asc(topics.id)),
   ]);
 
   for (const id of contactIds) {
@@ -332,8 +332,8 @@ async function resolveContactId(
     throw new SegmentError("CONTACT_NOT_FOUND");
   }
 
-  const rows = await db
-    .select({ audienceId: contacts.audienceId, id: contacts.id })
+  const [row] = await db
+    .select({ id: contacts.id })
     .from(contacts)
     .where(
       and(
@@ -341,31 +341,70 @@ async function resolveContactId(
         sql`lower(${contacts.email}) = lower(${email})`,
       ),
     )
-    .limit(10);
+    .orderBy(
+      sql`${contacts.audienceId} is not null`,
+      asc(contacts.createdAt),
+      asc(contacts.id),
+    )
+    .limit(1);
 
-  if (rows.length === 0) {
+  if (!row) {
     throw new SegmentError("CONTACT_NOT_FOUND");
   }
 
-  return (
-    rows.find((row) => row.audienceId === null)?.id ?? (rows[0]?.id as string)
-  );
+  return row.id;
+}
+
+async function requireSegments(
+  orgId: string,
+  segmentIds: readonly string[],
+): Promise<void> {
+  if (segmentIds.length === 0) return;
+  const uniqueIds = [...new Set(segmentIds)];
+  for (const segmentId of uniqueIds) {
+    requireId(segmentId);
+  }
+  const rows = await db
+    .select({ id: segments.id })
+    .from(segments)
+    .where(
+      and(
+        eq(segments.orgId, orgId),
+        inArray(segments.id, jsonValues(uniqueIds)),
+      ),
+    );
+  if (rows.length !== uniqueIds.length) {
+    throw new SegmentError("SEGMENT_NOT_FOUND");
+  }
+}
+
+async function requireTopics(
+  orgId: string,
+  topicIds: readonly string[],
+): Promise<void> {
+  if (topicIds.length === 0) return;
+  const uniqueIds = [...new Set(topicIds)];
+  for (const topicId of uniqueIds) {
+    if (!UUID_PATTERN.test(topicId)) {
+      throw new SegmentError("TOPIC_NOT_FOUND");
+    }
+  }
+  const rows = await db
+    .select({ id: topics.id })
+    .from(topics)
+    .where(
+      and(eq(topics.orgId, orgId), inArray(topics.id, jsonValues(uniqueIds))),
+    );
+  if (rows.length !== uniqueIds.length) {
+    throw new SegmentError("TOPIC_NOT_FOUND");
+  }
 }
 
 async function requireSegment(
   orgId: string,
   segmentId: string,
 ): Promise<void> {
-  requireId(segmentId);
-  const [row] = await db
-    .select({ id: segments.id })
-    .from(segments)
-    .where(and(eq(segments.id, segmentId), eq(segments.orgId, orgId)))
-    .limit(1);
-
-  if (!row) {
-    throw new SegmentError("SEGMENT_NOT_FOUND");
-  }
+  await requireSegments(orgId, [segmentId]);
 }
 
 async function requireTopic(
@@ -913,12 +952,16 @@ export async function createTopLevelContact(input: {
     ...new Map(definition.topics.map((topic) => [topic.id, topic])).values(),
   ];
 
-  for (const segment of uniqueSegmentRefs) {
-    await requireSegment(input.orgId, segment.id);
-  }
-  for (const topic of uniqueTopicRefs) {
-    await requireTopic(input.orgId, topic.id);
-  }
+  await Promise.all([
+    requireSegments(
+      input.orgId,
+      uniqueSegmentRefs.map((segment) => segment.id),
+    ),
+    requireTopics(
+      input.orgId,
+      uniqueTopicRefs.map((topic) => topic.id),
+    ),
+  ]);
 
   try {
     const contactId = crypto.randomUUID();
@@ -998,14 +1041,14 @@ export async function listTopLevelContacts(input: {
           eq(contactSegments.segmentId, input.segmentId),
         ),
       )
-      .orderBy(asc(contacts.email))
+      .orderBy(asc(contacts.email), asc(contacts.id))
       .limit(limit);
   } else {
     rows = await db
       .select(contactSelection)
       .from(contacts)
       .where(eq(contacts.orgId, input.orgId))
-      .orderBy(asc(contacts.email))
+      .orderBy(asc(contacts.email), asc(contacts.id))
       .limit(limit);
   }
 
@@ -1038,6 +1081,7 @@ export async function getTopLevelContact(input: {
 export async function updateTopLevelContact(input: {
   actorUserId: string;
   contactId: string;
+  now?: Date;
   orgId: string;
   payload: unknown;
 }): Promise<SegmentContactRecord> {
@@ -1047,30 +1091,62 @@ export async function updateTopLevelContact(input: {
   });
   const definition = parseTopLevelUpdateContactInput(input.payload);
   const id = await resolveContactId(input.orgId, input.contactId);
+  const now = input.now ?? new Date();
 
   try {
+    const updateValues = {
+      ...(definition.email !== undefined ? { email: definition.email } : {}),
+      ...(definition.firstName !== undefined
+        ? { firstName: definition.firstName }
+        : {}),
+      ...(definition.lastName !== undefined
+        ? { lastName: definition.lastName }
+        : {}),
+      ...(definition.properties !== undefined
+        ? { properties: definition.properties }
+        : {}),
+      ...(definition.unsubscribed !== undefined
+        ? {
+            unsubscribedAt: definition.unsubscribed
+              ? sql`coalesce(${contacts.unsubscribedAt}, ${now.getTime()})`
+              : null,
+          }
+        : {}),
+      updatedAt: now,
+    };
+
+    if (definition.email !== undefined) {
+      const [updatedRows] = await db.batch([
+        db
+          .update(contacts)
+          .set(updateValues)
+          .where(and(eq(contacts.id, id), eq(contacts.orgId, input.orgId)))
+          .returning({ id: contacts.id }),
+        db
+          .update(contacts)
+          .set({
+            unsubscribedAt: sql`coalesce(${contacts.unsubscribedAt}, ${now.getTime()})`,
+            updatedAt: now,
+          })
+          .where(
+            and(
+              eq(contacts.id, id),
+              eq(contacts.orgId, input.orgId),
+              sql`exists (select 1 from ${emailSuppressions} where ${emailSuppressions.orgId} = ${input.orgId} and ${emailSuppressions.email} = ${definition.email} and ${emailSuppressions.reason} = 'unsubscribed')`,
+            ),
+          ),
+      ]);
+
+      if (!updatedRows[0]) {
+        throw new SegmentError("CONTACT_NOT_FOUND");
+      }
+
+      return segmentContactRecord(updatedRows[0].id, input.orgId);
+    }
+
     const [updated] = await db
       .update(contacts)
-      .set({
-        ...(definition.email !== undefined ? { email: definition.email } : {}),
-        ...(definition.firstName !== undefined
-          ? { firstName: definition.firstName }
-          : {}),
-        ...(definition.lastName !== undefined
-          ? { lastName: definition.lastName }
-          : {}),
-        ...(definition.properties !== undefined
-          ? { properties: definition.properties }
-          : {}),
-        ...(definition.unsubscribed !== undefined
-          ? {
-              unsubscribedAt: definition.unsubscribed
-                ? sql`coalesce(${contacts.unsubscribedAt}, ${Date.now()})`
-                : null,
-            }
-          : {}),
-        updatedAt: new Date(),
-      })
+      .set(updateValues)
       .where(and(eq(contacts.id, id), eq(contacts.orgId, input.orgId)))
       .returning({ id: contacts.id });
 
@@ -1263,9 +1339,10 @@ export async function updateContactTopics(input: {
       ]),
     ).values(),
   ];
-  for (const ref of validRefs) {
-    await requireTopic(input.orgId, ref.id);
-  }
+  await requireTopics(
+    input.orgId,
+    validRefs.map((ref) => ref.id),
+  );
   // Apply every topic change or none.
   await runBatch(attachStatements(input.orgId, [id], [], validRefs, new Date()));
 
@@ -1279,7 +1356,10 @@ function isRecordPayload(value: unknown): value is Record<string, unknown> {
 }
 
 function truncateName(value: string): string | null {
-  const cleaned = value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  const cleaned = value
+    .toWellFormed()
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .trim();
   if (!cleaned) return null;
   let bounded = cleaned.slice(0, 200);
   if (/[\ud800-\udbff]$/.test(bounded)) {
@@ -1293,7 +1373,8 @@ export async function removeContactTopic(input: {
   contactId: string;
   orgId: string;
   topicId: string;
-}): Promise<SegmentContactRecord> {  await requireOrganizationPermission({
+}): Promise<SegmentContactRecord> {
+  await requireOrganizationPermission({
     ...input,
     permission: "audiences.manage",
   });
@@ -1326,7 +1407,18 @@ function parseImportRows(
   csv: string,
   columnMap: Record<string, string>,
 ): { columnMap: Record<string, string>; rows: ImportRow[] } {
-  const table = parseCsvTable(csv);
+  let table: string[][];
+  try {
+    table = parseCsvTable(csv);
+  } catch (error) {
+    if (error instanceof AudienceError) {
+      if (error.code === "CSV_TOO_LARGE") {
+        throw new SegmentError("CSV_TOO_LARGE");
+      }
+      throw new SegmentError("VALIDATION_ERROR", error.issues);
+    }
+    throw error;
+  }
   const header = (table.shift() ?? []).map((cell) => cell.trim().toLowerCase());
   const columns = new Map<string, number>();
 
@@ -1451,12 +1543,16 @@ export async function createContactImport(input: {
       ...new Map(definition.topics.map((topic) => [topic.id, topic])).values(),
     ];
 
-    for (const segment of uniqueSegmentRefs) {
-      await requireSegment(input.orgId, segment.id);
-    }
-    for (const topic of uniqueTopicRefs) {
-      await requireTopic(input.orgId, topic.id);
-    }
+    await Promise.all([
+      requireSegments(
+        input.orgId,
+        uniqueSegmentRefs.map((segment) => segment.id),
+      ),
+      requireTopics(
+        input.orgId,
+        uniqueTopicRefs.map((topic) => topic.id),
+      ),
+    ]);
 
     const existingByEmail = new Map<
       string,
@@ -1539,7 +1635,9 @@ export async function createContactImport(input: {
                 : {}),
               updatedAt: now,
             })
-            .where(eq(contacts.id, existing.id)),
+            .where(
+              and(eq(contacts.id, existing.id), eq(contacts.orgId, input.orgId)),
+            ),
         );
         touched.push(existing.id);
         updated += 1;
@@ -1555,7 +1653,7 @@ export async function createContactImport(input: {
           skippedRows: skipped,
           status: "completed",
           totalRows: rows.length,
-          updatedAt: new Date(),
+          updatedAt: now,
           updatedRows: updated,
         })
         .where(eq(contactImports.id, record.id))
@@ -1609,7 +1707,7 @@ export async function listContactImports(input: {
     .select(importSelection)
     .from(contactImports)
     .where(eq(contactImports.orgId, input.orgId))
-    .orderBy(asc(contactImports.createdAt));
+    .orderBy(asc(contactImports.createdAt), asc(contactImports.id));
 
   return rows.map(toImportRecord);
 }
