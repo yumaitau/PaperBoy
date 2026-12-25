@@ -649,7 +649,12 @@ export function createPaperBoyMcpServer(
         title: resource.description,
       },
       async (uri) => {
-        const account = await resolveAccount();
+        let account: Awaited<ReturnType<typeof resolveAccount>>;
+        try {
+          account = await resolveAccount();
+        } catch {
+          throw new Error("PaperBoy could not load this resource.");
+        }
 
         if (!account) {
           throw new Error("Authorization failed.");

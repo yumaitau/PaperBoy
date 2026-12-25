@@ -146,6 +146,7 @@ async function boundedCsv(request: Request): Promise<string> {
     for (;;) {
       const result = await reader.read();
       if (result.done) break;
+      if (!result.value) continue;
       size += result.value.byteLength;
       if (size > MAX_CONTACT_CSV_BYTES) {
         await reader.cancel().catch(() => undefined);
@@ -155,6 +156,7 @@ async function boundedCsv(request: Request): Promise<string> {
     }
     return value + decoder.decode();
   } catch (error) {
+    await reader.cancel().catch(() => undefined);
     if (error instanceof AudienceError) throw error;
     throw new AudienceError("VALIDATION_ERROR", [
       { field: "csv", message: "Must be valid UTF-8 text." },
@@ -289,6 +291,7 @@ export async function handleImportContactsRequest(request: Request, audienceId: 
     .trim()
     .toLowerCase();
   if (contentType !== "text/csv" && contentType !== "application/csv") {
+    await request.body?.cancel().catch(() => undefined);
     return json(
       { error: { code: "unsupported_media_type", message: "Send the CSV file as text/csv." } },
       415,

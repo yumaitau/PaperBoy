@@ -751,3 +751,83 @@ test("read, delete, and action HTTP handlers enforce API key scopes before calli
   assert.equal(unauthBroadcast.headers.get("x-content-type-options"), "nosniff");
   assert.equal(unauthBroadcast.headers.get("cache-control"), "no-store");
 });
+
+test("CSV imports cancel request streams on 415 and malformed UTF-8, and MCP route hardens auth/origin errors", async () => {
+  const id = "33333333-3333-4333-8333-333333333333";
+  const streamRequest = (contentType, chunks) => {
+    let cancelled = false;
+    let index = 0;
+    const body = new ReadableStream({
+      pull(controller) {
+        if (index < chunks.length) {
+          controller.enqueue(chunks[index++]);
+        } else {
+          controller.close();
+        }
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    return {
+      isCancelled: () => cancelled,
+      request: new Request(`https://paperboy.test/api/v1/import`, {
+        body,
+        duplex: "half",
+        headers: { "Content-Type": contentType },
+        method: "POST",
+      }),
+    };
+  };
+
+  const unreachableServices = new Proxy(
+    {},
+    {
+      get() {
+        return async () => {
+          assert.fail("service must not run on 415 or malformed UTF-8");
+        };
+      },
+    },
+  );
+  const deps = {
+    authenticate: async () => principal,
+    services: unreachableServices,
+  };
+
+  // 415 unsupported media type cancels body stream
+  const aud415 = streamRequest("application/json", [new Uint8Array([123, 125])]);
+  const aud415Res = await handleImportContactsRequest(aud415.request, id, deps);
+  assert.equal(aud415Res.status, 415);
+  assert.equal(aud415.isCancelled(), true);
+
+  const sup415 = streamRequest("application/json", [new Uint8Array([123, 125])]);
+  const sup415Res = await handleImportSuppressionsRequest(sup415.request, deps);
+  assert.equal(sup415Res.status, 415);
+  assert.equal(sup415.isCancelled(), true);
+
+  // Mid-stream invalid UTF-8 cancels reader and returns 422
+  const audBadUtf8 = streamRequest("text/csv", [
+    new Uint8Array([0xff, 0xfe]),
+    new Uint8Array([65, 66, 67]),
+  ]);
+  const audUtf8Res = await handleImportContactsRequest(audBadUtf8.request, id, deps);
+  assert.equal(audUtf8Res.status, 422);
+  assert.equal(audBadUtf8.isCancelled(), true);
+
+  const supBadUtf8 = streamRequest("text/csv", [
+    new Uint8Array([0xff, 0xfe]),
+    new Uint8Array([65, 66, 67]),
+  ]);
+  const supUtf8Res = await handleImportSuppressionsRequest(supBadUtf8.request, deps);
+  assert.equal(supUtf8Res.status, 422);
+  assert.equal(supBadUtf8.isCancelled(), true);
+
+  const mcpRoute = await readFile(
+    new URL("../src/app/api/mcp/route.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(mcpRoute, /if \(rejectsOrigin\(request\)\) \{\s*await request\.body\?\.cancel\(\)/);
+  assert.match(mcpRoute, /principal = await authenticateApiRequest\(request\);[\s\S]*status: 500/);
+  assert.match(mcpRoute, /headers\.delete\("transfer-encoding"\)/);
+});

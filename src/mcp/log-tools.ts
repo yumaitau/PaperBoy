@@ -153,10 +153,9 @@ export function registerPaperBoyLogTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async (filter: { after?: string; before?: string; limit?: number }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const logs = await input.services.list(principal, filter);
         return successResult({
           ...metadata(),
@@ -184,10 +183,9 @@ export function registerPaperBoyLogTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ logId }: { logId: string }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const log = await input.services.get(principal, logId);
         return successResult({ ...metadata(), log: serialize(log) });
       } catch (error) {

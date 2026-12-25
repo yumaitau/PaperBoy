@@ -654,13 +654,11 @@ export function registerPaperBoyEmailTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ idempotencyKey, ...payload }) => {
-      const principal = await input.authorize();
-
-      if (!principal) {
-        return unauthorizedResult();
-      }
-
       try {
+        const principal = await input.authorize();
+        if (!principal) {
+          return unauthorizedResult();
+        }
         const message = await input.services.queue(
           principal,
           payload,
@@ -700,13 +698,11 @@ export function registerPaperBoyEmailTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ emails }) => {
-      const principal = await input.authorize();
-
-      if (!principal) {
-        return unauthorizedResult();
-      }
-
       try {
+        const principal = await input.authorize();
+        if (!principal) {
+          return unauthorizedResult();
+        }
         const batch = await input.services.queueBatch(principal, emails);
         const output = {
           data: batch.map((item, index) =>
@@ -843,10 +839,9 @@ export function registerPaperBoyEmailTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ expiresIn, messageId }: { expiresIn?: string; messageId: string }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const shared = await input.services.share(principal, messageId, {
           expiresIn,
           origin: publicOrigin(),
@@ -879,10 +874,9 @@ export function registerPaperBoyEmailTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ messageId }: { messageId: string }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const attachments = await input.services.listAttachments(
           principal,
           messageId,
@@ -926,10 +920,9 @@ export function registerPaperBoyEmailTools(input: {
       attachmentId: string;
       messageId: string;
     }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const attachment = await input.services.getAttachment(
           principal,
           messageId,
@@ -977,10 +970,9 @@ export function registerPaperBoyEmailTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async (args: z.infer<typeof metricsInputSchema>) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const keyMap: Record<string, string> = {
           broadcastId: "broadcast_id",
           dimensions: "dimensions",

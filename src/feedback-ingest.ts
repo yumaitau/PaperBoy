@@ -6,9 +6,53 @@
  * self-hosted replica): set PAPERBOY_LOCAL_DATABASE_PATH to that file.
  * Production deployments should send reports to the feedback API instead.
  */
-import { readFile, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
 import { MAX_FEEDBACK_REPORT_BYTES } from "@/lib/feedback-core";
 import { protocolTimestamp } from "@/lib/time";
+
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+const PRINTABLE_ASCII_TOKEN = /^[\x21-\x7e]+$/;
+const MAX_API_KEY_FILE_BYTES = 4_096;
+
+async function readBoundedApiKeyFile(path: string): Promise<string> {
+  if (CONTROL_CHARS.test(path)) {
+    throw new Error("PaperBoy feedback API key file is invalid.");
+  }
+
+  const flags =
+    constants.O_RDONLY |
+    (typeof constants.O_NONBLOCK === "number" ? constants.O_NONBLOCK : 0);
+  const handle = await open(path, flags);
+
+  try {
+    const keyFile = await handle.stat();
+    if (!keyFile.isFile() || keyFile.size > MAX_API_KEY_FILE_BYTES) {
+      throw new Error("PaperBoy feedback API key file is invalid.");
+    }
+
+    const buffer = Buffer.alloc(MAX_API_KEY_FILE_BYTES + 1);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const { bytesRead } = await handle.read(
+        buffer,
+        offset,
+        buffer.length - offset,
+        null,
+      );
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+
+    if (offset > MAX_API_KEY_FILE_BYTES) {
+      throw new Error("PaperBoy feedback API key file is invalid.");
+    }
+
+    return buffer.subarray(0, offset).toString("utf8").trim();
+  } finally {
+    await handle.close();
+  }
+}
 
 async function feedbackApiKey(): Promise<string> {
   const direct = process.env.PAPERBOY_FEEDBACK_API_KEY;
@@ -20,17 +64,9 @@ async function feedbackApiKey(): Promise<string> {
     );
   }
 
-  if (path) {
-    const keyFile = await stat(path);
+  const value = path ? await readBoundedApiKeyFile(path) : (direct as string);
 
-    if (!keyFile.isFile() || keyFile.size > 4_096) {
-      throw new Error("PaperBoy feedback API key file is invalid.");
-    }
-  }
-
-  const value = direct ?? (await readFile(path as string, "utf8")).trim();
-
-  if (!value || /[\r\n]/.test(value)) {
+  if (!value || !PRINTABLE_ASCII_TOKEN.test(value)) {
     throw new Error("PaperBoy feedback API key is invalid.");
   }
 
@@ -61,7 +97,11 @@ async function readReport(): Promise<Buffer> {
 
 async function main() {
   const rawApiKey = await feedbackApiKey();
-  const databasePath = process.env.PAPERBOY_LOCAL_DATABASE_PATH?.trim();
+  const rawDatabasePath = process.env.PAPERBOY_LOCAL_DATABASE_PATH;
+  const databasePath =
+    rawDatabasePath && !CONTROL_CHARS.test(rawDatabasePath)
+      ? rawDatabasePath.trim()
+      : "";
   if (!databasePath) {
     throw new Error("Set PAPERBOY_LOCAL_DATABASE_PATH to the local SQLite database.");
   }

@@ -338,13 +338,11 @@ export function registerPaperBoyTemplateTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async () => {
-      const principal = await input.authorize();
-
-      if (!principal) {
-        return unauthorizedResult();
-      }
-
       try {
+        const principal = await input.authorize();
+        if (!principal) {
+          return unauthorizedResult();
+        }
         const templates = await input.services.list(principal);
         return successResult({
           ...metadata(),
@@ -372,13 +370,11 @@ export function registerPaperBoyTemplateTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ templateId }) => {
-      const principal = await input.authorize();
-
-      if (!principal) {
-        return unauthorizedResult();
-      }
-
       try {
+        const principal = await input.authorize();
+        if (!principal) {
+          return unauthorizedResult();
+        }
         const template = await input.services.get(principal, templateId);
         return successResult({
           ...metadata(),
@@ -406,13 +402,11 @@ export function registerPaperBoyTemplateTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async (payload) => {
-      const principal = await input.authorize();
-
-      if (!principal) {
-        return unauthorizedResult();
-      }
-
       try {
+        const principal = await input.authorize();
+        if (!principal) {
+          return unauthorizedResult();
+        }
         const template = await input.services.create(principal, payload);
         return successResult({
           ...metadata(),
@@ -440,13 +434,11 @@ export function registerPaperBoyTemplateTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ templateId, ...payload }) => {
-      const principal = await input.authorize();
-
-      if (!principal) {
-        return unauthorizedResult();
-      }
-
       try {
+        const principal = await input.authorize();
+        if (!principal) {
+          return unauthorizedResult();
+        }
         const template = await input.services.update(
           principal,
           templateId,
@@ -478,13 +470,11 @@ export function registerPaperBoyTemplateTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ templateId }) => {
-      const principal = await input.authorize();
-
-      if (!principal) {
-        return unauthorizedResult();
-      }
-
       try {
+        const principal = await input.authorize();
+        if (!principal) {
+          return unauthorizedResult();
+        }
         await input.services.delete(principal, templateId);
         return successResult({
           deleted: true,
@@ -513,13 +503,11 @@ export function registerPaperBoyTemplateTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ data, templateId }) => {
-      const principal = await input.authorize();
-
-      if (!principal) {
-        return unauthorizedResult();
-      }
-
       try {
+        const principal = await input.authorize();
+        if (!principal) {
+          return unauthorizedResult();
+        }
         const preview = await input.services.preview(
           principal,
           templateId,
@@ -555,13 +543,11 @@ export function registerPaperBoyTemplateTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ templateId }) => {
-      const principal = await input.authorize();
-
-      if (!principal) {
-        return unauthorizedResult();
-      }
-
       try {
+        const principal = await input.authorize();
+        if (!principal) {
+          return unauthorizedResult();
+        }
         const template = await input.services.publish(principal, templateId);
         return successResult({
           ...metadata(),
@@ -589,13 +575,11 @@ export function registerPaperBoyTemplateTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ templateId }) => {
-      const principal = await input.authorize();
-
-      if (!principal) {
-        return unauthorizedResult();
-      }
-
       try {
+        const principal = await input.authorize();
+        if (!principal) {
+          return unauthorizedResult();
+        }
         const template = await input.services.duplicate(principal, templateId);
         return successResult({
           ...metadata(),

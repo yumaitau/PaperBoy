@@ -124,9 +124,9 @@ export function registerPaperBoyOpenTrackingTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async () => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         return success(await input.services.get(principal), now());
       } catch (error) {
         return errorResult(error);
@@ -150,9 +150,9 @@ export function registerPaperBoyOpenTrackingTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ enabled }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         return success(
           await input.services.update(principal, { enabled }),
           now(),

@@ -200,6 +200,7 @@ async function boundedCsv(request: Request): Promise<string> {
     while (true) {
       const { done, value: chunk } = await reader.read();
       if (done) break;
+      if (!chunk) continue;
       size += chunk.byteLength;
 
       if (size > MAX_SUPPRESSION_CSV_BYTES) {
@@ -213,6 +214,7 @@ async function boundedCsv(request: Request): Promise<string> {
     value += decoder.decode();
     return value;
   } catch (error) {
+    await reader.cancel().catch(() => undefined);
     if (error instanceof SuppressionError) throw error;
     throw new SuppressionError("VALIDATION_ERROR", [
       { field: "csv", message: "Must be valid UTF-8 text." },
@@ -358,6 +360,7 @@ export async function handleImportSuppressionsRequest(
     .toLowerCase();
 
   if (contentType !== "text/csv" && contentType !== "application/csv") {
+    await request.body?.cancel().catch(() => undefined);
     return json(
       {
         error: {

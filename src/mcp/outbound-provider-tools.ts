@@ -230,9 +230,9 @@ export function registerPaperBoyOutboundProviderTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async () => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         return settingsSuccess(await input.services.get(principal), now());
       } catch (error) {
         return errorResult(error);
@@ -280,9 +280,9 @@ export function registerPaperBoyOutboundProviderTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ defaultProvider, domainOverrides }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         return settingsSuccess(
           await input.services.update(principal, {
             ...(defaultProvider === undefined
@@ -321,9 +321,9 @@ export function registerPaperBoyOutboundProviderTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ provider }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const result = await input.services.test(principal, { provider });
         const output = {
           details: result.details,
@@ -366,9 +366,9 @@ export function registerPaperBoyOutboundProviderTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ payload, provider }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const results = await input.services.ingest(
           principal,
           provider,

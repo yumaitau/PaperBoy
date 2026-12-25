@@ -289,10 +289,9 @@ export function registerPaperBoyApiKeyTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async () => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const keys = await input.services.list(principal);
         return successResult({
           ...metadata(),
@@ -320,10 +319,9 @@ export function registerPaperBoyApiKeyTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ environment, expiresAt, name, scopes }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const created = await input.services.create(principal, {
           environment,
           expiresAt,
@@ -364,10 +362,9 @@ export function registerPaperBoyApiKeyTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ apiKeyId }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const key = await input.services.get(principal, apiKeyId);
         return successResult({ ...metadata(), apiKey: serialize(key) });
       } catch (error) {
@@ -392,10 +389,9 @@ export function registerPaperBoyApiKeyTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ apiKeyId, name, scopes }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const key = await input.services.update(principal, apiKeyId, {
           name,
           scopes,
@@ -423,10 +419,9 @@ export function registerPaperBoyApiKeyTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ apiKeyId }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         await input.services.revoke(principal, apiKeyId);
         return successResult({
           ...metadata(),

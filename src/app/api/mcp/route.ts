@@ -48,6 +48,7 @@ function rejectsOrigin(request: Request): boolean {
 
 async function handleMcpRequest(request: Request) {
   if (rejectsOrigin(request)) {
+    await request.body?.cancel().catch(() => undefined);
     return Response.json(
       {
         error: {
@@ -107,9 +108,30 @@ async function handleMcpRequest(request: Request) {
     }
   }
 
-  const principal = await authenticateApiRequest(request);
+  let principal: Awaited<ReturnType<typeof authenticateApiRequest>>;
+  try {
+    principal = await authenticateApiRequest(request);
+  } catch {
+    await request.body?.cancel().catch(() => undefined);
+    return Response.json(
+      {
+        error: {
+          code: "internal_error",
+          message: "PaperBoy could not complete the MCP request.",
+        },
+      },
+      {
+        headers: {
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+        },
+        status: 500,
+      },
+    );
+  }
 
   if (!principal) {
+    await request.body?.cancel().catch(() => undefined);
     return apiKeyUnauthorizedResponse();
   }
 
@@ -124,6 +146,7 @@ async function handleMcpRequest(request: Request) {
       return requestJsonErrorResponse(error);
     }
     const headers = new Headers(request.headers);
+    headers.delete("transfer-encoding");
     headers.set("content-length", String(bodyBytes.byteLength));
     forwardedRequest = new Request(request.url, {
       body: bodyBytes,
@@ -132,11 +155,29 @@ async function handleMcpRequest(request: Request) {
     });
   }
 
-  const response = await paperBoyMcpHttpHandler.fetch(forwardedRequest, {
-    authInfo: mcpAuthInfo(principal),
-  });
+  try {
+    const response = await paperBoyMcpHttpHandler.fetch(forwardedRequest, {
+      authInfo: mcpAuthInfo(principal),
+    });
 
-  return noStore(response);
+    return noStore(response);
+  } catch {
+    return Response.json(
+      {
+        error: {
+          code: "internal_error",
+          message: "PaperBoy could not complete the MCP request.",
+        },
+      },
+      {
+        headers: {
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+        },
+        status: 500,
+      },
+    );
+  }
 }
 
 export const DELETE = handleMcpRequest;

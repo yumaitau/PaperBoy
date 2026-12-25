@@ -215,71 +215,80 @@ export function registerPaperBoyAudienceTools(input: {
   });
 
   input.server.registerTool(PAPERBOY_AUDIENCE_MCP_TOOL_NAMES[0], { ...config(0, "List PaperBoy audiences", audiencesOutputSchema, readAnnotations), inputSchema: z.object({}).strict() }, async () => {
-    const principal = await input.authorize();
-    if (!principal) return unauthorizedResult();
     try {
+      const principal = await input.authorize();
+      if (!principal) return unauthorizedResult();
       const records = await input.services.listAudiences(principal);
       return successResult({ audiences: records.map(serializeAudience), ...metadata() });
     } catch (error) { return errorResult(error); }
   });
 
   input.server.registerTool(PAPERBOY_AUDIENCE_MCP_TOOL_NAMES[1], { ...config(1, "Get a PaperBoy audience", audienceOutputSchema, readAnnotations), inputSchema: audienceIdSchema }, async ({ audienceId }) => {
-    const principal = await input.authorize(); if (!principal) return unauthorizedResult();
-    try { return successResult({ audience: serializeAudience(await input.services.getAudience(principal, audienceId)), ...metadata() }); }
+    try {
+      const principal = await input.authorize(); if (!principal) return unauthorizedResult();
+      return successResult({ audience: serializeAudience(await input.services.getAudience(principal, audienceId)), ...metadata() }); }
     catch (error) { return errorResult(error); }
   });
 
   input.server.registerTool(PAPERBOY_AUDIENCE_MCP_TOOL_NAMES[2], { ...config(2, "Create a PaperBoy audience", audienceOutputSchema, writeAnnotations), inputSchema: createAudienceSchema }, async (payload) => {
-    const principal = await input.authorize(); if (!principal) return unauthorizedResult();
-    try { return successResult({ audience: serializeAudience(await input.services.createAudience(principal, payload)), ...metadata() }); }
+    try {
+      const principal = await input.authorize(); if (!principal) return unauthorizedResult();
+      return successResult({ audience: serializeAudience(await input.services.createAudience(principal, payload)), ...metadata() }); }
     catch (error) { return errorResult(error); }
   });
 
   input.server.registerTool(PAPERBOY_AUDIENCE_MCP_TOOL_NAMES[3], { ...config(3, "Update a PaperBoy audience", audienceOutputSchema, writeAnnotations), inputSchema: updateAudienceSchema }, async ({ audienceId, ...payload }) => {
-    const principal = await input.authorize(); if (!principal) return unauthorizedResult();
-    try { return successResult({ audience: serializeAudience(await input.services.updateAudience(principal, audienceId, payload)), ...metadata() }); }
+    try {
+      const principal = await input.authorize(); if (!principal) return unauthorizedResult();
+      return successResult({ audience: serializeAudience(await input.services.updateAudience(principal, audienceId, payload)), ...metadata() }); }
     catch (error) { return errorResult(error); }
   });
 
   input.server.registerTool(PAPERBOY_AUDIENCE_MCP_TOOL_NAMES[4], { ...config(4, "Delete a PaperBoy audience", deleteOutputSchema, deleteAnnotations), inputSchema: deleteAudienceSchema }, async ({ audienceId }) => {
-    const principal = await input.authorize(); if (!principal) return unauthorizedResult();
-    try { await input.services.deleteAudience(principal, audienceId); return successResult({ deletedId: audienceId, ...metadata() }); }
+    try {
+      const principal = await input.authorize(); if (!principal) return unauthorizedResult();
+      await input.services.deleteAudience(principal, audienceId); return successResult({ deletedId: audienceId, ...metadata() }); }
     catch (error) { return errorResult(error); }
   });
 
   input.server.registerTool(PAPERBOY_AUDIENCE_MCP_TOOL_NAMES[5], { ...config(5, "List PaperBoy contacts", contactsOutputSchema, readAnnotations), inputSchema: audienceIdSchema }, async ({ audienceId }) => {
-    const principal = await input.authorize(); if (!principal) return unauthorizedResult();
-    try { const records = await input.services.listContacts(principal, audienceId); return successResult({ contacts: records.map(serializeContact), ...metadata() }); }
+    try {
+      const principal = await input.authorize(); if (!principal) return unauthorizedResult();
+      const records = await input.services.listContacts(principal, audienceId); return successResult({ contacts: records.map(serializeContact), ...metadata() }); }
     catch (error) { return errorResult(error); }
   });
 
   input.server.registerTool(PAPERBOY_AUDIENCE_MCP_TOOL_NAMES[6], { ...config(6, "Get a PaperBoy contact", contactOutputSchema, readAnnotations), inputSchema: contactIdSchema }, async ({ audienceId, contactId }) => {
-    const principal = await input.authorize(); if (!principal) return unauthorizedResult();
-    try { return successResult({ contact: serializeContact(await input.services.getContact(principal, audienceId, contactId)), ...metadata() }); }
+    try {
+      const principal = await input.authorize(); if (!principal) return unauthorizedResult();
+      return successResult({ contact: serializeContact(await input.services.getContact(principal, audienceId, contactId)), ...metadata() }); }
     catch (error) { return errorResult(error); }
   });
 
   input.server.registerTool(PAPERBOY_AUDIENCE_MCP_TOOL_NAMES[7], { ...config(7, "Create a PaperBoy contact", contactOutputSchema, writeAnnotations), inputSchema: createContactSchema }, async ({ audienceId, ...payload }) => {
-    const principal = await input.authorize(); if (!principal) return unauthorizedResult();
-    try { return successResult({ contact: serializeContact(await input.services.createContact(principal, audienceId, payload)), ...metadata() }); }
+    try {
+      const principal = await input.authorize(); if (!principal) return unauthorizedResult();
+      return successResult({ contact: serializeContact(await input.services.createContact(principal, audienceId, payload)), ...metadata() }); }
     catch (error) { return errorResult(error); }
   });
 
   input.server.registerTool(PAPERBOY_AUDIENCE_MCP_TOOL_NAMES[8], { ...config(8, "Update a PaperBoy contact", contactOutputSchema, writeAnnotations), inputSchema: updateContactSchema }, async ({ audienceId, contactId, ...payload }) => {
-    const principal = await input.authorize(); if (!principal) return unauthorizedResult();
-    try { return successResult({ contact: serializeContact(await input.services.updateContact(principal, audienceId, contactId, payload)), ...metadata() }); }
+    try {
+      const principal = await input.authorize(); if (!principal) return unauthorizedResult();
+      return successResult({ contact: serializeContact(await input.services.updateContact(principal, audienceId, contactId, payload)), ...metadata() }); }
     catch (error) { return errorResult(error); }
   });
 
   input.server.registerTool(PAPERBOY_AUDIENCE_MCP_TOOL_NAMES[9], { ...config(9, "Delete a PaperBoy contact", deleteOutputSchema, deleteAnnotations), inputSchema: deleteContactSchema }, async ({ audienceId, contactId }) => {
-    const principal = await input.authorize(); if (!principal) return unauthorizedResult();
-    try { await input.services.deleteContact(principal, audienceId, contactId); return successResult({ deletedId: contactId, ...metadata() }); }
+    try {
+      const principal = await input.authorize(); if (!principal) return unauthorizedResult();
+      await input.services.deleteContact(principal, audienceId, contactId); return successResult({ deletedId: contactId, ...metadata() }); }
     catch (error) { return errorResult(error); }
   });
 
   input.server.registerTool(PAPERBOY_AUDIENCE_MCP_TOOL_NAMES[10], { ...config(10, "Import PaperBoy contacts", importOutputSchema, writeAnnotations), inputSchema: importContactsSchema }, async ({ audienceId, csv }) => {
-    const principal = await input.authorize(); if (!principal) return unauthorizedResult();
     try {
+      const principal = await input.authorize(); if (!principal) return unauthorizedResult();
       const result = await input.services.importContacts(principal, audienceId, csv);
       return successResult({
         created: result.created,
@@ -294,8 +303,8 @@ export function registerPaperBoyAudienceTools(input: {
   });
 
   input.server.registerTool(PAPERBOY_AUDIENCE_MCP_TOOL_NAMES[11], { ...config(11, "Delete unsubscribed PaperBoy contacts", bulkDeleteOutputSchema, deleteAnnotations), inputSchema: deleteUnsubscribedContactsSchema }, async ({ audienceId }) => {
-    const principal = await input.authorize(); if (!principal) return unauthorizedResult();
     try {
+      const principal = await input.authorize(); if (!principal) return unauthorizedResult();
       const result = await input.services.deleteUnsubscribedContacts(principal, audienceId);
       return successResult({ deleted: result.deleted, ...metadata() });
     } catch (error) { return errorResult(error); }

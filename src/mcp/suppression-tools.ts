@@ -236,10 +236,9 @@ export function registerPaperBoySuppressionTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async (filter) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const suppressions = await input.services.list(principal, filter);
         return successResult({
           ...metadata(),
@@ -267,10 +266,9 @@ export function registerPaperBoySuppressionTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ suppressionId }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         return successResult({
           ...metadata(),
           suppression: serialize(
@@ -304,10 +302,9 @@ export function registerPaperBoySuppressionTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async (payload) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         return successResult({
           ...metadata(),
           suppression: serialize(await input.services.create(principal, payload)),
@@ -344,10 +341,9 @@ export function registerPaperBoySuppressionTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ suppressionId, ...payload }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         return successResult({
           ...metadata(),
           suppression: serialize(
@@ -378,10 +374,9 @@ export function registerPaperBoySuppressionTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ suppressionId }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         await input.services.delete(principal, suppressionId);
         return successResult({
           deleted: true,
@@ -412,10 +407,9 @@ export function registerPaperBoySuppressionTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ csv }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const result = await input.services.import(principal, csv);
         return successResult({
           created: result.created,

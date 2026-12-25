@@ -722,10 +722,9 @@ export function registerPaperBoySegmentTools(input: {
         _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
       },
       async (args: unknown) => {
-        const account = await input.authorize();
-        if (!account) return unauthorizedResult();
-
         try {
+          const account = await input.authorize();
+          if (!account) return unauthorizedResult();
           return successResult({
             ...metadata(),
             ...(await run(account, args as z.infer<Schema>)),

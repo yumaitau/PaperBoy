@@ -185,10 +185,9 @@ export function registerPaperBoyInvitationTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async () => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const invitations = await input.services.list(principal);
         return successResult({
           ...metadata(),
@@ -221,10 +220,9 @@ export function registerPaperBoyInvitationTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ email, role }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const invited = await input.services.invite(principal, {
           email,
           role: role ?? "member",

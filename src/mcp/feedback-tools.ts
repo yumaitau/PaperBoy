@@ -103,21 +103,19 @@ export function registerPaperBoyFeedbackTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ rawReportBase64 }) => {
-      const principal = await input.authorize();
-
-      if (!principal) {
-        return {
-          content: [
-            {
-              text: "Authorization failed. Reconnect with a valid PaperBoy API key.",
-              type: "text" as const,
-            },
-          ],
-          isError: true,
-        };
-      }
-
       try {
+        const principal = await input.authorize();
+        if (!principal) {
+          return {
+            content: [
+              {
+                text: "Authorization failed. Reconnect with a valid PaperBoy API key.",
+                type: "text" as const,
+              },
+            ],
+            isError: true,
+          };
+        }
         requireKeyScope(principal.scopes, "feedback.ingest");
         const results = await input.services.ingest(
           principal,

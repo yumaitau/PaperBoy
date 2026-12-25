@@ -322,10 +322,9 @@ export function registerPaperBoyWebhookTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async () => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const endpoint = await input.services.get(principal);
         return successResult({
           ...metadata(),
@@ -355,10 +354,9 @@ export function registerPaperBoyWebhookTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ url }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const configured = await input.services.configure(principal, { url });
         return successResult({
           ...metadata(),
@@ -418,10 +416,9 @@ export function registerPaperBoyWebhookTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async () => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const webhooks = await input.services.list(principal);
         return successResult({
           ...metadata(),
@@ -454,10 +451,9 @@ export function registerPaperBoyWebhookTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ enabled, url }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const created = await input.services.create(principal, {
           ...(enabled === undefined ? {} : { enabled }),
           url,
@@ -502,10 +498,9 @@ export function registerPaperBoyWebhookTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ enabled, url, webhookId }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const updated = await input.services.update(principal, webhookId, {
           ...(enabled === undefined ? {} : { enabled }),
           ...(url === undefined ? {} : { url }),
@@ -539,10 +534,9 @@ export function registerPaperBoyWebhookTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ webhookId }: { webhookId: string }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         await input.services.delete(principal, webhookId);
         return successResult({
           ...metadata(),
@@ -571,10 +565,9 @@ export function registerPaperBoyWebhookTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ webhookId }: { webhookId: string }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const events = await input.services.listEvents(principal, webhookId);
         return successResult({
           ...metadata(),
@@ -602,10 +595,9 @@ export function registerPaperBoyWebhookTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ eventId, webhookId }: { eventId: string; webhookId: string }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const event = await input.services.getEvent(
           principal,
           webhookId,
@@ -634,10 +626,9 @@ export function registerPaperBoyWebhookTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ eventId, webhookId }: { eventId: string; webhookId: string }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const event = await input.services.replayEvent(
           principal,
           webhookId,
@@ -666,10 +657,9 @@ export function registerPaperBoyWebhookTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ eventId, webhookId }: { eventId: string; webhookId: string }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const attempts = await input.services.listEventAttempts(
           principal,
           webhookId,

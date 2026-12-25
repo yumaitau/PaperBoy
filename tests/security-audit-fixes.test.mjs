@@ -255,4 +255,20 @@ test("custom email headers reject NUL/control characters and feedback CLI enforc
     "utf8",
   );
   assert.match(feedbackCli, /requireKeyScope\(principal\.scopes,\s*"feedback\.ingest"\)/);
+  assert.match(feedbackCli, /await open\(path,\s*flags\)/);
+  assert.match(feedbackCli, /await handle\.stat\(\)/);
+  assert.match(feedbackCli, /PRINTABLE_ASCII_TOKEN\.test\(value\)/);
+  assert.match(feedbackCli, /CONTROL_CHARS\.test\(rawDatabasePath\)/);
+
+  const [migrateCli, gitleaksScript, sdkScript] = await Promise.all([
+    readFile(new URL("../src/migrate.ts", import.meta.url), "utf8"),
+    readFile(new URL("../scripts/run-gitleaks.sh", import.meta.url), "utf8"),
+    readFile(new URL("../scripts/generate-sdks.sh", import.meta.url), "utf8"),
+  ]);
+  assert.match(migrateCli, /!path\.trim\(\)[\s\S]*\\u0000-\\u001f\\u007f/);
+  assert.doesNotMatch(gitleaksScript, /^\s*exec\s+"/m);
+  assert.match(gitleaksScript, /--proto '=https' --tlsv1\.2/);
+  assert.match(sdkScript, /--proto '=https' --tlsv1\.2/);
+  assert.match(sdkScript, /mktemp/);
+  assert.match(sdkScript, /ls-files --others --exclude-standard/);
 });

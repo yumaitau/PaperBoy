@@ -153,9 +153,9 @@ export function registerPaperBoyRateLimitTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async () => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         return success(await input.services.get(principal), now());
       } catch (error) {
         return errorResult(error);
@@ -179,16 +179,16 @@ export function registerPaperBoyRateLimitTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ liveLimitPerMinute, testLimitPerMinute }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-      const payload: Record<string, number | null> = {};
-      if (liveLimitPerMinute !== undefined) {
-        payload.live_limit_per_minute = liveLimitPerMinute;
-      }
-      if (testLimitPerMinute !== undefined) {
-        payload.test_limit_per_minute = testLimitPerMinute;
-      }
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
+        const payload: Record<string, number | null> = {};
+        if (liveLimitPerMinute !== undefined) {
+          payload.live_limit_per_minute = liveLimitPerMinute;
+        }
+        if (testLimitPerMinute !== undefined) {
+          payload.test_limit_per_minute = testLimitPerMinute;
+        }
         return success(await input.services.update(principal, payload), now());
       } catch (error) {
         return errorResult(error);

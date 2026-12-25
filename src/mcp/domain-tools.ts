@@ -308,13 +308,11 @@ export function registerPaperBoyDomainTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async () => {
-      const authorized = await principal();
-
-      if (!authorized) {
-        return unauthorizedResult();
-      }
-
       try {
+        const authorized = await principal();
+        if (!authorized) {
+          return unauthorizedResult();
+        }
         const domains = await input.services.list(authorized);
         return successResult({
           domains: domains.map((domain) =>
@@ -349,13 +347,11 @@ export function registerPaperBoyDomainTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ name }) => {
-      const authorized = await principal();
-
-      if (!authorized) {
-        return unauthorizedResult();
-      }
-
       try {
+        const authorized = await principal();
+        if (!authorized) {
+          return unauthorizedResult();
+        }
         const domain = await input.services.create(authorized, name);
         return successResult({
           domain: serializeDomain(domain, input.services),
@@ -388,13 +384,11 @@ export function registerPaperBoyDomainTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ domainId }) => {
-      const authorized = await principal();
-
-      if (!authorized) {
-        return unauthorizedResult();
-      }
-
       try {
+        const authorized = await principal();
+        if (!authorized) {
+          return unauthorizedResult();
+        }
         const domain = await input.services.verify(authorized, domainId);
         return successResult({
           domain: serializeDomain(domain, input.services),
@@ -433,13 +427,11 @@ export function registerPaperBoyDomainTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ confirm: _confirm, domainId }) => {
-      const authorized = await principal();
-
-      if (!authorized) {
-        return unauthorizedResult();
-      }
-
       try {
+        const authorized = await principal();
+        if (!authorized) {
+          return unauthorizedResult();
+        }
         await input.services.delete(authorized, domainId);
         return successResult({
           deleted: true,
@@ -473,13 +465,11 @@ export function registerPaperBoyDomainTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ domainId }) => {
-      const authorized = await principal();
-
-      if (!authorized) {
-        return unauthorizedResult();
-      }
-
       try {
+        const authorized = await principal();
+        if (!authorized) {
+          return unauthorizedResult();
+        }
         const domain = await input.services.setupDkim(authorized, domainId);
         return successResult({
           domain: serializeDomain(domain, input.services),
@@ -512,13 +502,11 @@ export function registerPaperBoyDomainTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ domainId }) => {
-      const authorized = await principal();
-
-      if (!authorized) {
-        return unauthorizedResult();
-      }
-
       try {
+        const authorized = await principal();
+        if (!authorized) {
+          return unauthorizedResult();
+        }
         const domain = await input.services.rotateDkim(authorized, domainId);
         return successResult({
           domain: serializeDomain(domain, input.services),
@@ -556,13 +544,11 @@ export function registerPaperBoyDomainTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ confirm: _confirm, domainId }) => {
-      const authorized = await principal();
-
-      if (!authorized) {
-        return unauthorizedResult();
-      }
-
       try {
+        const authorized = await principal();
+        if (!authorized) {
+          return unauthorizedResult();
+        }
         const domain = await input.services.finalizeDkimRotation(
           authorized,
           domainId,

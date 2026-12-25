@@ -33,12 +33,32 @@ if ! command -v java >/dev/null 2>&1; then
   exit 1
 fi
 
+sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+    return
+  fi
+
+  shasum -a 256 "$1" | awk '{print $1}'
+}
+
 mkdir -p "${CACHE_DIRECTORY}"
 if [ ! -f "${JAR}" ]; then
-  curl --fail --location --silent --show-error "${GENERATOR_URL}" --output "${JAR}"
+  tmp_jar="$(mktemp "${CACHE_DIRECTORY}/openapi-generator-cli-${GENERATOR_VERSION}.jar.XXXXXX")"
+  trap 'rm -f "${tmp_jar:-}"' EXIT
+  curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error "${GENERATOR_URL}" --output "${tmp_jar}"
+  downloaded_sha256="$(sha256 "${tmp_jar}")"
+  if [ "${downloaded_sha256}" != "${GENERATOR_SHA256}" ]; then
+    echo "OpenAPI Generator checksum mismatch for downloaded archive" >&2
+    echo "expected ${GENERATOR_SHA256}" >&2
+    echo "actual   ${downloaded_sha256}" >&2
+    exit 1
+  fi
+  mv "${tmp_jar}" "${JAR}"
+  tmp_jar=""
 fi
 
-actual_sha256="$(shasum -a 256 "${JAR}" | awk '{print $1}')"
+actual_sha256="$(sha256 "${JAR}")"
 if [ "${actual_sha256}" != "${GENERATOR_SHA256}" ]; then
   echo "OpenAPI Generator checksum mismatch for ${JAR}" >&2
   echo "expected ${GENERATOR_SHA256}" >&2
@@ -88,4 +108,10 @@ rm -f \
 
 if [ "${check}" -eq 1 ]; then
   git -C "${ROOT}" diff --exit-code -- sdks/typescript sdks/php
+  untracked="$(git -C "${ROOT}" ls-files --others --exclude-standard -- sdks/typescript sdks/php)"
+  if [ -n "${untracked}" ]; then
+    echo "Untracked generated SDK files detected:" >&2
+    echo "${untracked}" >&2
+    exit 1
+  fi
 fi

@@ -3767,3 +3767,67 @@ test("MCP server catches resolveAccount errors, rejects CRLF subjects, bounds ma
     console.error = originalConsoleError;
   }
 });
+
+test("MCP resources and tools sanitize unexpected errors thrown by authorize()", async () => {
+  const secretLeak = "SQLITE_BUSY: /private/internal/paperboy.sqlite";
+  const originalConsoleError = console.error;
+  console.error = () => {};
+  try {
+    await withClient(
+      dependencies({
+        authorize: async () => {
+          throw new Error(secretLeak);
+        },
+      }),
+      async (client) => {
+        await assert.rejects(
+          () => client.readResource({ uri: PAPERBOY_MCP_RESOURCE_URIS[0] }),
+          (error) => {
+            const text = String(error);
+            assert.match(text, /PaperBoy could not load this resource\./);
+            assert.equal(text.includes(secretLeak), false);
+            return true;
+          },
+        );
+
+        const toolCalls = [
+          { arguments: {}, name: "paperboy_list_audiences" },
+          { arguments: {}, name: "paperboy_list_domains" },
+          { arguments: {}, name: "paperboy_get_rate_limits" },
+          { arguments: { liveLimitPerMinute: 10 }, name: "paperboy_update_rate_limits" },
+          { arguments: {}, name: "paperboy_list_segments" },
+          { arguments: {}, name: "paperboy_list_suppressions" },
+          { arguments: {}, name: "paperboy_list_templates" },
+          { arguments: {}, name: "paperboy_list_webhooks" },
+          { arguments: {}, name: "paperboy_list_api_keys" },
+          { arguments: {}, name: "paperboy_list_broadcasts" },
+          { arguments: {}, name: "paperboy_list_logs" },
+          { arguments: {}, name: "paperboy_list_events" },
+          { arguments: {}, name: "paperboy_list_automations" },
+          { arguments: {}, name: "paperboy_list_invitations" },
+          { arguments: {}, name: "paperboy_get_open_tracking" },
+          { arguments: {}, name: "paperboy_get_outbound_providers" },
+          { arguments: {}, name: "paperboy_list_delivery_statuses" },
+          { arguments: { rawReportBase64: "QQ==" }, name: "paperboy_ingest_feedback" },
+          {
+            arguments: { messageId: firstMessage.id },
+            name: "paperboy_list_email_attachments",
+          },
+        ];
+
+        for (const call of toolCalls) {
+          const result = await client.callTool(call);
+          assert.equal(result.isError, true, `${call.name} should return isError: true`);
+          const serialized = JSON.stringify(result);
+          assert.equal(
+            serialized.includes(secretLeak),
+            false,
+            `${call.name} must not leak raw authorize() error`,
+          );
+        }
+      },
+    );
+  } finally {
+    console.error = originalConsoleError;
+  }
+});

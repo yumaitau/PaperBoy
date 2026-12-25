@@ -461,10 +461,9 @@ export function registerPaperBoyBroadcastTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async () => {
-      const authenticated = await principal();
-      if (!authenticated) return unauthorizedResult();
-
       try {
+        const authenticated = await principal();
+        if (!authenticated) return unauthorizedResult();
         const records = await input.services.list(authenticated);
         return successResult({
           broadcasts: records.map(serialize),
@@ -492,10 +491,9 @@ export function registerPaperBoyBroadcastTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ broadcastId }) => {
-      const authenticated = await principal();
-      if (!authenticated) return unauthorizedResult();
-
       try {
+        const authenticated = await principal();
+        if (!authenticated) return unauthorizedResult();
         const record = await input.services.get(authenticated, broadcastId);
         return successResult({ broadcast: serialize(record), ...metadata() });
       } catch (error) {
@@ -520,10 +518,9 @@ export function registerPaperBoyBroadcastTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ templateId, ...payload }) => {
-      const authenticated = await principal();
-      if (!authenticated) return unauthorizedResult();
-
       try {
+        const authenticated = await principal();
+        if (!authenticated) return unauthorizedResult();
         const record = await input.services.create(authenticated, {
           ...payload,
           templateId,
@@ -587,10 +584,9 @@ export function registerPaperBoyBroadcastTools(input: {
         _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
       },
       async ({ broadcastId }: { broadcastId: string }) => {
-        const authenticated = await principal();
-        if (!authenticated) return unauthorizedResult();
-
         try {
+          const authenticated = await principal();
+          if (!authenticated) return unauthorizedResult();
           const record = await input.services[control.operation](
             authenticated,
             broadcastId,
@@ -619,10 +615,9 @@ export function registerPaperBoyBroadcastTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ broadcastId, ...payload }) => {
-      const authenticated = await principal();
-      if (!authenticated) return unauthorizedResult();
-
       try {
+        const authenticated = await principal();
+        if (!authenticated) return unauthorizedResult();
         const record = await input.services.update(
           authenticated,
           broadcastId,
@@ -651,10 +646,9 @@ export function registerPaperBoyBroadcastTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ broadcastId }: { broadcastId: string }) => {
-      const authenticated = await principal();
-      if (!authenticated) return unauthorizedResult();
-
       try {
+        const authenticated = await principal();
+        if (!authenticated) return unauthorizedResult();
         await input.services.delete(authenticated, broadcastId);
         return successResult({
           broadcastId,
@@ -689,10 +683,9 @@ export function registerPaperBoyBroadcastTools(input: {
       broadcastId: string;
       scheduledAt?: string;
     }) => {
-      const authenticated = await principal();
-      if (!authenticated) return unauthorizedResult();
-
       try {
+        const authenticated = await principal();
+        if (!authenticated) return unauthorizedResult();
         const record = await input.services.send(authenticated, broadcastId, {
           ...(scheduledAt === undefined ? {} : { scheduled_at: scheduledAt }),
         });
@@ -728,10 +721,9 @@ export function registerPaperBoyBroadcastTools(input: {
       limit?: number;
       type?: string;
     }) => {
-      const authenticated = await principal();
-      if (!authenticated) return unauthorizedResult();
-
       try {
+        const authenticated = await principal();
+        if (!authenticated) return unauthorizedResult();
         const recipients = await input.services.listRecipients(
           authenticated,
           broadcastId,
@@ -763,10 +755,9 @@ export function registerPaperBoyBroadcastTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ broadcastId }: { broadcastId: string }) => {
-      const authenticated = await principal();
-      if (!authenticated) return unauthorizedResult();
-
       try {
+        const authenticated = await principal();
+        if (!authenticated) return unauthorizedResult();
         const clickedLinks = await input.services.listClickedLinks(
           authenticated,
           broadcastId,
