@@ -4,8 +4,10 @@ import {
   firstSearchParam,
   lookupFlashMessage,
   safeConsoleErrorMessage,
+  safeConsoleSearchQuery,
   safeNonNegativeIntParam,
 } from "../src/lib/console-flash.ts";
+import { parseSuppressionListInput } from "../src/lib/suppression-core.ts";
 
 test("lookupFlashMessage only resolves own keys and blocks Object.prototype lookups", () => {
   const messages = {
@@ -56,4 +58,22 @@ test("safeConsoleErrorMessage strips control characters and preserves surrogate 
   const truncated = safeConsoleErrorMessage(boundaryInput);
   assert.ok(truncated);
   assert.equal(truncated, `${"a".repeat(299)}…`);
+});
+
+test("safeConsoleSearchQuery strips control characters, preserves surrogate pairs, and satisfies suppression filters", () => {
+  assert.equal(safeConsoleSearchQuery("  example.net\r\n\x00 "), "example.net");
+  assert.equal(safeConsoleSearchQuery(["example.net"]), "");
+  assert.equal(safeConsoleSearchQuery("   \t\n "), "");
+
+  const emoji = "🔥"; // 2 UTF-16 code units
+  const boundaryInput = `${"a".repeat(253)}${emoji}tail`;
+  const truncated = safeConsoleSearchQuery(boundaryInput, 254);
+  assert.equal(truncated, "a".repeat(253));
+
+  const parsed = parseSuppressionListInput({
+    limit: 500,
+    query: safeConsoleSearchQuery(`${"x".repeat(400)}\r\n\x00`, 254),
+    reason: null,
+  });
+  assert.equal(parsed.query, "x".repeat(254));
 });

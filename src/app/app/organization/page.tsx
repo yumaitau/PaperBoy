@@ -518,7 +518,7 @@ export default async function OrganizationPage({
             </button>
             {!openTrackingOrigin ? (
               <p className="field-help">
-                Public URL and signing key are deployment secrets managed in Coolify.
+                Public URL and signing key are managed as deployment secrets.
               </p>
             ) : null}
           </form>
@@ -610,7 +610,7 @@ export default async function OrganizationPage({
         )}
         {!openTrackingOrigin ? (
           <p className="field-help">
-            Public URL and signing key are deployment secrets managed in Coolify.
+            Public URL and signing key are managed as deployment secrets.
           </p>
         ) : null}
         {!canVerifyDomains ? (

@@ -290,3 +290,56 @@ test("AuthForm sign-up and TwoFactorForm ignore missing FormData fields instead 
   await verify({ preventDefault() {}, currentTarget: {} });
   assert.equal(captured[1].code, "");
 });
+
+test("SecuritySettings changePassword and addPasskey do not echo raw backend error messages", async () => {
+  for (const name of ["changePassword", "addPasskey"]) {
+    let errorMessage = null;
+    let pending = false;
+    const fields = new Map([
+      ["currentPassword", "old-password"],
+      ["newPassword", "new-password"],
+      ["confirmPassword", "new-password"],
+      ["name", "Work laptop"],
+    ]);
+    const submit = handler(name, {
+      authClient: {
+        changePassword: () =>
+          Promise.resolve({ error: { message: "INTERNAL_DB_LEAK: relation users" } }),
+        passkey: {
+          addPasskey: () =>
+            Promise.resolve({ error: { message: "INTERNAL_WEBAUTHN_DETAIL" } }),
+        },
+      },
+      begin() {
+        if (pending) return false;
+        pending = true;
+        return true;
+      },
+      finish() {
+        pending = false;
+      },
+      mountedRef: { current: true },
+      setError(message) {
+        errorMessage = message;
+      },
+      setIsPending(value) {
+        pending = value;
+      },
+      setPasskeys() {
+        assert.fail("unexpected passkeys update");
+      },
+      setStatus() {
+        assert.fail("unexpected status");
+      },
+      FormData: class {
+        get(key) {
+          return fields.get(key);
+        }
+      },
+    });
+    await submit({ preventDefault() {}, currentTarget: { reset() {} } });
+    assert.equal(pending, false);
+    assert.ok(errorMessage && errorMessage.length > 0);
+    assert.doesNotMatch(errorMessage, /INTERNAL_/);
+  }
+});

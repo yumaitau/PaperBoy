@@ -58,7 +58,9 @@ export function EmailActivityPanel({
         <h2>Email activity</h2>
         {bucket === "day" ? (
           <Select
-            onValueChange={(value) => setGranularity(value as "daily" | "weekly")}
+            onValueChange={(value) =>
+              setGranularity(value === "weekly" ? "weekly" : "daily")
+            }
             value={granularity}
           >
             <SelectTrigger aria-label="Chart granularity" className="paper-select-label">

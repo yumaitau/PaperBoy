@@ -98,8 +98,7 @@ export function SecuritySettings({
       if (!mountedRef.current) return;
       if (result.error) {
         setError(
-          result.error.message ||
-            "Password could not be changed. Check your current password.",
+          "Password could not be changed. Check your current password and ensure the new password meets requirements.",
         );
         return;
       }
@@ -245,8 +244,7 @@ export function SecuritySettings({
       if (!mountedRef.current) return;
       if (result.error) {
         setError(
-          result.error.message ||
-            "Passkey registration was cancelled or could not be verified.",
+          "Passkey registration was cancelled or could not be verified.",
         );
         return;
       }

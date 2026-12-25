@@ -279,9 +279,11 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
                           {formatDateTime(event.createdAt, session.user.timezone)}
                         </td>
                         <td>
-                          {AUDIT_ACTION_LABELS[
-                            event.action as keyof typeof AUDIT_ACTION_LABELS
-                          ] ?? event.action}
+                          {Object.hasOwn(AUDIT_ACTION_LABELS, event.action)
+                            ? AUDIT_ACTION_LABELS[
+                                event.action as keyof typeof AUDIT_ACTION_LABELS
+                              ]
+                            : event.action}
                         </td>
                         <td>
                           {event.keyName}

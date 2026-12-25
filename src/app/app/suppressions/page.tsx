@@ -9,6 +9,7 @@ import { can } from "@/lib/authorization";
 import {
   firstSearchParam,
   safeConsoleErrorMessage,
+  safeConsoleSearchQuery,
   safeNonNegativeIntParam,
 } from "@/lib/console-flash";
 import { requireOrganization } from "@/lib/session";
@@ -56,7 +57,7 @@ export default async function SuppressionsPage({
   const canRead = can(organization.role, "suppressions.read");
   const rawReason = firstSearchParam(status.reason);
   const reason = isSuppressionReason(rawReason) ? rawReason : null;
-  const query = firstSearchParam(status.query)?.trim() ?? "";
+  const query = safeConsoleSearchQuery(firstSearchParam(status.query), 254);
   const suppressions = canRead
     ? await listSuppressions({
         actorUserId: session.user.id,

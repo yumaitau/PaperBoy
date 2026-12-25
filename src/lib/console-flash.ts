@@ -44,3 +44,23 @@ export function safeConsoleErrorMessage(value: unknown): string | null {
   }
   return bounded ? `${bounded}…` : null;
 }
+
+/**
+ * Bound and sanitize query-string search inputs rendered or forwarded by console
+ * pages. Strips ASCII control characters and truncates without splitting UTF-16
+ * surrogate pairs.
+ */
+export function safeConsoleSearchQuery(
+  value: unknown,
+  maxLength = 254,
+): string {
+  if (typeof value !== "string") return "";
+  const cleaned = value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  if (!cleaned || maxLength < 1) return "";
+  if (cleaned.length <= maxLength) return cleaned;
+  let bounded = cleaned.slice(0, maxLength);
+  if (/[\ud800-\udbff]$/.test(bounded)) {
+    bounded = bounded.slice(0, -1);
+  }
+  return bounded.trimEnd();
+}

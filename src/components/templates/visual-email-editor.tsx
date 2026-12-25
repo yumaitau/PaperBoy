@@ -28,6 +28,9 @@ function separateCssBraces(html: string) {
 // Exported documents wrap the editor's container table in a body table. Drop
 // that outer layer on import so the container is not nested inside itself.
 function unwrapEmailDocument(html: string) {
+  if (typeof DOMParser === "undefined") {
+    return html;
+  }
   const body = new DOMParser().parseFromString(html, "text/html").body;
   const wrapper = body.firstElementChild;
   if (body.childElementCount !== 1 || !wrapper?.matches('table[role="presentation"]')) {
