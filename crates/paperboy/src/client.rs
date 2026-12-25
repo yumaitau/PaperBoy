@@ -3,7 +3,10 @@ use reqwest::blocking::Client as HttpClient;
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE};
 use reqwest::Method;
 use serde_json::{json, Value};
+use std::io::Read;
 use std::time::Duration;
+
+const MAX_RESPONSE_BYTES: usize = 20 * 1024 * 1024;
 
 #[derive(Debug)]
 pub struct PaperBoyClient {
@@ -96,9 +99,17 @@ impl PaperBoyClient {
             .send()
             .context("PaperBoy could not be reached")?;
         let status = response.status();
-        let text = response
-            .text()
+        let mut bytes = Vec::new();
+        response
+            .take((MAX_RESPONSE_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)
             .context("Could not read PaperBoy response body")?;
+        if bytes.len() > MAX_RESPONSE_BYTES {
+            return Err(anyhow!(
+                "PaperBoy response exceeded {MAX_RESPONSE_BYTES} bytes"
+            ));
+        }
+        let text = String::from_utf8_lossy(&bytes).into_owned();
         let parsed = if text.is_empty() {
             json!({ "ok": status.is_success(), "status": status.as_u16() })
         } else {
@@ -116,11 +127,17 @@ impl PaperBoyClient {
     }
 
     fn url(&self, path: &str) -> Result<reqwest::Url> {
-        self.base_url
+        let base = self
+            .base_url
             .parse::<reqwest::Url>()
-            .context("PaperBoy base URL is invalid")?
+            .context("PaperBoy base URL is invalid")?;
+        let joined = base
             .join(path.trim_start_matches('/'))
-            .context("PaperBoy path is invalid")
+            .context("PaperBoy path is invalid")?;
+        if joined.origin() != base.origin() {
+            return Err(anyhow!("PaperBoy path must stay on PAPERBOY_BASE_URL"));
+        }
+        Ok(joined)
     }
 }
 
@@ -143,7 +160,10 @@ pub fn endpoint_base(value: &str) -> Result<String> {
 }
 
 fn require_secret(value: &str, name: &str) -> Result<String> {
-    if value.is_empty() || value != value.trim() {
+    if value.is_empty()
+        || value != value.trim()
+        || value.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
+    {
         return Err(anyhow!("{name} must be a non-empty unpadded secret"));
     }
     Ok(value.to_string())
@@ -192,5 +212,16 @@ mod tests {
             ]),
             json!({"name": "Morning edition"})
         );
+    }
+
+    #[test]
+    fn client_url_rejects_cross_origin_paths() {
+        let client = super::PaperBoyClient::new("https://paperboy.example", "pb_test_x").unwrap();
+        assert_eq!(
+            client.url("/api/v1/emails").unwrap().as_str(),
+            "https://paperboy.example/api/v1/emails"
+        );
+        assert!(client.url("https://evil.example/steal").is_err());
+        assert!(require_secret("pb_test_x\r\nX-Injected: 1", "PAPERBOY_API_KEY").is_err());
     }
 }

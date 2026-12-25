@@ -102,6 +102,9 @@ export type Email = {
 };
 
 type FetchResponse = {
+  headers?: {
+    get: (name: string) => string | null;
+  };
   ok: boolean;
   status: number;
   text: () => Promise<string>;
@@ -183,7 +186,21 @@ function parseBody(text: string): unknown {
   }
 }
 
-function responseError(status: number, body: unknown): PaperBoyError {
+function parseRetryAfterHeader(value: string | null | undefined): number | undefined {
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    return Number.isSafeInteger(seconds) ? seconds : undefined;
+  }
+  return undefined;
+}
+
+function responseError(
+  status: number,
+  body: unknown,
+  retryAfterHeader?: string | null,
+): PaperBoyError {
   const error = object(body) && object(body.error) ? body.error : null;
   const code = typeof error?.code === "string" ? error.code : "request_failed";
   const message =
@@ -193,9 +210,13 @@ function responseError(status: number, body: unknown): PaperBoyError {
   const retryAfterSeconds =
     typeof error?.retry_after_seconds === "number"
       ? error.retry_after_seconds
-      : undefined;
+      : parseRetryAfterHeader(retryAfterHeader);
 
   return new PaperBoyError({ code, message, retryAfterSeconds, status });
+}
+
+function hasControlChars(value: string): boolean {
+  return /[\u0000-\u001f\u007f]/.test(value);
 }
 
 export class PaperBoy {
@@ -204,7 +225,11 @@ export class PaperBoy {
   readonly #fetch: PaperBoyFetch;
 
   constructor(options: PaperBoyClientOptions) {
-    if (!options.apiKey || options.apiKey.trim() !== options.apiKey) {
+    if (
+      !options.apiKey ||
+      options.apiKey.trim() !== options.apiKey ||
+      hasControlChars(options.apiKey)
+    ) {
       throw new TypeError("PaperBoy apiKey must be a non-empty unpadded string.");
     }
 
@@ -219,6 +244,7 @@ export class PaperBoy {
     headers?: Record<string, string>;
   }): Promise<T> {
     let response: FetchResponse;
+    let rawText: string;
 
     try {
       response = await this.#fetch(new URL(path, this.#baseUrl).toString(), {
@@ -229,6 +255,7 @@ export class PaperBoy {
           ...request.headers,
         },
       });
+      rawText = await response.text();
     } catch {
       throw new PaperBoyError({
         code: "network_error",
@@ -237,9 +264,15 @@ export class PaperBoy {
       });
     }
 
-    const body = parseBody(await response.text());
+    const body = parseBody(rawText);
 
-    if (!response.ok) throw responseError(response.status, body);
+    if (!response.ok) {
+      throw responseError(
+        response.status,
+        body,
+        response.headers?.get("retry-after"),
+      );
+    }
     if (!object(body)) {
       throw new PaperBoyError({
         code: "invalid_response",
@@ -252,6 +285,18 @@ export class PaperBoy {
   }
 
   send(input: SendEmailInput, options: SendEmailOptions = {}): Promise<QueuedEmail> {
+    if (options.idempotencyKey !== undefined) {
+      if (
+        !options.idempotencyKey ||
+        options.idempotencyKey.trim() !== options.idempotencyKey ||
+        hasControlChars(options.idempotencyKey)
+      ) {
+        throw new TypeError(
+          "PaperBoy idempotencyKey must be a non-empty unpadded string without control characters.",
+        );
+      }
+    }
+
     return this.#request<QueuedEmail>("api/v1/emails", {
       body: JSON.stringify(input),
       headers: {
@@ -265,6 +310,10 @@ export class PaperBoy {
   }
 
   get(id: string): Promise<Email> {
+    if (typeof id !== "string" || id.trim().length === 0) {
+      throw new TypeError("PaperBoy email id must be a non-empty string.");
+    }
+
     return this.#request<Email>(`api/v1/emails/${encodeURIComponent(id)}`, {
       method: "GET",
     });

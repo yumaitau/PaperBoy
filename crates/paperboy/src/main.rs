@@ -357,8 +357,13 @@ fn email(client: &PaperBoyClient, command: EmailCommand) -> Result<Value> {
             };
             client.send_email(&body, args.idempotency_key.as_deref())
         }
-        EmailCommand::Get { id } => client.get(&format!("/api/v1/emails/{id}")),
-        EmailCommand::Events { id } => client.get(&format!("/api/v1/emails/{id}/events")),
+        EmailCommand::Get { id } => {
+            client.get(&format!("/api/v1/emails/{}", encode_path_segment(&id)))
+        }
+        EmailCommand::Events { id } => client.get(&format!(
+            "/api/v1/emails/{}/events",
+            encode_path_segment(&id)
+        )),
         EmailCommand::Batch { file } => client.send_json(
             Method::POST,
             "/api/v1/emails/batch",
@@ -370,7 +375,9 @@ fn email(client: &PaperBoyClient, command: EmailCommand) -> Result<Value> {
 fn template(client: &PaperBoyClient, command: TemplateCommand) -> Result<Value> {
     match command {
         TemplateCommand::List => client.get("/api/v1/templates"),
-        TemplateCommand::Get { id } => client.get(&format!("/api/v1/templates/{id}")),
+        TemplateCommand::Get { id } => {
+            client.get(&format!("/api/v1/templates/{}", encode_path_segment(&id)))
+        }
         TemplateCommand::Create(args) => client.send_json(
             Method::POST,
             "/api/v1/templates",
@@ -378,15 +385,19 @@ fn template(client: &PaperBoyClient, command: TemplateCommand) -> Result<Value> 
         ),
         TemplateCommand::Update { id, args } => client.send_json(
             Method::PATCH,
-            &format!("/api/v1/templates/{id}"),
+            &format!("/api/v1/templates/{}", encode_path_segment(&id)),
             &template_body(args)?,
         ),
-        TemplateCommand::Delete { id } => {
-            client.exchange(Method::DELETE, &format!("/api/v1/templates/{id}"), None, None, "application/json")
-        }
+        TemplateCommand::Delete { id } => client.exchange(
+            Method::DELETE,
+            &format!("/api/v1/templates/{}", encode_path_segment(&id)),
+            None,
+            None,
+            "application/json",
+        ),
         TemplateCommand::Preview { id, data } => client.send_json(
             Method::POST,
-            &format!("/api/v1/templates/{id}/preview"),
+            &format!("/api/v1/templates/{}/preview", encode_path_segment(&id)),
             &json!({ "data": parse_json(&data, "--data")? }),
         ),
     }
@@ -413,31 +424,40 @@ fn template_body(args: TemplateWriteArgs) -> Result<Value> {
 fn audience(client: &PaperBoyClient, command: AudienceCommand) -> Result<Value> {
     match command {
         AudienceCommand::List => client.get("/api/v1/audiences"),
-        AudienceCommand::Get { id } => client.get(&format!("/api/v1/audiences/{id}")),
+        AudienceCommand::Get { id } => {
+            client.get(&format!("/api/v1/audiences/{}", encode_path_segment(&id)))
+        }
         AudienceCommand::Create { name } => {
             client.send_json(Method::POST, "/api/v1/audiences", &json!({ "name": name }))
         }
         AudienceCommand::Update { id, name } => client.send_json(
             Method::PATCH,
-            &format!("/api/v1/audiences/{id}"),
+            &format!("/api/v1/audiences/{}", encode_path_segment(&id)),
             &json!({ "name": name }),
         ),
-        AudienceCommand::Delete { id } => {
-            client.exchange(Method::DELETE, &format!("/api/v1/audiences/{id}"), None, None, "application/json")
-        }
+        AudienceCommand::Delete { id } => client.exchange(
+            Method::DELETE,
+            &format!("/api/v1/audiences/{}", encode_path_segment(&id)),
+            None,
+            None,
+            "application/json",
+        ),
     }
 }
 
 fn contact(client: &PaperBoyClient, command: ContactCommand) -> Result<Value> {
     match command {
-        ContactCommand::List { audience_id } => {
-            client.get(&format!("/api/v1/audiences/{audience_id}/contacts"))
-        }
+        ContactCommand::List { audience_id } => client.get(&format!(
+            "/api/v1/audiences/{}/contacts",
+            encode_path_segment(&audience_id)
+        )),
         ContactCommand::Get {
             audience_id,
             contact_id,
         } => client.get(&format!(
-            "/api/v1/audiences/{audience_id}/contacts/{contact_id}"
+            "/api/v1/audiences/{}/contacts/{}",
+            encode_path_segment(&audience_id),
+            encode_path_segment(&contact_id)
         )),
         ContactCommand::Add {
             audience_id,
@@ -445,7 +465,10 @@ fn contact(client: &PaperBoyClient, command: ContactCommand) -> Result<Value> {
             name,
         } => client.send_json(
             Method::POST,
-            &format!("/api/v1/audiences/{audience_id}/contacts"),
+            &format!(
+                "/api/v1/audiences/{}/contacts",
+                encode_path_segment(&audience_id)
+            ),
             &json_object(vec![
                 ("email", Some(json!(email))),
                 ("name", name.map(|value| json!(value))),
@@ -458,7 +481,11 @@ fn contact(client: &PaperBoyClient, command: ContactCommand) -> Result<Value> {
             name,
         } => client.send_json(
             Method::PATCH,
-            &format!("/api/v1/audiences/{audience_id}/contacts/{contact_id}"),
+            &format!(
+                "/api/v1/audiences/{}/contacts/{}",
+                encode_path_segment(&audience_id),
+                encode_path_segment(&contact_id)
+            ),
             &json_object(vec![
                 ("email", email.map(|value| json!(value))),
                 ("name", name.map(|value| json!(value))),
@@ -469,14 +496,21 @@ fn contact(client: &PaperBoyClient, command: ContactCommand) -> Result<Value> {
             contact_id,
         } => client.exchange(
             Method::DELETE,
-            &format!("/api/v1/audiences/{audience_id}/contacts/{contact_id}"),
+            &format!(
+                "/api/v1/audiences/{}/contacts/{}",
+                encode_path_segment(&audience_id),
+                encode_path_segment(&contact_id)
+            ),
             None,
             None,
             "application/json",
         ),
         ContactCommand::Import { audience_id, file } => client.send_text(
             Method::POST,
-            &format!("/api/v1/audiences/{audience_id}/contacts/import"),
+            &format!(
+                "/api/v1/audiences/{}/contacts/import",
+                encode_path_segment(&audience_id)
+            ),
             fs::read_to_string(&file).with_context(|| format!("Could not read {}", file.display()))?,
             "text/csv",
         ),
@@ -486,7 +520,9 @@ fn contact(client: &PaperBoyClient, command: ContactCommand) -> Result<Value> {
 fn broadcast(client: &PaperBoyClient, command: BroadcastCommand) -> Result<Value> {
     match command {
         BroadcastCommand::List => client.get("/api/v1/broadcasts"),
-        BroadcastCommand::Get { id } => client.get(&format!("/api/v1/broadcasts/{id}")),
+        BroadcastCommand::Get { id } => {
+            client.get(&format!("/api/v1/broadcasts/{}", encode_path_segment(&id)))
+        }
         BroadcastCommand::Create(args) => client.send_json(
             Method::POST,
             "/api/v1/broadcasts",
@@ -502,7 +538,7 @@ fn broadcast(client: &PaperBoyClient, command: BroadcastCommand) -> Result<Value
             let html = optional_file_or_text(args.html, args.html_file)?;
             client.send_json(
                 Method::PATCH,
-                &format!("/api/v1/broadcasts/{id}"),
+                &format!("/api/v1/broadcasts/{}", encode_path_segment(&id)),
                 &json_object(vec![
                     ("audience_id", args.audience_id.map(|value| json!(value))),
                     ("from", args.from.map(|value| json!(value))),
@@ -516,17 +552,17 @@ fn broadcast(client: &PaperBoyClient, command: BroadcastCommand) -> Result<Value
         }
         BroadcastCommand::Pause { id } => client.send_json(
             Method::POST,
-            &format!("/api/v1/broadcasts/{id}/pause"),
+            &format!("/api/v1/broadcasts/{}/pause", encode_path_segment(&id)),
             &json!({}),
         ),
         BroadcastCommand::Resume { id } => client.send_json(
             Method::POST,
-            &format!("/api/v1/broadcasts/{id}/resume"),
+            &format!("/api/v1/broadcasts/{}/resume", encode_path_segment(&id)),
             &json!({}),
         ),
         BroadcastCommand::Cancel { id } => client.send_json(
             Method::POST,
-            &format!("/api/v1/broadcasts/{id}/cancel"),
+            &format!("/api/v1/broadcasts/{}/cancel", encode_path_segment(&id)),
             &json!({}),
         ),
     }
@@ -556,7 +592,10 @@ fn suppression(client: &PaperBoyClient, command: SuppressionCommand) -> Result<V
             }
             client.get(&path)
         }
-        SuppressionCommand::Get { id } => client.get(&format!("/api/v1/suppressions/{id}")),
+        SuppressionCommand::Get { id } => client.get(&format!(
+            "/api/v1/suppressions/{}",
+            encode_path_segment(&id)
+        )),
         SuppressionCommand::Create { email, reason } => client.send_json(
             Method::POST,
             "/api/v1/suppressions",
@@ -564,15 +603,19 @@ fn suppression(client: &PaperBoyClient, command: SuppressionCommand) -> Result<V
         ),
         SuppressionCommand::Update { id, email, reason } => client.send_json(
             Method::PATCH,
-            &format!("/api/v1/suppressions/{id}"),
+            &format!("/api/v1/suppressions/{}", encode_path_segment(&id)),
             &json_object(vec![
                 ("email", email.map(|value| json!(value))),
                 ("reason", reason.map(|value| json!(value))),
             ]),
         ),
-        SuppressionCommand::Delete { id } => {
-            client.exchange(Method::DELETE, &format!("/api/v1/suppressions/{id}"), None, None, "application/json")
-        }
+        SuppressionCommand::Delete { id } => client.exchange(
+            Method::DELETE,
+            &format!("/api/v1/suppressions/{}", encode_path_segment(&id)),
+            None,
+            None,
+            "application/json",
+        ),
         SuppressionCommand::Import { file } => client.send_text(
             Method::POST,
             "/api/v1/suppressions/import",
@@ -689,6 +732,10 @@ fn read_json_file(path: &PathBuf) -> Result<Value> {
         &fs::read_to_string(path).with_context(|| format!("Could not read {}", path.display()))?,
         "file",
     )
+}
+
+fn encode_path_segment(value: &str) -> String {
+    encode_query(value)
 }
 
 fn encode_query(value: &str) -> String {

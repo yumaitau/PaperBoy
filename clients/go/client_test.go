@@ -308,3 +308,54 @@ func TestAttachmentDownloadPreservesBytes(t *testing.T) {
 		server.Close()
 	}
 }
+
+func TestParseAndBodyHardening(t *testing.T) {
+	t.Setenv("PAPERBOY_API_KEY", "test-key")
+
+	// Values starting with '-' are accepted by value-taking flags.
+	_, inv := mustParse(t, []string{
+		"templates", "create",
+		"--set", "subject=-5% off today",
+		"--set", "name=Promo",
+	})
+	if inv.Sets["subject"] != "-5% off today" {
+		t.Fatalf("negative-prefix value dropped: %+v", inv.Sets)
+	}
+
+	// Missing value at end of args produces an explicit usage error.
+	if _, _, err := ParseArgs([]string{"templates", "list", "--endpoint"}); err == nil {
+		t.Fatal("expected error for trailing --endpoint without value")
+	}
+
+	// Combining --json and --body-file is rejected explicitly.
+	if _, _, err := ParseArgs([]string{
+		"templates", "create",
+		"--json", `{"name":"A"}`,
+		"--body-file", "body.json",
+	}); err == nil {
+		t.Fatal("expected error when combining --json and --body-file")
+	}
+
+	// Top-level JSON arrays work with --json for batch send.
+	_, inv = mustParse(t, []string{
+		"emails", "send-batch",
+		"--json", `[{"to":"a@example.net"}]`,
+	})
+	raw, ct, err := inv.BuildBody()
+	if err != nil || ct != "application/json" || string(raw) != `[{"to":"a@example.net"}]` {
+		t.Fatalf("array --json failed: raw=%q ct=%q err=%v", raw, ct, err)
+	}
+
+	// Upload actions require --file.
+	if _, _, err := ParseArgs([]string{"contacts", "import"}); err == nil {
+		t.Fatal("expected error when --file is omitted on upload action")
+	}
+
+	// Invalid endpoint scheme or credentials are rejected.
+	if _, _, err := ParseArgs([]string{"-e", "ftp://example.com", "templates", "list"}); err == nil {
+		t.Fatal("expected error for non-http endpoint")
+	}
+	if _, _, err := ParseArgs([]string{"-e", "https://user:pass@example.com", "templates", "list"}); err == nil {
+		t.Fatal("expected error for endpoint with userinfo")
+	}
+}

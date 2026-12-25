@@ -57,3 +57,51 @@ fn genuinely_empty_success_body_remains_successful() {
     let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(value, serde_json::json!({"ok": true, "status": 204}));
 }
+
+#[test]
+fn oversized_response_body_is_rejected_without_printing_stdout() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut req = Vec::new();
+        let mut byte = [0];
+        while !req.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut byte).unwrap();
+            req.push(byte[0]);
+        }
+        let body_len = 20 * 1024 * 1024 + 64;
+        let header = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {body_len}\r\nConnection: close\r\n\r\n"
+        );
+        let _ = stream.write_all(header.as_bytes());
+        let chunk = vec![b'a'; 64 * 1024];
+        let mut remaining = body_len;
+        while remaining > 0 {
+            let n = remaining.min(chunk.len());
+            if stream.write_all(&chunk[..n]).is_err() {
+                break;
+            }
+            remaining -= n;
+        }
+    });
+    let output = Command::new(env!("CARGO_BIN_EXE_paperboy"))
+        .args([
+            "--api-key",
+            "test-key",
+            "--base-url",
+            &format!("http://{address}"),
+            "api",
+            "GET",
+            "/test",
+        ])
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    assert!(!output.status.success(), "unexpected success: {output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("exceeded"));
+}

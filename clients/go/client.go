@@ -55,25 +55,39 @@ func ParseArgs(args []string) (Config, *Invocation, error) {
 	var position []string
 
 	i := 0
+	endOfFlags := false
 	for i < len(args) {
 		arg := args[i]
+		if !endOfFlags && arg == "--" {
+			endOfFlags = true
+			i++
+			continue
+		}
 		var key, value string
 		isFlag := false
-		if strings.HasPrefix(arg, "--") {
+		if !endOfFlags && strings.HasPrefix(arg, "--") {
 			isFlag = true
 			key = arg[2:]
+			hasValue := false
 			if idx := strings.IndexByte(key, '='); idx >= 0 {
 				value = key[idx+1:]
 				key = key[:idx]
-			} else if key != "compact" && i+1 < len(args) && !strings.HasPrefix(args[i+1], "--") &&
-				!strings.HasPrefix(args[i+1], "-") {
+				hasValue = true
+			}
+			if !hasValue && key != "compact" && key != "help" && key != "version" {
+				if i+1 >= len(args) {
+					return cfg, nil, &usageError{msg: "flag --" + key + " requires a value"}
+				}
 				i++
 				value = args[i]
 			}
-		} else if arg == "-e" || arg == "-k" || arg == "-h" {
+		} else if !endOfFlags && (arg == "-e" || arg == "-k" || arg == "-h") {
 			isFlag = true
 			key = arg[1:]
-			if i+1 < len(args) {
+			if key != "h" {
+				if i+1 >= len(args) {
+					return cfg, nil, &usageError{msg: "flag -" + key + " requires a value"}
+				}
 				i++
 				value = args[i]
 			}
@@ -115,6 +129,8 @@ func ParseArgs(args []string) (Config, *Invocation, error) {
 			inv.BodyFile = value
 		case "file":
 			inv.File = value
+		case "version":
+			return cfg, &Invocation{}, nil
 		case "h", "help":
 			return cfg, nil, &usageError{msg: "help requested"}
 		default:
@@ -161,10 +177,27 @@ func ParseArgs(args []string) (Config, *Invocation, error) {
 	if cfg.APIKey == "" {
 		return cfg, nil, fmt.Errorf("set PAPERBOY_API_KEY or pass --api-key")
 	}
+	if strings.TrimSpace(cfg.APIKey) != cfg.APIKey || strings.ContainsAny(cfg.APIKey, "\r\n\x00") {
+		return cfg, nil, &usageError{msg: "API key must not contain leading/trailing whitespace or control characters"}
+	}
+	if err := validateEndpoint(cfg.Endpoint); err != nil {
+		return cfg, nil, err
+	}
 	if err := inv.validate(); err != nil {
 		return cfg, nil, err
 	}
 	return cfg, inv, nil
+}
+
+func validateEndpoint(raw string) error {
+	parsed, err := url.Parse(raw)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return &usageError{msg: "endpoint must be an absolute http(s) URL"}
+	}
+	if parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return &usageError{msg: "endpoint must not include credentials, query, or fragment"}
+	}
+	return nil
 }
 
 func (inv *Invocation) validate() error {
@@ -179,6 +212,9 @@ func (inv *Invocation) validate() error {
 	if len(inv.Queries) > 0 && !inv.Action.HasQuery {
 		return &usageError{msg: "action does not accept --query"}
 	}
+	if inv.JSONBody != "" && inv.BodyFile != "" {
+		return &usageError{msg: "use either --json or --body-file, not both"}
+	}
 	if inv.JSONBody != "" && !inv.Action.HasBody {
 		return &usageError{msg: "action does not accept --json"}
 	}
@@ -187,6 +223,9 @@ func (inv *Invocation) validate() error {
 	}
 	if inv.File != "" && inv.Action.Upload == "" {
 		return &usageError{msg: "action does not accept --file"}
+	}
+	if inv.File == "" && inv.Action.Upload != "" {
+		return &usageError{msg: "--file is required for this action"}
 	}
 	return nil
 }
@@ -235,8 +274,16 @@ func (inv *Invocation) BuildBody() (body []byte, contentType string, err error) 
 	}
 	merged := map[string]any{}
 	if inv.JSONBody != "" {
-		if err := json.Unmarshal([]byte(inv.JSONBody), &merged); err != nil {
-			return nil, "", fmt.Errorf("invalid --json: %w", err)
+		raw := []byte(inv.JSONBody)
+		if err := json.Unmarshal(raw, &merged); err != nil {
+			var arr []any
+			if jerr := json.Unmarshal(raw, &arr); jerr != nil {
+				return nil, "", fmt.Errorf("invalid --json: %w", err)
+			}
+			if len(inv.Sets) > 0 {
+				return nil, "", &usageError{msg: "--set cannot be combined with a JSON array body"}
+			}
+			return raw, "application/json", nil
 		}
 	}
 	if inv.BodyFile != "" {
@@ -250,6 +297,9 @@ func (inv *Invocation) BuildBody() (body []byte, contentType string, err error) 
 			var arr []any
 			if jerr := json.Unmarshal(raw, &arr); jerr != nil {
 				return nil, "", fmt.Errorf("invalid --body-file JSON: %w", jerr)
+			}
+			if len(inv.Sets) > 0 {
+				return nil, "", &usageError{msg: "--set cannot be combined with a JSON array body"}
 			}
 			return raw, "application/json", nil
 		}
@@ -268,6 +318,9 @@ func (inv *Invocation) BuildBody() (body []byte, contentType string, err error) 
 }
 
 func (inv *Invocation) buildFileBody() ([]byte, string, error) {
+	if inv.File == "" {
+		return nil, "", &usageError{msg: "--file is required for this action"}
+	}
 	kind, param, _ := strings.Cut(inv.Action.Upload, ":")
 	switch kind {
 	case "raw":
@@ -336,7 +389,22 @@ func (inv *Invocation) Do(cfg Config) ([]byte, int, error) {
 	if contentType != "" {
 		request.Header.Set("Content-Type", contentType)
 	}
-	client := &http.Client{Timeout: cfg.Timeout}
+	client := &http.Client{
+		Timeout: cfg.Timeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("stopped after 10 redirects")
+			}
+			prev := via[len(via)-1]
+			if prev.URL.Scheme == "https" && req.URL.Scheme != "https" {
+				return fmt.Errorf("refusing redirect from HTTPS to %s", req.URL.Scheme)
+			}
+			if !strings.EqualFold(req.URL.Host, prev.URL.Host) {
+				req.Header.Del("Authorization")
+			}
+			return nil
+		},
+	}
 	response, err := client.Do(request)
 	if err != nil {
 		return nil, 0, err

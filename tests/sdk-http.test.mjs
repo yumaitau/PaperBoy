@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import test from "node:test";
-import { PaperBoy } from "../packages/sdk/src/index.ts";
+import { PaperBoy, PaperBoyError } from "../packages/sdk/src/index.ts";
 
 const messageId = "22222222-2222-4222-8222-222222222222";
 
@@ -113,4 +113,54 @@ test("TypeScript SDK sends one email and gets it from a test HTTP server", async
       server.close((error) => (error ? reject(error) : resolve()));
     });
   }
+});
+
+test("TypeScript SDK validates inputs, wraps body read errors, and parses Retry-After header", async () => {
+  assert.throws(
+    () => new PaperBoy({ apiKey: "pb_test_abc\r\nX-Injected: 1", baseUrl: "https://paperboy.test" }),
+    TypeError,
+  );
+
+  const client = new PaperBoy({
+    apiKey: "pb_test_ok",
+    baseUrl: "https://paperboy.test",
+    fetch: async (url) => {
+      if (url.endsWith("/api/v1/emails/broken-stream")) {
+        return {
+          ok: true,
+          status: 200,
+          text: () => Promise.reject(new Error("socket closed")),
+        };
+      }
+      return {
+        headers: new Headers({ "Retry-After": "42" }),
+        ok: false,
+        status: 429,
+        text: async () => "Too Many Requests",
+      };
+    },
+  });
+
+  assert.throws(() => client.get("   "), TypeError);
+  assert.throws(
+    () =>
+      client.send(
+        { from: "a@example.com", subject: "Hi", text: "Hi", to: "b@example.net" },
+        { idempotencyKey: "bad\nkey" },
+      ),
+    TypeError,
+  );
+
+  await assert.rejects(
+    () => client.get("broken-stream"),
+    (error) => error instanceof PaperBoyError && error.code === "network_error" && error.status === 0,
+  );
+
+  await assert.rejects(
+    () => client.get("rate-limited"),
+    (error) =>
+      error instanceof PaperBoyError &&
+      error.status === 429 &&
+      error.retryAfterSeconds === 42,
+  );
 });
