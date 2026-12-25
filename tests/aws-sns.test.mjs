@@ -213,4 +213,37 @@ test("SNS verification rejects certificates whose validFrom date is in the futur
       error instanceof AwsSnsVerificationError &&
       error.code === "CERTIFICATE_UNAVAILABLE",
   );
+
+  // Bodyless Response objects (only `.text()`) still verify valid certs and enforce size limits.
+  const firstEnvelope = vectors.envelopes[0];
+  const verifiedBodyless = await verifyAwsSnsEnvelope({
+    expectedTopicArn: firstEnvelope.TopicArn,
+    fetcher: async () => ({
+      body: null,
+      headers: new Headers(),
+      ok: true,
+      status: 200,
+      text: async () => vectors.certificate,
+    }),
+    payload: firstEnvelope,
+  });
+  assert.equal(verifiedBodyless.MessageId, firstEnvelope.MessageId);
+
+  await assert.rejects(
+    () =>
+      verifyAwsSnsEnvelope({
+        expectedTopicArn: firstEnvelope.TopicArn,
+        fetcher: async () => ({
+          body: null,
+          headers: new Headers(),
+          ok: true,
+          status: 200,
+          text: async () => "x".repeat(64 * 1024 + 1),
+        }),
+        payload: firstEnvelope,
+      }),
+    (error) =>
+      error instanceof AwsSnsVerificationError &&
+      error.code === "CERTIFICATE_UNAVAILABLE",
+  );
 });

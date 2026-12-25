@@ -172,4 +172,29 @@ test("automations require a trigger step with an event", () => {
       error.issues.length === 1 &&
       error.issues[0].field === "connections",
   );
+
+  // Circular and excessively deep graphs/payloads are rejected before JSON serialization.
+  const circular = { event: "signup", type: "trigger" };
+  circular.self = circular;
+  assert.throws(
+    () =>
+      parseCreateAutomationInput({
+        name: "Circular",
+        steps: [circular],
+      }),
+    (error) => error instanceof AutomationError,
+  );
+  let deeplyNested = { leaf: "ok" };
+  for (let i = 0; i < 70; i += 1) {
+    deeplyNested = { next: deeplyNested };
+  }
+  assert.throws(
+    () =>
+      parseSendEventInput({
+        email: "reader@example.net",
+        event: "signup",
+        payload: deeplyNested,
+      }),
+    (error) => error instanceof CustomEventError,
+  );
 });

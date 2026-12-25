@@ -887,6 +887,10 @@ export function parseContactImportInput(value: unknown): {
   if (value.file_name !== undefined && value.file_name !== null) {
     if (typeof value.file_name !== "string") {
       issues.push(invalid("file_name", "Must be a string."));
+    } else if (value.file_name.length > 1024) {
+      issues.push(
+        invalid("file_name", "File name must be at most 1,024 characters."),
+      );
     } else {
       const cleaned = value.file_name
         .toWellFormed()

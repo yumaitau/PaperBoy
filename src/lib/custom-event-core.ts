@@ -1,4 +1,5 @@
 import { normalizeEmailAddress } from "@/lib/email-core";
+import { withinJsonByteLimit } from "@/lib/json-bounds";
 
 export const MAX_CUSTOM_EVENT_PAYLOAD_BYTES = 256 * 1024;
 
@@ -265,23 +266,14 @@ export function parseSendEventInput(value: unknown): {
   if (value.payload !== undefined && value.payload !== null) {
     if (!isRecord(value.payload)) {
       issues.push(invalid("payload", "Use an object of key/value pairs."));
+    } else if (
+      !withinJsonByteLimit(value.payload, MAX_CUSTOM_EVENT_PAYLOAD_BYTES)
+    ) {
+      issues.push(
+        invalid("payload", "Must be valid JSON of at most 256 KiB."),
+      );
     } else {
-      let serialized: string | null = null;
-      try {
-        serialized = JSON.stringify(value.payload);
-      } catch {
-        serialized = null;
-      }
-      if (
-        serialized === null ||
-        Buffer.byteLength(serialized, "utf8") > MAX_CUSTOM_EVENT_PAYLOAD_BYTES
-      ) {
-        issues.push(
-          invalid("payload", "Must be valid JSON of at most 256 KiB."),
-        );
-      } else {
-        payload = value.payload;
-      }
+      payload = value.payload;
     }
   }
 

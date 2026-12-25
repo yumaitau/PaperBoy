@@ -47,7 +47,7 @@ export function parseTxtData(data: string): string[] {
   const chunks: string[] = [];
   let index = 0;
   while (index < trimmed.length) {
-    while (trimmed[index] === " ") index++;
+    while (trimmed[index] === " " || trimmed[index] === "\t") index++;
     if (index >= trimmed.length) break;
     if (trimmed[index] !== '"') {
       // Malformed tail: keep it verbatim rather than dropping data.
@@ -67,9 +67,12 @@ export function parseTxtData(data: string): string[] {
       if (char === "\\" && index + 1 < trimmed.length) {
         const decimal = /^\d{3}/.exec(trimmed.slice(index + 1, index + 4));
         if (decimal) {
-          bytes.push(Number(decimal[0]) & 0xff);
-          index += 4;
-          continue;
+          const octet = Number(decimal[0]);
+          if (octet <= 255) {
+            bytes.push(octet);
+            index += 4;
+            continue;
+          }
         }
         const escapedCodePoint = trimmed.codePointAt(index + 1)!;
         const escapedStep = escapedCodePoint > 0xffff ? 2 : 1;

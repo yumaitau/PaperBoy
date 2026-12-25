@@ -316,13 +316,30 @@ export function isNonPublicAddress(address: string): boolean {
   );
 }
 
+/** True when `address` parses as an IPv4 (127.0.0.0/8) or IPv6 (::1) loopback literal. */
+export function isLoopbackIp(address: string): boolean {
+  const v4 = ipv4Octets(address);
+  if (v4) return v4[0] === 127;
+  const g = ipv6Groups(address);
+  if (!g) return false;
+  return (
+    g[0] === 0 &&
+    g[1] === 0 &&
+    g[2] === 0 &&
+    g[3] === 0 &&
+    g[4] === 0 &&
+    g[5] === 0 &&
+    g[6] === 0 &&
+    g[7] === 1
+  );
+}
+
 function isLoopbackHost(hostname: string): boolean {
   const host = hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, "");
   return (
     host === "localhost" ||
     host.endsWith(".localhost") ||
-    host === "::1" ||
-    (ipv4Octets(host)?.[0] ?? -1) === 127
+    isLoopbackIp(host)
   );
 }
 

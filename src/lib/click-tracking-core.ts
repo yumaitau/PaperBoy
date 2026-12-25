@@ -428,6 +428,144 @@ export function rewriteHtmlLinks(input: {
   return { html: out, rewritten };
 }
 
+function collectAnchorTagLinks(tagSlice: string, out: Set<string>): void {
+  let i = 0;
+  const len = tagSlice.length;
+
+  while (i < len) {
+    while (i < len && isAsciiSpace(tagSlice.charCodeAt(i))) {
+      i += 1;
+    }
+    if (i >= len) break;
+    if (tagSlice.charCodeAt(i) === 0x2f /* / */) {
+      i += 1;
+      continue;
+    }
+
+    const nameStart = i;
+    while (i < len) {
+      const code = tagSlice.charCodeAt(i);
+      if (
+        isAsciiSpace(code) ||
+        code === 0x3d /* = */ ||
+        code === 0x2f /* / */ ||
+        code === 0x3e /* > */
+      ) {
+        break;
+      }
+      i += 1;
+    }
+    const nameEnd = i;
+    const attrName = tagSlice.slice(nameStart, nameEnd);
+    if (nameEnd === nameStart) {
+      i += 1;
+      continue;
+    }
+
+    while (i < len && isAsciiSpace(tagSlice.charCodeAt(i))) {
+      i += 1;
+    }
+    if (i >= len || tagSlice.charCodeAt(i) !== 0x3d /* = */) {
+      continue;
+    }
+    i += 1;
+    while (i < len && isAsciiSpace(tagSlice.charCodeAt(i))) {
+      i += 1;
+    }
+    if (i >= len) break;
+
+    const quoteCode = tagSlice.charCodeAt(i);
+    if (quoteCode === 0x22 /* " */ || quoteCode === 0x27 /* ' */) {
+      const valStart = i + 1;
+      const closeQuote = tagSlice.indexOf(
+        quoteCode === 0x22 ? '"' : "'",
+        valStart,
+      );
+      if (closeQuote < 0) break;
+      if (attrName.toLowerCase() === "href") {
+        const target = decodeHTML(tagSlice.slice(valStart, closeQuote)).trim();
+        if (
+          isTrackableUrl(target) &&
+          !/\/c\/[0-9a-f-]{36}\//i.test(target)
+        ) {
+          out.add(target);
+        }
+      }
+      i = closeQuote + 1;
+    } else {
+      while (i < len) {
+        const code = tagSlice.charCodeAt(i);
+        if (isAsciiSpace(code) || code === 0x3e /* > */) break;
+        i += 1;
+      }
+    }
+  }
+}
+
+/**
+ * Extract unique trackable HTTP(S) anchor (`<a>` / `<area>`) `href` targets
+ * using the same linear-time comment/script/style-aware scanner as
+ * `rewriteHtmlLinks`, avoiding false positives from `<link>`, `data-href`,
+ * comments, or raw-text elements.
+ */
+export function extractHtmlLinks(html: string): string[] {
+  const links = new Set<string>();
+  const lower = html.toLowerCase();
+  let i = 0;
+
+  while (i < html.length) {
+    const lt = html.indexOf("<", i);
+    if (lt < 0) break;
+
+    if (html.startsWith("<!--", lt)) {
+      const end = html.indexOf("-->", lt + 4);
+      i = end < 0 ? html.length : end + 3;
+      continue;
+    }
+
+    if (
+      lower.startsWith("<script", lt) &&
+      isTagNameDelimiter(html, lt + 7)
+    ) {
+      const openEnd = findTagClose(html, lt + 7);
+      if (openEnd < 0) break;
+      i = findRawTextElementEnd(html, lower, openEnd + 1, "script");
+      continue;
+    }
+
+    if (
+      lower.startsWith("<style", lt) &&
+      isTagNameDelimiter(html, lt + 6)
+    ) {
+      const openEnd = findTagClose(html, lt + 6);
+      if (openEnd < 0) break;
+      i = findRawTextElementEnd(html, lower, openEnd + 1, "style");
+      continue;
+    }
+
+    let attrStart = -1;
+    if (lower.startsWith("<area", lt) && isTagNameDelimiter(html, lt + 5)) {
+      attrStart = lt + 5;
+    } else if (lower.startsWith("<a", lt) && isTagNameDelimiter(html, lt + 2)) {
+      attrStart = lt + 2;
+    }
+
+    if (attrStart >= 0) {
+      const tagClose = findTagClose(html, attrStart);
+      if (tagClose < 0) break;
+      if (tagClose > attrStart) {
+        collectAnchorTagLinks(html.slice(attrStart, tagClose), links);
+      }
+      i = tagClose + 1;
+      continue;
+    }
+
+    i = lt + 1;
+  }
+
+  return [...links];
+}
+
 export function rewriteHtmlLinksForMessage(input: {
   baseUrl?: string;
   html: string;

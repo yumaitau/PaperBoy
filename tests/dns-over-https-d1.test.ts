@@ -104,6 +104,8 @@ test("TXT presentation strings are unescaped and long DKIM records are rejoined 
   expect(chunks.join("")).toBe(dkim);
   // Supplementary Unicode characters (surrogate pairs) must not be corrupted.
   expect(parseTxtData('"hello 🚀" "\\🚀"')).toEqual(["hello 🚀", "🚀"]);
+  // Out-of-range decimal escapes (>255) must not wrap modulo 256, and tabs separate chunks.
+  expect(parseTxtData('"\\999"\t"ok"')).toEqual(["999", "ok"]);
 });
 
 test("DoH resolver rejects oversized response streams with EBADRESP without buffering unbounded payloads", async () => {

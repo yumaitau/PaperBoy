@@ -2,6 +2,7 @@ import {
   configuredWebhookEncryptionKey,
   decryptWebhookSigningSecret,
   isIpAddressLiteral,
+  isLoopbackIp,
   isNonPublicAddress,
   signWebhook,
   webhookPrivateNetworksAllowed,
@@ -243,7 +244,6 @@ async function assertDeliverableDestination(
   url: string,
   resolve: HostResolver,
 ): Promise<void> {
-  if (webhookPrivateNetworksAllowed()) return;
   if (/[\u0000-\u001f\u007f]/.test(url)) {
     throw new WebhookDeliveryError({
       code: "webhook_destination_blocked",
@@ -276,6 +276,7 @@ async function assertDeliverableDestination(
       retryable: false,
     });
   }
+  if (webhookPrivateNetworksAllowed()) return;
   let addresses: string[];
   try {
     addresses = await resolve(parsed.hostname);
@@ -290,11 +291,7 @@ async function assertDeliverableDestination(
   const devLoopbackOnly =
     process.env.NODE_ENV !== "production" &&
     addresses.length > 0 &&
-    addresses.every(
-      (address) =>
-        isIpAddressLiteral(address) &&
-        (address === "::1" || address.startsWith("127.")),
-    );
+    addresses.every((address) => isLoopbackIp(address));
   if (parsed.protocol === "http:" && !devLoopbackOnly) {
     throw new WebhookDeliveryError({
       code: "webhook_destination_blocked",

@@ -1,5 +1,4 @@
 import { and, asc, count, desc, eq, exists, inArray, isNotNull, lte, or, sql } from "drizzle-orm";
-import { decodeHTML } from "entities";
 import { db } from "@/db";
 import {
   apiKeys,
@@ -31,6 +30,7 @@ import {
   type BroadcastRecipientStatus,
   type BroadcastStatus,
 } from "@/lib/broadcast-core";
+import { extractHtmlLinks, isTrackableUrl } from "@/lib/click-tracking-core";
 import { jsonChunks, jsonValuesChunk, runBatch, type BatchStatement } from "@/lib/d1-bulk";
 import { DomainError } from "@/lib/domain-core";
 import { EmailError } from "@/lib/email-core";
@@ -1973,17 +1973,17 @@ function extractLinks(html: string | null, text: string | null): string[] {
   const links = new Set<string>();
 
   if (html) {
-    for (const match of html.matchAll(/href\s*=\s*"(https?:[^"]+)"/gi)) {
-      links.add(decodeHTML(match[1]));
-    }
-    for (const match of html.matchAll(/href\s*=\s*'(https?:[^']+)'/gi)) {
-      links.add(decodeHTML(match[1]));
+    for (const url of extractHtmlLinks(html)) {
+      links.add(url);
     }
   }
 
   if (text) {
     for (const match of text.matchAll(/https?:\/\/[^\s<>"')]+/gi)) {
-      links.add(match[0].replace(/[.,;!?]+$/, ""));
+      const candidate = match[0].replace(/[.,;!?]+$/, "");
+      if (isTrackableUrl(candidate)) {
+        links.add(candidate);
+      }
     }
   }
 

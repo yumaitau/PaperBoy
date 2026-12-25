@@ -4,6 +4,7 @@ import {
   ClickTrackingError,
   createClickTrackingSignature,
   createClickTrackingUrl,
+  extractHtmlLinks,
   isTrackableUrl,
   parseTrackingSubdomain,
   parseUpdateDomainClickTrackingInput,
@@ -309,4 +310,23 @@ test("link rewriting skips HTML comments and raw-text tags, rewrites area tags, 
   );
   assert.equal(fallback.status, 404);
   assert.equal(fallback.headers.get("referrer-policy"), "no-referrer");
+});
+
+test("extractHtmlLinks extracts only trackable anchor/area hrefs and ignores stylesheets, comments, scripts, and data-href", () => {
+  const html = [
+    '<head><link rel="stylesheet" href="https://fonts.example.com/font.css"></head>',
+    '<!-- <a href="https://commented.example/skip">skip</a> -->',
+    '<style>.x { background: url("https://style.example/skip"); }</style>',
+    '<script>const u = \'<a href="https://script.example/skip">x</a>\';</script>',
+    '<a data-href="https://data-attr.example/skip" href="https://example.com/read?a=1&amp;b=2">Read</a>',
+    '<a href="https://user:pass@secret.example/skip">Creds</a>',
+    '<a href="http:not-a-valid-url">Bad</a>',
+    '<area href="https://example.com/map" />',
+    '<a href="https://example.com/read?a=1&amp;b=2">Duplicate</a>',
+  ].join("");
+
+  assert.deepEqual(extractHtmlLinks(html), [
+    "https://example.com/read?a=1&b=2",
+    "https://example.com/map",
+  ]);
 });

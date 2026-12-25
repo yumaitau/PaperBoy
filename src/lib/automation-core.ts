@@ -1,3 +1,5 @@
+import { withinJsonByteLimit } from "@/lib/json-bounds";
+
 export type AutomationValidationIssue = {
   field: string;
   message: string;
@@ -66,15 +68,7 @@ const MAX_AUTOMATION_CONNECTIONS = 500;
 export const MAX_AUTOMATION_GRAPH_BYTES = 256 * 1024;
 
 function withinGraphByteLimit(value: unknown): boolean {
-  try {
-    const serialized = JSON.stringify(value);
-    return (
-      typeof serialized === "string" &&
-      Buffer.byteLength(serialized, "utf8") <= MAX_AUTOMATION_GRAPH_BYTES
-    );
-  } catch {
-    return false;
-  }
+  return withinJsonByteLimit(value, MAX_AUTOMATION_GRAPH_BYTES);
 }
 
 function triggerEventFromSteps(steps: unknown[]): string | null {

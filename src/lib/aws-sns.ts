@@ -197,7 +197,14 @@ async function boundedResponseText(
     await response.body?.cancel().catch(() => undefined);
     throw new Error("Response is too large.");
   }
-  if (!response.body) return "";
+  if (!response.body) {
+    if (typeof response.text !== "function") return "";
+    const text = await response.text();
+    if (Buffer.byteLength(text, "utf8") > maximumBytes) {
+      throw new Error("Response is too large.");
+    }
+    return text;
+  }
 
   const reader = response.body.getReader();
   const chunks: Buffer[] = [];
