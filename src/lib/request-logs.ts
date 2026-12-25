@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { requestLogs } from "@/db/schema";
@@ -6,6 +6,7 @@ import {
   isOrgRole,
   requirePermission,
 } from "@/lib/authorization";
+import { waitUntilBackground } from "@/lib/job-queue";
 import { orgMembers } from "@/db/schema";
 
 export class RequestLogError extends Error {
@@ -47,6 +48,41 @@ const logSelection = {
   userAgent: requestLogs.userAgent,
 };
 
+const SENSITIVE_QUERY_KEYS = new Set([
+  "access_token",
+  "api_key",
+  "apikey",
+  "key",
+  "password",
+  "secret",
+  "sig",
+  "signature",
+  "token",
+]);
+
+function sanitizedLogPath(rawUrl: string): string {
+  const url = new URL(rawUrl);
+  let hasSensitive = false;
+  for (const key of url.searchParams.keys()) {
+    if (SENSITIVE_QUERY_KEYS.has(key.toLowerCase())) {
+      hasSensitive = true;
+      break;
+    }
+  }
+  if (hasSensitive) {
+    const redacted = new URLSearchParams();
+    for (const [key, value] of url.searchParams.entries()) {
+      redacted.append(
+        key,
+        SENSITIVE_QUERY_KEYS.has(key.toLowerCase()) ? "REDACTED" : value,
+      );
+    }
+    const qs = redacted.toString();
+    return `${url.pathname}${qs ? `?${qs}` : ""}`.slice(0, 2048) || "/";
+  }
+  return `${url.pathname}${url.search}`.slice(0, 2048) || "/";
+}
+
 export async function recordApiLog(input: {
   apiKeyId?: string | null;
   durationMs: number;
@@ -69,7 +105,7 @@ export async function recordApiLog(input: {
       environment: input.environment ?? null,
       method,
       orgId: input.orgId ?? null,
-      path: input.path.slice(0, 2048),
+      path: (input.path || "/").slice(0, 2048),
       status: input.status,
       userAgent: (input.userAgent ?? null)?.slice(0, 256) ?? null,
     });
@@ -98,30 +134,31 @@ export async function withApiLog<Dependencies extends ApiLogDependencies>(
   try {
     response = await run(scoped);
   } catch (error) {
-    const url = new URL(request.url);
     await recordApiLog({
       apiKeyId: principal?.apiKeyId ?? null,
       durationMs: Date.now() - startedAt,
       environment: principal?.environment ?? null,
       method: request.method,
       orgId: principal?.orgId ?? null,
-      path: `${url.pathname}${url.search}`.slice(0, 2048),
+      path: sanitizedLogPath(request.url),
       status: 0,
       userAgent: request.headers.get("user-agent"),
     });
     throw error;
   }
 
-  void recordApiLog({
-    apiKeyId: principal?.apiKeyId ?? null,
-    durationMs: Date.now() - startedAt,
-    environment: principal?.environment ?? null,
-    method: request.method,
-    orgId: principal?.orgId ?? null,
-    path: `${new URL(request.url).pathname}${new URL(request.url).search}`.slice(0, 2048),
-    status: response.status,
-    userAgent: request.headers.get("user-agent"),
-  }).catch(() => undefined);
+  waitUntilBackground(
+    recordApiLog({
+      apiKeyId: principal?.apiKeyId ?? null,
+      durationMs: Date.now() - startedAt,
+      environment: principal?.environment ?? null,
+      method: request.method,
+      orgId: principal?.orgId ?? null,
+      path: sanitizedLogPath(request.url),
+      status: response.status,
+      userAgent: request.headers.get("user-agent"),
+    }).catch(() => undefined),
+  );
 
   return response;
 }
@@ -155,6 +192,12 @@ export async function listRequestLogs(input: {
   requirePermission(membership.role, "logs.read");
   const limit = Math.max(1, Math.min(input.limit ?? 25, 100));
 
+  if (input.after && input.before) {
+    throw new RequestLogError("VALIDATION_ERROR", [
+      { field: "before", message: "Use either after or before, not both." },
+    ]);
+  }
+
   let cursor: { createdAt: Date; id: string } | null = null;
   const cursorId = input.after ?? input.before ?? null;
   if (cursorId) {
@@ -185,6 +228,10 @@ export async function listRequestLogs(input: {
       : sql`(${requestLogs.createdAt}, ${requestLogs.id}) > (${cursor.createdAt.getTime()}, ${cursor.id})`
     : null;
 
+  const orderBy = input.before
+    ? [asc(requestLogs.createdAt), asc(requestLogs.id)]
+    : [desc(requestLogs.createdAt), desc(requestLogs.id)];
+
   const rows = await db
     .select(logSelection)
     .from(requestLogs)
@@ -194,11 +241,10 @@ export async function listRequestLogs(input: {
         ...(cursorCondition ? [cursorCondition] : []),
       ),
     )
-    .orderBy(desc(requestLogs.createdAt), desc(requestLogs.id))
-    .limit(limit + 1);
+    .orderBy(...orderBy)
+    .limit(limit);
 
-  const page = rows.slice(0, limit);
-  return input.before ? page.reverse() : page;
+  return input.before ? rows.reverse() : rows;
 }
 
 export async function getRequestLog(input: {

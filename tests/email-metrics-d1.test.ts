@@ -212,3 +212,67 @@ test("sender domain matches the PostgreSQL substring pattern", () => {
   expect(senderDomain("no address")).toBeNull();
   expect(senderDomain("trailing@example.net>>")).toBeNull();
 });
+
+test("multiple events on one message do not inflate sent or failed counts", async () => {
+  const { actorUserId, orgId, rows } = await metricsFixture();
+  const sentMsgId = rows[0].id;
+  const failedMsgId = rows[1].id;
+  await local.seed.insert(events).values([
+    { messageId: sentMsgId, type: "delivered", createdAt: new Date("2026-10-01T12:02:00Z") },
+    { messageId: sentMsgId, type: "delivered", createdAt: new Date("2026-10-01T12:03:00Z") },
+    { messageId: sentMsgId, type: "bounced", createdAt: new Date("2026-10-01T12:04:00Z") },
+    { messageId: sentMsgId, type: "bounced", createdAt: new Date("2026-10-01T12:05:00Z") },
+    { messageId: sentMsgId, type: "complained", createdAt: new Date("2026-10-01T12:06:00Z") },
+    { messageId: sentMsgId, type: "complained", createdAt: new Date("2026-10-01T12:07:00Z") },
+    { messageId: sentMsgId, type: "opened", createdAt: new Date("2026-10-01T12:08:00Z") },
+    { messageId: sentMsgId, type: "clicked", createdAt: new Date("2026-10-01T12:09:00Z") },
+    { messageId: failedMsgId, type: "bounced", createdAt: new Date("2026-10-01T12:04:00Z") },
+    { messageId: failedMsgId, type: "bounced", createdAt: new Date("2026-10-01T12:05:00Z") },
+    { messageId: failedMsgId, type: "bounced", createdAt: new Date("2026-10-01T12:06:00Z") },
+  ]);
+
+  const result = await getEmailMetrics({
+    actorUserId,
+    orgId,
+    environment: "test",
+    query: parseMetricsQuery({
+      start_date: "2026-10-01T00:00:00Z",
+      end_date: "2026-10-02T00:00:00Z",
+      metrics: "sent,failed,delivered,bounced,complained,opened,clicked",
+    }),
+  });
+  expect(result.totals).toEqual({
+    bounced: 2,
+    clicked: 1,
+    complained: 1,
+    delivered: 1,
+    failed: 1,
+    opened: 1,
+    sent: 4,
+  });
+});
+
+test("100-UUID ID filters stay within D1's 100-parameter limit and reject non-string arrays", async () => {
+  const { actorUserId, broadcastIds, domainIds, emailIds, orgId } = await metricsFixture();
+  const hundredEmails = [emailIds[0], ...Array.from({ length: 99 }, () => randomUUID())];
+  const hundredDomains = [domainIds[0], ...Array.from({ length: 99 }, () => randomUUID())];
+  const hundredBroadcasts = [broadcastIds[0], ...Array.from({ length: 99 }, () => randomUUID())];
+
+  const result = await getEmailMetrics({
+    actorUserId,
+    orgId,
+    environment: "test",
+    query: parseMetricsQuery({
+      broadcast_id: hundredBroadcasts,
+      domain_id: hundredDomains,
+      email_id: hundredEmails,
+      end_date: "2026-10-02T00:00:00Z",
+      metrics: "sent,failed",
+      start_date: "2026-10-01T00:00:00Z",
+    }),
+  });
+  expect(result.totals).toEqual({ failed: 0, sent: 1 });
+
+  expect(() => parseMetricsQuery({ email_id: [123] })).toThrow("VALIDATION_ERROR");
+  expect(() => parseMetricsQuery({ metrics: [123] })).toThrow("VALIDATION_ERROR");
+});

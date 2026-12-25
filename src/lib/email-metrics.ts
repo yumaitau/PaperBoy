@@ -7,6 +7,7 @@ import {
   isOrgRole,
   requirePermission,
 } from "@/lib/authorization";
+import { jsonValues } from "@/lib/d1-bulk";
 
 export const EMAIL_METRICS = [
   "sent",
@@ -82,11 +83,9 @@ function parseList(
   const items =
     typeof value === "string"
       ? value.split(",").map((entry) => entry.trim()).filter(Boolean)
-      : Array.isArray(value)
+      : Array.isArray(value) && value.every((entry): entry is string => typeof entry === "string")
         ? value.flatMap((entry) =>
-            typeof entry === "string"
-              ? entry.split(",").map((part) => part.trim()).filter(Boolean)
-              : [],
+            entry.split(",").map((part) => part.trim()).filter(Boolean),
           )
         : null;
 
@@ -112,8 +111,10 @@ function parseUuidList(value: unknown, field: string, max = 100): string[] | nul
   const items =
     typeof value === "string"
       ? value.split(",").map((entry) => entry.trim()).filter(Boolean)
-      : Array.isArray(value)
-        ? value.filter((entry): entry is string => typeof entry === "string")
+      : Array.isArray(value) && value.every((entry): entry is string => typeof entry === "string")
+        ? value.flatMap((entry) =>
+            entry.split(",").map((part) => part.trim()).filter(Boolean),
+          )
         : null;
 
   if (!items) {
@@ -294,18 +295,18 @@ export async function getEmailMetrics(input: {
   ];
 
   if (query.emailIds) {
-    conditions.push(inArray(messages.id, query.emailIds));
+    conditions.push(inArray(messages.id, jsonValues(query.emailIds)));
   }
 
   if (query.domainIds) {
-    conditions.push(inArray(messages.domainId, query.domainIds));
+    conditions.push(inArray(messages.domainId, jsonValues(query.domainIds)));
   }
 
   if (query.broadcastIds) {
     conditions.push(sql`EXISTS (
       SELECT 1 FROM json_each("messages"."tags") AS tag
       WHERE json_extract(tag.value, '$.name') = 'broadcast_id'
-        AND ${inArray(sql`json_extract(tag.value, '$.value')`, query.broadcastIds)}
+        AND ${inArray(sql`json_extract(tag.value, '$.value')`, jsonValues(query.broadcastIds))}
     )`);
   }
 
@@ -342,15 +343,24 @@ export async function getEmailMetrics(input: {
     rawKeys.push({ alias: "broadcast", expr: broadcastExpr });
   }
 
+  const requestedMetrics = new Set<EmailMetric>(query.metrics);
+  const eventCountExpr = (metric: EmailMetric, eventType: string) =>
+    requestedMetrics.has(metric)
+      ? sql`coalesce(sum(CASE WHEN EXISTS (
+          SELECT 1 FROM "events" AS "e"
+          WHERE "e"."message_id" = "messages"."id" AND "e"."type" = ${eventType}
+        ) THEN 1 ELSE 0 END), 0) AS ${sql.raw(`"${metric}"`)}`
+      : sql`0 AS ${sql.raw(`"${metric}"`)}`;
+
   const selects = [
     ...rawKeys.map(({ alias, expr }) => sql`(${expr}) AS ${sql.raw(`"${alias}"`)}`),
     sql`count(*) AS "sent"`,
-    sql`sum(CASE WHEN "messages"."status" = 'failed' THEN 1 ELSE 0 END) AS "failed"`,
-    sql`count(DISTINCT "open_events"."message_id") AS "opened"`,
-    sql`count(DISTINCT "click_events"."message_id") AS "clicked"`,
-    sql`count(DISTINCT "delivered_events"."message_id") AS "delivered"`,
-    sql`count(DISTINCT "bounce_events"."message_id") AS "bounced"`,
-    sql`count(DISTINCT "complaint_events"."message_id") AS "complained"`,
+    sql`coalesce(sum(CASE WHEN "messages"."status" = 'failed' THEN 1 ELSE 0 END), 0) AS "failed"`,
+    eventCountExpr("opened", "opened"),
+    eventCountExpr("clicked", "clicked"),
+    eventCountExpr("delivered", "delivered"),
+    eventCountExpr("bounced", "bounced"),
+    eventCountExpr("complained", "complained"),
   ];
 
   const groupBy =
@@ -366,16 +376,6 @@ export async function getEmailMetrics(input: {
   const valueRows = await db.values<Array<string | number | null>>(sql`
     SELECT ${sql.join(selects, sql`, `)}
     FROM "messages"
-    LEFT JOIN "events" AS "open_events"
-      ON "open_events"."message_id" = "messages"."id" AND "open_events"."type" = 'opened'
-    LEFT JOIN "events" AS "click_events"
-      ON "click_events"."message_id" = "messages"."id" AND "click_events"."type" = 'clicked'
-    LEFT JOIN "events" AS "delivered_events"
-      ON "delivered_events"."message_id" = "messages"."id" AND "delivered_events"."type" = 'delivered'
-    LEFT JOIN "events" AS "bounce_events"
-      ON "bounce_events"."message_id" = "messages"."id" AND "bounce_events"."type" = 'bounced'
-    LEFT JOIN "events" AS "complaint_events"
-      ON "complaint_events"."message_id" = "messages"."id" AND "complaint_events"."type" = 'complained'
     WHERE ${where}
     ${groupBy}
   `);

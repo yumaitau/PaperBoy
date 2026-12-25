@@ -195,6 +195,11 @@ function track(promise: Promise<void>): void {
   activeExecutionContext()?.waitUntil(promise);
 }
 
+/** Register best-effort post-response work with Workers ExecutionContext.waitUntil. */
+export function waitUntilBackground(promise: Promise<void>): void {
+  track(promise);
+}
+
 /** Await in-flight fire-and-forget dispatches (tests and non-request entry points). */
 export async function flushJobDispatches(): Promise<void> {
   await Promise.allSettled([...pendingDispatches]);

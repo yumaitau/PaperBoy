@@ -1,0 +1,160 @@
+import "./support/d1-test-env";
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { randomUUID } from "node:crypto";
+import type { LocalDatabase } from "../src/db/local";
+import { requestLogs } from "../src/db/schema";
+import { createApiKey } from "../src/lib/api-keys";
+import { flushJobDispatches, runWithExecutionContext } from "../src/lib/job-queue";
+import {
+  listRequestLogs,
+  RequestLogError,
+  withApiLog,
+} from "../src/lib/request-logs";
+import { installD1TestDatabase, seedOrgUsers } from "./d1-test-helpers";
+
+let local: LocalDatabase;
+
+beforeEach(() => {
+  local = installD1TestDatabase();
+});
+afterEach(() => local.close());
+
+test("listRequestLogs paginates forward with after and backward with before in newest-first order", async () => {
+  const orgId = randomUUID();
+  const adminId = randomUUID();
+  await seedOrgUsers(local, {
+    members: [{ orgId, role: "admin", userId: adminId }],
+    orgs: [orgId],
+  });
+
+  // 5 entries including two sharing the exact same timestamp to verify UUID tie-breaking.
+  const seeded = [
+    { createdAt: new Date("2026-10-01T00:01:00.000Z"), id: "00000000-0000-4000-8000-000000000001", path: "/1" },
+    { createdAt: new Date("2026-10-01T00:02:00.000Z"), id: "00000000-0000-4000-8000-000000000002", path: "/2" },
+    { createdAt: new Date("2026-10-01T00:02:00.000Z"), id: "00000000-0000-4000-8000-000000000003", path: "/3" },
+    { createdAt: new Date("2026-10-01T00:03:00.000Z"), id: "00000000-0000-4000-8000-000000000004", path: "/4" },
+    { createdAt: new Date("2026-10-01T00:04:00.000Z"), id: "00000000-0000-4000-8000-000000000005", path: "/5" },
+  ];
+  await local.seed.insert(requestLogs).values(
+    seeded.map((entry) => ({
+      createdAt: entry.createdAt,
+      durationMs: 10,
+      id: entry.id,
+      method: "GET",
+      orgId,
+      path: entry.path,
+      status: 200,
+    })),
+  );
+
+  // Page 1 (newest first): /5, /4
+  const page1 = await listRequestLogs({ actorUserId: adminId, limit: 2, orgId });
+  expect(page1.map((row) => row.path)).toEqual(["/5", "/4"]);
+
+  // Page 2 via after=/4: /3, /2
+  const page2 = await listRequestLogs({
+    actorUserId: adminId,
+    after: page1[1].id,
+    limit: 2,
+    orgId,
+  });
+  expect(page2.map((row) => row.path)).toEqual(["/3", "/2"]);
+
+  // Page 3 via after=/2: /1
+  const page3 = await listRequestLogs({
+    actorUserId: adminId,
+    after: page2[1].id,
+    limit: 2,
+    orgId,
+  });
+  expect(page3.map((row) => row.path)).toEqual(["/1"]);
+
+  // Going back from /1 with before=/1 must return /3, /2 (newest first), NOT /4, /5!
+  const backToPage2 = await listRequestLogs({
+    actorUserId: adminId,
+    before: page3[0].id,
+    limit: 2,
+    orgId,
+  });
+  expect(backToPage2.map((row) => row.path)).toEqual(["/3", "/2"]);
+
+  // Going back from /3 with before=/3 must return /5, /4 (newest first).
+  const backToPage1 = await listRequestLogs({
+    actorUserId: adminId,
+    before: backToPage2[0].id,
+    limit: 2,
+    orgId,
+  });
+  expect(backToPage1.map((row) => row.path)).toEqual(["/5", "/4"]);
+
+  // Combining after and before is rejected explicitly.
+  await expect(
+    listRequestLogs({
+      actorUserId: adminId,
+      after: page1[1].id,
+      before: page3[0].id,
+      limit: 2,
+      orgId,
+    }),
+  ).rejects.toMatchObject({
+    code: "VALIDATION_ERROR",
+    name: RequestLogError.name,
+  });
+});
+
+test("withApiLog registers persistence with ExecutionContext.waitUntil and redacts secret query params", async () => {
+  const orgId = randomUUID();
+  const adminId = randomUUID();
+  await seedOrgUsers(local, {
+    members: [{ orgId, role: "admin", userId: adminId }],
+    orgs: [orgId],
+  });
+  const key = await createApiKey({
+    actorUserId: adminId,
+    environment: "live",
+    name: "Log test key",
+    orgId,
+  });
+  const apiKeyId = key.id;
+
+  const waited: Promise<unknown>[] = [];
+  const ctx = {
+    passThroughOnException() {},
+    props: {},
+    waitUntil(promise: Promise<unknown>) {
+      waited.push(promise);
+    },
+  } as unknown as ExecutionContext;
+
+  const response = await runWithExecutionContext(ctx, () =>
+    withApiLog(
+      new Request(
+        "https://paperboy.test/api/v1/emails/download?token=super-secret-value&limit=10&Signature=abc",
+        { headers: { "user-agent": "paperboy-test/1.0" }, method: "GET" },
+      ),
+      {
+        authenticate: async () => ({
+          actorUserId: adminId,
+          apiKeyId,
+          environment: "live",
+          orgId,
+          scopes: null,
+        }),
+      },
+      async () => Response.json({ ok: true }, { status: 200 }),
+    ),
+  );
+
+  expect(response.status).toBe(200);
+  expect(waited.length).toBe(1);
+  await Promise.all(waited);
+  await flushJobDispatches();
+
+  const rows = await listRequestLogs({ actorUserId: adminId, limit: 10, orgId });
+  expect(rows).toHaveLength(1);
+  expect(rows[0]?.path).toBe(
+    "/api/v1/emails/download?token=REDACTED&limit=10&Signature=REDACTED",
+  );
+  expect(rows[0]?.status).toBe(200);
+  expect(rows[0]?.environment).toBe("live");
+});
