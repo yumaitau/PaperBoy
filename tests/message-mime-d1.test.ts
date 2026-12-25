@@ -95,11 +95,17 @@ test("buildOwnerMessageMime preserves Reply-To/BCC, uses 3 SELECTs, redacts invi
   });
 
   let selectCount = 0;
+  let batchCount = 0;
   const originalSelect = db.select.bind(db);
+  const originalBatch = db.batch.bind(db);
   db.select = ((...args: Parameters<typeof db.select>) => {
     selectCount += 1;
     return originalSelect(...args);
   }) as typeof db.select;
+  db.batch = ((...args: Parameters<typeof db.batch>) => {
+    batchCount += 1;
+    return originalBatch(...args);
+  }) as unknown as typeof db.batch;
   let mime: Buffer;
   try {
     mime = await buildOwnerMessageMime({
@@ -110,10 +116,12 @@ test("buildOwnerMessageMime preserves Reply-To/BCC, uses 3 SELECTs, redacts invi
     });
   } finally {
     db.select = originalSelect;
+    db.batch = originalBatch;
   }
 
-  // 1 orgMembers + 1 messages + 1 messageAttachments (down from 7).
+  // 1 orgMembers + 1 messages + 1 messageAttachments in one D1 batch (1 RT).
   expect(selectCount).toBe(3);
+  expect(batchCount).toBe(1);
   expect(storeReads).toBe(1);
 
   const parsed = await simpleParser(mime);

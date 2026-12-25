@@ -133,8 +133,12 @@ function injectPreviewGuards(documentHtml: string): string {
   return wrapFragment(documentHtml);
 }
 
-const OPEN_TRACKING_PIXEL_PATTERN =
-  /<img\b(?:"[^"]*"|'[^']*'|[^>"'])*\bsrc\s*=\s*["'][^"']*\/o\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/[A-Za-z0-9_-]{43}\.gif["'](?:"[^"]*"|'[^']*'|[^>"'])*>/gi;
+const OPEN_TRACKING_PATH =
+  "\\/o\\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\/[A-Za-z0-9_-]{43}\\.gif";
+const OPEN_TRACKING_PIXEL_PATTERN = new RegExp(
+  `<img\\b(?:"[^"]*"|'[^']*'|[^>"'])*\\bsrc\\s*=\\s*(?:"[^"]*${OPEN_TRACKING_PATH}\\s*"|'[^']*${OPEN_TRACKING_PATH}\\s*'|[^\\s"'>]*${OPEN_TRACKING_PATH}(?=[\\s/>]))(?:"[^"]*"|'[^']*'|[^>"'])*>`,
+  "gi",
+);
 
 const META_REFRESH_PATTERN =
   /<meta\b(?:"[^"]*"|'[^']*'|[^>"'])*\bhttp-equiv\s*=\s*(?:"\s*refresh\s*"|'\s*refresh\s*'|refresh(?=[\s/>]))(?:"[^"]*"|'[^']*'|[^>"'])*>/gi;

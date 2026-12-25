@@ -37,4 +37,7 @@ test("D1/SQLite constraint failures map to the SQLSTATE codes callers check", as
 
   // D1 reports the same failures as message text on its own error type.
   expect(isPostgresErrorCode(new Error("D1_ERROR: UNIQUE constraint failed: domains.org_id, domains.name: SQLITE_CONSTRAINT"), "23505")).toBe(true);
+  // Prototype property names must not be treated as SQLite fallback patterns.
+  expect(isPostgresErrorCode(new Error("toString"), "toString")).toBe(false);
+  expect(isPostgresErrorCode(new Error("constructor"), "constructor")).toBe(false);
 });

@@ -11,7 +11,10 @@ import { normalizeEmailAddress } from "@/lib/email-core";
 import { MessageStatusError } from "@/lib/message-status-core";
 import { MESSAGE_ID_PATTERN } from "@/lib/message-statuses";
 import { publicMessageContent } from "@/lib/organization-invite-content";
-import { loadMessageAttachments } from "@/lib/stored-message-attachments";
+import {
+  loadVerifiedMessageAttachmentBlobs,
+  messageAttachmentRowsQuery,
+} from "@/lib/stored-message-attachments";
 
 function membershipQuery(input: { actorUserId: string; orgId: string }) {
   return db
@@ -60,7 +63,7 @@ export async function buildOwnerMessageMime(input: {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
-  const [[membership], [row]] = await db.batch([
+  const [[membership], [row], attachmentRows] = await db.batch([
     membershipQuery(input),
     db
       .select({
@@ -86,6 +89,7 @@ export async function buildOwnerMessageMime(input: {
         ),
       )
       .limit(1),
+    messageAttachmentRowsQuery(input.messageId),
   ]);
   assertMimeDownload(membership);
 
@@ -93,9 +97,9 @@ export async function buildOwnerMessageMime(input: {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
-  const attachments = await loadMessageAttachments({
+  const attachments = await loadVerifiedMessageAttachmentBlobs({
     attachmentStore: input.attachmentStore,
-    messageId: row.id,
+    rows: attachmentRows,
   });
   const sender = normalizeEmailAddress(row.from);
   const senderDomain = sender?.split("@").at(-1);

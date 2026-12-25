@@ -18,19 +18,19 @@ export type LoadedMessageAttachment = {
   size: number;
 };
 
-/**
- * Read attachment rows in position order and verify each blob's stored size and
- * SHA-256 before returning bytes with filename, MIME type, and CID metadata.
- * Use the configured store unless one is injected; missing/corrupt storage errors
- * propagate. This internal loader does not authorize the message ID: callers must
- * establish tenant/role access or a trusted worker claim before invoking it.
- */
-export async function loadMessageAttachments(input: {
-  attachmentStore?: AttachmentStore;
-  messageId: string;
-}): Promise<LoadedMessageAttachment[]> {
-  const attachmentStore = input.attachmentStore ?? configuredAttachmentStore;
-  const rows = await db
+export type StoredMessageAttachmentRow = {
+  contentId: string | null;
+  contentSha256: string;
+  contentType: string;
+  filename: string;
+  id: string;
+  position: number;
+  size: number;
+  storageKey: string;
+};
+
+export function messageAttachmentRowsQuery(messageId: string) {
+  return db
     .select({
       contentId: messageAttachments.contentId,
       contentSha256: messageAttachments.contentSha256,
@@ -42,11 +42,19 @@ export async function loadMessageAttachments(input: {
       storageKey: messageAttachments.storageKey,
     })
     .from(messageAttachments)
-    .where(eq(messageAttachments.messageId, input.messageId))
+    .where(eq(messageAttachments.messageId, messageId))
     .orderBy(asc(messageAttachments.position), asc(messageAttachments.id));
+}
+
+export async function loadVerifiedMessageAttachmentBlobs(input: {
+  attachmentStore?: AttachmentStore;
+  rows: StoredMessageAttachmentRow[];
+}): Promise<LoadedMessageAttachment[]> {
+  if (input.rows.length === 0) return [];
+  const attachmentStore = input.attachmentStore ?? configuredAttachmentStore;
 
   return Promise.all(
-    rows.map(async (row) => {
+    input.rows.map(async (row) => {
       const content = await attachmentStore.read(row.storageKey);
 
       verifyStoredAttachment({
@@ -67,4 +75,22 @@ export async function loadMessageAttachments(input: {
       };
     }),
   );
+}
+
+/**
+ * Read attachment rows in position order and verify each blob's stored size and
+ * SHA-256 before returning bytes with filename, MIME type, and CID metadata.
+ * Use the configured store unless one is injected; missing/corrupt storage errors
+ * propagate. This internal loader does not authorize the message ID: callers must
+ * establish tenant/role access or a trusted worker claim before invoking it.
+ */
+export async function loadMessageAttachments(input: {
+  attachmentStore?: AttachmentStore;
+  messageId: string;
+}): Promise<LoadedMessageAttachment[]> {
+  const rows = await messageAttachmentRowsQuery(input.messageId);
+  return loadVerifiedMessageAttachmentBlobs({
+    attachmentStore: input.attachmentStore,
+    rows,
+  });
 }

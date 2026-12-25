@@ -90,4 +90,11 @@ test("browser preview strips meta refresh and tracking pixels even when earlier 
   assert.doesNotMatch(document, /http-equiv="refresh"/i);
   assert.doesNotMatch(document, /\/o\/123e4567-e89b-42d3-a456-426614174000\//i);
   assert.match(document, /<p>Visible<\/p>/);
+
+  // Unquoted and whitespace-padded quoted open-tracking pixel URLs are also stripped.
+  const variants = templateBrowserPreviewDocument(
+    `<!DOCTYPE html><html><body><img src=https://mail.example.test/o/${messageId}/${signature}.gif><img src=" https://mail.example.test/o/${messageId}/${signature}.gif "><p>Clean</p></body></html>`,
+  );
+  assert.doesNotMatch(variants, /\/o\/123e4567-e89b-42d3-a456-426614174000\//i);
+  assert.match(variants, /<p>Clean<\/p>/);
 });

@@ -17,7 +17,7 @@ export async function dispatchQueuedOrganizationMessages(input: {
 }): Promise<QueuedDispatchCounts> {
   const now = new Date();
   const limit =
-    Number.isInteger(input.limit) && input.limit !== undefined
+    Number.isSafeInteger(input.limit) && input.limit !== undefined
       ? Math.max(1, Math.min(input.limit, QUEUED_SEND_BATCH))
       : QUEUED_SEND_BATCH;
   const dueCondition = and(
@@ -36,40 +36,30 @@ export async function dispatchQueuedOrganizationMessages(input: {
     return { dispatched: 0, remaining: 0 };
   }
 
-  const updated = await db
-    .update(messages)
-    .set({ nextAttemptAt: now, updatedAt: now })
-    .where(
-      and(
-        dueCondition,
-        inArray(
-          messages.id,
-          rows.map((row) => row.id),
-        ),
-      ),
-    )
-    .returning({ id: messages.id });
+  const rowIds = rows.map((row) => row.id);
+  const [updated, [remaining]] = await db.batch([
+    db
+      .update(messages)
+      .set({ nextAttemptAt: now, updatedAt: now })
+      .where(and(dueCondition, inArray(messages.id, rowIds)))
+      .returning({ id: messages.id }),
+    db
+      .select({ count: count() })
+      .from(messages)
+      .where(and(dueCondition, notInArray(messages.id, rowIds))),
+  ]);
   const updatedIds = new Set(updated.map((row) => row.id));
 
   const enqueue = input.enqueue ?? enqueuePendingMessage;
-  const dispatchedIds: string[] = [];
+  let dispatched = 0;
   for (const row of rows) {
     if (!updatedIds.has(row.id)) continue;
     await enqueue(row.id);
-    dispatchedIds.push(row.id);
+    dispatched += 1;
   }
 
-  const remainingCondition =
-    dispatchedIds.length > 0
-      ? and(dueCondition, notInArray(messages.id, dispatchedIds))
-      : dueCondition;
-  const [remaining] = await db
-    .select({ count: count() })
-    .from(messages)
-    .where(remainingCondition);
-
   return {
-    dispatched: dispatchedIds.length,
+    dispatched,
     remaining: Number(remaining?.count ?? 0),
   };
 }

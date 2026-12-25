@@ -372,6 +372,7 @@ export function SecuritySettings({
               <input
                 autoComplete="current-password"
                 id="mfa-enable-password"
+                maxLength={128}
                 name="password"
                 required
                 type="password"
@@ -423,6 +424,7 @@ export function SecuritySettings({
                 <input
                   autoComplete="current-password"
                   id="mfa-backup-password"
+                  maxLength={128}
                   name="password"
                   required
                   type="password"
@@ -438,6 +440,7 @@ export function SecuritySettings({
                 <input
                   autoComplete="current-password"
                   id="mfa-disable-password"
+                  maxLength={128}
                   name="password"
                   required
                   type="password"

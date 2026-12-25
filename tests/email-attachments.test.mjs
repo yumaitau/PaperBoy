@@ -8,6 +8,7 @@ import {
   AttachmentStorageError,
   attachmentStorageKey,
   createLocalAttachmentStore,
+  createR2AttachmentStore,
   verifyStoredAttachment,
 } from "../src/lib/attachment-storage.ts";
 import {
@@ -376,5 +377,80 @@ test("Cloudflare receives structured Base64 attachments without Date or DKIM", a
     (error) =>
       error instanceof DeliveryProviderError &&
       error.code === "MESSAGE_TOO_LARGE",
+  );
+});
+
+test("attachment storage rejects control-char roots/prefixes and bounds streaming R2 reads", async () => {
+  const storageKey = attachmentStorageKey({
+    attachmentId: "33333333-3333-4333-8333-333333333333",
+    messageId: "22222222-2222-4222-8222-222222222222",
+    orgId: "11111111-1111-4111-8111-111111111111",
+  });
+  const badLocal = createLocalAttachmentStore("/tmp/paperboy\u0000bad");
+  await assert.rejects(
+    badLocal.read(storageKey),
+    (error) =>
+      error instanceof AttachmentStorageError &&
+      error.code === "CONFIGURATION_INVALID",
+  );
+
+  assert.throws(
+    () => createR2AttachmentStore({ prefix: "attachments\r\n" }),
+    (error) =>
+      error instanceof AttachmentStorageError &&
+      error.code === "CONFIGURATION_INVALID",
+  );
+
+  // R2 read cancels early if actual stream exceeds 10 MiB despite a small reported size.
+  let pulls = 0;
+  let cancelled = false;
+  const r2Store = createR2AttachmentStore({
+    bucket: {
+      delete: async () => undefined,
+      get: async () => ({
+        arrayBuffer: async () => {
+          throw new Error("should stream instead of arrayBuffer");
+        },
+        body: new ReadableStream({
+          cancel() {
+            cancelled = true;
+          },
+          pull(controller) {
+            pulls += 1;
+            controller.enqueue(new Uint8Array(2 * 1024 * 1024));
+          },
+        }),
+        size: 16,
+      }),
+      put: async () => ({}),
+    },
+    prefix: "attachments",
+  });
+  await assert.rejects(
+    r2Store.read(storageKey),
+    (error) =>
+      error instanceof AttachmentStorageError &&
+      error.code === "INTEGRITY_FAILED",
+  );
+  assert.equal(cancelled, true);
+  assert.ok(pulls <= 7, `expected bounded stream cancel, got ${pulls} pulls`);
+
+  // Non-finite / negative R2 object size is rejected before reading.
+  const badSizeStore = createR2AttachmentStore({
+    bucket: {
+      delete: async () => undefined,
+      get: async () => ({
+        arrayBuffer: async () => new ArrayBuffer(0),
+        size: Number.NaN,
+      }),
+      put: async () => ({}),
+    },
+    prefix: "attachments",
+  });
+  await assert.rejects(
+    badSizeStore.read(storageKey),
+    (error) =>
+      error instanceof AttachmentStorageError &&
+      error.code === "INTEGRITY_FAILED",
   );
 });

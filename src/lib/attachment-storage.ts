@@ -58,10 +58,15 @@ type R2AttachmentStoreOptions = {
   prefix?: string;
 };
 
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
 function storageRoot(configuredRoot?: string): string {
   const configured =
     configuredRoot ?? process.env.PAPERBOY_ATTACHMENT_STORAGE_PATH;
-  const root = configured?.trim();
+  if (typeof configured !== "string" || CONTROL_CHARS.test(configured)) {
+    throw new AttachmentStorageError("CONFIGURATION_INVALID");
+  }
+  const root = configured.trim();
 
   if (
     !root ||
@@ -89,6 +94,9 @@ function storedPath(root: string, storageKey: string): string {
 }
 
 function objectPrefix(value: string | undefined): string {
+  if (value !== undefined && CONTROL_CHARS.test(value)) {
+    throw new AttachmentStorageError("CONFIGURATION_INVALID");
+  }
   const configured = (value ?? "attachments").trim().replace(/\/+$/, "");
 
   if (
@@ -298,9 +306,39 @@ export function createR2AttachmentStore(
       }
 
       if (!object) throw new AttachmentStorageError("READ_FAILED");
-      if (object.size > MAX_STORED_ATTACHMENT_BYTES) {
+      if (
+        typeof object.size !== "number" ||
+        !Number.isFinite(object.size) ||
+        object.size < 0 ||
+        object.size > MAX_STORED_ATTACHMENT_BYTES
+      ) {
         await object.body?.cancel().catch(() => undefined);
         throw new AttachmentStorageError("INTEGRITY_FAILED");
+      }
+
+      if (object.body && typeof object.body.getReader === "function") {
+        const reader = object.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let totalBytes = 0;
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value) continue;
+            if (value.byteLength > MAX_STORED_ATTACHMENT_BYTES - totalBytes) {
+              await reader.cancel().catch(() => undefined);
+              throw new AttachmentStorageError("INTEGRITY_FAILED");
+            }
+            chunks.push(value);
+            totalBytes += value.byteLength;
+          }
+        } catch (error) {
+          if (error instanceof AttachmentStorageError) throw error;
+          throw new AttachmentStorageError("READ_FAILED");
+        } finally {
+          reader.releaseLock();
+        }
+        return Buffer.concat(chunks, totalBytes);
       }
 
       let bytes: Buffer;
