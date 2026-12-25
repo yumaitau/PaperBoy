@@ -193,3 +193,34 @@ test("DoH resolver refuses redirects and rejects invalid UTF-8 response payloads
   expect(hugeErr.code).toBe("EBADRESP");
   expect(overflowCancelled).toBe(true);
 });
+
+test("DoH resolver validates endpoint, timeoutMs, and hostname before issuing network requests", async () => {
+  for (const badEndpoint of [
+    "",
+    "file:///etc/hosts",
+    "https://user:secret@cloudflare-dns.com/dns-query",
+    "https://cloudflare-dns.com/dns-query?extra=1",
+    "https://cloudflare-dns.com/dns-query#frag",
+    " https://cloudflare-dns.com/dns-query",
+    "https://cloudflare-dns.com/dns-query\r\n",
+  ]) {
+    expect(() => createDohTxtResolver({ endpoint: badEndpoint })).toThrow(TypeError);
+  }
+  for (const badTimeout of [0, -1, 1.5, Number.NaN, 300_001]) {
+    expect(() => createDohTxtResolver({ timeoutMs: badTimeout })).toThrow(TypeError);
+  }
+
+  let fetchCalls = 0;
+  const resolve = createDohTxtResolver({
+    fetch: (async () => {
+      fetchCalls += 1;
+      return new Response("{}");
+    }) as unknown as typeof fetch,
+  });
+  for (const badHost of ["", "bad host.example", "bad\r\nhost.example", "a".repeat(254)]) {
+    const err = await resolve(badHost).catch((caught) => caught);
+    expect(err).toBeInstanceOf(DnsLookupError);
+    expect(err.code).toBe("ENOTFOUND");
+  }
+  expect(fetchCalls).toBe(0);
+});

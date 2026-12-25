@@ -322,4 +322,28 @@ test("same-millisecond concurrent cancelEmail emits only one cancelled event and
     .from(webhookDeliveries)
     .where(eq(webhookDeliveries.endpointId, endpoint.id));
   expect(deliveries).toHaveLength(1);
+
+  // Invalid clock dates fail fast with RangeError.
+  await expect(
+    cancelEmail({ messageId, now: new Date("invalid"), principal }),
+  ).rejects.toBeInstanceOf(RangeError);
+  await expect(
+    rescheduleEmail({
+      messageId,
+      now: new Date("invalid"),
+      payload: { scheduled_at: null },
+      principal,
+    }),
+  ).rejects.toBeInstanceOf(RangeError);
+
+  // Message delivery overview ignores invalid date filters and sanitizes control-char search queries.
+  const { getMessageDeliveryOverview } = await import("../src/lib/message-statuses");
+  const overview = await getMessageDeliveryOverview({
+    actorUserId: adminId,
+    createdAtBefore: new Date("invalid"),
+    createdAtFrom: new Date("invalid"),
+    orgId,
+    query: "Concurrent\r\ncancel",
+  });
+  expect(overview.messages.map((item) => item.id)).toContain(messageId);
 });

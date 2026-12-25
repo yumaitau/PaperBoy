@@ -168,11 +168,54 @@ export function createDohTxtResolver(
   } = {},
 ): TxtResolver {
   const endpoint = options.endpoint ?? DEFAULT_DOH_ENDPOINT;
+  if (
+    typeof endpoint !== "string" ||
+    endpoint.length === 0 ||
+    endpoint !== endpoint.trim() ||
+    /[\u0000-\u001f\u007f]/.test(endpoint)
+  ) {
+    throw new TypeError("DoH endpoint must be a valid HTTP(S) URL.");
+  }
+  let parsedEndpoint: URL;
+  try {
+    parsedEndpoint = new URL(endpoint);
+  } catch {
+    throw new TypeError("DoH endpoint must be a valid HTTP(S) URL.");
+  }
+  if (
+    (parsedEndpoint.protocol !== "https:" && parsedEndpoint.protocol !== "http:") ||
+    !parsedEndpoint.hostname ||
+    parsedEndpoint.username ||
+    parsedEndpoint.password ||
+    parsedEndpoint.search ||
+    parsedEndpoint.hash
+  ) {
+    throw new TypeError(
+      "DoH endpoint must be an HTTP(S) URL without credentials, query, or fragment.",
+    );
+  }
+
   const fetchImpl = options.fetch ?? ((input, init) => fetch(input, init));
   const timeoutMs = options.timeoutMs ?? DOH_TIMEOUT_MS;
+  if (
+    typeof timeoutMs !== "number" ||
+    !Number.isSafeInteger(timeoutMs) ||
+    timeoutMs < 1 ||
+    timeoutMs > 300_000
+  ) {
+    throw new TypeError("DoH timeoutMs must be an integer between 1 and 300000.");
+  }
 
   return async (hostname: string) => {
-    const url = new URL(endpoint);
+    if (
+      typeof hostname !== "string" ||
+      hostname.length === 0 ||
+      hostname.length > 253 ||
+      /[\s\u0000-\u001f\u007f]/.test(hostname)
+    ) {
+      throw new DnsLookupError("ENOTFOUND", String(hostname));
+    }
+    const url = new URL(parsedEndpoint.toString());
     url.searchParams.set("name", hostname);
     url.searchParams.set("type", "TXT");
 

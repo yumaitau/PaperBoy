@@ -765,4 +765,19 @@ test("importContacts updates >100 existing contacts in bulk statements and prese
       orgId,
     }),
   ).rejects.toBeInstanceOf(RangeError);
+
+  // Control characters in audience/contact search terms are normalized cleanly.
+  const foundAudiences = await listAudiences({
+    actorUserId: adminId,
+    orgId,
+    search: "Bulk\r\nupdate",
+  });
+  expect(foundAudiences.map((a) => a.id)).toEqual([audience.id]);
+  const foundContacts = await listContacts({
+    actorUserId: adminId,
+    audienceId: audience.id,
+    orgId,
+    search: "New\t119",
+  });
+  expect(foundContacts.map((c) => c.email)).toEqual(["member-119@bulk.example"]);
 });

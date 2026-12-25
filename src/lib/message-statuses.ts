@@ -7,6 +7,7 @@ import {
 } from "@/lib/authorization";
 import {
   MessageStatusError,
+  parseMessageLogQuery,
   type MessageDeliveryStatusFilters,
   type MessageDeliveryCounts,
   type MessageDeliveryOverviewRecord,
@@ -178,19 +179,23 @@ function messageFilters(
   environment?: "live" | "test",
   filters: MessageDeliveryStatusFilters = {},
 ) {
-  const query = filters.query?.trim();
+  const query = parseMessageLogQuery(filters.query);
+  const createdAtFrom =
+    filters.createdAtFrom && Number.isFinite(filters.createdAtFrom.getTime())
+      ? filters.createdAtFrom
+      : undefined;
+  const createdAtBefore =
+    filters.createdAtBefore && Number.isFinite(filters.createdAtBefore.getTime())
+      ? filters.createdAtBefore
+      : undefined;
 
   return and(
     eq(messages.orgId, orgId),
     environment ? eq(messages.environment, environment) : undefined,
     filters.status ? eq(messages.status, filters.status) : undefined,
     filters.domainId ? eq(messages.domainId, filters.domainId) : undefined,
-    filters.createdAtFrom
-      ? gte(messages.createdAt, filters.createdAtFrom)
-      : undefined,
-    filters.createdAtBefore
-      ? lt(messages.createdAt, filters.createdAtBefore)
-      : undefined,
+    createdAtFrom ? gte(messages.createdAt, createdAtFrom) : undefined,
+    createdAtBefore ? lt(messages.createdAt, createdAtBefore) : undefined,
     query
       ? or(
           containsInsensitive(messages.subject, query),
@@ -235,7 +240,7 @@ function orderColumns(
 
 function boundedOffset(offset: number | undefined): number {
   return Number.isSafeInteger(offset) && offset !== undefined && offset >= 0
-    ? offset
+    ? Math.min(offset, 10_000_000)
     : 0;
 }
 

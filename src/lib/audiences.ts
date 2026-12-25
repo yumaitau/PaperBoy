@@ -17,6 +17,7 @@ import {
   rolesWithPermission,
   type OrgPermission,
 } from "@/lib/authorization";
+import { safeConsoleSearchQuery } from "@/lib/console-flash";
 import { jsonChunks } from "@/lib/d1-bulk";
 import { isPostgresErrorCode } from "@/lib/postgres-errors";
 import { containsInsensitive } from "@/lib/postgres-search";
@@ -145,6 +146,7 @@ export async function listAudiences(input: {
   orgId: string;
   search?: string | null;
 }): Promise<AudienceRecord[]> {
+  const search = safeConsoleSearchQuery(input.search);
   const [[membership], rows] = await db.batch([
     audienceMembershipQuery(input),
     db
@@ -158,9 +160,7 @@ export async function listAudiences(input: {
       .where(
         and(
           eq(audiences.orgId, input.orgId),
-          input.search
-            ? containsInsensitive(audiences.name, input.search)
-            : undefined,
+          search ? containsInsensitive(audiences.name, search) : undefined,
         ),
       )
       .groupBy(
@@ -329,6 +329,7 @@ export async function listContacts(input: {
     await requireOrganizationPermission({ ...input, permission: "audiences.read" });
     throw new AudienceError("AUDIENCE_NOT_FOUND");
   }
+  const search = safeConsoleSearchQuery(input.search);
   const [[membership], [audience], rows] = await db.batch([
     audienceMembershipQuery(input),
     db
@@ -344,10 +345,10 @@ export async function listContacts(input: {
       .where(
         and(
           eq(contacts.audienceId, input.audienceId),
-          input.search
+          search
             ? or(
-                containsInsensitive(contacts.email, input.search),
-                containsInsensitive(contacts.name, input.search),
+                containsInsensitive(contacts.email, search),
+                containsInsensitive(contacts.name, search),
               )
             : undefined,
         ),

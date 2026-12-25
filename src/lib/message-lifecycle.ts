@@ -150,6 +150,9 @@ export async function rescheduleEmail(input: {
   principal: ApiKeyPrincipal;
 }): Promise<MessageDetailRecord> {
   const now = input.now ?? new Date();
+  if (!Number.isFinite(now.getTime())) {
+    throw new RangeError("Reschedule timestamp must be a valid date.");
+  }
   if (!input.principal.actorUserId) {
     throw new MessageLifecycleError("MEMBERSHIP_REQUIRED");
   }
@@ -243,6 +246,9 @@ export async function cancelEmail(input: {
   principal: ApiKeyPrincipal;
 }): Promise<MessageDetailRecord> {
   const now = input.now ?? new Date();
+  if (!Number.isFinite(now.getTime())) {
+    throw new RangeError("Cancel timestamp must be a valid date.");
+  }
   if (!input.principal.actorUserId) {
     throw new MessageLifecycleError("MEMBERSHIP_REQUIRED");
   }
