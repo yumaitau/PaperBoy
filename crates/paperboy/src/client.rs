@@ -9,6 +9,7 @@ use std::time::Duration;
 
 const MAX_REDIRECTS: usize = 10;
 const MAX_RESPONSE_BYTES: usize = 20 * 1024 * 1024;
+const MAX_IDEMPOTENCY_KEY_BYTES: usize = 256;
 pub const DEFAULT_TIMEOUT_SECONDS: u64 = 30;
 pub const MAX_TIMEOUT_SECONDS: u64 = 86_400;
 
@@ -127,6 +128,11 @@ impl PaperBoyClient {
         }
         if let Some(key) = idempotency_key {
             let validated = require_secret(key, "Idempotency-Key")?;
+            if validated.len() > MAX_IDEMPOTENCY_KEY_BYTES {
+                return Err(anyhow!(
+                    "Idempotency-Key must be at most {MAX_IDEMPOTENCY_KEY_BYTES} visible ASCII characters"
+                ));
+            }
             headers.insert(
                 "Idempotency-Key",
                 HeaderValue::from_str(&validated)
@@ -229,11 +235,10 @@ pub fn endpoint_base(value: &str) -> Result<String> {
 }
 
 fn require_secret(value: &str, name: &str) -> Result<String> {
-    if value.is_empty()
-        || value != value.trim()
-        || value.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
-    {
-        return Err(anyhow!("{name} must be a non-empty unpadded secret"));
+    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_graphic()) {
+        return Err(anyhow!(
+            "{name} must contain only visible ASCII characters without whitespace or control characters"
+        ));
     }
     Ok(value.to_string())
 }
@@ -338,5 +343,11 @@ mod tests {
             .is_err());
         assert!(client.send_email(&json!({}), Some("")).is_err());
         assert!(client.send_email(&json!({}), Some("bad\x07key")).is_err());
+        assert!(client.send_email(&json!({}), Some("has space")).is_err());
+        assert!(client.send_email(&json!({}), Some("café")).is_err());
+        let oversized = "k".repeat(super::MAX_IDEMPOTENCY_KEY_BYTES + 1);
+        assert!(client.send_email(&json!({}), Some(&oversized)).is_err());
+        assert!(require_secret("pb_test with space", "PAPERBOY_API_KEY").is_err());
+        assert!(require_secret("pb_test_café", "PAPERBOY_API_KEY").is_err());
     }
 }

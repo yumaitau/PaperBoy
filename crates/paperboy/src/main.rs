@@ -695,6 +695,9 @@ fn open_tracking(client: &PaperBoyClient, command: OpenTrackingCommand) -> Resul
 }
 
 fn api(client: &PaperBoyClient, args: ApiArgs) -> Result<Value> {
+    if args.method.bytes().any(|byte| byte < 0x20 || byte == 0x7f) {
+        anyhow::bail!("HTTP method must not contain control characters");
+    }
     let normalized_method = args.method.trim().to_ascii_uppercase();
     if normalized_method.is_empty() {
         anyhow::bail!("HTTP method must not be empty");

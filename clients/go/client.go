@@ -88,6 +88,18 @@ func hasControlChars(value string) bool {
 	return false
 }
 
+func isVisibleASCII(value string) bool {
+	if len(value) == 0 {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		if value[i] < 0x21 || value[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
 func sanitizeMultipartFilename(name string) string {
 	cleaned := strings.Map(func(r rune) rune {
 		if r < 0x20 || r == 0x7f {
@@ -109,6 +121,8 @@ func ParseArgs(args []string) (Config, *Invocation, error) {
 	inv := &Invocation{Sets: map[string]string{}, Queries: map[string]string{}}
 	var position []string
 	helpRequested := false
+	hasEndpoint := false
+	hasAPIKey := false
 
 	i := 0
 	endOfFlags := false
@@ -160,8 +174,10 @@ func ParseArgs(args []string) (Config, *Invocation, error) {
 		switch key {
 		case "e", "endpoint":
 			cfg.Endpoint = value
+			hasEndpoint = true
 		case "k", "api-key":
 			cfg.APIKey = value
+			hasAPIKey = true
 		case "timeout":
 			seconds, err := strconv.Atoi(value)
 			if err != nil || seconds <= 0 || seconds > maxTimeoutSeconds {
@@ -231,13 +247,13 @@ func ParseArgs(args []string) (Config, *Invocation, error) {
 		return cfg, nil, &usageError{msg: "help requested"}
 	}
 
-	if cfg.Endpoint == "" {
+	if !hasEndpoint && cfg.Endpoint == "" {
 		cfg.Endpoint = os.Getenv("PAPERBOY_URL")
 	}
-	if cfg.Endpoint == "" {
+	if !hasEndpoint && cfg.Endpoint == "" {
 		cfg.Endpoint = "http://localhost:3000"
 	}
-	if cfg.APIKey == "" {
+	if !hasAPIKey && cfg.APIKey == "" {
 		cfg.APIKey = os.Getenv("PAPERBOY_API_KEY")
 	}
 
@@ -266,11 +282,17 @@ func ParseArgs(args []string) (Config, *Invocation, error) {
 			"action %s %s needs %d argument(s): %s",
 			resource.Name, action.Name, len(action.Slots), strings.Join(action.Slots, ", "))}
 	}
+	if hasAPIKey && cfg.APIKey == "" {
+		return cfg, nil, &usageError{msg: "--api-key requires a non-empty API key"}
+	}
 	if cfg.APIKey == "" {
 		return cfg, nil, fmt.Errorf("set PAPERBOY_API_KEY or pass --api-key")
 	}
-	if strings.TrimSpace(cfg.APIKey) != cfg.APIKey || hasControlChars(cfg.APIKey) {
-		return cfg, nil, &usageError{msg: "API key must not contain leading/trailing whitespace or control characters"}
+	if !isVisibleASCII(cfg.APIKey) {
+		return cfg, nil, &usageError{msg: "API key must contain only visible ASCII characters without whitespace or control characters"}
+	}
+	if hasEndpoint && cfg.Endpoint == "" {
+		return cfg, nil, &usageError{msg: "--endpoint requires a non-empty http(s) URL"}
 	}
 	if err := validateEndpoint(cfg.Endpoint); err != nil {
 		return cfg, nil, err

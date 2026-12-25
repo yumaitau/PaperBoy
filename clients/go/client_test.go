@@ -527,6 +527,12 @@ func TestCheckRedirectAndFileBounds(t *testing.T) {
 		{"templates", "create", "--json", "   "},
 		{"templates", "create", "--body-file", ""},
 		{"templates", "create", "--json", "{}", "--body-file", ""},
+		{"-e", "", "templates", "list"},
+		{"--endpoint=", "templates", "list"},
+		{"-k", "", "templates", "list"},
+		{"--api-key=", "templates", "list"},
+		{"-k", "pb_test with space", "templates", "list"},
+		{"-k", "pb_test_café", "templates", "list"},
 	} {
 		if _, _, err := ParseArgs(args); err == nil {
 			t.Fatalf("expected usage error for %v", args)

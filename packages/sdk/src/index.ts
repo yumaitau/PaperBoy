@@ -349,12 +349,9 @@ export class PaperBoy {
     if (
       !options ||
       typeof options.apiKey !== "string" ||
-      !options.apiKey ||
-      options.apiKey.trim() !== options.apiKey ||
-      /\s/.test(options.apiKey) ||
-      hasControlChars(options.apiKey)
+      !/^[\x21-\x7e]+$/.test(options.apiKey)
     ) {
-      throw new TypeError("PaperBoy apiKey must be a non-empty string without whitespace or control characters.");
+      throw new TypeError("PaperBoy apiKey must be a non-empty visible ASCII string without whitespace or control characters.");
     }
 
     if (options.fetch !== undefined && typeof options.fetch !== "function") {

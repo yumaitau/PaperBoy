@@ -310,4 +310,21 @@ fn require_path_segment_rejects_dot_segments() {
         format!("{err:#}").contains("dot segments"),
         "expected dot segment rejection before network call, got: {err:#}"
     );
+
+    let bad_method_cli = Cli::try_parse_from([
+        "paperboy",
+        "--api-key",
+        "test-key",
+        "--base-url",
+        "http://127.0.0.1:1",
+        "api",
+        "GET\r\n",
+        "/api/v1/templates",
+    ])
+    .unwrap();
+    let bad_method_err = dispatch(&client, bad_method_cli.command).unwrap_err();
+    assert!(
+        format!("{bad_method_err:#}").contains("control characters"),
+        "expected control character method rejection, got: {bad_method_err:#}"
+    );
 }

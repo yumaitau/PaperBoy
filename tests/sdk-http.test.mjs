@@ -451,6 +451,10 @@ test("TypeScript SDK rejects whitespace in apiKey/idempotencyKey and refuses HTT
     () => new PaperBoy({ apiKey: "pb_test_abc def", baseUrl: "https://paperboy.test" }),
     TypeError,
   );
+  assert.throws(
+    () => new PaperBoy({ apiKey: "pb_test_café", baseUrl: "https://paperboy.test" }),
+    TypeError,
+  );
 
   let seenRedirectMode = null;
   const mockClient = new PaperBoy({
