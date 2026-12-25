@@ -1,6 +1,10 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { AuthorizationError } from "@/lib/authorization";
 import {
+  MAX_CONTROL_JSON_BYTES,
+  readBoundedJsonOrResponse,
+} from "@/lib/request-json";
+import {
   OpenTrackingConfigurationError,
   OpenTrackingSettingsError,
   type OpenTrackingSettings,
@@ -137,20 +141,11 @@ export async function handleUpdateOpenTrackingRequest(
 ): Promise<Response> {
   const authenticated = await principal(request, dependencies);
   if (authenticated instanceof Response) return authenticated;
-  let payload: unknown;
-  try {
-    payload = await request.json();
-  } catch {
-    return json(
-      {
-        error: {
-          code: "invalid_json",
-          message: "Provide a valid JSON request body.",
-        },
-      },
-      400,
-    );
-  }
+  const parsed = await readBoundedJsonOrResponse(request, {
+    maxBytes: MAX_CONTROL_JSON_BYTES,
+  });
+  if (!parsed.ok) return parsed.response;
+  const payload = parsed.value;
   try {
     return json(
       serialize(await dependencies.services.update(authenticated, payload)),

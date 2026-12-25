@@ -1,5 +1,9 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
+import {
+  MAX_CONTROL_JSON_BYTES,
+  readBoundedJsonOrResponse,
+} from "@/lib/request-json";
 import { ApiKeyError } from "@/lib/api-keys";
 import {
   createApiKey,
@@ -201,21 +205,11 @@ export async function handleCreateApiKeyRequest(
     return unauthorized();
   }
 
-  let payload: unknown;
-
-  try {
-    payload = await request.json();
-  } catch {
-    return json(
-      {
-        error: {
-          code: "invalid_json",
-          message: "Provide a valid JSON request body.",
-        },
-      },
-      400,
-    );
-  }
+  const parsed = await readBoundedJsonOrResponse(request, {
+    maxBytes: MAX_CONTROL_JSON_BYTES,
+  });
+  if (!parsed.ok) return parsed.response;
+  const payload = parsed.value;
 
   try {
     const created = await dependencies.services.create(principal, payload);
@@ -265,21 +259,11 @@ export async function handleUpdateApiKeyRequest(
     return unauthorized();
   }
 
-  let payload: unknown;
-
-  try {
-    payload = await request.json();
-  } catch {
-    return json(
-      {
-        error: {
-          code: "invalid_json",
-          message: "Provide a valid JSON request body.",
-        },
-      },
-      400,
-    );
-  }
+  const parsed = await readBoundedJsonOrResponse(request, {
+    maxBytes: MAX_CONTROL_JSON_BYTES,
+  });
+  if (!parsed.ok) return parsed.response;
+  const payload = parsed.value;
 
   try {
     return json(

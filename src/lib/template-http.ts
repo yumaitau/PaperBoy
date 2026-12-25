@@ -1,6 +1,11 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { AuthorizationError } from "@/lib/authorization";
 import {
+  MAX_TEMPLATE_JSON_BYTES,
+  readBoundedJson,
+  requestJsonErrorResponse,
+} from "@/lib/request-json";
+import {
   TemplateError,
   type TemplatePreview,
   type TemplateRecord,
@@ -185,23 +190,11 @@ function previewData(payload: unknown): unknown {
 }
 
 async function requestBody(request: Request): Promise<unknown> {
-  try {
-    return await request.json();
-  } catch {
-    throw new SyntaxError("INVALID_JSON");
-  }
+  return readBoundedJson(request, { maxBytes: MAX_TEMPLATE_JSON_BYTES });
 }
 
-function invalidJson(): Response {
-  return json(
-    {
-      error: {
-        code: "invalid_json",
-        message: "Provide a valid JSON request body.",
-      },
-    },
-    400,
-  );
+function invalidJson(error?: unknown): Response {
+  return requestJsonErrorResponse(error);
 }
 
 export async function handleListTemplatesRequest(
@@ -236,8 +229,8 @@ export async function handleCreateTemplateRequest(
 
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
 
   try {
@@ -282,8 +275,8 @@ export async function handleUpdateTemplateRequest(
 
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
 
   try {
@@ -332,8 +325,8 @@ export async function handlePreviewTemplateRequest(
 
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
 
   try {

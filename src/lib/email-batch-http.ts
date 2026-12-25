@@ -1,6 +1,10 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { isKeyScopeGranted } from "@/lib/authorization";
 import {
+  MAX_EMAIL_BATCH_JSON_BYTES,
+  readBoundedJsonOrResponse,
+} from "@/lib/request-json";
+import {
   describeEmailFailure,
   emailJson,
 } from "@/lib/email-http";
@@ -74,21 +78,11 @@ export async function handleSendEmailBatchRequest(
     );
   }
 
-  let payload: unknown;
-
-  try {
-    payload = await request.json();
-  } catch {
-    return emailJson(
-      {
-        error: {
-          code: "invalid_json",
-          message: "Provide a valid JSON request body.",
-        },
-      },
-      400,
-    );
-  }
+  const parsed = await readBoundedJsonOrResponse(request, {
+    maxBytes: MAX_EMAIL_BATCH_JSON_BYTES,
+  });
+  if (!parsed.ok) return parsed.response;
+  const payload = parsed.value;
 
   if (!Array.isArray(payload)) {
     return invalidBatch("Must be a JSON array of email objects.");

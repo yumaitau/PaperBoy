@@ -1,5 +1,11 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { AuthorizationError } from "@/lib/authorization";
+import {
+  MAX_CONTROL_JSON_BYTES,
+  readBoundedJson,
+  readBoundedJsonOrResponse,
+  requestJsonErrorResponse,
+} from "@/lib/request-json";
 import type {
   WebhookConfigurationResult,
   WebhookEndpointRecord,
@@ -251,21 +257,12 @@ export async function handleConfigureWebhookRequest(
     return authenticated;
   }
 
-  let payload: unknown;
-
-  try {
-    payload = await request.json();
-  } catch {
-    return json(
-      {
-        error: {
-          code: "invalid_json",
-          message: "Request body must be valid JSON.",
-        },
-      },
-      400,
-    );
-  }
+  const parsed = await readBoundedJsonOrResponse(request, {
+    invalidMessage: "Request body must be valid JSON.",
+    maxBytes: MAX_CONTROL_JSON_BYTES,
+  });
+  if (!parsed.ok) return parsed.response;
+  const payload = parsed.value;
 
   try {
     const configured = await dependencies.services.configure(
@@ -287,23 +284,13 @@ export async function handleConfigureWebhookRequest(
 }
 
 async function requestPayload(request: Request): Promise<unknown> {
-  try {
-    return await request.json();
-  } catch {
-    throw new SyntaxError("INVALID_JSON");
-  }
+  return readBoundedJson(request, { maxBytes: MAX_CONTROL_JSON_BYTES });
 }
 
-function badJson(): Response {
-  return json(
-    {
-      error: {
-        code: "invalid_json",
-        message: "Request body must be valid JSON.",
-      },
-    },
-    400,
-  );
+function badJson(error?: unknown): Response {
+  return requestJsonErrorResponse(error, {
+    invalidMessage: "Request body must be valid JSON.",
+  });
 }
 
 export async function handleListWebhooksRequest(
@@ -338,8 +325,8 @@ export async function handleCreateWebhookRequest(
 
   try {
     payload = await requestPayload(request);
-  } catch {
-    return badJson();
+  } catch (error) {
+    return badJson(error);
   }
 
   try {
@@ -392,8 +379,8 @@ export async function handleUpdateWebhookRequest(
 
   try {
     payload = await requestPayload(request);
-  } catch {
-    return badJson();
+  } catch (error) {
+    return badJson(error);
   }
 
   try {

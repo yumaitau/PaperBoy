@@ -1,6 +1,12 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
 import {
+  MAX_CONTROL_JSON_BYTES,
+  MAX_IMPORT_JSON_BYTES,
+  readBoundedJson,
+  requestJsonErrorResponse,
+} from "@/lib/request-json";
+import {
   addContactToSegment,
   createContactImport,
   createContactProperty,
@@ -340,24 +346,15 @@ function serializeImport(record: ContactImportRecord) {
   };
 }
 
-async function requestBody(request: Request): Promise<unknown> {
-  try {
-    return await request.json();
-  } catch {
-    throw new SyntaxError("INVALID_JSON");
-  }
+async function requestBody(
+  request: Request,
+  maxBytes = MAX_CONTROL_JSON_BYTES,
+): Promise<unknown> {
+  return readBoundedJson(request, { maxBytes });
 }
 
-function invalidJson(): Response {
-  return json(
-    {
-      error: {
-        code: "invalid_json",
-        message: "Provide a valid JSON request body.",
-      },
-    },
-    400,
-  );
+function invalidJson(error?: unknown): Response {
+  return requestJsonErrorResponse(error);
 }
 
 const MAX_MULTIPART_IMPORT_OVERHEAD = 256 * 1024;
@@ -460,7 +457,7 @@ async function importPayload(request: Request): Promise<unknown> {
     return payload;
   }
 
-  return requestBody(request);
+  return requestBody(request, MAX_IMPORT_JSON_BYTES);
 }
 
 function actorUserId(principal: ApiKeyPrincipal): string {
@@ -698,8 +695,8 @@ export async function handleCreateSegmentRequest(
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     return json(
@@ -738,8 +735,8 @@ export async function handleUpdateSegmentRequest(
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     return json(
@@ -791,8 +788,8 @@ export async function handleCreateTopicRequest(
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     return json(
@@ -831,8 +828,8 @@ export async function handleUpdateTopicRequest(
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     return json(
@@ -884,8 +881,8 @@ export async function handleCreateContactPropertyRequest(
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     return json(
@@ -928,8 +925,8 @@ export async function handleUpdateContactPropertyRequest(
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     return json(
@@ -988,8 +985,8 @@ export async function handleCreateContactRequest(
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     return json(
@@ -1028,8 +1025,8 @@ export async function handleUpdateContactRequest(
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     return json(
@@ -1117,8 +1114,8 @@ export async function handleSetContactTopicRequest(
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     return json(
@@ -1185,7 +1182,7 @@ export async function handleCreateContactImportRequest(
         400,
       );
     }
-    return invalidJson();
+    return invalidJson(error);
   }
   try {
     return json(
@@ -1278,8 +1275,8 @@ export async function handleUpdateContactTopicsRequest(
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     return json(

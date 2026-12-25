@@ -1,6 +1,11 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
 import {
+  MAX_WORKFLOW_JSON_BYTES,
+  readBoundedJson,
+  requestJsonErrorResponse,
+} from "@/lib/request-json";
+import {
   createAutomation,
   deleteAutomation,
   duplicateAutomation,
@@ -261,23 +266,11 @@ async function authenticated(
 }
 
 async function requestBody(request: Request): Promise<unknown> {
-  try {
-    return await request.json();
-  } catch {
-    throw new SyntaxError("INVALID_JSON");
-  }
+  return readBoundedJson(request, { maxBytes: MAX_WORKFLOW_JSON_BYTES });
 }
 
-function invalidJson(): Response {
-  return json(
-    {
-      error: {
-        code: "invalid_json",
-        message: "Provide a valid JSON request body.",
-      },
-    },
-    400,
-  );
+function invalidJson(error?: unknown): Response {
+  return requestJsonErrorResponse(error);
 }
 
 export async function handleListAutomationsRequest(
@@ -306,8 +299,8 @@ export async function handleCreateAutomationRequest(
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     const created = await dependencies.services.create(
@@ -348,8 +341,8 @@ export async function handleUpdateAutomationRequest(
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     const updated = await dependencies.services.update(

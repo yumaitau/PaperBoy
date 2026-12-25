@@ -6,6 +6,10 @@ import {
   emailJson,
 } from "@/lib/email-http";
 import {
+  MAX_EMAIL_JSON_BYTES,
+  readBoundedJsonOrResponse,
+} from "@/lib/request-json";
+import {
   inboundEmailApiBody,
   isDiscardedInboundEmail,
   type DiscardedInboundEmail,
@@ -130,20 +134,11 @@ export async function handleReceiveInboundEmailRequest(
   const denied = scopeDenied(principal, "feedback.ingest");
   if (denied) return denied;
 
-  let payload: unknown;
-  try {
-    payload = await request.json();
-  } catch {
-    return emailJson(
-      {
-        error: {
-          code: "invalid_json",
-          message: "Provide a valid JSON request body.",
-        },
-      },
-      400,
-    );
-  }
+  const parsed = await readBoundedJsonOrResponse(request, {
+    maxBytes: MAX_EMAIL_JSON_BYTES,
+  });
+  if (!parsed.ok) return parsed.response;
+  const payload = parsed.value;
 
   try {
     const receive =

@@ -13,6 +13,10 @@ import {
   RateLimitConfigurationError,
   RateLimitError,
 } from "@/lib/rate-limit-core";
+import {
+  MAX_EMAIL_JSON_BYTES,
+  readBoundedJsonOrResponse,
+} from "@/lib/request-json";
 import { TemplateError } from "@/lib/template-core";
 
 export type EmailHttpDependencies = {
@@ -355,21 +359,11 @@ export async function handleSendEmailRequest(
     );
   }
 
-  let payload: unknown;
-
-  try {
-    payload = await request.json();
-  } catch {
-    return emailJson(
-      {
-        error: {
-          code: "invalid_json",
-          message: "Provide a valid JSON request body.",
-        },
-      },
-      400,
-    );
-  }
+  const parsed = await readBoundedJsonOrResponse(request, {
+    maxBytes: MAX_EMAIL_JSON_BYTES,
+  });
+  if (!parsed.ok) return parsed.response;
+  const payload = parsed.value;
 
   try {
     const input = sendRequestInput(request, payload);

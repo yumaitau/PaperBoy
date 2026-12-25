@@ -2,6 +2,11 @@ import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { AudienceError } from "@/lib/audience-core";
 import { AuthorizationError } from "@/lib/authorization";
 import {
+  MAX_BROADCAST_JSON_BYTES,
+  MAX_CONTROL_JSON_BYTES,
+  readBoundedJsonOrResponse,
+} from "@/lib/request-json";
+import {
   BroadcastError,
   type BroadcastValidationIssue,
 } from "@/lib/broadcast-core";
@@ -87,18 +92,6 @@ function unauthorized(): Response {
       },
       status: 401,
     },
-  );
-}
-
-function invalidJson(): Response {
-  return json(
-    {
-      error: {
-        code: "invalid_json",
-        message: "Request body must be valid JSON.",
-      },
-    },
-    400,
   );
 }
 
@@ -227,13 +220,12 @@ export async function handleCreateBroadcastRequest(
     return principal;
   }
 
-  let payload: unknown;
-
-  try {
-    payload = await request.json();
-  } catch {
-    return invalidJson();
-  }
+  const parsed = await readBoundedJsonOrResponse(request, {
+    invalidMessage: "Request body must be valid JSON.",
+    maxBytes: MAX_BROADCAST_JSON_BYTES,
+  });
+  if (!parsed.ok) return parsed.response;
+  const payload = parsed.value;
 
   try {
     const broadcast = await dependencies.services.create(principal, payload);
@@ -288,12 +280,12 @@ export async function handleUpdateBroadcastRequest(
   const principal = await authenticate(request, dependencies);
   if (principal instanceof Response) return principal;
 
-  let payload: unknown;
-  try {
-    payload = await request.json();
-  } catch {
-    return invalidJson();
-  }
+  const parsed = await readBoundedJsonOrResponse(request, {
+    invalidMessage: "Request body must be valid JSON.",
+    maxBytes: MAX_BROADCAST_JSON_BYTES,
+  });
+  if (!parsed.ok) return parsed.response;
+  const payload = parsed.value;
 
   try {
     const record = await dependencies.services.update(
@@ -409,14 +401,13 @@ export async function handleSendBroadcastRequest(
     return principal;
   }
 
-  let payload: unknown = {};
-
-  try {
-    const text = (await request.text()).trim();
-    payload = text ? JSON.parse(text) : {};
-  } catch {
-    return invalidJson();
-  }
+  const parsed = await readBoundedJsonOrResponse(request, {
+    allowEmpty: true,
+    invalidMessage: "Request body must be valid JSON.",
+    maxBytes: MAX_CONTROL_JSON_BYTES,
+  });
+  if (!parsed.ok) return parsed.response;
+  const payload = parsed.value;
 
   try {
     const record = await dependencies.services.send(

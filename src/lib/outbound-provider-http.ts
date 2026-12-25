@@ -1,6 +1,10 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { AuthorizationError } from "@/lib/authorization";
 import {
+  MAX_CONTROL_JSON_BYTES,
+  readBoundedJsonOrResponse,
+} from "@/lib/request-json";
+import {
   OutboundProviderConfigurationError,
   providerConfigurationErrorMessage,
 } from "@/lib/outbound-provider-configuration";
@@ -165,19 +169,10 @@ async function principal(
 }
 
 async function payload(request: Request): Promise<unknown | Response> {
-  try {
-    return await request.json();
-  } catch {
-    return json(
-      {
-        error: {
-          code: "invalid_json",
-          message: "Provide a valid JSON request body.",
-        },
-      },
-      400,
-    );
-  }
+  const parsed = await readBoundedJsonOrResponse(request, {
+    maxBytes: MAX_CONTROL_JSON_BYTES,
+  });
+  return parsed.ok ? parsed.value : parsed.response;
 }
 
 export async function handleGetOutboundProvidersRequest(

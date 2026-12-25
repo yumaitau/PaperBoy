@@ -7,6 +7,11 @@ import {
 } from "@/lib/audience-core";
 import { AuthorizationError } from "@/lib/authorization";
 import type { ContactImportResult } from "@/lib/audiences";
+import {
+  MAX_CONTROL_JSON_BYTES,
+  readBoundedJson,
+  requestJsonErrorResponse,
+} from "@/lib/request-json";
 
 export type AudienceHttpServices = {
   createAudience: (principal: ApiKeyPrincipal, payload: unknown) => Promise<AudienceRecord>;
@@ -115,18 +120,11 @@ function serializeContact(record: ContactRecord) {
 }
 
 async function requestBody(request: Request): Promise<unknown> {
-  try {
-    return await request.json();
-  } catch {
-    throw new SyntaxError("INVALID_JSON");
-  }
+  return readBoundedJson(request, { maxBytes: MAX_CONTROL_JSON_BYTES });
 }
 
-function invalidJson(): Response {
-  return json(
-    { error: { code: "invalid_json", message: "Provide a valid JSON request body." } },
-    400,
-  );
+function invalidJson(error?: unknown): Response {
+  return requestJsonErrorResponse(error);
 }
 
 async function boundedCsv(request: Request): Promise<string> {
@@ -184,7 +182,7 @@ export async function handleCreateAudienceRequest(request: Request, dependencies
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   let payload: unknown;
-  try { payload = await requestBody(request); } catch { return invalidJson(); }
+  try { payload = await requestBody(request); } catch (error) { return invalidJson(error); }
   try {
     return json(serializeAudience(await dependencies.services.createAudience(principal, payload)), 201);
   } catch (error) { return failure(error); }
@@ -202,7 +200,7 @@ export async function handleUpdateAudienceRequest(request: Request, audienceId: 
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   let payload: unknown;
-  try { payload = await requestBody(request); } catch { return invalidJson(); }
+  try { payload = await requestBody(request); } catch (error) { return invalidJson(error); }
   try {
     return json(serializeAudience(await dependencies.services.updateAudience(principal, audienceId, payload)), 200);
   } catch (error) { return failure(error); }
@@ -230,7 +228,7 @@ export async function handleCreateContactRequest(request: Request, audienceId: s
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   let payload: unknown;
-  try { payload = await requestBody(request); } catch { return invalidJson(); }
+  try { payload = await requestBody(request); } catch (error) { return invalidJson(error); }
   try {
     return json(serializeContact(await dependencies.services.createContact(principal, audienceId, payload)), 201);
   } catch (error) { return failure(error); }
@@ -248,7 +246,7 @@ export async function handleUpdateContactRequest(request: Request, audienceId: s
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   let payload: unknown;
-  try { payload = await requestBody(request); } catch { return invalidJson(); }
+  try { payload = await requestBody(request); } catch (error) { return invalidJson(error); }
   try {
     return json(serializeContact(await dependencies.services.updateContact(principal, audienceId, contactId, payload)), 200);
   } catch (error) { return failure(error); }

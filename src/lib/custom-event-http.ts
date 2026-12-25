@@ -1,6 +1,12 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
 import {
+  MAX_CONTROL_JSON_BYTES,
+  MAX_WORKFLOW_JSON_BYTES,
+  readBoundedJson,
+  requestJsonErrorResponse,
+} from "@/lib/request-json";
+import {
   createEvent,
   deleteEvent,
   getEvent,
@@ -219,24 +225,15 @@ async function authenticated(
   return (await dependencies.authenticate(request)) ?? unauthorized();
 }
 
-async function requestBody(request: Request): Promise<unknown> {
-  try {
-    return await request.json();
-  } catch {
-    throw new SyntaxError("INVALID_JSON");
-  }
+async function requestBody(
+  request: Request,
+  maxBytes = MAX_CONTROL_JSON_BYTES,
+): Promise<unknown> {
+  return readBoundedJson(request, { maxBytes });
 }
 
-function invalidJson(): Response {
-  return json(
-    {
-      error: {
-        code: "invalid_json",
-        message: "Provide a valid JSON request body.",
-      },
-    },
-    400,
-  );
+function invalidJson(error?: unknown): Response {
+  return requestJsonErrorResponse(error);
 }
 
 export async function handleListEventsRequest(
@@ -262,8 +259,8 @@ export async function handleCreateEventRequest(
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     const created = await dependencies.services.create(principal, payload);
@@ -298,8 +295,8 @@ export async function handleUpdateEventRequest(
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     const updated = await dependencies.services.update(
@@ -336,9 +333,9 @@ export async function handleSendEventRequest(
   if (principal instanceof Response) return principal;
   let payload: unknown;
   try {
-    payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+    payload = await requestBody(request, MAX_WORKFLOW_JSON_BYTES);
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     const occurrence = await dependencies.services.send(principal, payload);

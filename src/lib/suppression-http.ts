@@ -1,6 +1,11 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { AuthorizationError } from "@/lib/authorization";
 import {
+  MAX_CONTROL_JSON_BYTES,
+  readBoundedJson,
+  requestJsonErrorResponse,
+} from "@/lib/request-json";
+import {
   MAX_SUPPRESSION_CSV_BYTES,
   SuppressionError,
   type SuppressionRecord,
@@ -166,23 +171,11 @@ function serialize(suppression: SuppressionRecord) {
 }
 
 async function requestBody(request: Request): Promise<unknown> {
-  try {
-    return await request.json();
-  } catch {
-    throw new SyntaxError("INVALID_JSON");
-  }
+  return readBoundedJson(request, { maxBytes: MAX_CONTROL_JSON_BYTES });
 }
 
-function invalidJson(): Response {
-  return json(
-    {
-      error: {
-        code: "invalid_json",
-        message: "Provide a valid JSON request body.",
-      },
-    },
-    400,
-  );
+function invalidJson(error?: unknown): Response {
+  return requestJsonErrorResponse(error);
 }
 
 async function boundedCsv(request: Request): Promise<string> {
@@ -261,8 +254,8 @@ export async function handleCreateSuppressionRequest(
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
 
   try {
@@ -298,8 +291,8 @@ export async function handleUpdateSuppressionRequest(
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
 
   try {

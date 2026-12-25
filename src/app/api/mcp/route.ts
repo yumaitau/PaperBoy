@@ -2,6 +2,7 @@ import {
   apiKeyUnauthorizedResponse,
   authenticateApiRequest,
 } from "@/lib/api-key-request";
+import { MAX_EMAIL_JSON_BYTES } from "@/lib/request-json";
 import {
   mcpAuthInfo,
   paperBoyMcpHttpHandler,
@@ -50,6 +51,29 @@ async function handleMcpRequest(request: Request) {
         status: 403,
       },
     );
+  }
+
+  const rawLength = request.headers.get("content-length")?.trim();
+  if (rawLength && /^\d+$/.test(rawLength)) {
+    const declared = Number(rawLength);
+    if (!Number.isFinite(declared) || declared > MAX_EMAIL_JSON_BYTES) {
+      await request.body?.cancel().catch(() => undefined);
+      return Response.json(
+        {
+          error: {
+            code: "payload_too_large",
+            message: "Request body exceeds the maximum allowed size.",
+          },
+        },
+        {
+          headers: {
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+          },
+          status: 413,
+        },
+      );
+    }
   }
 
   const principal = await authenticateApiRequest(request);

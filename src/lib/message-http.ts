@@ -1,5 +1,9 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { AuthorizationError } from "@/lib/authorization";
+import {
+  MAX_CONTROL_JSON_BYTES,
+  readBoundedJsonOrResponse,
+} from "@/lib/request-json";
 import { EmailError } from "@/lib/email-core";
 import {
   EmailMetricsError,
@@ -405,19 +409,10 @@ export async function handleListMessagesRequest(
 }
 
 async function readJsonBody(request: Request): Promise<unknown | Response> {
-  try {
-    return await request.json();
-  } catch {
-    return json(
-      {
-        error: {
-          code: "invalid_json",
-          message: "Provide a valid JSON request body.",
-        },
-      },
-      400,
-    );
-  }
+  const parsed = await readBoundedJsonOrResponse(request, {
+    maxBytes: MAX_CONTROL_JSON_BYTES,
+  });
+  return parsed.ok ? parsed.value : parsed.response;
 }
 
 export async function handleRescheduleMessageRequest(
@@ -518,22 +513,13 @@ export async function handleShareEmailRequest(
     return authenticated;
   }
 
-  let payload: unknown = {};
-
-  try {
-    const text = (await request.text()).trim();
-    payload = text ? JSON.parse(text) : {};
-  } catch {
-    return json(
-      {
-        error: {
-          code: "invalid_json",
-          message: "Request body must be valid JSON.",
-        },
-      },
-      400,
-    );
-  }
+  const parsed = await readBoundedJsonOrResponse(request, {
+    allowEmpty: true,
+    invalidMessage: "Request body must be valid JSON.",
+    maxBytes: MAX_CONTROL_JSON_BYTES,
+  });
+  if (!parsed.ok) return parsed.response;
+  const payload = parsed.value;
 
   try {
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) {

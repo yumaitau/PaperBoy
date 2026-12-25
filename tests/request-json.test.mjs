@@ -1,0 +1,184 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  MAX_CONTROL_JSON_BYTES,
+  readBoundedJson,
+  readBoundedJsonOrResponse,
+  RequestJsonError,
+} from "../src/lib/request-json.ts";
+import { handleSendBroadcastRequest } from "../src/lib/broadcast-http.ts";
+import { handleShareEmailRequest } from "../src/lib/message-http.ts";
+import { handleCreateWebhookRequest } from "../src/lib/webhook-http.ts";
+
+const principal = {
+  actorUserId: "user-1",
+  apiKeyId: "11111111-1111-4111-8111-111111111111",
+  environment: "test",
+  orgId: "22222222-2222-4222-8222-222222222222",
+  scopes: null,
+};
+
+test("readBoundedJson parses valid bodies and handles allowEmpty", async () => {
+  const valid = await readBoundedJson(
+    new Request("https://paperboy.test/api", {
+      body: JSON.stringify({ ok: true }),
+      headers: { "content-type": "application/json" },
+      method: "POST",
+    }),
+    { maxBytes: 1024 },
+  );
+  assert.deepEqual(valid, { ok: true });
+
+  const emptyAllowed = await readBoundedJson(
+    new Request("https://paperboy.test/api", { method: "POST" }),
+    { allowEmpty: true, maxBytes: 1024 },
+  );
+  assert.deepEqual(emptyAllowed, {});
+
+  const whitespaceAllowed = await readBoundedJson(
+    new Request("https://paperboy.test/api", { body: "   \n\t ", method: "POST" }),
+    { allowEmpty: true, maxBytes: 1024 },
+  );
+  assert.deepEqual(whitespaceAllowed, {});
+
+  await assert.rejects(
+    readBoundedJson(new Request("https://paperboy.test/api", { method: "POST" }), {
+      maxBytes: 1024,
+    }),
+    (error) => error instanceof RequestJsonError && error.code === "INVALID_JSON",
+  );
+});
+
+test("readBoundedJson rejects oversized Content-Length and streamed bodies without buffering", async () => {
+  let headerCancelled = false;
+  const headerRequest = new Request("https://paperboy.test/api", {
+    body: new ReadableStream({
+      cancel() {
+        headerCancelled = true;
+      },
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("{}"));
+      },
+    }),
+    duplex: "half",
+    headers: { "content-length": "2048" },
+    method: "POST",
+  });
+  await assert.rejects(
+    readBoundedJson(headerRequest, { maxBytes: 1024 }),
+    (error) => error instanceof RequestJsonError && error.code === "TOO_LARGE",
+  );
+  assert.equal(headerCancelled, true);
+
+  let streamCancelled = false;
+  let pulledChunks = 0;
+  const streamRequest = new Request("https://paperboy.test/api", {
+    body: new ReadableStream({
+      cancel() {
+        streamCancelled = true;
+      },
+      pull(controller) {
+        pulledChunks += 1;
+        controller.enqueue(new Uint8Array(600).fill(0x20));
+      },
+    }),
+    duplex: "half",
+    method: "POST",
+  });
+  await assert.rejects(
+    readBoundedJson(streamRequest, { maxBytes: 1024 }),
+    (error) => error instanceof RequestJsonError && error.code === "TOO_LARGE",
+  );
+  assert.equal(streamCancelled, true);
+  assert.ok(pulledChunks <= 3);
+});
+
+test("readBoundedJson rejects invalid UTF-8 bytes and malformed JSON as 400", async () => {
+  const badUtf8 = await readBoundedJsonOrResponse(
+    new Request("https://paperboy.test/api", {
+      body: new Uint8Array([0xff, 0xfe]),
+      method: "POST",
+    }),
+    { maxBytes: 1024 },
+  );
+  assert.equal(badUtf8.ok, false);
+  assert.equal(badUtf8.response.status, 400);
+  assert.equal((await badUtf8.response.json()).error.code, "invalid_json");
+
+  const oversized = await readBoundedJsonOrResponse(
+    new Request("https://paperboy.test/api", {
+      body: JSON.stringify({ data: "a".repeat(2048) }),
+      method: "POST",
+    }),
+    { maxBytes: 1024 },
+  );
+  assert.equal(oversized.ok, false);
+  assert.equal(oversized.response.status, 413);
+  assert.equal(oversized.response.headers.get("cache-control"), "no-store");
+  assert.equal((await oversized.response.json()).error.code, "payload_too_large");
+});
+
+test("HTTP handlers return 413 payload_too_large before calling services when JSON exceeds cap", async () => {
+  const hugePayload = JSON.stringify({
+    url: `https://hooks.example.com/${"a".repeat(MAX_CONTROL_JSON_BYTES)}`,
+  });
+  let serviceCalled = false;
+
+  const webhookRes = await handleCreateWebhookRequest(
+    new Request("https://paperboy.test/api/v1/webhooks", {
+      body: hugePayload,
+      headers: { "content-type": "application/json" },
+      method: "POST",
+    }),
+    {
+      authenticate: async () => principal,
+      services: {
+        create: async () => {
+          serviceCalled = true;
+          throw new Error("must not be called");
+        },
+      },
+    },
+  );
+  assert.equal(webhookRes.status, 413);
+  assert.equal((await webhookRes.json()).error.code, "payload_too_large");
+  assert.equal(serviceCalled, false);
+
+  const shareRes = await handleShareEmailRequest(
+    new Request("https://paperboy.test/api/v1/emails/1/share", {
+      body: hugePayload,
+      method: "POST",
+    }),
+    "33333333-3333-4333-8333-333333333333",
+    {
+      authenticate: async () => principal,
+      services: {
+        share: async () => {
+          serviceCalled = true;
+          throw new Error("must not be called");
+        },
+      },
+    },
+  );
+  assert.equal(shareRes.status, 413);
+  assert.equal(serviceCalled, false);
+
+  const broadcastSendRes = await handleSendBroadcastRequest(
+    new Request("https://paperboy.test/api/v1/broadcasts/1/send", {
+      body: hugePayload,
+      method: "POST",
+    }),
+    "44444444-4444-4444-8444-444444444444",
+    {
+      authenticate: async () => principal,
+      services: {
+        send: async () => {
+          serviceCalled = true;
+          throw new Error("must not be called");
+        },
+      },
+    },
+  );
+  assert.equal(broadcastSendRes.status, 413);
+  assert.equal(serviceCalled, false);
+});
