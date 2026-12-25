@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { audiences, contacts, emailSuppressions, orgMembers } from "@/db/schema";
+import { contacts, emailSuppressions, orgMembers } from "@/db/schema";
 import {
   isOrgRole,
   requirePermission,
@@ -8,6 +8,7 @@ import {
   requireKeyScope,
   type KeyScopes,
 } from "@/lib/authorization";
+import { jsonValues } from "@/lib/d1-bulk";
 import {
   parseCreateSuppressionInput,
   parseSuppressionCsv,
@@ -89,16 +90,18 @@ function chunks<T>(items: T[], size: number): T[][] {
 }
 
 /**
- * Statements that mark the organisation's audience contacts for `emails`
- * unsubscribed. Run them in the same `db.batch` as the suppression write so the
- * suppression and the contact state commit together.
+ * Statements that mark all of the organisation's contacts (both audience-scoped
+ * and top-level) for `emails` unsubscribed. Run them in the same `db.batch` as
+ * the suppression write so the suppression and the contact state commit together.
  */
 function markContactsUnsubscribedStatements(
   orgId: string,
   emails: string[],
   now: Date,
 ): BatchStatement[] {
-  return chunks(emails, EMAILS_PER_STATEMENT).map((group) =>
+  if (emails.length === 0) return [];
+  const unique = [...new Set(emails)];
+  return [
     db
       .update(contacts)
       .set({
@@ -107,17 +110,11 @@ function markContactsUnsubscribedStatements(
       })
       .where(
         and(
-          inArray(
-            contacts.audienceId,
-            db
-              .select({ id: audiences.id })
-              .from(audiences)
-              .where(eq(audiences.orgId, orgId)),
-          ),
-          inArray(contacts.email, group),
+          eq(contacts.orgId, orgId),
+          inArray(contacts.email, jsonValues(unique)),
         ),
       ),
-  );
+  ];
 }
 
 function reasonRank(reason: SuppressionReason): number {
@@ -277,44 +274,65 @@ export async function updateSuppression(input: {
 
   try {
     for (let attempt = 0; attempt < SUPPRESSION_UPDATE_ATTEMPTS; attempt += 1) {
-      let currentEmail: string | null = null;
-      if (changes.email !== undefined) {
-        const [current] = await db
-          .select({ email: emailSuppressions.email })
-          .from(emailSuppressions)
-          .where(
-            and(
-              eq(emailSuppressions.id, input.suppressionId),
-              eq(emailSuppressions.orgId, input.orgId),
-            ),
-          )
-          .limit(1);
-        if (!current) throw new SuppressionError("SUPPRESSION_NOT_FOUND");
-        currentEmail = current.email;
-        // Moving a suppression to another address lifts it for the original
-        // one, so it carries the same authority as deleting it.
-        if (current.email !== changes.email) {
-          requirePermission(role, "suppressions.delete");
-          requireKeyScope(input.keyScopes, "suppressions.delete");
-        }
-      }
-      const [updated] = await db
-        .update(emailSuppressions)
-        .set({ ...changes, updatedAt: now })
+      const [current] = await db
+        .select({
+          email: emailSuppressions.email,
+          reason: emailSuppressions.reason,
+        })
+        .from(emailSuppressions)
         .where(
           and(
             eq(emailSuppressions.id, input.suppressionId),
             eq(emailSuppressions.orgId, input.orgId),
-            // The permission decision above holds only for the address it saw.
-            ...(currentEmail === null
-              ? []
-              : [eq(emailSuppressions.email, currentEmail)]),
           ),
         )
-        .returning(suppressionSelection);
+        .limit(1);
+      if (!current) throw new SuppressionError("SUPPRESSION_NOT_FOUND");
+      const currentEmail = current.email;
+      // Moving a suppression to another address lifts it for the original
+      // one, so it carries the same authority as deleting it.
+      if (changes.email !== undefined && current.email !== changes.email) {
+        requirePermission(role, "suppressions.delete");
+        requireKeyScope(input.keyScopes, "suppressions.delete");
+      }
+      const nextEmail = changes.email ?? current.email;
+      const nextReason = changes.reason ?? current.reason;
+      const shouldMarkUnsubscribed = nextReason === "unsubscribed";
+      const [updatedRows] = await db.batch([
+        db
+          .update(emailSuppressions)
+          .set({ ...changes, updatedAt: now })
+          .where(
+            and(
+              eq(emailSuppressions.id, input.suppressionId),
+              eq(emailSuppressions.orgId, input.orgId),
+              // The permission and unsubscribe decisions above hold only for the row we saw.
+              eq(emailSuppressions.email, currentEmail),
+              eq(emailSuppressions.reason, current.reason),
+            ),
+          )
+          .returning(suppressionSelection),
+        ...(shouldMarkUnsubscribed
+          ? [
+              db
+                .update(contacts)
+                .set({
+                  unsubscribedAt: sql`coalesce(${contacts.unsubscribedAt}, ${now.getTime()})`,
+                  updatedAt: now,
+                })
+                .where(
+                  and(
+                    eq(contacts.orgId, input.orgId),
+                    eq(contacts.email, nextEmail),
+                    sql`exists (select 1 from ${emailSuppressions} where ${emailSuppressions.id} = ${input.suppressionId} and ${emailSuppressions.orgId} = ${input.orgId} and ${emailSuppressions.email} = ${nextEmail} and ${emailSuppressions.reason} = 'unsubscribed')`,
+                  ),
+                ),
+            ]
+          : []),
+      ]);
+      const [updated] = updatedRows;
 
       if (updated) return updated;
-      if (currentEmail === null) break;
     }
     throw new SuppressionError("SUPPRESSION_NOT_FOUND");
   } catch (error) {
@@ -407,7 +425,8 @@ export async function importSuppressions(input: {
             else 'manual'
           end`,
           updatedAt: sql`case
-            when (${emailSuppressions.reason} = 'manual' and excluded.reason in ('bounced', 'complained'))
+            when (${emailSuppressions.reason} = 'manual' and excluded.reason in ('unsubscribed', 'bounced', 'complained'))
+              or (${emailSuppressions.reason} = 'unsubscribed' and excluded.reason in ('bounced', 'complained'))
               or (${emailSuppressions.reason} = 'bounced' and excluded.reason = 'complained')
             then ${now.getTime()}
             else ${emailSuppressions.updatedAt}

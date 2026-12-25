@@ -1,4 +1,5 @@
 import { and, asc, count, desc, eq, inArray, lte, or, sql } from "drizzle-orm";
+import { decodeHTML } from "entities";
 import { db } from "@/db";
 import {
   apiKeys,
@@ -287,6 +288,7 @@ async function broadcastCreatorMaySend(
     const [credential] = await db
       .select({
         createdByUserId: apiKeys.createdByUserId,
+        deletedAt: apiKeys.deletedAt,
         expiresAt: apiKeys.expiresAt,
         revokedAt: apiKeys.revokedAt,
       })
@@ -300,6 +302,7 @@ async function broadcastCreatorMaySend(
       .limit(1);
     if (
       !credential ||
+      credential.deletedAt ||
       credential.revokedAt ||
       (credential.expiresAt && credential.expiresAt <= now)
     ) {
@@ -1473,7 +1476,7 @@ export async function listBroadcastRecipients(input: {
       ),
     )
     .orderBy(asc(broadcastRecipients.position))
-    .limit(eventType ? 1000 : limit);
+    .limit(eventType || bounceType ? 1000 : limit);
 
   const messageIds = [...new Set(rows.map((row) => row.messageId).filter((id) => id !== null))] as string[];
   const eventRows =
@@ -1550,14 +1553,19 @@ export async function listBroadcastRecipients(input: {
   const filtered = views.filter((view) => {
     if (eventType && !view.types.has(eventType)) return false;
     if (bounceType) {
-      const data = view.messageId
-        ? (eventsByMessage.get(view.messageId)?.get("bounced")?.data ?? null)
-        : null;
-      const actual = String(
-        (data as Record<string, unknown> | null)?.["bounce_type"] ?? "",
-      ).toLowerCase();
+      const bouncedEvent = view.messageId
+        ? eventsByMessage.get(view.messageId)?.get("bounced")
+        : undefined;
+      if (!bouncedEvent) return false;
+      const data = bouncedEvent.data as Record<string, unknown> | null;
+      const actual = String(data?.["bounce_type"] ?? "").toLowerCase();
+      const classification = String(data?.["classification"] ?? "").toLowerCase();
       const normalized =
-        actual === "permanent" ? "permanent" : actual === "transient" ? "transient" : "undetermined";
+        actual === "permanent" || (!actual && classification === "hard_bounce")
+          ? "permanent"
+          : actual === "transient" || (!actual && classification === "soft_bounce")
+            ? "transient"
+            : "undetermined";
       if (normalized !== bounceType) return false;
     }
     return true;
@@ -1571,10 +1579,10 @@ function extractLinks(html: string | null, text: string | null): string[] {
 
   if (html) {
     for (const match of html.matchAll(/href\s*=\s*"(https?:[^"]+)"/gi)) {
-      links.add(match[1]);
+      links.add(decodeHTML(match[1]));
     }
     for (const match of html.matchAll(/href\s*=\s*'(https?:[^']+)'/gi)) {
-      links.add(match[1]);
+      links.add(decodeHTML(match[1]));
     }
   }
 

@@ -1,0 +1,322 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
+import type { LocalDatabase } from "../src/db/local";
+import {
+  broadcastRecipients,
+  broadcasts,
+  contacts,
+  emailSuppressions,
+  events,
+  messages,
+} from "../src/db/schema";
+import { createAudience, createContact, listAudiences } from "../src/lib/audiences";
+import {
+  createAutomation,
+  duplicateAutomation,
+  stopAutomation,
+} from "../src/lib/automations";
+import {
+  listBroadcastClickedLinks,
+  listBroadcastRecipients,
+} from "../src/lib/broadcasts";
+import {
+  createSegment,
+  createTopLevelContact,
+  createTopic,
+  listSegments,
+  listTopLevelContacts,
+} from "../src/lib/segments";
+import {
+  createSuppression,
+  importSuppressions,
+  updateSuppression,
+} from "../src/lib/suppressions";
+import { installD1TestDatabase, seedOrgUsers } from "./d1-test-helpers";
+
+let local: LocalDatabase;
+
+beforeEach(() => {
+  local = installD1TestDatabase();
+});
+afterEach(() => local.close());
+
+test("batched audience, segment, and contact listings return exact counts and memberships", async () => {
+  const orgId = crypto.randomUUID();
+  const adminId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [{ orgId, role: "admin", userId: adminId }],
+    orgs: [orgId],
+  });
+
+  const a1 = await createAudience({ actorUserId: adminId, orgId, payload: { name: "Alpha" } });
+  const a2 = await createAudience({ actorUserId: adminId, orgId, payload: { name: "Beta" } });
+  await createContact({ actorUserId: adminId, audienceId: a1.id, orgId, payload: { email: "one@example.net" } });
+  await createContact({ actorUserId: adminId, audienceId: a1.id, orgId, payload: { email: "two@example.net" } });
+  await local.db
+    .update(contacts)
+    .set({ unsubscribedAt: new Date() })
+    .where(eq(contacts.email, "two@example.net"));
+
+  const listedAudiences = await listAudiences({ actorUserId: adminId, orgId });
+  const byName = new Map(listedAudiences.map((a) => [a.name, a]));
+  expect(byName.get("Alpha")).toMatchObject({ activeContactCount: 1, contactCount: 2 });
+  expect(byName.get("Beta")).toMatchObject({ activeContactCount: 0, contactCount: 0 });
+  expect(a2.contactCount).toBe(0);
+
+  const s1 = await createSegment({ actorUserId: adminId, orgId, payload: { name: "VIP" } });
+  const s2 = await createSegment({ actorUserId: adminId, orgId, payload: { name: "Empty" } });
+  const t1 = await createTopic({
+    actorUserId: adminId,
+    orgId,
+    payload: { default_subscription: "opt_in", name: "Digest" },
+  });
+  await createTopLevelContact({
+    actorUserId: adminId,
+    orgId,
+    payload: {
+      email: "vip@example.net",
+      segments: [{ id: s1.id }],
+      topics: [{ id: t1.id, subscription: "opt_in" }],
+    },
+  });
+
+  const listedSegments = await listSegments({ actorUserId: adminId, orgId });
+  const segById = new Map(listedSegments.map((s) => [s.id, s.contactCount]));
+  expect(segById.get(s1.id)).toBe(1);
+  expect(segById.get(s2.id)).toBe(0);
+
+  const topContacts = await listTopLevelContacts({ actorUserId: adminId, orgId });
+  const vip = topContacts.find((c) => c.email === "vip@example.net");
+  expect(vip?.segments.map((s) => s.id)).toEqual([s1.id]);
+  expect(vip?.topics).toEqual([{ id: t1.id, name: "Digest", subscription: "opt_in" }]);
+});
+
+test("suppressions unsubscribe top-level contacts, propagate on update, and update timestamps on unsubscribed escalation", async () => {
+  const orgId = crypto.randomUUID();
+  const adminId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [{ orgId, role: "admin", userId: adminId }],
+    orgs: [orgId],
+  });
+
+  const topContact = await createTopLevelContact({
+    actorUserId: adminId,
+    orgId,
+    payload: { email: "top@example.net" },
+  });
+  const secondContact = await createTopLevelContact({
+    actorUserId: adminId,
+    orgId,
+    payload: { email: "second@example.net" },
+  });
+  expect(topContact.unsubscribedAt).toBeNull();
+
+  const t1 = new Date("2026-10-01T00:00:00.000Z");
+  const t2 = new Date("2026-10-02T00:00:00.000Z");
+  const t3 = new Date("2026-10-03T00:00:00.000Z");
+
+  // 1. Creating an unsubscribed suppression unsubscribes top-level contacts too.
+  await createSuppression({
+    actorUserId: adminId,
+    now: t1,
+    orgId,
+    payload: { email: "top@example.net", reason: "unsubscribed" },
+  });
+  const [topAfterCreate] = await local.db
+    .select({ unsubscribedAt: contacts.unsubscribedAt })
+    .from(contacts)
+    .where(eq(contacts.id, topContact.id));
+  expect(topAfterCreate?.unsubscribedAt?.toISOString()).toBe(t1.toISOString());
+
+  // 2. Updating a manual suppression to unsubscribed marks matching contacts unsubscribed.
+  const manual = await createSuppression({
+    actorUserId: adminId,
+    now: t1,
+    orgId,
+    payload: { email: "second@example.net", reason: "manual" },
+  });
+  await updateSuppression({
+    actorUserId: adminId,
+    now: t2,
+    orgId,
+    payload: { reason: "unsubscribed" },
+    suppressionId: manual.id,
+  });
+  const [secondAfterUpdate] = await local.db
+    .select({ unsubscribedAt: contacts.unsubscribedAt })
+    .from(contacts)
+    .where(eq(contacts.id, secondContact.id));
+  expect(secondAfterUpdate?.unsubscribedAt?.toISOString()).toBe(t2.toISOString());
+
+  // 3. CSV import escalating manual -> unsubscribed and unsubscribed -> bounced refreshes updatedAt.
+  const manualForImport = await createSuppression({
+    actorUserId: adminId,
+    now: t1,
+    orgId,
+    payload: { email: "escalate@example.net", reason: "manual" },
+  });
+  await importSuppressions({
+    actorUserId: adminId,
+    csv: "email,reason\nescalate@example.net,unsubscribed\nsecond@example.net,bounced\n",
+    now: t3,
+    orgId,
+  });
+  const [escalatedToUnsub] = await local.db
+    .select()
+    .from(emailSuppressions)
+    .where(eq(emailSuppressions.id, manualForImport.id));
+  expect(escalatedToUnsub?.reason).toBe("unsubscribed");
+  expect(escalatedToUnsub?.updatedAt.toISOString()).toBe(t3.toISOString());
+
+  const [escalatedToBounce] = await local.db
+    .select()
+    .from(emailSuppressions)
+    .where(eq(emailSuppressions.id, manual.id));
+  expect(escalatedToBounce?.reason).toBe("bounced");
+  expect(escalatedToBounce?.updatedAt.toISOString()).toBe(t3.toISOString());
+});
+
+test("stopAutomation preserves stored connections and duplicateAutomation keeps valid UTF-16", async () => {
+  const orgId = crypto.randomUUID();
+  const adminId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [{ orgId, role: "admin", userId: adminId }],
+    orgs: [orgId],
+  });
+
+  const created = await createAutomation({
+    actorUserId: adminId,
+    orgId,
+    payload: {
+      connections: [{ from: "trigger", to: "send" }],
+      name: `${"a".repeat(111)}🚀`,
+      status: "enabled",
+      steps: [
+        { event: "user.signed_up", key: "trigger", type: "trigger" },
+        { key: "send", type: "send_email" },
+      ],
+    },
+  });
+  expect(created.connections).toEqual([{ from: "trigger", to: "send" }]);
+
+  const stopped = await stopAutomation({
+    actorUserId: adminId,
+    automationId: created.id,
+    orgId,
+  });
+  expect(stopped.status).toBe("disabled");
+  expect(stopped.connections).toEqual([{ from: "trigger", to: "send" }]);
+
+  const copied = await duplicateAutomation({
+    actorUserId: adminId,
+    automationId: created.id,
+    orgId,
+  });
+  expect(copied.name.length).toBeLessThanOrEqual(120);
+  expect(copied.name.isWellFormed()).toBe(true);
+});
+
+test("broadcast recipient bounce filtering excludes non-bounced rows and clicked links decode HTML entities", async () => {
+  const orgId = crypto.randomUUID();
+  const adminId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [{ orgId, role: "admin", userId: adminId }],
+    orgs: [orgId],
+  });
+
+  const broadcastId = crypto.randomUUID();
+  const deliveredMsgId = crypto.randomUUID();
+  const hardBounceMsgId = crypto.randomUUID();
+
+  await local.db.insert(broadcasts).values({
+    createdByUserId: adminId,
+    environment: "test",
+    from: "news@example.com",
+    id: broadcastId,
+    name: "Entity links",
+    orgId,
+    status: "completed",
+    templateHtml: '<p><a href="https://example.com/read?a=1&amp;b=2">Read</a></p>',
+    templateName: "Entity links",
+    templateSubject: "Links",
+    templateText: null,
+  });
+  await local.db.insert(messages).values([
+    {
+      from: "news@example.com",
+      id: deliveredMsgId,
+      orgId,
+      subject: "Links",
+      textBody: "Hi",
+      to: ["ok@example.net"],
+    },
+    {
+      from: "news@example.com",
+      id: hardBounceMsgId,
+      orgId,
+      subject: "Links",
+      textBody: "Hi",
+      to: ["dead@example.net"],
+    },
+  ]);
+  await local.db.insert(broadcastRecipients).values([
+    {
+      broadcastId,
+      email: "ok@example.net",
+      messageId: deliveredMsgId,
+      position: 0,
+      status: "queued",
+    },
+    {
+      broadcastId,
+      email: "dead@example.net",
+      messageId: hardBounceMsgId,
+      position: 1,
+      status: "queued",
+    },
+  ]);
+  await local.db.insert(events).values([
+    {
+      data: { url: "https://example.com/read?a=1&b=2" },
+      messageId: deliveredMsgId,
+      type: "clicked",
+    },
+    {
+      data: { classification: "hard_bounce", status: "5.1.1" },
+      messageId: hardBounceMsgId,
+      type: "bounced",
+    },
+  ]);
+
+  // bounceType=undetermined must NOT match non-bounced recipients.
+  const undetermined = await listBroadcastRecipients({
+    actorUserId: adminId,
+    bounceType: "undetermined",
+    broadcastId,
+    orgId,
+  });
+  expect(undetermined).toEqual([]);
+
+  // bounceType=permanent matches DSN hard_bounce classification.
+  const permanent = await listBroadcastRecipients({
+    actorUserId: adminId,
+    bounceType: "permanent",
+    broadcastId,
+    orgId,
+  });
+  expect(permanent.map((r) => r.email)).toEqual(["dead@example.net"]);
+
+  // Clicked link matches decoded URL with query parameters.
+  const clickedLinks = await listBroadcastClickedLinks({
+    actorUserId: adminId,
+    broadcastId,
+    orgId,
+  });
+  expect(clickedLinks).toEqual([
+    {
+      clickCount: 1,
+      uniqueClicks: 1,
+      url: "https://example.com/read?a=1&b=2",
+    },
+  ]);
+});

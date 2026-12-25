@@ -17,6 +17,7 @@ import {
   type OrgPermission,
 } from "@/lib/authorization";
 import { parseCsvTable } from "@/lib/audience-core";
+import { jsonValues } from "@/lib/d1-bulk";
 import {
   SegmentError,
   contactEmail,
@@ -125,13 +126,29 @@ async function requireOrganizationPermission(input: {
   requirePermission(membership.role, input.permission);
 }
 
-async function contactCountForSegment(segmentId: string): Promise<number> {
-  const [row] = await db
-    .select({ total: sql<number>`count(*)` })
-    .from(contactSegments)
-    .where(eq(contactSegments.segmentId, segmentId));
+async function contactCountsBySegmentIds(
+  segmentIds: string[],
+): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
+  if (segmentIds.length === 0) return counts;
 
-  return Number(row?.total ?? 0);
+  const rows = await db
+    .select({
+      segmentId: contactSegments.segmentId,
+      total: sql<number>`count(*)`,
+    })
+    .from(contactSegments)
+    .where(inArray(contactSegments.segmentId, jsonValues(segmentIds)))
+    .groupBy(contactSegments.segmentId);
+
+  for (const row of rows) {
+    counts.set(row.segmentId, Number(row.total ?? 0));
+  }
+  return counts;
+}
+
+async function contactCountForSegment(segmentId: string): Promise<number> {
+  return (await contactCountsBySegmentIds([segmentId])).get(segmentId) ?? 0;
 }
 
 type BatchStatement = Parameters<typeof db.batch>[0][number];
@@ -200,24 +217,35 @@ function toImportRecord(row: {
   };
 }
 
-async function membershipsForContact(
-  contactId: string,
+async function membershipsForContacts(
+  contactIds: string[],
   orgId: string,
-): Promise<Pick<SegmentContactRecord, "segments" | "topics">> {
+): Promise<Map<string, Pick<SegmentContactRecord, "segments" | "topics">>> {
+  const result = new Map<
+    string,
+    Pick<SegmentContactRecord, "segments" | "topics">
+  >();
+  if (contactIds.length === 0) return result;
+
   const [segmentRows, topicRows] = await Promise.all([
     db
-      .select({ id: segments.id, name: segments.name })
+      .select({
+        contactId: contactSegments.contactId,
+        id: segments.id,
+        name: segments.name,
+      })
       .from(contactSegments)
       .innerJoin(segments, eq(segments.id, contactSegments.segmentId))
       .where(
         and(
-          eq(contactSegments.contactId, contactId),
+          inArray(contactSegments.contactId, jsonValues(contactIds)),
           eq(segments.orgId, orgId),
         ),
       )
       .orderBy(asc(segments.name)),
     db
       .select({
+        contactId: contactTopics.contactId,
         id: topics.id,
         name: topics.name,
         subscription: contactTopics.subscription,
@@ -225,18 +253,40 @@ async function membershipsForContact(
       .from(contactTopics)
       .innerJoin(topics, eq(topics.id, contactTopics.topicId))
       .where(
-        and(eq(contactTopics.contactId, contactId), eq(topics.orgId, orgId)),
+        and(
+          inArray(contactTopics.contactId, jsonValues(contactIds)),
+          eq(topics.orgId, orgId),
+        ),
       )
       .orderBy(asc(topics.name)),
   ]);
 
-  return {
-    segments: segmentRows,
-    topics: topicRows.map((row) => ({
-      ...row,
+  for (const id of contactIds) {
+    result.set(id, { segments: [], topics: [] });
+  }
+  for (const row of segmentRows) {
+    result.get(row.contactId)?.segments.push({ id: row.id, name: row.name });
+  }
+  for (const row of topicRows) {
+    result.get(row.contactId)?.topics.push({
+      id: row.id,
+      name: row.name,
       subscription: row.subscription as "opt_in" | "opt_out",
-    })),
-  };
+    });
+  }
+  return result;
+}
+
+async function membershipsForContact(
+  contactId: string,
+  orgId: string,
+): Promise<Pick<SegmentContactRecord, "segments" | "topics">> {
+  return (
+    (await membershipsForContacts([contactId], orgId)).get(contactId) ?? {
+      segments: [],
+      topics: [],
+    }
+  );
 }
 
 async function segmentContactRecord(
@@ -449,9 +499,8 @@ export async function listSegments(input: {
     .where(eq(segments.orgId, input.orgId))
     .orderBy(asc(segments.name), asc(segments.id));
 
-  return Promise.all(
-    rows.map(async (row) => toSegmentRecord(row, await contactCountForSegment(row.id))),
-  );
+  const counts = await contactCountsBySegmentIds(rows.map((row) => row.id));
+  return rows.map((row) => toSegmentRecord(row, counts.get(row.id) ?? 0));
 }
 
 export async function getSegment(input: {
@@ -932,12 +981,14 @@ export async function listTopLevelContacts(input: {
       .limit(limit);
   }
 
-  return Promise.all(
-    rows.map(async (row) => ({
-      ...row,
-      ...(await membershipsForContact(row.id, input.orgId)),
-    })),
+  const memberships = await membershipsForContacts(
+    rows.map((row) => row.id),
+    input.orgId,
   );
+  return rows.map((row) => ({
+    ...row,
+    ...(memberships.get(row.id) ?? { segments: [], topics: [] }),
+  }));
 }
 
 export async function getTopLevelContact(input: {
@@ -986,7 +1037,7 @@ export async function updateTopLevelContact(input: {
         ...(definition.unsubscribed !== undefined
           ? {
               unsubscribedAt: definition.unsubscribed
-                ? new Date()
+                ? sql`coalesce(${contacts.unsubscribedAt}, ${Date.now()})`
                 : null,
             }
           : {}),

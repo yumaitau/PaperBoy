@@ -19,7 +19,6 @@ import {
 } from "@/lib/automation-core";
 
 export type { AutomationRecord, AutomationRunRecord };
-import { isPostgresErrorCode } from "@/lib/postgres-errors";
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -253,11 +252,15 @@ export async function duplicateAutomation(input: {
     throw new AutomationError("AUTOMATION_NOT_FOUND");
   }
 
+  let copyName = `Copy of ${source.name}`.slice(0, 120);
+  if (/[\ud800-\udbff]$/.test(copyName)) {
+    copyName = copyName.slice(0, -1);
+  }
   const [created] = await db
     .insert(automations)
     .values({
       connections: source.connections,
-      name: `Copy of ${source.name}`.slice(0, 120),
+      name: copyName,
       orgId: input.orgId,
       status: "disabled",
       steps: source.steps,
@@ -290,7 +293,7 @@ export async function stopAutomation(input: {
     throw new AutomationError("AUTOMATION_NOT_FOUND");
   }
 
-  return { ...toAutomation(updated), connections: [] };
+  return toAutomation(updated);
 }
 
 function toRun(row: {

@@ -16,6 +16,7 @@ import {
   requirePermission,
   type OrgPermission,
 } from "@/lib/authorization";
+import { jsonValues } from "@/lib/d1-bulk";
 import { isPostgresErrorCode } from "@/lib/postgres-errors";
 import { containsInsensitive } from "@/lib/postgres-search";
 
@@ -89,24 +90,49 @@ async function requireOrganizationPermission(input: {
   requirePermission(membership.role, input.permission);
 }
 
-async function countsForAudience(audienceId: string) {
-  const [row] = await db
+async function countsByAudienceIds(
+  audienceIds: string[],
+): Promise<Map<string, { activeContactCount: number; contactCount: number }>> {
+  const counts = new Map<
+    string,
+    { activeContactCount: number; contactCount: number }
+  >();
+  if (audienceIds.length === 0) return counts;
+
+  const rows = await db
     .select({
       active: sql<number>`sum(case when ${contacts.unsubscribedAt} is null then 1 else 0 end)`,
+      audienceId: contacts.audienceId,
       total: count(contacts.id),
     })
     .from(contacts)
-    .where(eq(contacts.audienceId, audienceId));
-  return {
-    activeContactCount: Number(row?.active ?? 0),
-    contactCount: Number(row?.total ?? 0),
-  };
+    .where(inArray(contacts.audienceId, jsonValues(audienceIds)))
+    .groupBy(contacts.audienceId);
+
+  for (const row of rows) {
+    if (!row.audienceId) continue;
+    counts.set(row.audienceId, {
+      activeContactCount: Number(row.active ?? 0),
+      contactCount: Number(row.total ?? 0),
+    });
+  }
+  return counts;
+}
+
+async function countsForAudience(audienceId: string) {
+  return (
+    (await countsByAudienceIds([audienceId])).get(audienceId) ?? {
+      activeContactCount: 0,
+      contactCount: 0,
+    }
+  );
 }
 
 async function audienceRecord(
   row: typeof audiences.$inferSelect | Pick<typeof audiences.$inferSelect, keyof typeof audienceSelection>,
+  counts?: { activeContactCount: number; contactCount: number },
 ): Promise<AudienceRecord> {
-  return { ...row, ...(await countsForAudience(row.id)) };
+  return { ...row, ...(counts ?? (await countsForAudience(row.id))) };
 }
 
 async function readAudience(input: { audienceId: string; orgId: string }) {
@@ -163,7 +189,11 @@ export async function listAudiences(input: {
       ),
     )
     .orderBy(desc(audiences.updatedAt), asc(audiences.name));
-  return Promise.all(rows.map(audienceRecord));
+  const counts = await countsByAudienceIds(rows.map((row) => row.id));
+  return rows.map((row) => ({
+    ...row,
+    ...(counts.get(row.id) ?? { activeContactCount: 0, contactCount: 0 }),
+  }));
 }
 
 export async function getAudience(input: {
