@@ -229,9 +229,13 @@ export async function importContactsAction(formData: FormData) {
       ]);
     }
     if (upload.size > MAX_CONTACT_CSV_BYTES) throw new AudienceError("CSV_TOO_LARGE");
+    const buffer = await upload.arrayBuffer();
+    if (buffer.byteLength > MAX_CONTACT_CSV_BYTES) {
+      throw new AudienceError("CSV_TOO_LARGE");
+    }
     let csv: string;
     try {
-      csv = new TextDecoder("utf-8", { fatal: true }).decode(await upload.arrayBuffer());
+      csv = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
     } catch {
       throw new AudienceError("VALIDATION_ERROR", [
         { field: "csv", message: "CSV files must be valid UTF-8 text." },

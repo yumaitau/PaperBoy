@@ -116,22 +116,24 @@ export async function readySenderDomains(input: {
       ].filter(managed),
     ),
   ];
-  const providerReady = new Map<LiveOutboundProvider, string[]>(
+  const providerReady = new Map<LiveOutboundProvider, Set<string>>(
     await Promise.all(
       managedProviders.map(
-        async (provider): Promise<[LiveOutboundProvider, string[]]> => {
+        async (provider): Promise<[LiveOutboundProvider, Set<string>]> => {
           try {
             return [
               provider,
-              await providerVerifiedSenderDomains({
-                environment: input.environment,
-                orgId: input.orgId,
-                provider,
-                testConnection: input.testConnection,
-              }),
+              new Set(
+                await providerVerifiedSenderDomains({
+                  environment: input.environment,
+                  orgId: input.orgId,
+                  provider,
+                  testConnection: input.testConnection,
+                }),
+              ),
             ];
           } catch {
-            return [provider, []];
+            return [provider, new Set<string>()];
           }
         },
       ),
@@ -145,7 +147,7 @@ export async function readySenderDomains(input: {
         domain.dkimKeys.some((key) => key.status === "active") &&
         (!provider ||
           !managed(provider) ||
-          (providerReady.get(provider) ?? []).includes(domain.name))
+          Boolean(providerReady.get(provider)?.has(domain.name)))
       );
     })
     .map((domain) => domain.name);
@@ -154,7 +156,7 @@ export async function readySenderDomains(input: {
     ...new Set([
       ...localDomains,
       ...(managed(input.defaultProvider)
-        ? (providerReady.get(input.defaultProvider) ?? [])
+        ? [...(providerReady.get(input.defaultProvider) ?? [])]
         : []),
     ]),
   ].sort();

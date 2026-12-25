@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  cloudflareEmailSenderDomains,
   OutboundProviderConfigurationError,
   organizationAwsSesVariable,
   organizationProviderSecretVariable,
@@ -83,6 +84,21 @@ test("Cloudflare Email requires its API-token SMTP endpoint", () => {
       provider: "cloudflare-email",
     }).state,
     "configuration-invalid",
+  );
+  assert.equal(
+    providerRuntimeStatus({
+      environment: { SMTP_URL: `${cloudflareUrl}\n` },
+      orgId,
+      provider: "cloudflare-email",
+    }).state,
+    "credentials-missing",
+  );
+  assert.deepEqual(
+    cloudflareEmailSenderDomains({
+      PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS:
+        "Example.com, example.com, bad\ndomain.example, mail.example.org ",
+    }),
+    ["example.com", "mail.example.org"],
   );
 });
 

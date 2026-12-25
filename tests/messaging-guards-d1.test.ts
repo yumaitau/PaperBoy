@@ -329,6 +329,9 @@ describe("unsubscribe", () => {
     const [suppression] = await db.select().from(emailSuppressions).where(eq(emailSuppressions.orgId, orgId));
     expect(suppression.reason).toBe("complained");
     await expect(unsubscribe({ key, token: "nope" })).rejects.toMatchObject({ code: "INVALID_TOKEN" });
+    await expect(
+      unsubscribe({ key, now: new Date("not-a-date"), token }),
+    ).rejects.toBeInstanceOf(RangeError);
   });
 });
 
@@ -424,5 +427,49 @@ describe("Amazon SES quota guard", () => {
     expect("scheduledAt" in result).toBe(true);
     const scheduled = (result as { scheduledAt: Date }).scheduledAt.getTime();
     expect(Math.abs(scheduled - fixedNow.getTime())).toBeLessThan(5_000);
+
+    // Invalid dates fail closed before touching D1.
+    await expect(
+      postgresAwsSesQuotaGuard.reserve({
+        now: new Date("invalid"),
+        recipientCount: 1,
+        reservationKey: keyOf("invalid-now"),
+        scopeHash: fixedScope,
+        snapshot: {
+          max24HourSend: 1_000,
+          maxSendRate: 10,
+          observedAt: fixedNow,
+          sentLast24Hours: 0,
+        },
+      }),
+    ).rejects.toBeInstanceOf(RangeError);
+
+    // Uncontended reserve runs in 2 D1 batches (init+read batch, commit batch).
+    let batches = 0;
+    const originalBatch = local.db.batch.bind(local.db);
+    (local.db as unknown as { batch: typeof local.db.batch }).batch = (async (
+      statements: Parameters<typeof local.db.batch>[0],
+    ) => {
+      batches += 1;
+      return originalBatch(statements);
+    }) as unknown as typeof local.db.batch;
+    try {
+      const reserved = await postgresAwsSesQuotaGuard.reserve({
+        now: new Date(fixedNow.getTime() + 10_000),
+        recipientCount: 1,
+        reservationKey: keyOf("two-batches"),
+        scopeHash: "c".repeat(64),
+        snapshot: {
+          max24HourSend: 1_000,
+          maxSendRate: 10,
+          observedAt: fixedNow,
+          sentLast24Hours: 0,
+        },
+      });
+      expect("scheduledAt" in reserved).toBe(true);
+      expect(batches).toBe(2);
+    } finally {
+      (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
+    }
   });
 });

@@ -10,7 +10,7 @@ function exactEnvironmentValue(
   return value;
 }
 
-function passkeyOrigin(value: string): URL {
+function passkeyOrigin(value: string, isProduction: boolean): URL {
   let origin: URL;
   try {
     origin = new URL(value);
@@ -21,6 +21,7 @@ function passkeyOrigin(value: string): URL {
   }
   const isHttps = origin.protocol === "https:";
   const isLoopbackHttp =
+    !isProduction &&
     origin.protocol === "http:" &&
     ["localhost", "127.0.0.1"].includes(origin.hostname);
   if (
@@ -48,7 +49,9 @@ export function configuredPasskeys(
       "PAPERBOY_PASSKEY_ORIGIN, PAPERBOY_PUBLIC_URL, or BETTER_AUTH_URL is required for passkeys.",
     );
   }
-  const origin = passkeyOrigin(originValue);
+  const isProduction =
+    (environment.NODE_ENV ?? process.env.NODE_ENV) === "production";
+  const origin = passkeyOrigin(originValue, isProduction);
   const rpID =
     exactEnvironmentValue("PAPERBOY_PASSKEY_RP_ID", environment) ??
     origin.hostname;
@@ -56,7 +59,8 @@ export function configuredPasskeys(
     !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(
       rpID,
     ) ||
-    (origin.hostname !== rpID && !origin.hostname.endsWith(`.${rpID}`))
+    (origin.hostname !== rpID &&
+      (!rpID.includes(".") || !origin.hostname.endsWith(`.${rpID}`)))
   ) {
     throw new Error(
       "PAPERBOY_PASSKEY_RP_ID must equal the passkey origin host or a registrable parent domain.",

@@ -15,7 +15,7 @@ export class UnsubscribeConfigurationError extends Error {
 export function parseUnsubscribeSigningKey(
   raw = process.env.PAPERBOY_UNSUBSCRIBE_SIGNING_KEY,
 ): Buffer {
-  if (!raw) throw new UnsubscribeConfigurationError();
+  if (!raw || raw.length > 64) throw new UnsubscribeConfigurationError();
   if (/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) {
     const key = Buffer.from(raw, "base64");
     if (key.length === 32 && key.toString("base64") === raw) {
@@ -62,7 +62,15 @@ export function verifyUnsubscribeToken(input: {
   const parts = input.token.split(".");
   if (parts.length !== 3) return null;
   const [prefix, payload, encodedSignature] = parts;
-  if (prefix !== TOKEN_PREFIX || !payload || !encodedSignature) return null;
+  if (
+    prefix !== TOKEN_PREFIX ||
+    !payload ||
+    !encodedSignature ||
+    !/^[A-Za-z0-9_-]+$/.test(payload) ||
+    !/^[A-Za-z0-9_-]+$/.test(encodedSignature)
+  ) {
+    return null;
+  }
 
   let actual: Buffer;
   try {
@@ -97,7 +105,13 @@ export function createUnsubscribeUrl(input: {
 }): string {
   const baseUrl =
     input.baseUrl ?? process.env.PAPERBOY_PUBLIC_URL ?? process.env.BETTER_AUTH_URL;
-  if (!baseUrl) throw new UnsubscribeConfigurationError();
+  if (
+    !baseUrl ||
+    baseUrl !== baseUrl.trim() ||
+    /[\u0000-\u001f\u007f]/.test(baseUrl)
+  ) {
+    throw new UnsubscribeConfigurationError();
+  }
   let parsedBase: URL;
   let url: URL;
   try {

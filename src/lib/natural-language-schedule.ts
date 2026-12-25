@@ -90,8 +90,20 @@ export function parseNaturalLanguageSchedule(
   reference: Date,
   timeZone: string,
 ): NaturalLanguageScheduleResult {
-  const text = typeof value === "string" ? value.trim() : "";
-  if (!text || text.length > 200 || !Number.isFinite(reference.getTime())) {
+  if (
+    typeof value !== "string" ||
+    value.length > 500 ||
+    /[\u0000-\u001f\u007f]/.test(value) ||
+    !Number.isFinite(reference.getTime())
+  ) {
+    return {
+      date: null,
+      error: "Type one future date and time.",
+      label: null,
+    };
+  }
+  const text = value.trim();
+  if (!text || text.length > 200) {
     return {
       date: null,
       error: "Type one future date and time.",
@@ -176,7 +188,7 @@ export function parseNaturalLanguageSchedule(
           `T${String(localParts.hour).padStart(2, "0")}:${String(localParts.minute).padStart(2, "0")}`,
         zone,
       );
-  if (!date) {
+  if (!date || !Number.isFinite(date.getTime())) {
     return {
       date: null,
       error: "That local time does not exist in this timezone.",

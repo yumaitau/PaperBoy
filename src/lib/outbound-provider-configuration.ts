@@ -67,10 +67,13 @@ function resolvedRuntime(runtime: ProviderRuntime | undefined) {
 export function cloudflareEmailSenderDomains(
   environment: Readonly<Record<string, string | undefined>> = process.env,
 ): string[] {
-  return (environment.PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS ?? "")
-    .split(",")
-    .map((domain) => domain.trim().toLowerCase())
-    .filter(Boolean);
+  const seen = new Set<string>();
+  for (const part of (environment.PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS ?? "").split(",")) {
+    if (/[\u0000-\u001f\u007f]/.test(part)) continue;
+    const normalized = part.trim().toLowerCase();
+    if (normalized) seen.add(normalized);
+  }
+  return [...seen];
 }
 
 /**
@@ -169,7 +172,9 @@ function firstDefined(
 }
 
 function isCloudflareSmtpUrl(value: string | undefined): boolean {
-  if (!value) return false;
+  if (!value || value !== value.trim() || /[\u0000-\u001f\u007f]/.test(value)) {
+    return false;
+  }
   try {
     return new URL(value).hostname.toLowerCase() === "smtp.mx.cloudflare.net";
   } catch {

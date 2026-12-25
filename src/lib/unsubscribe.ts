@@ -25,6 +25,9 @@ export async function unsubscribe(input: {
   const contactId = verifyUnsubscribeToken({ key: input.key, token: input.token });
   if (!contactId) throw new UnsubscribeError();
   const now = input.now ?? new Date();
+  if (!Number.isFinite(now.getTime())) {
+    throw new RangeError("Unsubscribe timestamp must be a valid date.");
+  }
 
   const [target] = await db
     .select({

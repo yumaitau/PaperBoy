@@ -28,6 +28,13 @@ test("invite email prefers a verified domain that matches the recipient", () => 
     "grick.au",
   );
   assert.equal(selectInviteSendingDomain([], "justin@yumait.com.au"), null);
+  assert.equal(
+    selectInviteSendingDomain(
+      ["grick.au", "rangeros.com.au"],
+      '"ops@team"@rangeros.com.au',
+    ),
+    "rangeros.com.au",
+  );
 });
 
 test("invite message is a live PaperBoy letter the recipient can accept", () => {
@@ -73,6 +80,9 @@ test("invite accept URL is a public invitation link", () => {
     "https://user:pass@paperboy.example",
     "https://paperboy.example?next=evil",
     "https://paperboy.example#frag",
+    " https://paperboy.example",
+    "https://paperboy.example\n",
+    "https://paperboy.example\t/path",
   ]) {
     assert.throws(
       () => organizationInviteAcceptUrl(invitationId, invalidBase),

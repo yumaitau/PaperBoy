@@ -142,11 +142,14 @@ export async function importSuppressionsAction(formData: FormData) {
       throw new SuppressionError("CSV_TOO_LARGE");
     }
 
+    const buffer = await upload.arrayBuffer();
+    if (buffer.byteLength > MAX_SUPPRESSION_CSV_BYTES) {
+      throw new SuppressionError("CSV_TOO_LARGE");
+    }
+
     let csv: string;
     try {
-      csv = new TextDecoder("utf-8", { fatal: true }).decode(
-        await upload.arrayBuffer(),
-      );
+      csv = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
     } catch {
       throw new SuppressionError("VALIDATION_ERROR", [
         { field: "csv", message: "CSV files must be valid UTF-8 text." },

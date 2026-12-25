@@ -44,4 +44,29 @@ test("passkeys reject insecure public origins and unrelated RP IDs", () => {
     configuredPasskeys({ BETTER_AUTH_URL: "http://127.0.0.1:3000" }).rpID,
     "127.0.0.1",
   );
+  // Production refuses insecure loopback origins and bare-TLD parent RP IDs.
+  assert.throws(
+    () =>
+      configuredPasskeys({
+        BETTER_AUTH_URL: "http://127.0.0.1:3000",
+        NODE_ENV: "production",
+      }),
+    /HTTPS origin/,
+  );
+  assert.throws(
+    () =>
+      configuredPasskeys({
+        NODE_ENV: "production",
+        PAPERBOY_PASSKEY_ORIGIN: "http://localhost:3000",
+      }),
+    /HTTPS origin/,
+  );
+  assert.throws(
+    () =>
+      configuredPasskeys({
+        PAPERBOY_PASSKEY_ORIGIN: "https://paperboy.example.com",
+        PAPERBOY_PASSKEY_RP_ID: "com",
+      }),
+    /must equal the passkey origin host/,
+  );
 });

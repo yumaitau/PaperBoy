@@ -14,7 +14,7 @@ export function organizationInviteAcceptUrl(
   invitationToken: string,
   raw = process.env.PAPERBOY_PUBLIC_URL ?? process.env.BETTER_AUTH_URL,
 ): string {
-  if (!raw) {
+  if (!raw || raw !== raw.trim() || /[\u0000-\u001f\u007f]/.test(raw)) {
     throw new OrganizationInviteEmailError("ACCEPT_URL_UNAVAILABLE");
   }
 
@@ -48,7 +48,9 @@ export function selectInviteSendingDomain(
   recipientEmail: string,
 ): string | null {
   if (readyDomains.length === 0) return null;
-  const recipientDomain = recipientEmail.split("@")[1]?.toLowerCase();
+  const atIndex = recipientEmail.lastIndexOf("@");
+  const recipientDomain =
+    atIndex >= 0 ? recipientEmail.slice(atIndex + 1).toLowerCase() : undefined;
   return (
     readyDomains.find((domain) => domain === recipientDomain) ??
     readyDomains[0] ??

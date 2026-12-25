@@ -208,13 +208,15 @@ export async function updateDomainClickTrackingAction(formData: FormData) {
   const { organization, session } = await requireOrganization();
 
   try {
+    const rawTrackingSubdomain = formData.get("trackingSubdomain");
     await updateDomainClickTracking({
       actorUserId: session.user.id,
       domainId: formString(formData, "domainId"),
       orgId: organization.id,
       payload: {
         enabled: formData.get("enabled") === "on",
-        tracking_subdomain: formString(formData, "trackingSubdomain"),
+        tracking_subdomain:
+          rawTrackingSubdomain === null ? "" : rawTrackingSubdomain,
       },
     });
   } catch (error) {

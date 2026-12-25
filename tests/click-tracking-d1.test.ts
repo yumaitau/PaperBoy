@@ -12,6 +12,9 @@ import {
 import { OpenTrackingConfigurationError } from "../src/lib/open-tracking-core";
 import {
   createUnsubscribeToken,
+  createUnsubscribeUrl,
+  parseUnsubscribeSigningKey,
+  UnsubscribeConfigurationError,
   verifyUnsubscribeToken,
 } from "../src/lib/unsubscribe-core";
 import { seedMember, seedOrg, seedVerifiedDomain } from "./helpers/d1-seed";
@@ -167,4 +170,16 @@ test("unsubscribe tokens reject trailing dots and extra segments", () => {
   expect(verifyUnsubscribeToken({ key, token })).toBe(contactId);
   expect(verifyUnsubscribeToken({ key, token: `${token}.` })).toBeNull();
   expect(verifyUnsubscribeToken({ key, token: `${token}.extra` })).toBeNull();
+  expect(() => parseUnsubscribeSigningKey("A".repeat(65))).toThrow(
+    UnsubscribeConfigurationError,
+  );
+  for (const badUrl of [
+    " https://paperboy.example",
+    "https://paperboy.example\n",
+    "https://paperboy.example\t/x",
+  ]) {
+    expect(() =>
+      createUnsubscribeUrl({ baseUrl: badUrl, contactId, key }),
+    ).toThrow(UnsubscribeConfigurationError);
+  }
 });
