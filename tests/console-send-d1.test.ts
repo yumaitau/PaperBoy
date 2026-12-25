@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, test } from "bun:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { installTestDatabase, type LocalDatabase } from "../src/db/local";
 import { domainDkimKeys, domains, messages, orgMembers, orgs, users } from "../src/db/schema";
 import { AuthorizationError } from "../src/lib/authorization";
 import { queueConsoleTestEmail } from "../src/lib/console-send";
 import { DomainError } from "../src/lib/domain-core";
+import { queueEmail } from "../src/lib/messages";
 import { getMessageDeliveryStatus } from "../src/lib/message-statuses";
 import { createSmtpAdapter } from "../src/lib/smtp-adapter";
 
@@ -180,6 +181,73 @@ test("admin console send enters the live provider queue, appears in logs, and bl
         .where(eq(messages.orgId, orgId))
     ).length,
     1,
+  );
+
+  // Concurrent demotion to member right before the mutating insert batch fails closed.
+  let seenBatches = 0;
+  let demoted = false;
+  const originalBatch = db.batch.bind(db);
+  (db as unknown as { batch: typeof db.batch }).batch = (async (
+    statements: Parameters<typeof db.batch>[0],
+  ) => {
+    seenBatches += 1;
+    // Batch 1: authorizeSendingDomain, Batch 2: persistQueuedMessage reads, Batch 3: mutating insert.
+    if (seenBatches === 3 && !demoted) {
+      demoted = true;
+      await db
+        .update(orgMembers)
+        .set({ role: "member" })
+        .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+    }
+    return originalBatch(statements);
+  }) as unknown as typeof db.batch;
+  try {
+    await assert.rejects(
+      () =>
+        queueConsoleTestEmail({
+          actorUserId: adminId,
+          fromDomain: domainName,
+          html: "<p>Demoted mid-flight.</p>",
+          orgId,
+          subject: "Demoted mid-flight",
+          text: "Demoted mid-flight.",
+          to: recipient,
+        }),
+      AuthorizationError,
+    );
+    assert.equal(demoted, true);
+  } finally {
+    (db as unknown as { batch: typeof db.batch }).batch = originalBatch;
+  }
+  assert.equal(
+    (
+      await db
+        .select({ id: messages.id })
+        .from(messages)
+        .where(eq(messages.orgId, orgId))
+    ).length,
+    1,
+  );
+
+  await assert.rejects(
+    () =>
+      queueEmail({
+        payload: {
+          from: `PaperBoy <test@${domainName}>`,
+          subject: "Invalid rateLimitNow",
+          text: "Hi",
+          to: recipient,
+        },
+        principal: {
+          actorUserId: null,
+          apiKeyId: null,
+          environment: "test",
+          orgId,
+          scopes: null,
+        },
+        rateLimitNow: new Date("invalid"),
+      }),
+    RangeError,
   );
 });
 

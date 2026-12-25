@@ -74,6 +74,7 @@ test("broadcast test send uses the broadcast from-address and rendered body", as
   assert.doesNotMatch(queued[0].payload.from, /PaperBoy <test@/);
   assert.doesNotMatch(queued[0].payload.html, /PaperBoy test email/);
   assert.equal(queued[0].principal.environment, "live");
+  assert.equal(queued[0].enforceActorSendPermission, true);
 });
 
 test("broadcast test send keeps an edited from-address instead of test@domain", async () => {

@@ -245,6 +245,24 @@ function replayMessage(
 // revoking/expiring the key, must stop the key from sending.
 const SEND_ROLES = rolesWithPermission("messages.send");
 
+async function requireActorCanSend(principal: MessageQueuePrincipal) {
+  if (!principal.actorUserId) throw new AuthorizationError("messages.send");
+  const [membership] = await db
+    .select({ role: orgMembers.role })
+    .from(orgMembers)
+    .where(
+      and(
+        eq(orgMembers.orgId, principal.orgId),
+        eq(orgMembers.userId, principal.actorUserId),
+      ),
+    )
+    .limit(1);
+  if (!membership || !isOrgRole(membership.role)) {
+    throw new AuthorizationError("messages.send");
+  }
+  requirePermission(membership.role, "messages.send");
+}
+
 async function requireApiKeyCreatorCanSend(
   principal: MessageQueuePrincipal,
   now = new Date(),
@@ -455,6 +473,7 @@ async function persistQueuedMessage(input: {
   broadcastRecipient?: BroadcastRecipientLease;
   domain: Awaited<ReturnType<typeof authorizeSendingDomain>>;
   email: SendEmailInput;
+  enforceActorSendPermission?: boolean;
   idempotencyKey: string | null;
   messageId: string;
   normalizedRecipients: string[];
@@ -603,9 +622,19 @@ async function persistQueuedMessage(input: {
         )
       : sql`0`
     : undefined;
+  const actorSendGuard =
+    input.enforceActorSendPermission && !principal.apiKeyId
+      ? principal.actorUserId
+        ? sql`exists (select 1 from ${orgMembers}
+            where ${orgMembers.orgId} = ${principal.orgId}
+              and ${orgMembers.userId} = ${principal.actorUserId}
+              and ${inArray(orgMembers.role, SEND_ROLES)})`
+        : sql`0`
+      : undefined;
   const insertGuard = and(
     window.hasRoom,
     apiKeyCredentialValid,
+    actorSendGuard,
     input.normalizedRecipients.length > 0
       ? sql`not exists (select 1 from ${emailSuppressions} where ${and(
           eq(emailSuppressions.orgId, principal.orgId),
@@ -756,6 +785,9 @@ async function persistQueuedMessage(input: {
     }
   }
   await requireApiKeyCreatorCanSend(principal, createdAt);
+  if (input.enforceActorSendPermission && !principal.apiKeyId) {
+    await requireActorCanSend(principal);
+  }
   await window.precheck();
   requireRecipientsNotSuppressed(
     recipients,
@@ -779,6 +811,8 @@ export async function queueEmail(input: {
   attachmentStore?: AttachmentStore;
   /** Internal broadcast lease, never accepted from an email API payload. */
   broadcastRecipient?: BroadcastRecipientLease;
+  /** Enforce atomic actor `messages.send` role checks on console/test sends without an API key. */
+  enforceActorSendPermission?: boolean;
   idempotencyKey?: unknown;
   payload: unknown;
   principal: MessageQueuePrincipal;
@@ -786,7 +820,13 @@ export async function queueEmail(input: {
   providerSenderDomains?: typeof providerVerifiedSenderDomains;
   rateLimitNow?: Date;
 }): Promise<QueuedMessageRecord> {
+  if (input.rateLimitNow && !Number.isFinite(input.rateLimitNow.getTime())) {
+    throw new RangeError("Rate limit timestamp must be a valid date.");
+  }
   await requireApiKeyCreatorCanSend(input.principal);
+  if (input.enforceActorSendPermission && !input.principal.apiKeyId) {
+    await requireActorCanSend(input.principal);
+  }
   return queueAuthorizedEmail(input);
 }
 
@@ -794,6 +834,7 @@ async function queueAuthorizedEmail(input: {
   allowAttachments?: boolean;
   attachmentStore?: AttachmentStore;
   broadcastRecipient?: BroadcastRecipientLease;
+  enforceActorSendPermission?: boolean;
   idempotencyKey?: unknown;
   payload: unknown;
   principal: MessageQueuePrincipal;
@@ -912,6 +953,7 @@ async function queueAuthorizedEmail(input: {
       broadcastRecipient: input.broadcastRecipient,
       domain,
       email,
+      enforceActorSendPermission: input.enforceActorSendPermission,
       idempotencyKey,
       messageId,
       normalizedRecipients,

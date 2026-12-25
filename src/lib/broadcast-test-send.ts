@@ -19,6 +19,7 @@ type BroadcastTestSnapshot = {
 
 type BroadcastTestQueue = (input: {
   allowAttachments?: boolean;
+  enforceActorSendPermission?: boolean;
   payload: unknown;
   principal: {
     actorUserId: string;
@@ -126,6 +127,7 @@ export async function queueBroadcastTestEmail(
 
   return dependencies.queue({
     allowAttachments: false,
+    enforceActorSendPermission: true,
     payload: {
       from,
       ...(rendered.html === null ? {} : { html: rendered.html }),

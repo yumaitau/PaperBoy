@@ -12,6 +12,9 @@ export async function requireConsoleSendPermission(input: {
   actorUserId: string;
   orgId: string;
 }): Promise<void> {
+  if (!input.actorUserId) {
+    throw new DomainError("MEMBERSHIP_REQUIRED");
+  }
   const [membership] = await db
     .select({ role: orgMembers.role })
     .from(orgMembers)
@@ -47,6 +50,7 @@ export async function queueConsoleTestEmail(input: {
   }
 
   return queueEmail({
+    enforceActorSendPermission: true,
     payload: {
       from: `PaperBoy <test@${fromDomain}>`,
       html: input.html,
