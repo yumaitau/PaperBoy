@@ -27,5 +27,11 @@ export async function handleClickTrackingRedirectRequest(
     return fallback;
   }
   if (!recorded) return fallback;
-  return Response.redirect(input.targetUrl, 302);
+  return new Response(null, {
+    headers: {
+      "Cache-Control": "no-store",
+      Location: input.targetUrl,
+    },
+    status: 302,
+  });
 }

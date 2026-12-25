@@ -1,7 +1,7 @@
 import { normalizeEmailAddress } from "@/lib/email-core";
-import { parseContactCsv } from "@/lib/audience-core";
+import { MAX_CONTACT_CSV_BYTES, parseContactCsv } from "@/lib/audience-core";
 
-export { parseContactCsv };
+export { MAX_CONTACT_CSV_BYTES, parseContactCsv };
 
 export const MAX_SEGMENT_NAME_LENGTH = 120;
 export const MAX_TOPIC_NAME_LENGTH = 50;
@@ -424,9 +424,10 @@ export function parseContactProperties(
   for (const [key, entry] of entries) {
     if (!PROPERTY_KEY_PATTERN.test(key)) return undefined;
     if (
-      typeof entry !== "string" &&
-      typeof entry !== "number" &&
-      typeof entry !== "boolean"
+      (typeof entry !== "string" &&
+        typeof entry !== "number" &&
+        typeof entry !== "boolean") ||
+      (typeof entry === "number" && !Number.isFinite(entry))
     ) {
       return undefined;
     }
@@ -699,6 +700,8 @@ export function parseContactImportInput(value: unknown): {
         : null;
   if (!csv) {
     issues.push(invalid("csv", "Provide CSV text to import."));
+  } else if (Buffer.byteLength(csv, "utf8") > MAX_CONTACT_CSV_BYTES) {
+    throw new SegmentError("CSV_TOO_LARGE");
   }
 
   const columnMap = parseColumnMap(value.column_map);

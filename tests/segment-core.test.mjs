@@ -126,4 +126,27 @@ test("contact imports accept JSON and string-encoded references", () => {
     () => parseContactImportInput({}),
     (error) => error instanceof SegmentError,
   );
+  assert.throws(
+    () =>
+      parseContactImportInput({
+        csv: `email\n${"a".repeat(1024 * 1024 + 1)}`,
+      }),
+    (error) => error instanceof SegmentError && error.code === "CSV_TOO_LARGE",
+  );
+  assert.throws(
+    () =>
+      parseTopLevelCreateContactInput({
+        email: "reader@example.net",
+        properties: { score: Number.NaN },
+      }),
+    (error) => error instanceof SegmentError && error.code === "VALIDATION_ERROR",
+  );
+  assert.throws(
+    () =>
+      parseTopLevelCreateContactInput({
+        email: "reader@example.net",
+        properties: { score: Number.POSITIVE_INFINITY },
+      }),
+    (error) => error instanceof SegmentError && error.code === "VALIDATION_ERROR",
+  );
 });

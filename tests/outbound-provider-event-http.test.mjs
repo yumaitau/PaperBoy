@@ -107,6 +107,31 @@ test("authenticated SES event REST ingestion rejects missing auth and oversized 
   );
   assert.equal(unauthorized.status, 401);
   assert.equal(oversized.status, 413);
+
+  let cancelled = false;
+  let chunksProduced = 0;
+  const stream = new ReadableStream({
+    pull(controller) {
+      chunksProduced += 1;
+      controller.enqueue(new Uint8Array(200 * 1024).fill(0x20));
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const streamedOversized = await handleIngestOutboundProviderEventRequest(
+    new Request("https://paperboy.test/api/v1/providers/aws-ses/events", {
+      body: stream,
+      duplex: "half",
+      headers: { Authorization: "Bearer test" },
+      method: "POST",
+    }),
+    "aws-ses",
+    dependencies,
+  );
+  assert.equal(streamedOversized.status, 413);
+  assert.equal(cancelled, true);
+  assert.ok(chunksProduced <= 4);
 });
 
 test("the public per-org SNS endpoint verifies the configured topic before ingestion", async () => {

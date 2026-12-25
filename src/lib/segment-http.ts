@@ -35,7 +35,7 @@ import {
   type SegmentRecord,
   type TopicRecord,
 } from "@/lib/segments";
-import { SegmentError } from "@/lib/segment-core";
+import { MAX_CONTACT_CSV_BYTES, SegmentError } from "@/lib/segment-core";
 
 export type SegmentHttpServices = {
   addContactToSegment: (
@@ -239,6 +239,18 @@ function failure(error: unknown): Response {
       );
     }
 
+    if (error.code === "CSV_TOO_LARGE") {
+      return json(
+        {
+          error: {
+            code: "csv_too_large",
+            message: "Contact CSV files must not exceed 1 MiB.",
+          },
+        },
+        413,
+      );
+    }
+
     return json(
       {
         error: {
@@ -348,21 +360,43 @@ function invalidJson(): Response {
   );
 }
 
+const MAX_MULTIPART_IMPORT_OVERHEAD = 256 * 1024;
+
 async function importPayload(request: Request): Promise<unknown> {
-  const contentType = request.headers.get("content-type") ?? "";
+  const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
 
   if (contentType.includes("multipart/form-data")) {
+    const length = request.headers.get("content-length");
+    if (
+      length &&
+      /^\d+$/.test(length) &&
+      Number(length) > MAX_CONTACT_CSV_BYTES + MAX_MULTIPART_IMPORT_OVERHEAD
+    ) {
+      await request.body?.cancel().catch(() => undefined);
+      throw new SegmentError("CSV_TOO_LARGE");
+    }
     const form = await request.formData();
     const file = form.get("file");
     const payload: Record<string, unknown> = {};
 
     if (typeof file === "string") {
+      if (Buffer.byteLength(file, "utf8") > MAX_CONTACT_CSV_BYTES) {
+        throw new SegmentError("CSV_TOO_LARGE");
+      }
       payload["csv"] = file;
     } else if (file && typeof file === "object" && "text" in file) {
-      payload["csv"] = await (file as File).text();
+      const upload = file as File;
+      if (typeof upload.size === "number" && upload.size > MAX_CONTACT_CSV_BYTES) {
+        throw new SegmentError("CSV_TOO_LARGE");
+      }
+      const csv = await upload.text();
+      if (Buffer.byteLength(csv, "utf8") > MAX_CONTACT_CSV_BYTES) {
+        throw new SegmentError("CSV_TOO_LARGE");
+      }
+      payload["csv"] = csv;
       payload["file_name"] =
-        "name" in file && typeof (file as File).name === "string"
-          ? (file as File).name
+        "name" in upload && typeof upload.name === "string"
+          ? upload.name
           : null;
     }
 
@@ -1090,7 +1124,10 @@ export async function handleCreateContactImportRequest(
   let payload: unknown;
   try {
     payload = await importPayload(request);
-  } catch {
+  } catch (error) {
+    if (error instanceof SegmentError) {
+      return failure(error);
+    }
     return invalidJson();
   }
   try {

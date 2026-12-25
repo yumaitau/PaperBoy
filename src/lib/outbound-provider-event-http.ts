@@ -94,13 +94,8 @@ function failure(error: unknown): Response {
 }
 
 async function requestPayload(request: Request): Promise<unknown | Response> {
-  const contentLength = request.headers.get("content-length");
-  if (
-    contentLength &&
-    /^\d+$/.test(contentLength) &&
-    Number(contentLength) > AWS_SES_MAX_EVENT_BYTES
-  ) {
-    return json(
+  const tooLarge = () =>
+    json(
       {
         error: {
           code: "provider_event_too_large",
@@ -109,36 +104,50 @@ async function requestPayload(request: Request): Promise<unknown | Response> {
       },
       413,
     );
-  }
-  let raw: string;
-  try {
-    raw = await request.text();
-  } catch {
-    return json(
+  const invalidJson = () =>
+    json(
       { error: { code: "invalid_json", message: "Provide valid JSON." } },
       400,
     );
+
+  const contentLength = request.headers.get("content-length");
+  if (
+    contentLength &&
+    /^\d+$/.test(contentLength) &&
+    Number(contentLength) > AWS_SES_MAX_EVENT_BYTES
+  ) {
+    await request.body?.cancel().catch(() => undefined);
+    return tooLarge();
   }
-  if (!raw || Buffer.byteLength(raw, "utf8") > AWS_SES_MAX_EVENT_BYTES) {
-    return json(
-      {
-        error: {
-          code: raw ? "provider_event_too_large" : "invalid_json",
-          message: raw
-            ? "Provider events must not exceed 512 KiB."
-            : "Provide valid JSON.",
-        },
-      },
-      raw ? 413 : 400,
-    );
+  if (!request.body) {
+    return invalidJson();
+  }
+  const reader = request.body.getReader();
+  const bytes = Buffer.alloc(AWS_SES_MAX_EVENT_BYTES);
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value.byteLength > AWS_SES_MAX_EVENT_BYTES - size) {
+        await reader.cancel().catch(() => undefined);
+        return tooLarge();
+      }
+      bytes.set(value, size);
+      size += value.byteLength;
+    }
+  } catch {
+    return invalidJson();
+  } finally {
+    reader.releaseLock();
+  }
+  if (size === 0) {
+    return invalidJson();
   }
   try {
-    return JSON.parse(raw);
+    return JSON.parse(bytes.subarray(0, size).toString("utf8"));
   } catch {
-    return json(
-      { error: { code: "invalid_json", message: "Provide valid JSON." } },
-      400,
-    );
+    return invalidJson();
   }
 }
 

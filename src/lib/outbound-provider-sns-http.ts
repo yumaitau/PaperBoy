@@ -93,10 +93,16 @@ export async function handleAwsSesSnsRequest(
     });
     if (envelope.Type === "SubscriptionConfirmation") {
       await (dependencies.confirm ?? confirmAwsSnsSubscription)({ envelope });
-      return new Response(null, { status: 204 });
+      return new Response(null, {
+        headers: { "Cache-Control": "no-store" },
+        status: 204,
+      });
     }
     if (envelope.Type !== "Notification") {
-      return new Response(null, { status: 204 });
+      return new Response(null, {
+        headers: { "Cache-Control": "no-store" },
+        status: 204,
+      });
     }
     const ingest =
       dependencies.ingest ??

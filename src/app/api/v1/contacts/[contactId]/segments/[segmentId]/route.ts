@@ -20,7 +20,7 @@ export async function POST(
   context: ContactSegmentRouteContext,
 ) {
   const { contactId, segmentId } = await context.params;
-  return withApiLog(request, dependencies, async (scoped) => handleAddContactToSegmentRequest(request, decodeURIComponent(contactId), segmentId, scoped));
+  return withApiLog(request, dependencies, async (scoped) => handleAddContactToSegmentRequest(request, contactId, segmentId, scoped));
 }
 
 export async function DELETE(
@@ -28,5 +28,5 @@ export async function DELETE(
   context: ContactSegmentRouteContext,
 ) {
   const { contactId, segmentId } = await context.params;
-  return withApiLog(request, dependencies, async (scoped) => handleRemoveContactFromSegmentRequest(request, decodeURIComponent(contactId), segmentId, scoped));
+  return withApiLog(request, dependencies, async (scoped) => handleRemoveContactFromSegmentRequest(request, contactId, segmentId, scoped));
 }

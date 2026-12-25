@@ -132,6 +132,7 @@ function invalidJson(): Response {
 async function boundedCsv(request: Request): Promise<string> {
   const length = request.headers.get("content-length");
   if (length && /^\d+$/.test(length) && Number(length) > MAX_CONTACT_CSV_BYTES) {
+    await request.body?.cancel().catch(() => undefined);
     throw new AudienceError("CSV_TOO_LARGE");
   }
   if (!request.body) return "";
@@ -145,7 +146,7 @@ async function boundedCsv(request: Request): Promise<string> {
       if (result.done) break;
       size += result.value.byteLength;
       if (size > MAX_CONTACT_CSV_BYTES) {
-        await reader.cancel();
+        await reader.cancel().catch(() => undefined);
         throw new AudienceError("CSV_TOO_LARGE");
       }
       value += decoder.decode(result.value, { stream: true });
@@ -156,6 +157,8 @@ async function boundedCsv(request: Request): Promise<string> {
     throw new AudienceError("VALIDATION_ERROR", [
       { field: "csv", message: "Must be valid UTF-8 text." },
     ]);
+  } finally {
+    reader.releaseLock();
   }
 }
 
@@ -263,7 +266,11 @@ export async function handleDeleteContactRequest(request: Request, audienceId: s
 export async function handleImportContactsRequest(request: Request, audienceId: string, dependencies: AudienceHttpDependencies) {
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
-  const contentType = request.headers.get("content-type")?.split(";", 1)[0].trim();
+  const contentType = request.headers
+    .get("content-type")
+    ?.split(";", 1)[0]
+    .trim()
+    .toLowerCase();
   if (contentType !== "text/csv" && contentType !== "application/csv") {
     return json(
       { error: { code: "unsupported_media_type", message: "Send the CSV file as text/csv." } },

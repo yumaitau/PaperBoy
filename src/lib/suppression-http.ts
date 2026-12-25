@@ -189,6 +189,7 @@ async function boundedCsv(request: Request): Promise<string> {
   const length = request.headers.get("content-length");
 
   if (length && /^\d+$/.test(length) && Number(length) > MAX_SUPPRESSION_CSV_BYTES) {
+    await request.body?.cancel().catch(() => undefined);
     throw new SuppressionError("CSV_TOO_LARGE");
   }
 
@@ -205,7 +206,7 @@ async function boundedCsv(request: Request): Promise<string> {
       size += chunk.byteLength;
 
       if (size > MAX_SUPPRESSION_CSV_BYTES) {
-        await reader.cancel();
+        await reader.cancel().catch(() => undefined);
         throw new SuppressionError("CSV_TOO_LARGE");
       }
 
@@ -219,6 +220,8 @@ async function boundedCsv(request: Request): Promise<string> {
     throw new SuppressionError("VALIDATION_ERROR", [
       { field: "csv", message: "Must be valid UTF-8 text." },
     ]);
+  } finally {
+    reader.releaseLock();
   }
 }
 
@@ -333,7 +336,11 @@ export async function handleImportSuppressionsRequest(
 ): Promise<Response> {
   const principal = await dependencies.authenticate(request);
   if (!principal) return unauthorized();
-  const contentType = request.headers.get("content-type")?.split(";", 1)[0].trim();
+  const contentType = request.headers
+    .get("content-type")
+    ?.split(";", 1)[0]
+    .trim()
+    .toLowerCase();
 
   if (contentType !== "text/csv" && contentType !== "application/csv") {
     return json(
