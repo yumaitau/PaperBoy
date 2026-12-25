@@ -227,7 +227,7 @@ async function membershipsForContacts(
   >();
   if (contactIds.length === 0) return result;
 
-  const [segmentRows, topicRows] = await Promise.all([
+  const [segmentRows, topicRows] = await db.batch([
     db
       .select({
         contactId: contactSegments.contactId,
@@ -1578,7 +1578,7 @@ export async function createContactImport(input: {
     const suppressedUnsubscribed = new Set<string>();
     const importEmails = rows.map((row) => row.email.toLowerCase());
     if (importEmails.length > 0) {
-      const [found, suppressed] = await Promise.all([
+      const [found, suppressed] = await db.batch([
         db
           .select({
             email: contacts.email,

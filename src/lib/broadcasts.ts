@@ -1498,9 +1498,38 @@ export async function listBroadcastRecipients(input: {
 
   const messageIds = [...new Set(rows.map((row) => row.messageId).filter((id) => id !== null))] as string[];
   const emails = [...new Set(rows.map((row) => row.email))];
-  const [eventRows, suppressionRows, unsubscribedContactRows] = await Promise.all([
-    messageIds.length > 0
-      ? db
+  let eventRows: Array<{
+    createdAt: Date;
+    data: Record<string, unknown>;
+    messageId: string;
+    type: string;
+  }> = [];
+  let suppressionRows: Array<{ email: string }> = [];
+  let unsubscribedContactRows: Array<{ email: string }> = [];
+  if (emails.length > 0) {
+    const suppressionsQuery = db
+      .select({ email: emailSuppressions.email })
+      .from(emailSuppressions)
+      .where(
+        and(
+          eq(emailSuppressions.orgId, input.orgId),
+          eq(emailSuppressions.reason, "unsubscribed"),
+          inArray(emailSuppressions.email, jsonValues(emails)),
+        ),
+      );
+    const unsubscribedContactsQuery = db
+      .select({ email: contacts.email })
+      .from(contacts)
+      .where(
+        and(
+          eq(contacts.orgId, input.orgId),
+          isNotNull(contacts.unsubscribedAt),
+          inArray(contacts.email, jsonValues(emails)),
+        ),
+      );
+    if (messageIds.length > 0) {
+      [eventRows, suppressionRows, unsubscribedContactRows] = await db.batch([
+        db
           .select({
             createdAt: events.createdAt,
             data: events.data,
@@ -1509,33 +1538,17 @@ export async function listBroadcastRecipients(input: {
           })
           .from(events)
           .where(inArray(events.messageId, jsonValues(messageIds)))
-          .orderBy(asc(events.createdAt), asc(events.sequence))
-      : Promise.resolve([]),
-    emails.length > 0
-      ? db
-          .select({ email: emailSuppressions.email })
-          .from(emailSuppressions)
-          .where(
-            and(
-              eq(emailSuppressions.orgId, input.orgId),
-              eq(emailSuppressions.reason, "unsubscribed"),
-              inArray(emailSuppressions.email, jsonValues(emails)),
-            ),
-          )
-      : Promise.resolve([]),
-    emails.length > 0
-      ? db
-          .select({ email: contacts.email })
-          .from(contacts)
-          .where(
-            and(
-              eq(contacts.orgId, input.orgId),
-              isNotNull(contacts.unsubscribedAt),
-              inArray(contacts.email, jsonValues(emails)),
-            ),
-          )
-      : Promise.resolve([]),
-  ]);
+          .orderBy(asc(events.createdAt), asc(events.sequence)),
+        suppressionsQuery,
+        unsubscribedContactsQuery,
+      ]);
+    } else {
+      [suppressionRows, unsubscribedContactRows] = await db.batch([
+        suppressionsQuery,
+        unsubscribedContactsQuery,
+      ]);
+    }
+  }
 
   const eventsByMessage = new Map<string, Map<string, { createdAt: Date; data: Record<string, unknown> }>>();
   for (const event of eventRows) {

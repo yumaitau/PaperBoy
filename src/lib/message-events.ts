@@ -172,7 +172,7 @@ export async function getMessageDetail(
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
-  const [rows, attachments] = await Promise.all([
+  const [rows, attachments] = await db.batch([
     db
       .select({
         ...statusSelection,
@@ -251,38 +251,33 @@ export async function getMessageDetailWithEvents(input: {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
-  const [message] = await db
-    .select({
-      ...statusSelection,
-      bcc: messages.bcc,
-      cc: messages.cc,
-      clickTrackingEnabled: messages.clickTrackingEnabled,
-      from: messages.from,
-      headers: messages.headers,
-      html: messages.html,
-      openTrackingEnabled: messages.openTrackingEnabled,
-      subject: messages.subject,
-      tags: messages.tags,
-      text: messages.textBody,
-      to: messages.to,
-    })
-    .from(messages)
-    .where(
-      and(
-        eq(messages.id, input.messageId),
-        eq(messages.orgId, input.orgId),
-        input.environment
-          ? eq(messages.environment, input.environment)
-          : undefined,
-      ),
-    )
-    .limit(1);
-
-  if (!message) {
-    throw new MessageStatusError("MESSAGE_NOT_FOUND");
-  }
-
-  const [attachments, eventRows] = await Promise.all([
+  const [[message], attachments, eventRows] = await db.batch([
+    db
+      .select({
+        ...statusSelection,
+        bcc: messages.bcc,
+        cc: messages.cc,
+        clickTrackingEnabled: messages.clickTrackingEnabled,
+        from: messages.from,
+        headers: messages.headers,
+        html: messages.html,
+        openTrackingEnabled: messages.openTrackingEnabled,
+        subject: messages.subject,
+        tags: messages.tags,
+        text: messages.textBody,
+        to: messages.to,
+      })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.id, input.messageId),
+          eq(messages.orgId, input.orgId),
+          input.environment
+            ? eq(messages.environment, input.environment)
+            : undefined,
+        ),
+      )
+      .limit(1),
     db
       .select({
         contentId: messageAttachments.contentId,
@@ -293,14 +288,18 @@ export async function getMessageDetailWithEvents(input: {
         size: messageAttachments.byteSize,
       })
       .from(messageAttachments)
-      .where(eq(messageAttachments.messageId, message.id))
+      .where(eq(messageAttachments.messageId, input.messageId))
       .orderBy(asc(messageAttachments.position)),
     db
       .select()
       .from(events)
-      .where(eq(events.messageId, message.id))
+      .where(eq(events.messageId, input.messageId))
       .orderBy(asc(events.createdAt), asc(events.sequence)),
   ]);
+
+  if (!message) {
+    throw new MessageStatusError("MESSAGE_NOT_FOUND");
+  }
 
   const delivery = statusRecordFromRow(message);
   return {
@@ -344,28 +343,41 @@ export async function recordMessageEvent(input: {
 }): Promise<MessageEventRecord> {
   const isTrackingEvent =
     input.type === "opened" || input.type === "clicked";
-  const findExistingTrackingEvent = async () => {
-    const [row] = await db
+  const existingTrackingEventQuery = () =>
+    db
       .select()
       .from(events)
       .where(
         and(eq(events.messageId, input.messageId), eq(events.type, input.type)),
       )
       .limit(1);
+  const findExistingTrackingEvent = async () => {
+    const [row] = await existingTrackingEventQuery();
     return row ? eventFromRow(row) : null;
   };
+  const messageQuery = db
+    .select({
+      clickTrackingEnabled: messages.clickTrackingEnabled,
+      openTrackingEnabled: messages.openTrackingEnabled,
+    })
+    .from(messages)
+    .where(eq(messages.id, input.messageId))
+    .limit(1);
 
-  const [[message], existingTrackingEvent] = await Promise.all([
-    db
-      .select({
-        clickTrackingEnabled: messages.clickTrackingEnabled,
-        openTrackingEnabled: messages.openTrackingEnabled,
-      })
-      .from(messages)
-      .where(eq(messages.id, input.messageId))
-      .limit(1),
-    isTrackingEvent ? findExistingTrackingEvent() : Promise.resolve(null),
-  ]);
+  let message:
+    | { clickTrackingEnabled: boolean; openTrackingEnabled: boolean }
+    | undefined;
+  let existingTrackingEvent: MessageEventRecord | null = null;
+  if (isTrackingEvent) {
+    const [[foundMessage], [existingRow]] = await db.batch([
+      messageQuery,
+      existingTrackingEventQuery(),
+    ]);
+    message = foundMessage;
+    existingTrackingEvent = existingRow ? eventFromRow(existingRow) : null;
+  } else {
+    [message] = await messageQuery;
+  }
 
   if (!message) {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");

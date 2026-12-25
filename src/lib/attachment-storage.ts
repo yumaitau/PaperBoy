@@ -206,14 +206,22 @@ export function createLocalAttachmentStore(
       } catch {
         throw new AttachmentStorageError("READ_FAILED");
       }
+      if (!info.isFile()) {
+        throw new AttachmentStorageError("READ_FAILED");
+      }
       if (info.size > MAX_STORED_ATTACHMENT_BYTES) {
         throw new AttachmentStorageError("INTEGRITY_FAILED");
       }
+      let bytes: Buffer;
       try {
-        return await readFile(path);
+        bytes = await readFile(path);
       } catch {
         throw new AttachmentStorageError("READ_FAILED");
       }
+      if (bytes.length > MAX_STORED_ATTACHMENT_BYTES) {
+        throw new AttachmentStorageError("INTEGRITY_FAILED");
+      }
+      return bytes;
     },
   };
 }
@@ -294,11 +302,16 @@ export function createR2AttachmentStore(
         throw new AttachmentStorageError("INTEGRITY_FAILED");
       }
 
+      let bytes: Buffer;
       try {
-        return Buffer.from(await object.arrayBuffer());
+        bytes = Buffer.from(await object.arrayBuffer());
       } catch {
         throw new AttachmentStorageError("READ_FAILED");
       }
+      if (bytes.length > MAX_STORED_ATTACHMENT_BYTES) {
+        throw new AttachmentStorageError("INTEGRITY_FAILED");
+      }
+      return bytes;
     },
   };
 }

@@ -119,9 +119,55 @@ export const DOH_ENDPOINT = "https://cloudflare-dns.com/dns-query";
 const DOH_TIMEOUT_MS = 5_000;
 const DNS_TYPE_A = 1;
 const DNS_TYPE_AAAA = 28;
+const MAX_DOH_RESPONSE_BYTES = 256 * 1024;
 
 type DohAnswer = { data?: unknown; type?: unknown };
 type DohResponse = { Answer?: DohAnswer[]; Status?: unknown };
+
+async function readBoundedDohJson(response: Response): Promise<unknown> {
+  const contentLength = Number(response.headers.get("content-length"));
+  if (
+    Number.isFinite(contentLength) &&
+    contentLength > MAX_DOH_RESPONSE_BYTES
+  ) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error("DNS-over-HTTPS response exceeded size limit.");
+  }
+
+  if (!response.body) {
+    const text = await response.text();
+    if (new TextEncoder().encode(text).byteLength > MAX_DOH_RESPONSE_BYTES) {
+      throw new Error("DNS-over-HTTPS response exceeded size limit.");
+    }
+    return JSON.parse(text) as unknown;
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_DOH_RESPONSE_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error("DNS-over-HTTPS response exceeded size limit.");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const combined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return JSON.parse(new TextDecoder().decode(combined)) as unknown;
+}
 
 /**
  * Resolve a host with DNS-over-HTTPS (Cloudflare dns-json, A and AAAA).
@@ -141,13 +187,14 @@ export function createDohResolver(
     url.searchParams.set("type", type);
     const response = await (options.fetch ?? fetch)(url.toString(), {
       headers: { accept: "application/dns-json" },
+      redirect: "error",
       signal: AbortSignal.timeout(options.timeoutMs ?? DOH_TIMEOUT_MS),
     });
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);
       throw new Error(`DNS-over-HTTPS lookup failed with HTTP ${response.status}.`);
     }
-    const rawBody: unknown = await response.json();
+    const rawBody: unknown = await readBoundedDohJson(response);
     const body =
       rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
         ? (rawBody as DohResponse)

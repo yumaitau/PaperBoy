@@ -398,7 +398,7 @@ export async function reconcilePendingJobs(
   // will be picked up by a subsequent reconcile, avoiding duplicate hints.
   const horizon = new Date(now.getTime() + 2 * 60_000);
   const limit = reconcileLimit(environment);
-  const [messageRows, broadcastRows, webhookRows] = await Promise.all([
+  const [messageRows, broadcastRows, webhookRows] = await db.batch([
     db
       .select({
         attemptCount: messages.attemptCount,

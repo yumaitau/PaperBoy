@@ -28,8 +28,10 @@ test("CSV export neutralizes formula-leading text but keeps numbers", () => {
 test("webhook URLs cannot target private, loopback, or reserved networks", () => {
   for (const address of [
     "127.0.0.1", "10.0.0.5", "172.20.1.1", "192.168.0.1", "169.254.169.254",
-    "100.64.1.1", "0.0.0.0", "::1", "fd00::1", "fe80::1", "::ffff:10.0.0.1", "64:ff9b::a00:1",
+    "100.64.1.1", "0.0.0.0", "198.51.100.1", "203.0.113.1",
+    "::1", "fd00::1", "fe80::1", "::ffff:10.0.0.1", "64:ff9b::a00:1",
     "::ffff:0:10.0.0.1", "64:ff9b:1::8.8.8.8", "100::1", "fec0::1",
+    "2002:0a00:0001::1", "2001::1", "2001:2::1", "2001:10::1", "2001:20::1",
   ]) {
     assert.equal(isNonPublicAddress(address), true, address);
   }
@@ -39,7 +41,9 @@ test("webhook URLs cannot target private, loopback, or reserved networks", () =>
   for (const url of [
     "https://10.0.0.5:8443/admin",
     "https://2130706433/",
+    "https://203.0.113.1/",
     "https://[::ffff:127.0.0.1]/",
+    "https://[2002:0a00:0001::1]/",
     "https://localhost/",
     `https://hooks.example.com/${"ü".repeat(700)}`,
   ]) {

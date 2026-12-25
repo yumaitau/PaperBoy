@@ -646,8 +646,9 @@ export async function replayWebhookEvent(input: {
     eq(webhookDeliveries.orgId, input.orgId),
     eq(webhookDeliveries.endpointId, input.webhookId),
   );
-  // The `status <> 'sending'` guard replaces the row lock: a delivery a worker
-  // holds right now is never requeued underneath it.
+  // The `status <> 'sending'` and enabled-endpoint guards replace row locks:
+  // a delivery a worker holds right now is never requeued underneath it, and
+  // a concurrently disabled or deleted endpoint cannot be replayed.
   const [requeued] = await db
     .update(webhookDeliveries)
     .set({
@@ -665,7 +666,24 @@ export async function replayWebhookEvent(input: {
       url: endpoint.url,
       workerId: null,
     })
-    .where(and(scoped, ne(webhookDeliveries.status, "sending")))
+    .where(
+      and(
+        scoped,
+        ne(webhookDeliveries.status, "sending"),
+        exists(
+          db
+            .select({ one: sql`1` })
+            .from(webhookEndpoints)
+            .where(
+              and(
+                eq(webhookEndpoints.id, input.webhookId),
+                eq(webhookEndpoints.orgId, input.orgId),
+                eq(webhookEndpoints.enabled, true),
+              ),
+            ),
+        ),
+      ),
+    )
     .returning({
       ...deliverySelection,
       eventId: webhookDeliveries.eventId,
@@ -673,11 +691,29 @@ export async function replayWebhookEvent(input: {
     });
 
   if (!requeued) {
-    const [existing] = await db
-      .select({ id: webhookDeliveries.id })
-      .from(webhookDeliveries)
-      .where(scoped)
-      .limit(1);
+    const [[currentEndpoint], [existing]] = await db.batch([
+      db
+        .select({ enabled: webhookEndpoints.enabled })
+        .from(webhookEndpoints)
+        .where(
+          and(
+            eq(webhookEndpoints.id, input.webhookId),
+            eq(webhookEndpoints.orgId, input.orgId),
+          ),
+        )
+        .limit(1),
+      db
+        .select({ id: webhookDeliveries.id })
+        .from(webhookDeliveries)
+        .where(scoped)
+        .limit(1),
+    ]);
+    if (!currentEndpoint) {
+      throw new WebhookError("WEBHOOK_NOT_FOUND");
+    }
+    if (!currentEndpoint.enabled) {
+      throw new WebhookError("ENDPOINT_DISABLED");
+    }
     throw new WebhookError(existing ? "EVENT_IN_PROGRESS" : "EVENT_NOT_FOUND");
   }
 

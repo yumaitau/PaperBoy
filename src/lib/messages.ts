@@ -387,8 +387,7 @@ async function readBroadcastLease(
   return { kind: "available" };
 }
 
-async function readRecipientSuppressions(orgId: string, normalized: string[]) {
-  if (normalized.length === 0) return [];
+function recipientSuppressionsQuery(orgId: string, normalized: string[]) {
   return db
     .select({
       email: emailSuppressions.email,
@@ -401,6 +400,11 @@ async function readRecipientSuppressions(orgId: string, normalized: string[]) {
         inArray(emailSuppressions.email, jsonValues(normalized)),
       ),
     );
+}
+
+async function readRecipientSuppressions(orgId: string, normalized: string[]) {
+  if (normalized.length === 0) return [];
+  return recipientSuppressionsQuery(orgId, normalized);
 }
 
 /**
@@ -448,24 +452,42 @@ async function persistQueuedMessage(input: {
     orgId: principal.orgId,
   });
   await window.precheck();
-  const [suppressions, orgRows, domainRows] = await Promise.all([
-    readRecipientSuppressions(principal.orgId, input.normalizedRecipients),
-    db
-      .select({ openTrackingEnabled: orgs.openTrackingEnabled })
-      .from(orgs)
-      .where(eq(orgs.id, principal.orgId))
-      .limit(1),
-    input.domain.domainId
-      ? db
-          .select({
-            clickTrackingSubdomain: domains.clickTrackingSubdomain,
-            enabled: domains.clickTrackingEnabled,
-          })
-          .from(domains)
-          .where(eq(domains.id, input.domain.domainId))
-          .limit(1)
-      : Promise.resolve([]),
-  ]);
+  const orgQuery = db
+    .select({ openTrackingEnabled: orgs.openTrackingEnabled })
+    .from(orgs)
+    .where(eq(orgs.id, principal.orgId))
+    .limit(1);
+  const suppressionQuery =
+    input.normalizedRecipients.length > 0
+      ? recipientSuppressionsQuery(principal.orgId, input.normalizedRecipients)
+      : null;
+  const domainQuery = input.domain.domainId
+    ? db
+        .select({
+          clickTrackingSubdomain: domains.clickTrackingSubdomain,
+          enabled: domains.clickTrackingEnabled,
+        })
+        .from(domains)
+        .where(eq(domains.id, input.domain.domainId))
+        .limit(1)
+    : null;
+
+  let suppressions: Awaited<ReturnType<typeof recipientSuppressionsQuery>> = [];
+  let orgRows: Awaited<typeof orgQuery>;
+  let domainRows: Awaited<NonNullable<typeof domainQuery>> = [];
+  if (suppressionQuery && domainQuery) {
+    [suppressions, orgRows, domainRows] = await db.batch([
+      suppressionQuery,
+      orgQuery,
+      domainQuery,
+    ]);
+  } else if (suppressionQuery) {
+    [suppressions, orgRows] = await db.batch([suppressionQuery, orgQuery]);
+  } else if (domainQuery) {
+    [orgRows, domainRows] = await db.batch([orgQuery, domainQuery]);
+  } else {
+    orgRows = await orgQuery;
+  }
   requireRecipientsNotSuppressed(recipients, suppressions);
 
   const [organization] = orgRows;

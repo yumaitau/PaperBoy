@@ -656,7 +656,7 @@ export async function authorizeSendingDomain(
     };
   }
 
-  const [[organization], [domain]] = await Promise.all([
+  const [[organization], [domain]] = await db.batch([
     db
       .select({ provider: orgs.outboundProvider })
       .from(orgs)

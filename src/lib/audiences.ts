@@ -473,32 +473,37 @@ export async function importContacts(input: {
   const now = input.now ?? new Date();
 
   await readAudience(input);
-  const [existing, suppressedRows] = await Promise.all([
-    db
-      .select(contactSelection)
-      .from(contacts)
-      .where(
-        and(
-          eq(contacts.audienceId, input.audienceId),
-          eq(contacts.orgId, input.orgId),
-        ),
+  const existingQuery = db
+    .select(contactSelection)
+    .from(contacts)
+    .where(
+      and(
+        eq(contacts.audienceId, input.audienceId),
+        eq(contacts.orgId, input.orgId),
       ),
-    parsed.rows.length > 0
-      ? db
-          .select({ email: emailSuppressions.email })
-          .from(emailSuppressions)
-          .where(
-            and(
-              eq(emailSuppressions.orgId, input.orgId),
-              eq(emailSuppressions.reason, "unsubscribed"),
-              inArray(
-                emailSuppressions.email,
-                jsonValues(parsed.rows.map((row) => row.email)),
-              ),
+    );
+  let existing: Awaited<typeof existingQuery>;
+  let suppressedRows: Array<{ email: string }> = [];
+  if (parsed.rows.length > 0) {
+    [existing, suppressedRows] = await db.batch([
+      existingQuery,
+      db
+        .select({ email: emailSuppressions.email })
+        .from(emailSuppressions)
+        .where(
+          and(
+            eq(emailSuppressions.orgId, input.orgId),
+            eq(emailSuppressions.reason, "unsubscribed"),
+            inArray(
+              emailSuppressions.email,
+              jsonValues(parsed.rows.map((row) => row.email)),
             ),
-          )
-      : Promise.resolve([]),
-  ]);
+          ),
+        ),
+    ]);
+  } else {
+    existing = await existingQuery;
+  }
   const existingByEmail = new Map(existing.map((contact) => [contact.email, contact]));
   const suppressedUnsubscribed = new Set(suppressedRows.map((row) => row.email));
 

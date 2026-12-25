@@ -170,10 +170,21 @@ export async function rejection(promise: Promise<unknown>): Promise<unknown> {
 }
 
 
+function isMutatingBatch(
+  statements: Parameters<Database["batch"]>[0],
+): boolean {
+  return statements.some((statement) => {
+    const query = statement as { toSQL?: () => { sql: string } };
+    if (typeof query.toSQL !== "function") return true;
+    return !/^\s*select\b/i.test(query.toSQL().sql);
+  });
+}
+
 /**
  * Install a database proxy that runs `before` once, immediately before the next
- * `db.batch(...)`. D1 has no row locks, so this is how tests reproduce a
- * concurrent writer committing between a read-check and the guarded batch.
+ * mutating `db.batch(...)`. D1 has no row locks, so this is how tests reproduce
+ * a concurrent writer committing between a read-check and the guarded write
+ * batch (skipping read-only `SELECT` batches).
  */
 export function interleaveBeforeNextBatch(
   local: LocalDatabase,
@@ -184,7 +195,7 @@ export function interleaveBeforeNextBatch(
     get(target, property, receiver) {
       if (property === "batch") {
         return async (statements: Parameters<Database["batch"]>[0]) => {
-          if (pending) {
+          if (pending && isMutatingBatch(statements)) {
             pending = false;
             await before();
           }

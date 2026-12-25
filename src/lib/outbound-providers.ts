@@ -282,7 +282,7 @@ async function readSettings(input: {
   environment?: Readonly<Record<string, string | undefined>>;
   orgId: string;
 }): Promise<OutboundProviderSettings> {
-  const [[organization], domainRows] = await Promise.all([
+  const [[organization], domainRows] = await db.batch([
     db
       .select({
         defaultProvider: orgs.outboundProvider,

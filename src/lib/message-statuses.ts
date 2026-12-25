@@ -238,7 +238,7 @@ async function listRows(
     .limit(boundedLimit(limit));
 }
 
-async function listOverviewRows(
+function overviewRowsQuery(
   orgId: string,
   limit?: number,
   filters: MessageDeliveryStatusFilters & {
@@ -257,20 +257,19 @@ async function listOverviewRows(
     .offset(boundedOffset(filters.offset));
 }
 
-async function countMatchingRows(
+function matchingCountQuery(
   orgId: string,
   filters: MessageDeliveryStatusFilters & {
     environment?: "live" | "test";
   } = {},
 ) {
-  const [row] = await db
+  return db
     .select({ count: count() })
     .from(messages)
     .where(messageFilters(orgId, filters.environment, filters));
-  return Number(row?.count ?? 0);
 }
 
-async function countRows(orgId: string) {
+function statusCountsQuery(orgId: string) {
   return db
     .select({ count: count(), status: messages.status })
     .from(messages)
@@ -347,11 +346,22 @@ export async function getMessageDeliveryOverview(input: {
   total: number;
 }> {
   await requireMessageRead(input);
-  const [rows, groupedCounts, total] = await Promise.all([
-    listOverviewRows(input.orgId, input.limit, input),
-    input.includeCounts === false ? Promise.resolve([]) : countRows(input.orgId),
-    countMatchingRows(input.orgId, input),
-  ]);
+  let rows: Awaited<ReturnType<typeof overviewRowsQuery>>;
+  let groupedCounts: Awaited<ReturnType<typeof statusCountsQuery>> = [];
+  let totalRows: Awaited<ReturnType<typeof matchingCountQuery>>;
+  if (input.includeCounts === false) {
+    [rows, totalRows] = await db.batch([
+      overviewRowsQuery(input.orgId, input.limit, input),
+      matchingCountQuery(input.orgId, input),
+    ]);
+  } else {
+    [rows, groupedCounts, totalRows] = await db.batch([
+      overviewRowsQuery(input.orgId, input.limit, input),
+      statusCountsQuery(input.orgId),
+      matchingCountQuery(input.orgId, input),
+    ]);
+  }
+  const total = Number(totalRows[0]?.count ?? 0);
   const counts: MessageDeliveryCounts = {
     cancelled: 0,
     failed: 0,

@@ -219,7 +219,7 @@ function ipv4Octets(address: string): number[] | null {
   return octets.every((octet) => octet >= 0 && octet <= 255) ? octets : null;
 }
 
-function isNonPublicIpv4([a, b]: number[]): boolean {
+function isNonPublicIpv4([a, b, c]: number[]): boolean {
   return (
     a === 0 ||
     a === 10 ||
@@ -230,6 +230,9 @@ function isNonPublicIpv4([a, b]: number[]): boolean {
     (a === 192 && b === 0) ||
     (a === 192 && b === 168) ||
     (a === 198 && (b === 18 || b === 19)) ||
+    // 198.51.100.0/24 (TEST-NET-2) and 203.0.113.0/24 (TEST-NET-3), RFC 5737
+    (a === 198 && b === 51 && c === 100) ||
+    (a === 203 && b === 0 && c === 113) ||
     a >= 224
   );
 }
@@ -293,7 +296,16 @@ export function isNonPublicAddress(address: string): boolean {
     // fec0::/10 (deprecated site-local)
     (g[0] & 0xffc0) === 0xfec0 ||
     (g[0] & 0xff00) === 0xff00 ||
-    (g[0] === 0x2001 && g[1] === 0x0db8)
+    // 2001::/32 (Teredo, RFC 4380)
+    (g[0] === 0x2001 && g[1] === 0x0000) ||
+    // 2001:2::/48 (benchmarking, RFC 5180)
+    (g[0] === 0x2001 && g[1] === 0x0002 && g[2] === 0) ||
+    // 2001:10::/28 (ORCHID) and 2001:20::/28 (ORCHIDv2)
+    (g[0] === 0x2001 && ((g[1] & 0xfff0) === 0x0010 || (g[1] & 0xfff0) === 0x0020)) ||
+    // 2001:db8::/32 (documentation, RFC 3849)
+    (g[0] === 0x2001 && g[1] === 0x0db8) ||
+    // 2002::/16 (deprecated 6to4, RFC 7526 — embeds IPv4)
+    g[0] === 0x2002
   );
 }
 
