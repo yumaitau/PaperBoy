@@ -288,3 +288,65 @@ test("TypeScript SDK enforces timeoutMs, caller AbortSignal, response size bound
       error.status === 0,
   );
 });
+
+test("TypeScript SDK enforces streaming response size bounds without Content-Length and rejects non-plain payloads", async () => {
+  let streamCancelled = false;
+  const encoder = new TextEncoder();
+  const client = new PaperBoy({
+    apiKey: "pb_test_ok",
+    baseUrl: "https://paperboy.test",
+    fetch: async (url) => {
+      if (url.endsWith("/api/v1/emails/chunked-too-big")) {
+        let pulls = 0;
+        const chunk = new Uint8Array(2 * 1024 * 1024);
+        return {
+          body: new ReadableStream({
+            cancel() {
+              streamCancelled = true;
+            },
+            pull(controller) {
+              pulls += 1;
+              if (pulls <= 15) controller.enqueue(chunk);
+              else controller.close();
+            },
+          }),
+          headers: new Headers(),
+          ok: true,
+          status: 200,
+          text: async () => {
+            throw new Error("should stream instead of calling text()");
+          },
+        };
+      }
+      return {
+        body: new ReadableStream({
+          start(controller) {
+            controller.enqueue(encoder.encode('{"id":"'));
+            controller.enqueue(encoder.encode(`${messageId}"}`));
+            controller.close();
+          },
+        }),
+        headers: new Headers(),
+        ok: true,
+        status: 200,
+        text: async () => {
+          throw new Error("should stream instead of calling text()");
+        },
+      };
+    },
+  });
+
+  assert.throws(() => client.send(new Date()), TypeError);
+
+  const ok = await client.get("chunked-ok");
+  assert.equal(ok.id, messageId);
+
+  await assert.rejects(
+    () => client.get("chunked-too-big"),
+    (error) =>
+      error instanceof PaperBoyError &&
+      error.code === "response_too_large" &&
+      error.status === 200,
+  );
+  assert.equal(streamCancelled, true);
+});

@@ -358,6 +358,28 @@ func TestParseAndBodyHardening(t *testing.T) {
 	if _, _, err := ParseArgs([]string{"-e", "https://user:pass@example.com", "templates", "list"}); err == nil {
 		t.Fatal("expected error for endpoint with userinfo")
 	}
+	if _, _, err := ParseArgs([]string{"-e", "https://:443", "templates", "list"}); err == nil {
+		t.Fatal("expected error for endpoint with empty hostname")
+	}
+	if _, _, err := ParseArgs([]string{"-e", " https://example.com", "templates", "list"}); err == nil {
+		t.Fatal("expected error for padded endpoint")
+	}
+	if _, _, err := ParseArgs([]string{"-e", "https://example.com\r\n", "templates", "list"}); err == nil {
+		t.Fatal("expected error for endpoint with control characters")
+	}
+
+	// Explicit --compact boolean values are parsed and validated.
+	cfgFalse, _ := mustParse(t, []string{"--compact=false", "templates", "list"})
+	if cfgFalse.Compact {
+		t.Fatal("expected --compact=false to leave Compact=false")
+	}
+	cfgTrue, _ := mustParse(t, []string{"--compact=true", "templates", "list"})
+	if !cfgTrue.Compact {
+		t.Fatal("expected --compact=true to set Compact=true")
+	}
+	if _, _, err := ParseArgs([]string{"--compact=maybe", "templates", "list"}); err == nil {
+		t.Fatal("expected error for invalid --compact boolean value")
+	}
 
 	// Huge --timeout values are bounded to prevent time.Duration overflow.
 	if _, _, err := ParseArgs([]string{"--timeout", "999999999999", "templates", "list"}); err == nil {

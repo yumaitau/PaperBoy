@@ -41,8 +41,14 @@ export type JobMessage =
   | ({ kind: "broadcast" } & BroadcastJobData)
   | ({ kind: "webhook" } & WebhookJobData);
 
+export type JobQueueBatchItem = {
+  body: JobMessage;
+  delaySeconds?: number;
+};
+
 export type JobQueueProducer = {
   send(body: JobMessage, options?: { delaySeconds?: number }): Promise<void>;
+  sendBatch?(messages: JobQueueBatchItem[]): Promise<void>;
 };
 
 const UUID_PATTERN =
@@ -50,6 +56,8 @@ const UUID_PATTERN =
 const DEFAULT_RECONCILE_LIMIT = 250;
 /** Cloudflare Queues caps delaySeconds at 24 hours. */
 export const MAX_QUEUE_DELAY_SECONDS = 24 * 60 * 60;
+/** Cloudflare Queues caps sendBatch at 100 messages per call. */
+const MAX_QUEUE_SEND_BATCH = 100;
 
 let installedProducer: JobQueueProducer | null = null;
 
@@ -67,6 +75,13 @@ function bindingProducer(): JobQueueProducer | null {
     send: async (body, options) => {
       await queue.send(body, options);
     },
+    ...(typeof queue.sendBatch === "function"
+      ? {
+          sendBatch: async (messages: JobQueueBatchItem[]) => {
+            await queue.sendBatch(messages);
+          },
+        }
+      : {}),
   };
 }
 
@@ -123,6 +138,46 @@ async function dispatch(body: JobMessage, runAt: Date): Promise<void> {
   const delaySeconds = queueDelaySeconds(runAt);
   if (delaySeconds === null) return; // Beyond 24 h: the cron reconcile dispatches it later.
   await queue.send(body, delaySeconds > 0 ? { delaySeconds } : undefined);
+}
+
+async function dispatchBatch(
+  entries: ReadonlyArray<{ body: JobMessage; runAt: Date }>,
+  now = new Date(),
+): Promise<void> {
+  if (entries.length === 0) return;
+  const queue = producer();
+  if (!queue) {
+    throw new Error("PaperBoy job queue binding `JOBS` is unavailable.");
+  }
+  const pending: JobQueueBatchItem[] = [];
+  for (const entry of entries) {
+    const delaySeconds = queueDelaySeconds(entry.runAt, now);
+    if (delaySeconds === null) continue; // Beyond 24 h: the cron reconcile dispatches it later.
+    pending.push(
+      delaySeconds > 0
+        ? { body: entry.body, delaySeconds }
+        : { body: entry.body },
+    );
+  }
+  if (pending.length === 0) return;
+
+  for (let i = 0; i < pending.length; i += MAX_QUEUE_SEND_BATCH) {
+    const chunk = pending.slice(i, i + MAX_QUEUE_SEND_BATCH);
+    if (queue.sendBatch) {
+      await queue.sendBatch(chunk);
+    } else {
+      await Promise.all(
+        chunk.map((item) =>
+          queue.send(
+            item.body,
+            item.delaySeconds !== undefined
+              ? { delaySeconds: item.delaySeconds }
+              : undefined,
+          ),
+        ),
+      );
+    }
+  }
 }
 
 export async function enqueueMessageJob(input: {
@@ -292,14 +347,14 @@ export function requestEventWebhookJobs(eventIds: readonly string[]): void {
             inArray(webhookDeliveries.eventId, jsonValues(uniqueIds)),
           ),
         );
-      await Promise.all(
-        rows.map((row) =>
-          enqueueWebhookJob({
-            attemptCount: row.attemptCount,
-            deliveryId: row.id,
+      await dispatchBatch(
+        rows.map((row) => {
+          requireUuid(row.id, "Webhook delivery ID");
+          return {
+            body: { deliveryId: row.id, kind: "webhook" as const },
             runAt: row.nextAttemptAt,
-          }),
-        ),
+          };
+        }),
       );
     })().catch(() => {
       console.error(
@@ -485,38 +540,46 @@ export async function reconcilePendingJobs(
       .limit(limit),
   ]);
 
-  await Promise.all([
-    ...messageRows.map((message) =>
-      enqueueMessageJob({
-        attemptCount: message.attemptCount,
-        messageId: message.id,
-        runAt:
-          message.status === "sending" && message.leaseExpiresAt
-            ? message.leaseExpiresAt
-            : message.nextAttemptAt,
+  await dispatchBatch(
+    [
+      ...messageRows.map((message) => {
+        requireUuid(message.id, "Message ID");
+        return {
+          body: { kind: "message" as const, messageId: message.id },
+          runAt:
+            message.status === "sending" && message.leaseExpiresAt
+              ? message.leaseExpiresAt
+              : message.nextAttemptAt,
+        };
       }),
-    ),
-    ...broadcastRows.map((broadcast) =>
-      enqueueBroadcastJob({
-        broadcastId: broadcast.id,
-        orgId: broadcast.orgId,
-        runAt:
-          broadcast.status === "scheduled" && broadcast.scheduledFor
-            ? broadcast.scheduledFor
-            : now,
+      ...broadcastRows.map((broadcast) => {
+        requireUuid(broadcast.id, "Broadcast ID");
+        requireUuid(broadcast.orgId, "Organization ID");
+        return {
+          body: {
+            broadcastId: broadcast.id,
+            kind: "broadcast" as const,
+            orgId: broadcast.orgId,
+          },
+          runAt:
+            broadcast.status === "scheduled" && broadcast.scheduledFor
+              ? broadcast.scheduledFor
+              : now,
+        };
       }),
-    ),
-    ...webhookRows.map((delivery) =>
-      enqueueWebhookJob({
-        attemptCount: delivery.attemptCount,
-        deliveryId: delivery.id,
-        runAt:
-          delivery.status === "sending" && delivery.leaseExpiresAt
-            ? delivery.leaseExpiresAt
-            : delivery.nextAttemptAt,
+      ...webhookRows.map((delivery) => {
+        requireUuid(delivery.id, "Webhook delivery ID");
+        return {
+          body: { deliveryId: delivery.id, kind: "webhook" as const },
+          runAt:
+            delivery.status === "sending" && delivery.leaseExpiresAt
+              ? delivery.leaseExpiresAt
+              : delivery.nextAttemptAt,
+        };
       }),
-    ),
-  ]);
+    ],
+    now,
+  );
 
   return {
     broadcasts: broadcastRows.length,

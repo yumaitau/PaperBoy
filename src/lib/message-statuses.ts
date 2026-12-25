@@ -81,15 +81,8 @@ type StatusRow = Pick<
 type OverviewRow = StatusRow &
   Pick<typeof messages.$inferSelect, "from" | "subject" | "to">;
 
-export async function requireMessageRead(input: {
-  actorUserId: string | null;
-  orgId: string;
-}): Promise<void> {
-  if (!input.actorUserId) {
-    throw new MessageStatusError("MEMBERSHIP_REQUIRED");
-  }
-
-  const [membership] = await db
+function membershipQuery(input: { actorUserId: string; orgId: string }) {
+  return db
     .select({ role: orgMembers.role })
     .from(orgMembers)
     .where(
@@ -99,12 +92,29 @@ export async function requireMessageRead(input: {
       ),
     )
     .limit(1);
+}
 
+function assertMessageRead(membership: { role: string } | undefined): void {
   if (!membership || !isOrgRole(membership.role)) {
     throw new MessageStatusError("MEMBERSHIP_REQUIRED");
   }
 
   requirePermission(membership.role, "messages.read");
+}
+
+export async function requireMessageRead(input: {
+  actorUserId: string | null;
+  orgId: string;
+}): Promise<void> {
+  if (!input.actorUserId) {
+    throw new MessageStatusError("MEMBERSHIP_REQUIRED");
+  }
+
+  const [membership] = await membershipQuery({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+  });
+  assertMessageRead(membership);
 }
 
 function overviewFromRow(row: OverviewRow): MessageDeliveryOverviewRecord {
@@ -224,7 +234,7 @@ function boundedOffset(offset: number | undefined): number {
     : 0;
 }
 
-async function listRows(
+function listRowsQuery(
   orgId: string,
   limit?: number,
   environment?: "live" | "test",
@@ -287,10 +297,15 @@ export async function listMessageDeliveryStatuses(input: {
   orgId: string;
   status?: MessageDeliveryStatusRecord["status"];
 }): Promise<MessageDeliveryStatusRecord[]> {
-  await requireMessageRead(input);
-  return (
-    await listRows(input.orgId, input.limit, input.environment, input)
-  ).map(recordFromRow);
+  if (!input.actorUserId) {
+    throw new MessageStatusError("MEMBERSHIP_REQUIRED");
+  }
+  const [[membership], rows] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    listRowsQuery(input.orgId, input.limit, input.environment, input),
+  ]);
+  assertMessageRead(membership);
+  return rows.map(recordFromRow);
 }
 
 export async function getMessageDeliveryStatus(input: {
@@ -299,25 +314,31 @@ export async function getMessageDeliveryStatus(input: {
   messageId: string;
   orgId: string;
 }): Promise<MessageDeliveryStatusRecord> {
-  await requireMessageRead(input);
-
+  if (!input.actorUserId) {
+    throw new MessageStatusError("MEMBERSHIP_REQUIRED");
+  }
   if (!MESSAGE_ID_PATTERN.test(input.messageId)) {
+    await requireMessageRead(input);
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
-  const [row] = await db
-    .select(statusSelection)
-    .from(messages)
-    .where(
-      and(
-        eq(messages.id, input.messageId),
-        eq(messages.orgId, input.orgId),
-        input.environment
-          ? eq(messages.environment, input.environment)
-          : undefined,
-      ),
-    )
-    .limit(1);
+  const [[membership], [row]] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    db
+      .select(statusSelection)
+      .from(messages)
+      .where(
+        and(
+          eq(messages.id, input.messageId),
+          eq(messages.orgId, input.orgId),
+          input.environment
+            ? eq(messages.environment, input.environment)
+            : undefined,
+        ),
+      )
+      .limit(1),
+  ]);
+  assertMessageRead(membership);
 
   if (!row) {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
@@ -345,22 +366,28 @@ export async function getMessageDeliveryOverview(input: {
   messages: MessageDeliveryOverviewRecord[];
   total: number;
 }> {
-  await requireMessageRead(input);
+  if (!input.actorUserId) {
+    throw new MessageStatusError("MEMBERSHIP_REQUIRED");
+  }
+  let membership: { role: string } | undefined;
   let rows: Awaited<ReturnType<typeof overviewRowsQuery>>;
   let groupedCounts: Awaited<ReturnType<typeof statusCountsQuery>> = [];
   let totalRows: Awaited<ReturnType<typeof matchingCountQuery>>;
   if (input.includeCounts === false) {
-    [rows, totalRows] = await db.batch([
+    [[membership], rows, totalRows] = await db.batch([
+      membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
       overviewRowsQuery(input.orgId, input.limit, input),
       matchingCountQuery(input.orgId, input),
     ]);
   } else {
-    [rows, groupedCounts, totalRows] = await db.batch([
+    [[membership], rows, groupedCounts, totalRows] = await db.batch([
+      membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
       overviewRowsQuery(input.orgId, input.limit, input),
       statusCountsQuery(input.orgId),
       matchingCountQuery(input.orgId, input),
     ]);
   }
+  assertMessageRead(membership);
   const total = Number(totalRows[0]?.count ?? 0);
   const counts: MessageDeliveryCounts = {
     cancelled: 0,

@@ -104,16 +104,16 @@ func ParseArgs(args []string) (Config, *Invocation, error) {
 		}
 		var key, value string
 		isFlag := false
+		hasExplicitValue := false
 		if !endOfFlags && strings.HasPrefix(arg, "--") {
 			isFlag = true
 			key = arg[2:]
-			hasValue := false
 			if idx := strings.IndexByte(key, '='); idx >= 0 {
 				value = key[idx+1:]
 				key = key[:idx]
-				hasValue = true
+				hasExplicitValue = true
 			}
-			if !hasValue && key != "compact" && key != "help" && key != "version" {
+			if !hasExplicitValue && key != "compact" && key != "help" && key != "version" {
 				if i+1 >= len(args) {
 					return cfg, nil, &usageError{msg: "flag --" + key + " requires a value"}
 				}
@@ -152,7 +152,15 @@ func ParseArgs(args []string) (Config, *Invocation, error) {
 			}
 			cfg.Timeout = time.Duration(seconds) * time.Second
 		case "compact":
-			cfg.Compact = true
+			if !hasExplicitValue {
+				cfg.Compact = true
+			} else {
+				parsedBool, err := strconv.ParseBool(value)
+				if err != nil {
+					return cfg, nil, &usageError{msg: "--compact requires true or false when given a value"}
+				}
+				cfg.Compact = parsedBool
+			}
 		case "set":
 			k, v, ok := strings.Cut(value, "=")
 			if !ok || k == "" {
@@ -236,8 +244,11 @@ func ParseArgs(args []string) (Config, *Invocation, error) {
 }
 
 func validateEndpoint(raw string) error {
+	if strings.TrimSpace(raw) != raw || hasControlChars(raw) {
+		return &usageError{msg: "endpoint must not contain leading/trailing whitespace or control characters"}
+	}
 	parsed, err := url.Parse(raw)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.Hostname() == "" {
 		return &usageError{msg: "endpoint must be an absolute http(s) URL"}
 	}
 	if parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {

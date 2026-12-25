@@ -362,3 +362,50 @@ test("dispatchQueuedOrganizationMessages reports undispatched remaining count ac
   });
   expect(allDue).toEqual({ dispatched: 3, remaining: 0 });
 });
+
+test("reconcilePendingJobs batches queue sends with sendBatch and runJob ignores malformed payloads", async () => {
+  const { reconcilePendingJobs } = await import("../src/lib/job-queue");
+  const { runJob } = await import("../worker/jobs");
+  const orgId = await seedOrg(local.db, "Reconcile sendBatch");
+  const actorUserId = await seedMember(local.db, [orgId], "owner");
+  const principal = {
+    actorUserId,
+    apiKeyId: null,
+    environment: "test" as const,
+    orgId,
+    scopes: null,
+  };
+
+  for (let i = 0; i < 3; i += 1) {
+    await queueEmail({
+      payload: {
+        from: "news@example.com",
+        subject: `Batch ${i}`,
+        text: "Hello",
+        to: [`batch-${i}@example.net`],
+      },
+      principal,
+    });
+  }
+  await flushJobDispatches();
+
+  const batches: Array<Array<{ body: JobMessage; delaySeconds?: number }>> = [];
+  let singleCalls = 0;
+  setJobQueueProducer({
+    send: async () => {
+      singleCalls += 1;
+    },
+    sendBatch: async (items) => {
+      batches.push(items);
+    },
+  });
+
+  const summary = await reconcilePendingJobs();
+  expect(summary.messages).toBe(3);
+  expect(singleCalls).toBe(0);
+  expect(batches).toHaveLength(1);
+  expect(batches[0]).toHaveLength(3);
+
+  // Malformed queue message payloads should no-op instead of throwing TypeError.
+  await expect(runJob(null as unknown as JobMessage)).resolves.toBeUndefined();
+});

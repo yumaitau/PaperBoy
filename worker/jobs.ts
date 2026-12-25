@@ -21,6 +21,7 @@ function workerId(kind: string): string {
 
 /** Run one queue job. Throwing makes the consumer retry it with backoff. */
 export async function runJob(job: JobMessage): Promise<void> {
+  if (!job || typeof job !== "object") return;
   try {
     switch (job.kind) {
       case "message": {

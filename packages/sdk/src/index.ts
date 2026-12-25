@@ -106,8 +106,17 @@ export type Email = {
   updated_at: string;
 };
 
+type FetchResponseBodyReader = {
+  cancel?: () => Promise<unknown>;
+  read: () => Promise<{ done: boolean; value?: Uint8Array }>;
+  releaseLock?: () => void;
+};
+
 type FetchResponse = {
-  body?: { cancel?: () => Promise<unknown> } | null;
+  body?: {
+    cancel?: () => Promise<unknown>;
+    getReader?: () => FetchResponseBodyReader;
+  } | null;
   headers?: {
     get: (name: string) => string | null;
   };
@@ -157,7 +166,9 @@ export class PaperBoyError extends Error {
 }
 
 function object(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
 }
 
 function endpointBase(value: string): string {
@@ -259,6 +270,60 @@ function declaredContentLength(response: FetchResponse): number | null {
   return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
+async function readBoundedResponseText(
+  response: FetchResponse,
+  maxBytes: number,
+): Promise<string> {
+  const contentLength = declaredContentLength(response);
+  if (contentLength !== null && contentLength > maxBytes) {
+    await response.body?.cancel?.().catch(() => undefined);
+    throw new PaperBoyError({
+      code: "response_too_large",
+      message: `PaperBoy response exceeded ${maxBytes} bytes.`,
+      status: response.status,
+    });
+  }
+
+  if (typeof response.body?.getReader === "function") {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let byteLength = 0;
+    let text = "";
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          byteLength += value.byteLength;
+          if (byteLength > maxBytes) {
+            await reader.cancel?.().catch(() => undefined);
+            throw new PaperBoyError({
+              code: "response_too_large",
+              message: `PaperBoy response exceeded ${maxBytes} bytes.`,
+              status: response.status,
+            });
+          }
+          text += decoder.decode(value, { stream: true });
+        }
+      }
+      text += decoder.decode();
+      return text;
+    } finally {
+      reader.releaseLock?.();
+    }
+  }
+
+  const rawText = await response.text();
+  if (new TextEncoder().encode(rawText).byteLength > maxBytes) {
+    throw new PaperBoyError({
+      code: "response_too_large",
+      message: `PaperBoy response exceeded ${maxBytes} bytes.`,
+      status: response.status,
+    });
+  }
+  return rawText;
+}
+
 export class PaperBoy {
   readonly #apiKey: string;
   readonly #baseUrl: string;
@@ -315,16 +380,7 @@ export class PaperBoy {
         new URL(path, this.#baseUrl).toString(),
         fetchRequest,
       );
-      const contentLength = declaredContentLength(response);
-      if (contentLength !== null && contentLength > MAX_RESPONSE_BYTES) {
-        await response.body?.cancel?.().catch(() => undefined);
-        throw new PaperBoyError({
-          code: "response_too_large",
-          message: `PaperBoy response exceeded ${MAX_RESPONSE_BYTES} bytes.`,
-          status: response.status,
-        });
-      }
-      rawText = await response.text();
+      rawText = await readBoundedResponseText(response, MAX_RESPONSE_BYTES);
     } catch (error) {
       if (error instanceof PaperBoyError) {
         throw error;
