@@ -604,3 +604,55 @@ test("SES quota reservations use a fresh nonce on retry and defer inline delays 
     reservations[1].reservationKey,
   );
 });
+
+test("SES send validates CC and BCC addresses even without a quota guard and distinguishes rate deferral", async () => {
+  let sent = 0;
+  const adapter = createAwsSesAdapter({
+    client: {
+      async send() {
+        sent += 1;
+        return { MessageId: "unused" };
+      },
+    },
+    configuration,
+  });
+
+  for (const override of [{ cc: ["not-an-email"] }, { bcc: ["bad@"] }]) {
+    await assert.rejects(
+      adapter.send(message(override)),
+      (error) =>
+        error instanceof OutboundDeliveryError &&
+        error.code === "invalid_envelope" &&
+        error.retryable === false,
+    );
+  }
+  assert.equal(sent, 0);
+
+  const retryAt = new Date("2026-08-24T01:00:09.000Z");
+  const rateDeferredAdapter = createAwsSesAdapter({
+    client: {
+      async send() {
+        return {
+          ProductionAccessEnabled: true,
+          SendQuota: { Max24HourSend: 50_000, MaxSendRate: 14, SentLast24Hours: 0 },
+          SendingEnabled: true,
+        };
+      },
+    },
+    configuration,
+    now: () => new Date("2026-08-24T01:00:00.000Z"),
+    quotaGuard: {
+      async reserve() {
+        return { reason: "rate", retryAt };
+      },
+    },
+  });
+  await assert.rejects(
+    rateDeferredAdapter.send(message()),
+    (error) =>
+      error instanceof OutboundDeliveryError &&
+      error.code === "aws_ses_rate_quota_deferred" &&
+      error.consumeAttempt === false &&
+      error.retryAt?.getTime() === retryAt.getTime(),
+  );
+});

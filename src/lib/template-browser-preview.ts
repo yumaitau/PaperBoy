@@ -29,8 +29,62 @@ const PREVIEW_HEAD = `<meta charset="utf-8">
       .empty-preview strong { color: #1d2928; }
     </style>`;
 
+function findTagEnd(html: string, start: number): number {
+  let quote: '"' | "'" | null = null;
+  for (let i = start; i < html.length; i += 1) {
+    const ch = html[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === ">") {
+      return i + 1;
+    }
+  }
+  return -1;
+}
+
+function skipPrologueTrivia(html: string, start: number): number {
+  let i = start;
+  while (i < html.length) {
+    while (i < html.length && /\s/.test(html[i])) i += 1;
+    if (html.startsWith("<!--", i)) {
+      const end = html.indexOf("-->", i + 4);
+      if (end === -1) return html.length;
+      i = end + 3;
+      continue;
+    }
+    if (html.startsWith("<!", i) || html.startsWith("<?", i)) {
+      const end = findTagEnd(html, i + 2);
+      if (end === -1) return html.length;
+      i = end;
+      continue;
+    }
+    break;
+  }
+  return i;
+}
+
+function readOpeningTag(
+  html: string,
+  start: number,
+): { end: number; name: string } | null {
+  if (html[start] !== "<") return null;
+  const match = /^<([a-z][a-z0-9:-]*)(?=[\s/>])/i.exec(html.slice(start));
+  if (!match) return null;
+  const end = findTagEnd(html, start + 1 + match[1].length);
+  if (end === -1) return null;
+  return { end, name: match[1].toLowerCase() };
+}
+
 function isCompleteHtmlDocument(html: string): boolean {
-  return /^\s*<(!doctype\s+html\b|html[\s>])/i.test(html);
+  const start = skipPrologueTrivia(html, 0);
+  return (
+    /^\s*<(!doctype\s+html\b|html[\s>])/i.test(html) ||
+    /^<html[\s>]/i.test(html.slice(start))
+  );
 }
 
 function wrapFragment(content: string): string {
@@ -45,13 +99,32 @@ function wrapFragment(content: string): string {
 
 function injectPreviewGuards(documentHtml: string): string {
   const guards = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}"><meta name="referrer" content="no-referrer">`;
-  if (/<head[\s>]/i.test(documentHtml)) {
-    return documentHtml.replace(/<head([^>]*)>/i, `<head$1>${guards}`);
+  const cursor = skipPrologueTrivia(documentHtml, 0);
+  const firstTag = readOpeningTag(documentHtml, cursor);
+  if (!firstTag) {
+    return wrapFragment(documentHtml);
   }
-  if (/<html[\s>]/i.test(documentHtml)) {
-    return documentHtml.replace(
-      /<html([^>]*)>/i,
-      `<html$1><head>${guards}</head>`,
+  if (firstTag.name === "head") {
+    return (
+      documentHtml.slice(0, firstTag.end) +
+      guards +
+      documentHtml.slice(firstTag.end)
+    );
+  }
+  if (firstTag.name === "html") {
+    const afterHtml = skipPrologueTrivia(documentHtml, firstTag.end);
+    const secondTag = readOpeningTag(documentHtml, afterHtml);
+    if (secondTag?.name === "head") {
+      return (
+        documentHtml.slice(0, secondTag.end) +
+        guards +
+        documentHtml.slice(secondTag.end)
+      );
+    }
+    return (
+      documentHtml.slice(0, firstTag.end) +
+      `<head>${guards}</head>` +
+      documentHtml.slice(firstTag.end)
     );
   }
   return wrapFragment(documentHtml);

@@ -19,6 +19,11 @@ export type AwsSesQuotaReservation = {
   scheduledAt: Date;
 };
 
+export type AwsSesQuotaDeferral = {
+  reason?: "daily" | "rate";
+  retryAt: Date;
+};
+
 export type AwsSesQuotaGuard = {
   reserve: (input: {
     now: Date;
@@ -26,7 +31,7 @@ export type AwsSesQuotaGuard = {
     reservationKey: string;
     scopeHash: string;
     snapshot: AwsSesQuotaSnapshot;
-  }) => Promise<AwsSesQuotaReservation | { retryAt: Date }>;
+  }) => Promise<AwsSesQuotaReservation | AwsSesQuotaDeferral>;
 };
 
 function finiteQuota(value: unknown, allowUnlimited = false): number | null {

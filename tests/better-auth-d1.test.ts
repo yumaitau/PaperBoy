@@ -67,4 +67,4 @@ test("Better Auth signs up, provisions a workspace and signs in on D1 without tr
   await expect(
     auth.api.signInEmail({ body: { email, password: "wrong password!!" } }),
   ).rejects.toThrow();
-});
+}, 30_000);

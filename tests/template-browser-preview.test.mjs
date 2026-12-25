@@ -42,3 +42,29 @@ test("browser preview strips PaperBoy open-tracking pixels while keeping authore
   assert.doesNotMatch(document, /\/o\/123e4567-e89b-42d3-a456-426614174000\//i);
   assert.match(document, /https:\/\/images\.example\.test\/logo\.png/);
 });
+
+test("browser preview injects CSP into the real head and ignores comments, attributes, and pre-head scripts", () => {
+  const commented = templateBrowserPreviewDocument(
+    '<!DOCTYPE html><!-- <head> --><html><head><script>alert(1)</script></head><body>Hi</body></html>',
+  );
+  assert.match(
+    commented,
+    /<!-- <head> --><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy"/,
+  );
+
+  const attributed = templateBrowserPreviewDocument(
+    '<!DOCTYPE html><html><body title="<head>"><p>Hi</p></body></html>',
+  );
+  assert.match(
+    attributed,
+    /^<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy"[^>]+><meta name="referrer" content="no-referrer"><\/head><body title="<head>">/,
+  );
+
+  const preHeadScript = templateBrowserPreviewDocument(
+    '<!DOCTYPE html><html lang="en" data-x=">"><script>alert(1)</script><head></head><body>Hi</body></html>',
+  );
+  assert.match(
+    preHeadScript,
+    /<html lang="en" data-x=">"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy"[^>]+><meta name="referrer" content="no-referrer"><\/head><script>alert\(1\)<\/script>/,
+  );
+});

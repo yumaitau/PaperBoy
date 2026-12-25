@@ -270,7 +270,7 @@ function parseSubject(
     typeof value !== "string" ||
     value.trim().length === 0 ||
     value.length > MAX_TEMPLATE_SUBJECT_LENGTH ||
-    /[\r\n]/.test(value)
+    /[\u0000-\u001f\u007f]/.test(value)
   ) {
     issues.push({
       field: "subject",
@@ -664,9 +664,20 @@ function renderSource(
   }
 
   const renderingPattern = new RegExp(TEMPLATE_TOKEN_PATTERN.source, "g");
-  return source.replace(renderingPattern, (_token, path: string) => {
+  const rendered = source.replace(renderingPattern, (_token, path: string) => {
     return replacement(path);
   });
+
+  if (field === "subject" && /[\u0000-\u001f\u007f]/.test(rendered)) {
+    throw new TemplateError("VALIDATION_ERROR", [
+      {
+        field: "subject",
+        message: "Rendered subject must be a single line without control characters.",
+      },
+    ]);
+  }
+
+  return rendered;
 }
 
 type RenderableTemplate = Pick<

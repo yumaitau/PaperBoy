@@ -265,3 +265,29 @@ test("Cloudflare Email Sending receives required, rendered provider-neutral cont
   assert.equal("date" in payload, false);
   assert.equal("dkim" in payload, false);
 });
+
+test("rejects control characters in template subjects and rendered subject variables", () => {
+  assert.throws(
+    () =>
+      parseCreateTemplateInput({
+        name: "Null subject",
+        subject: "Hello\u0000world",
+        text: "Body",
+      }),
+    (error) =>
+      error instanceof TemplateError &&
+      error.code === "VALIDATION_ERROR" &&
+      error.issues.some((issue) => issue.field === "subject"),
+  );
+
+  assert.throws(
+    () =>
+      renderTemplateForSend(definition, {
+        reader: { name: "Ada\r\nBcc: spy@example.net" },
+      }),
+    (error) =>
+      error instanceof TemplateError &&
+      error.code === "VALIDATION_ERROR" &&
+      error.issues.some((issue) => issue.field === "subject"),
+  );
+});

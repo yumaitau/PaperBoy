@@ -386,6 +386,7 @@ describe("Amazon SES quota guard", () => {
       snapshot: snapshot({ sentLast24Hours: 900 }),
     });
     expect("retryAt" in full).toBe(true);
+    expect((full as { reason?: string }).reason).toBe("daily");
     const capped = await Promise.all(
       Array.from({ length: 8 }, (_, index) =>
         postgresAwsSesQuotaGuard.reserve({
@@ -397,7 +398,11 @@ describe("Amazon SES quota guard", () => {
         }),
       ),
     );
-    expect(capped.filter((result) => "retryAt" in result).length).toBeGreaterThan(0);
+    const rateDeferred = capped.filter((result) => "retryAt" in result);
+    expect(rateDeferred.length).toBeGreaterThan(0);
+    expect(
+      rateDeferred.every((result) => (result as { reason?: string }).reason === "rate"),
+    ).toBe(true);
     expect(capped.filter((result) => "scheduledAt" in result).length).toBeGreaterThan(0);
   });
 });

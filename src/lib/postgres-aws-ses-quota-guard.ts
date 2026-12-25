@@ -24,6 +24,9 @@ const MAX_RESERVE_ATTEMPTS = 8;
  */
 export const postgresAwsSesQuotaGuard: AwsSesQuotaGuard = {
   async reserve(input) {
+    if (!Number.isFinite(input.recipientCount) || input.recipientCount <= 0) {
+      return { delayMs: 0, scheduledAt: new Date() };
+    }
     await db
       .insert(awsSesRateLimitStates)
       .values({
@@ -83,6 +86,7 @@ export const postgresAwsSesQuotaGuard: AwsSesQuotaGuard = {
           dailyLimit
       ) {
         return {
+          reason: "daily",
           retryAt: new Date(databaseNow.getTime() + AWS_SES_QUOTA_REFRESH_MS),
         };
       }
@@ -93,7 +97,7 @@ export const postgresAwsSesQuotaGuard: AwsSesQuotaGuard = {
       );
       const delayMs = Math.max(0, scheduledAt.getTime() - databaseNow.getTime());
       if (delayMs > AWS_SES_MAX_INLINE_DELAY_MS) {
-        return { retryAt: scheduledAt };
+        return { reason: "rate", retryAt: scheduledAt };
       }
       const nextAvailableAt = new Date(
         scheduledAt.getTime() +

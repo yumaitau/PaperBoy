@@ -134,6 +134,18 @@ function normalizedToRecipients(message: OutboundDeliveryMessage): string[] {
   return recipients as string[];
 }
 
+function normalizedOptionalRecipients(addresses: readonly string[] | undefined): string[] {
+  const recipients = (addresses ?? []).map(normalizeEmailAddress);
+  if (recipients.some((recipient) => !recipient)) {
+    throw new OutboundDeliveryError({
+      code: "invalid_envelope",
+      reason: "The queued Amazon SES envelope is invalid.",
+      retryable: false,
+    });
+  }
+  return recipients as string[];
+}
+
 function requireSesMessage(message: OutboundDeliveryMessage): void {
   if (message.deliveryMode !== "live" || message.provider !== "aws-ses") {
     throw new OutboundDeliveryError({
@@ -640,6 +652,16 @@ export function createAwsSesAdapter(
       snapshot,
     });
     if ("retryAt" in reservation) {
+      if (reservation.reason === "rate") {
+        throw new OutboundDeliveryError({
+          code: "aws_ses_rate_quota_deferred",
+          consumeAttempt: false,
+          reason:
+            "Amazon SES send rate pacing deferred this message to a later queued retry.",
+          retryAt: reservation.retryAt,
+          retryable: true,
+        });
+      }
       throw new OutboundDeliveryError({
         code: "aws_ses_daily_quota_deferred",
         consumeAttempt: false,
@@ -654,7 +676,7 @@ export function createAwsSesAdapter(
         code: "aws_ses_rate_quota_deferred",
         consumeAttempt: false,
         reason:
-          "Amazon SES send rate pacing deferred this message to a later BullMQ retry.",
+          "Amazon SES send rate pacing deferred this message to a later queued retry.",
         retryAt: reservation.scheduledAt,
         retryable: true,
       });
@@ -757,6 +779,8 @@ export function createAwsSesAdapter(
           retryable: false,
         });
       }
+      const cc = normalizedOptionalRecipients(message.cc);
+      const bcc = normalizedOptionalRecipients(message.bcc);
       const envelopeFrom = normalizeEmailAddress(message.from);
       if (!envelopeFrom) {
         throw new OutboundDeliveryError({
@@ -783,20 +807,8 @@ export function createAwsSesAdapter(
               : {}),
             Content: { Raw: { Data: raw } },
             Destination: {
-              ...((message.cc ?? []).length > 0
-                ? {
-                    CcAddresses: (message.cc ?? []).map(
-                      (address) => normalizeEmailAddress(address) as string,
-                    ),
-                  }
-                : {}),
-              ...((message.bcc ?? []).length > 0
-                ? {
-                    BccAddresses: (message.bcc ?? []).map(
-                      (address) => normalizeEmailAddress(address) as string,
-                    ),
-                  }
-                : {}),
+              ...(cc.length > 0 ? { CcAddresses: cc } : {}),
+              ...(bcc.length > 0 ? { BccAddresses: bcc } : {}),
               ToAddresses: to,
             },
             EmailTags: [

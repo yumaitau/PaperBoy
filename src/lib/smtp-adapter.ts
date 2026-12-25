@@ -440,6 +440,7 @@ export function createSmtpAdapter(
         }
         const providerMessageId =
           typeof result.messageId === "string" &&
+          result.messageId.length > 0 &&
           result.messageId.length <= 1000 &&
           !/[\u0000-\u001f\u007f]/.test(result.messageId)
             ? result.messageId

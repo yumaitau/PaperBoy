@@ -332,6 +332,9 @@ test("scheduled_at preserves the instant while delivery timing normalises the pa
     "not a date",
     123,
     "2028-09-06T01:30:00Z",
+    "2026-02-31T01:30:00Z",
+    "2026-04-31T01:30:00Z",
+    "2026-09-06T01:30:00+25:00",
   ]) {
     assert.throws(
       () =>
