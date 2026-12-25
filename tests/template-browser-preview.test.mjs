@@ -79,3 +79,15 @@ test("browser preview blocks base/form hijacking in CSP and strips meta refresh 
   assert.doesNotMatch(document, /http-equiv\s*=\s*["']?\s*refresh/i);
   assert.match(document, /<p>Safe<\/p>/);
 });
+
+test("browser preview strips meta refresh and tracking pixels even when earlier attributes contain '>'", () => {
+  const messageId = "123e4567-e89b-42d3-a456-426614174000";
+  const signature = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123456789_";
+  const document = templateBrowserPreviewDocument(
+    `<!DOCTYPE html><html><head><meta name="a>b" http-equiv="refresh" content="0;url=https://evil.test"></head><body><img alt="x>y" src="https://mail.example.test/o/${messageId}/${signature}.gif" /><p>Visible</p></body></html>`,
+  );
+
+  assert.doesNotMatch(document, /http-equiv="refresh"/i);
+  assert.doesNotMatch(document, /\/o\/123e4567-e89b-42d3-a456-426614174000\//i);
+  assert.match(document, /<p>Visible<\/p>/);
+});

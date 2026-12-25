@@ -11,6 +11,7 @@ export const DEFAULT_DOH_ENDPOINT = "https://cloudflare-dns.com/dns-query";
 
 const TXT_TYPE = 16;
 const DOH_TIMEOUT_MS = 10_000;
+const MAX_DOH_RESPONSE_BYTES = 256 * 1024;
 
 // DNS RCODEs from RFC 1035 / 6895 mapped to node:dns error codes.
 const RCODE_ERRORS: Record<number, string> = {
@@ -87,6 +88,62 @@ export function parseTxtData(data: string): string[] {
   return chunks;
 }
 
+async function readBoundedDohJson(
+  response: Response,
+  hostname: string,
+): Promise<DohResponse> {
+  const contentLength = response.headers?.get("content-length");
+  if (contentLength && /^\d+$/.test(contentLength.trim())) {
+    if (Number(contentLength.trim()) > MAX_DOH_RESPONSE_BYTES) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new DnsLookupError("EBADRESP", hostname);
+    }
+  }
+
+  if (!response.body) {
+    try {
+      return (await response.json()) as DohResponse;
+    } catch {
+      throw new DnsLookupError("EBADRESP", hostname);
+    }
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > MAX_DOH_RESPONSE_BYTES) {
+        await reader.cancel("DoH response exceeds size limit.").catch(() => undefined);
+        throw new DnsLookupError("EBADRESP", hostname);
+      }
+      chunks.push(value);
+    }
+  } catch (error) {
+    if (error instanceof DnsLookupError) throw error;
+    throw new DnsLookupError("EBADRESP", hostname);
+  } finally {
+    reader.releaseLock();
+  }
+
+  try {
+    const combined = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      combined.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return JSON.parse(new TextDecoder("utf-8").decode(combined)) as DohResponse;
+  } catch {
+    throw new DnsLookupError("EBADRESP", hostname);
+  }
+}
+
 /** Create a TXT resolver backed by a DoH JSON endpoint. `fetch` is injectable for tests. */
 export function createDohTxtResolver(
   options: {
@@ -118,12 +175,7 @@ export function createDohTxtResolver(
       throw new DnsLookupError("ESERVFAIL", hostname);
     }
 
-    let body: DohResponse;
-    try {
-      body = (await response.json()) as DohResponse;
-    } catch {
-      throw new DnsLookupError("EBADRESP", hostname);
-    }
+    const body = await readBoundedDohJson(response, hostname);
 
     if (!body || typeof body !== "object") {
       throw new DnsLookupError("EBADRESP", hostname);

@@ -61,11 +61,11 @@ async function readReport(): Promise<Buffer> {
 
 async function main() {
   const rawApiKey = await feedbackApiKey();
-  const raw = await readReport();
   const databasePath = process.env.PAPERBOY_LOCAL_DATABASE_PATH?.trim();
   if (!databasePath) {
     throw new Error("Set PAPERBOY_LOCAL_DATABASE_PATH to the local SQLite database.");
   }
+  const raw = await readReport();
   const [
     { setDatabase },
     { openLocalDatabase },

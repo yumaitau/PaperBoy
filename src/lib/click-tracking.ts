@@ -51,20 +51,37 @@ export async function getDomainClickTracking(input: {
   domainId: string;
   orgId: string;
 }): Promise<DomainClickTrackingSettings> {
-  await requireDomainPermission({ ...input, permission: "domains.read" });
-  if (!DOMAIN_ID_PATTERN.test(input.domainId)) {
-    throw new ClickTrackingError("NOT_FOUND");
-  }
+  const validDomainId = DOMAIN_ID_PATTERN.test(input.domainId);
   const [row] = await db
     .select({
+      domainId: domains.id,
       enabled: domains.clickTrackingEnabled,
+      role: orgMembers.role,
       trackingSubdomain: domains.clickTrackingSubdomain,
       updatedAt: domains.updatedAt,
     })
-    .from(domains)
-    .where(and(eq(domains.id, input.domainId), eq(domains.orgId, input.orgId)))
+    .from(orgMembers)
+    .leftJoin(
+      domains,
+      and(
+        eq(domains.orgId, orgMembers.orgId),
+        eq(domains.id, validDomainId ? input.domainId : ""),
+      ),
+    )
+    .where(
+      and(
+        eq(orgMembers.orgId, input.orgId),
+        eq(orgMembers.userId, input.actorUserId),
+      ),
+    )
     .limit(1);
-  if (!row) throw new ClickTrackingError("NOT_FOUND");
+  if (!row || !isOrgRole(row.role)) {
+    throw new ClickTrackingError("MEMBERSHIP_REQUIRED");
+  }
+  requirePermission(row.role, "domains.read");
+  if (!validDomainId || !row.domainId || !row.updatedAt) {
+    throw new ClickTrackingError("NOT_FOUND");
+  }
   return {
     enabled: row.enabled ?? false,
     trackingSubdomain: row.trackingSubdomain,

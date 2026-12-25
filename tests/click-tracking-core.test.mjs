@@ -252,3 +252,20 @@ test("click-tracking redirects ASCII-encode non-ASCII Unicode target URLs in Loc
     "https://example.com/hello%E2%80%94world/caf%C3%A9?q=%C3%BCber",
   );
 });
+
+test("link rewriting ignores href-like text embedded inside other quoted attributes", () => {
+  const html =
+    '<a title="see href=\'https://decoy.example/x\'" data-href="https://ignored.example/y" href="https://real.example/z">Go</a>';
+  const { html: rewritten, rewritten: count } = rewriteHtmlLinks({
+    html,
+    rewrite: (to) => `https://mail.example.com/c/1/sig?u=${encodeURIComponent(to)}`,
+  });
+  assert.equal(count, 1);
+  assert.ok(rewritten.includes('title="see href=\'https://decoy.example/x\'"'));
+  assert.ok(rewritten.includes('data-href="https://ignored.example/y"'));
+  assert.ok(
+    rewritten.includes(
+      'href="https://mail.example.com/c/1/sig?u=https%3A%2F%2Freal.example%2Fz"',
+    ),
+  );
+});

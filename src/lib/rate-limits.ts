@@ -9,7 +9,6 @@ import type { ApiKeyEnvironment } from "@/lib/api-key-crypto";
 import {
   isOrgRole,
   requirePermission,
-  type OrgPermission,
 } from "@/lib/authorization";
 import {
   configuredRateLimitDefaults,
@@ -27,27 +26,6 @@ export type RateLimitReceipt = {
   remaining: number;
   resetAt: Date;
 };
-
-async function requireOrganizationPermission(input: {
-  actorUserId: string;
-  orgId: string;
-  permission: OrgPermission;
-}): Promise<void> {
-  const [membership] = await db
-    .select({ role: orgMembers.role })
-    .from(orgMembers)
-    .where(
-      and(
-        eq(orgMembers.orgId, input.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
-    .limit(1);
-  if (!membership || !isOrgRole(membership.role)) {
-    throw new RateLimitSettingsError("MEMBERSHIP_REQUIRED");
-  }
-  requirePermission(membership.role, input.permission);
-}
 
 function settingsFromRow(
   row: {
@@ -106,11 +84,25 @@ export async function updateRateLimitSettings(input: {
   orgId: string;
   payload: unknown;
 }): Promise<RateLimitSettings> {
-  await requireOrganizationPermission({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "rateLimits.manage",
-  });
+  const [initial] = await db
+    .select({
+      liveRateLimitPerMinute: orgs.liveRateLimitPerMinute,
+      role: orgMembers.role,
+      testRateLimitPerMinute: orgs.testRateLimitPerMinute,
+    })
+    .from(orgMembers)
+    .innerJoin(orgs, eq(orgs.id, orgMembers.orgId))
+    .where(
+      and(
+        eq(orgMembers.orgId, input.orgId),
+        eq(orgMembers.userId, input.actorUserId),
+      ),
+    )
+    .limit(1);
+  if (!initial || !isOrgRole(initial.role)) {
+    throw new RateLimitSettingsError("MEMBERSHIP_REQUIRED");
+  }
+  requirePermission(initial.role, "rateLimits.manage");
 
   const changes = parseUpdateRateLimitInput(input.payload);
   const defaults = configuredRateLimitDefaults();
@@ -119,15 +111,21 @@ export async function updateRateLimitSettings(input: {
   // D1 has no row locks. Read the current overrides, validate the merged
   // result, then write only if the overrides are still what we validated.
   // A concurrent change makes the guarded update miss, so re-read and retry.
+  let organization: {
+    liveRateLimitPerMinute: number | null;
+    testRateLimitPerMinute: number | null;
+  } | undefined = initial;
   for (let attempt = 0; attempt < 5; attempt += 1) {
-    const [organization] = await db
-      .select({
-        liveRateLimitPerMinute: orgs.liveRateLimitPerMinute,
-        testRateLimitPerMinute: orgs.testRateLimitPerMinute,
-      })
-      .from(orgs)
-      .where(eq(orgs.id, input.orgId))
-      .limit(1);
+    if (attempt > 0) {
+      [organization] = await db
+        .select({
+          liveRateLimitPerMinute: orgs.liveRateLimitPerMinute,
+          testRateLimitPerMinute: orgs.testRateLimitPerMinute,
+        })
+        .from(orgs)
+        .where(eq(orgs.id, input.orgId))
+        .limit(1);
+    }
     if (!organization) throw new RateLimitSettingsError("MEMBERSHIP_REQUIRED");
 
     const liveOverride =

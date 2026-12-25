@@ -208,26 +208,34 @@ export function rewriteHtmlLinks(input: {
 }): { html: string; rewritten: number } {
   let rewritten = 0;
   const html = input.html.replaceAll(
-    /<(?:a|area)\b(?:"[^"]*"|'[^']*'|[^>"'])*>/gi,
-    (tag) =>
-      tag.replaceAll(
-        /(\s)href\s*=\s*("([^"]*)"|'([^']*)')/gi,
+    /(<(?:a|area)\b)((?:"[^"]*"|'[^']*'|[^>"'])*)(>)/gi,
+    (_whole, open: string, attrs: string, close: string) => {
+      const updatedAttrs = attrs.replaceAll(
+        /(\s+)([a-zA-Z_:][\w:.-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g,
         (
-          match,
+          attrMatch,
           leadingSpace: string,
-          quoted: string,
+          attrName: string,
           doubleQuoted?: string,
           singleQuoted?: string,
         ) => {
-          const quote = quoted[0] === '"' ? '"' : "'";
+          if (
+            attrName.toLowerCase() !== "href" ||
+            (doubleQuoted === undefined && singleQuoted === undefined)
+          ) {
+            return attrMatch;
+          }
+          const quote = doubleQuoted !== undefined ? '"' : "'";
           const target = decodeHTML(doubleQuoted ?? singleQuoted ?? "").trim();
-          if (!isTrackableUrl(target)) return match;
+          if (!isTrackableUrl(target)) return attrMatch;
           // Never double-wrap an already-signed PaperBoy redirect.
-          if (/\/c\/[0-9a-f-]{36}\//i.test(target)) return match;
+          if (/\/c\/[0-9a-f-]{36}\//i.test(target)) return attrMatch;
           rewritten += 1;
-          return `${leadingSpace}href=${quote}${escapeHtmlAttribute(input.rewrite(target))}${quote}`;
+          return `${leadingSpace}${attrName}=${quote}${escapeHtmlAttribute(input.rewrite(target))}${quote}`;
         },
-      ),
+      );
+      return `${open}${updatedAttrs}${close}`;
+    },
   );
   return { html, rewritten };
 }

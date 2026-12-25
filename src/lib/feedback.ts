@@ -91,7 +91,7 @@ async function ingestParsedReport(
 
   const [messageRows, existingRows] =
     uniqueMessageIds.length > 0
-      ? await Promise.all([
+      ? await db.batch([
           db
             .select({
               bcc: messages.bcc,

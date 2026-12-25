@@ -52,8 +52,11 @@ export class OrganizationError extends Error {
 }
 
 function defaultOrganizationName(name: string): string {
-  const ownerName = name.trim().slice(0, 80) || "My";
-  return `${ownerName}'s workspace`;
+  let ownerName = name.trim().slice(0, 80);
+  if (/[\ud800-\udbff]$/.test(ownerName)) {
+    ownerName = ownerName.slice(0, -1);
+  }
+  return `${ownerName || "My"}'s workspace`;
 }
 
 export function normalizeInviteEmail(value: unknown): string | null {
@@ -194,7 +197,7 @@ async function findOrganizationContext(
     .from(orgMembers)
     .innerJoin(orgs, eq(orgs.id, orgMembers.orgId))
     .where(and(...conditions))
-    .orderBy(asc(orgMembers.createdAt))
+    .orderBy(asc(orgMembers.createdAt), asc(orgMembers.id))
     .limit(1);
 
   if (!membership || !isOrgRole(membership.role)) {
@@ -278,7 +281,7 @@ export async function listUserOrganizations(userId: string) {
     .from(orgMembers)
     .innerJoin(orgs, eq(orgs.id, orgMembers.orgId))
     .where(eq(orgMembers.userId, userId))
-    .orderBy(asc(orgs.name));
+    .orderBy(asc(orgs.name), asc(orgs.id));
 }
 
 export async function listOrganizationMembers(orgId: string) {
@@ -294,7 +297,7 @@ export async function listOrganizationMembers(orgId: string) {
     .from(orgMembers)
     .innerJoin(users, eq(users.id, orgMembers.userId))
     .where(eq(orgMembers.orgId, orgId))
-    .orderBy(asc(users.name));
+    .orderBy(asc(users.name), asc(orgMembers.id));
 }
 
 export async function listOrganizationInvitations(orgId: string) {
@@ -313,7 +316,7 @@ export async function listOrganizationInvitations(orgId: string) {
         isNull(orgInvites.revokedAt),
       ),
     )
-    .orderBy(asc(orgInvites.createdAt));
+    .orderBy(asc(orgInvites.createdAt), asc(orgInvites.id));
 }
 
 export async function listPendingInvitationsForUser(email: string) {
@@ -333,7 +336,7 @@ export async function listPendingInvitationsForUser(email: string) {
         isNull(orgInvites.revokedAt),
       ),
     )
-    .orderBy(asc(orgs.name));
+    .orderBy(asc(orgs.name), asc(orgInvites.id));
 }
 
 function invitationTokenHash(token: string): string {
@@ -492,33 +495,36 @@ export async function acceptOrganizationInvitation(input: {
   if (!isOrganizationInvitationId(locator)) {
     throw new OrganizationError("INVITATION_NOT_FOUND");
   }
-  const [account] = await db
-    .select({ email: users.email, emailVerified: users.emailVerified })
-    .from(users)
-    .where(eq(users.id, input.userId))
-    .limit(1);
+  const [[account], [invitation]] = await db.batch([
+    db
+      .select({ email: users.email, emailVerified: users.emailVerified })
+      .from(users)
+      .where(eq(users.id, input.userId))
+      .limit(1),
+    db
+      .select({
+        id: orgInvites.id,
+        tokenHash: orgInvites.tokenHash,
+        acceptedAt: orgInvites.acceptedAt,
+        email: orgInvites.email,
+        orgId: orgInvites.orgId,
+        revokedAt: orgInvites.revokedAt,
+        role: orgInvites.role,
+      })
+      .from(orgInvites)
+      .where(
+        input.proof === "invite-link"
+          ? invitationLinkCondition(locator)
+          : eq(orgInvites.id, locator),
+      )
+      .limit(1),
+  ]);
   if (!account || normalizeInviteEmail(account.email) !== normalizeInviteEmail(input.email)) {
     throw new OrganizationError("INVITATION_NOT_FOUND");
   }
   if (input.proof === "verified-session" && !account.emailVerified) {
     throw new OrganizationError("INVITATION_REQUIRES_LINK");
   }
-
-  const [invitation] = await db
-    .select({
-      id: orgInvites.id,
-      tokenHash: orgInvites.tokenHash,
-      acceptedAt: orgInvites.acceptedAt,
-      email: orgInvites.email,
-      orgId: orgInvites.orgId,
-      revokedAt: orgInvites.revokedAt,
-      role: orgInvites.role,
-    })
-    .from(orgInvites)
-    .where(input.proof === "invite-link"
-      ? invitationLinkCondition(locator)
-      : eq(orgInvites.id, locator))
-    .limit(1);
 
   const email = normalizeInviteEmail(input.email);
   if (
@@ -661,11 +667,13 @@ export async function removeOrganizationMember(input: {
 
   const [target] = await db
     .select({
+      defaultOrgId: users.defaultOrgId,
       orgId: orgMembers.orgId,
       role: orgMembers.role,
       userId: orgMembers.userId,
     })
     .from(orgMembers)
+    .leftJoin(users, eq(users.id, orgMembers.userId))
     .where(
       input.orgId
         ? and(
@@ -707,15 +715,9 @@ export async function removeOrganizationMember(input: {
     throw new OrganizationError("CANNOT_REMOVE_OWNER");
   }
 
-  const [targetUser] = await db
-    .select({ defaultOrgId: users.defaultOrgId })
-    .from(users)
-    .where(eq(users.id, target.userId))
-    .limit(1);
-
   const fallbackActiveOrgId =
-    targetUser?.defaultOrgId && targetUser.defaultOrgId !== target.orgId
-      ? targetUser.defaultOrgId
+    target.defaultOrgId && target.defaultOrgId !== target.orgId
+      ? target.defaultOrgId
       : null;
 
   // Every statement is guarded on the membership still existing with the role

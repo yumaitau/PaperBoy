@@ -105,3 +105,31 @@ test("TXT presentation strings are unescaped and long DKIM records are rejoined 
   // Supplementary Unicode characters (surrogate pairs) must not be corrupted.
   expect(parseTxtData('"hello 🚀" "\\🚀"')).toEqual(["hello 🚀", "🚀"]);
 });
+
+test("DoH resolver rejects oversized response streams with EBADRESP without buffering unbounded payloads", async () => {
+  let chunksRead = 0;
+  let cancelled = false;
+  const resolve = createDohTxtResolver({
+    fetch: (async () => {
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          chunksRead += 1;
+          controller.enqueue(new Uint8Array(64 * 1024).fill(0x20));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+      return new Response(stream, {
+        headers: { "content-type": "application/dns-json" },
+        status: 200,
+      });
+    }) as unknown as typeof fetch,
+  });
+
+  const error = await resolve("example.com").catch((caught) => caught);
+  expect(error).toBeInstanceOf(DnsLookupError);
+  expect(error.code).toBe("EBADRESP");
+  expect(cancelled).toBe(true);
+  expect(chunksRead).toBeLessThanOrEqual(8);
+});
