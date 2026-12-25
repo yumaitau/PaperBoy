@@ -232,6 +232,9 @@ function errorResult(error: unknown) {
       case "KEY_NOT_FOUND":
         message = "No API key with that ID exists in this organization.";
         break;
+      case "INVALID_EXPIRY":
+        message = "Choose an expiry in the future, or omit expiresAt.";
+        break;
       default:
         message =
           "Provide a key name of 1-80 characters, a live or test environment, and scopes within your role.";

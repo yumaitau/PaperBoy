@@ -164,7 +164,11 @@ function errorResult(error: unknown) {
         ? "The provider event does not match one message in this organization."
         : error.code === "MEMBERSHIP_REQUIRED"
           ? "Create a new API key from a current organization member."
-          : "Provide one valid Amazon SES SNS or EventBridge event.";
+          : error.code === "MESSAGE_DELIVERY_PENDING"
+            ? "The matched message is still being delivered; retry after delivery completes."
+            : error.code === "UNSUPPORTED_PROVIDER"
+              ? "This provider does not support authenticated event ingestion."
+              : "Provide one valid Amazon SES SNS or EventBridge event.";
   } else {
     console.error("PaperBoy MCP outbound-provider operation failed.");
   }

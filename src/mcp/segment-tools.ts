@@ -612,6 +612,8 @@ function errorMessage(error: unknown): string {
         return "A contact property with that key already exists in this organization.";
       case "CONTACT_EXISTS":
         return "A contact with that email already exists.";
+      case "CSV_TOO_LARGE":
+        return "Contact CSV files must not exceed 1 MiB.";
       default:
         return error.issues[0]?.message ?? "Check the contact fields.";
     }

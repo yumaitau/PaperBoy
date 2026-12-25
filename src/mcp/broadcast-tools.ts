@@ -398,12 +398,18 @@ function errorResult(error: unknown) {
     message =
       error.code === "TEMPLATE_NOT_FOUND"
         ? "No template with that ID exists in this organization."
-        : error.issues[0]?.message ?? "Check the template fields.";
+        : error.code === "TEMPLATE_NOT_PUBLISHED"
+          ? "Publish the template before broadcasting with it."
+          : error.code === "MEMBERSHIP_REQUIRED"
+            ? "Create a new API key from a current organization owner or admin."
+            : error.issues[0]?.message ?? "Check the template fields.";
   } else if (error instanceof AudienceError) {
     message =
       error.code === "AUDIENCE_NOT_FOUND"
         ? "No audience with that ID exists in this organization."
-        : "The audience has no active subscribed contacts.";
+        : error.code === "MEMBERSHIP_REQUIRED"
+          ? "Create a new API key from a current organization owner or admin."
+          : "The audience has no active subscribed contacts.";
   } else if (error instanceof UnsubscribeConfigurationError) {
     message = "The operator must configure PAPERBOY_UNSUBSCRIBE_SIGNING_KEY before sending broadcasts.";
   } else {

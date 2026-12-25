@@ -3,12 +3,18 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
+import { ApiKeyError } from "../src/lib/api-keys.ts";
+import { AuthorizationError } from "../src/lib/authorization.ts";
 import {
   DNS_OPERATOR_GUIDE,
 } from "../src/lib/dns-operator-guide.ts";
 import { EmailError } from "../src/lib/email-core.ts";
+import { MessageStatusError } from "../src/lib/message-status-core.ts";
 import { OpenTrackingConfigurationError } from "../src/lib/open-tracking-core.ts";
+import { OutboundProviderEventError } from "../src/lib/outbound-provider-event-core.ts";
 import { RateLimitError } from "../src/lib/rate-limit-core.ts";
+import { SegmentError } from "../src/lib/segment-core.ts";
+import { ShareConfigurationError } from "../src/lib/share-links.ts";
 import { TemplateError } from "../src/lib/template-core.ts";
 import {
   PAPERBOY_MCP_RESOURCE_URIS,
@@ -3357,6 +3363,157 @@ test("email attachment listing, metrics snake_case mapping, cancelled status, an
       });
       assert.equal(failedBatch.isError, true);
       assert.match(failedBatch.content[0].text, /Publish the template/);
+    },
+  );
+});
+
+test("MCP tools surface domain-specific errors and accept multi-broadcast metrics filters", async () => {
+  let capturedMetricsQuery = null;
+  const secondBroadcastId = "99999999-9999-4999-8999-999999999999";
+
+  await withClient(
+    dependencies({
+      apiKeys: apiKeyServices({
+        create: async () => {
+          throw new ApiKeyError("INVALID_EXPIRY");
+        },
+      }),
+      broadcasts: broadcastServices({
+        create: async () => {
+          throw new TemplateError("TEMPLATE_NOT_PUBLISHED");
+        },
+      }),
+      emails: emailServices({
+        getAttachment: async () => {
+          throw new AuthorizationError("messages:read");
+        },
+        listAttachments: async () => {
+          throw new MessageStatusError("MESSAGE_NOT_FOUND");
+        },
+        metrics: async (_principal, query) => {
+          capturedMetricsQuery = query;
+          if (query.timezone === "Mars/Olympus") {
+            const err = new Error("VALIDATION_ERROR");
+            err.name = "EmailMetricsError";
+            err.code = "VALIDATION_ERROR";
+            err.issues = [{ field: "timezone", message: "Use an IANA timezone name." }];
+            throw err;
+          }
+          return {
+            data: [],
+            endDate: fixedNow,
+            granularity: "daily",
+            startDate: fixedNow,
+            timezone: "UTC",
+            totals: { sent: 2 },
+          };
+        },
+        share: async () => {
+          throw new ShareConfigurationError();
+        },
+      }),
+      outboundProviders: outboundProviderServices({
+        ingest: async () => {
+          throw new OutboundProviderEventError("MESSAGE_DELIVERY_PENDING");
+        },
+      }),
+      segments: segmentServices({
+        createContactImport: async () => {
+          throw new SegmentError("CSV_TOO_LARGE");
+        },
+      }),
+    }),
+    async (client) => {
+      const multiBroadcast = await client.callTool({
+        arguments: {
+          broadcastId: `${firstBroadcast.id},${secondBroadcastId}`,
+        },
+        name: "paperboy_get_email_metrics",
+      });
+      assert.equal(multiBroadcast.isError, undefined);
+      assert.equal(
+        capturedMetricsQuery.broadcast_id,
+        `${firstBroadcast.id},${secondBroadcastId}`,
+      );
+
+      const badMetrics = await client.callTool({
+        arguments: { timezone: "Mars/Olympus" },
+        name: "paperboy_get_email_metrics",
+      });
+      assert.equal(badMetrics.isError, true);
+      assert.match(badMetrics.content[0].text, /IANA timezone/);
+
+      const shareUnavailable = await client.callTool({
+        arguments: { messageId: firstMessage.id },
+        name: "paperboy_share_email",
+      });
+      assert.equal(shareUnavailable.isError, true);
+      assert.match(shareUnavailable.content[0].text, /PAPERBOY_SHARE_SIGNING_KEY/);
+
+      const missingAttachments = await client.callTool({
+        arguments: { messageId: firstMessage.id },
+        name: "paperboy_list_email_attachments",
+      });
+      assert.equal(missingAttachments.isError, true);
+      assert.match(missingAttachments.content[0].text, /No email or attachment/);
+
+      const deniedAttachment = await client.callTool({
+        arguments: {
+          attachmentId: firstAttachment.id,
+          messageId: firstMessage.id,
+        },
+        name: "paperboy_get_email_attachment",
+      });
+      assert.equal(deniedAttachment.isError, true);
+      assert.match(deniedAttachment.content[0].text, /messages:read/);
+
+      const invalidKeyExpiry = await client.callTool({
+        arguments: {
+          environment: "live",
+          name: "Short lived",
+        },
+        name: "paperboy_create_api_key",
+      });
+      assert.equal(invalidKeyExpiry.isError, true);
+      assert.match(invalidKeyExpiry.content[0].text, /expir/i);
+
+      const draftBroadcast = await client.callTool({
+        arguments: {
+          audienceId: firstAudience.id,
+          from: "sender@example.com",
+          name: "Draft issue",
+          templateId: firstTemplate.id,
+        },
+        name: "paperboy_create_broadcast",
+      });
+      assert.equal(draftBroadcast.isError, true);
+      assert.match(draftBroadcast.content[0].text, /Publish the template/);
+
+      const pendingEvent = await client.callTool({
+        arguments: { payload: { eventType: "Delivery" }, provider: "aws-ses" },
+        name: "paperboy_ingest_outbound_provider_event",
+      });
+      assert.equal(pendingEvent.isError, true);
+      assert.match(pendingEvent.content[0].text, /still being delivered/);
+
+      const hugeImport = await client.callTool({
+        arguments: {
+          columnMap: { email: "email" },
+          csv: "email\na@example.net\n",
+        },
+        name: "paperboy_create_contact_import",
+      });
+      assert.equal(hugeImport.isError, true);
+      assert.match(hugeImport.content[0].text, /1 MiB/);
+
+      const bothCursors = await client.callTool({
+        arguments: {
+          after: firstMessage.id,
+          before: secondBroadcastId,
+        },
+        name: "paperboy_list_logs",
+      });
+      assert.equal(bothCursors.isError, true);
     },
   );
 });

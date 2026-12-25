@@ -143,7 +143,11 @@ export function registerPaperBoyLogTools(input: {
           before: z.string().uuid().optional(),
           limit: z.number().int().min(1).max(100).optional(),
         })
-        .strict(),
+        .strict()
+        .refine((value) => !(value.after && value.before), {
+          message: "Use either after or before, not both.",
+          path: ["before"],
+        }),
       outputSchema: listOutput,
       title: "List PaperBoy logs",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },

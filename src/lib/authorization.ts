@@ -193,10 +193,12 @@ const rolePermissions: Record<OrgRole, ReadonlySet<OrgPermission>> = {
 
 export class AuthorizationError extends Error {
   readonly code = "FORBIDDEN";
+  readonly permission: OrgPermission;
 
   constructor(permission: OrgPermission) {
     super(`Role does not grant ${permission}`);
     this.name = "AuthorizationError";
+    this.permission = permission;
   }
 }
 

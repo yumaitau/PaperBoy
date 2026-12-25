@@ -20,6 +20,7 @@ import type {
   QueuedMessageBatchItem,
   QueuedMessageRecord,
 } from "@/lib/messages";
+import { MessageStatusError } from "@/lib/message-status-core";
 import { OpenTrackingConfigurationError } from "@/lib/open-tracking-core";
 import {
   OutboundProviderConfigurationError,
@@ -29,6 +30,7 @@ import {
   RateLimitConfigurationError,
   RateLimitError,
 } from "@/lib/rate-limit-core";
+import { ShareConfigurationError } from "@/lib/share-links";
 import { TemplateError } from "@/lib/template-core";
 import { protocolTimestamp } from "@/lib/time";
 import { PAPERBOY_MCP_SCHEMA_VERSION } from "@/mcp/contract";
@@ -531,11 +533,52 @@ function errorDetails(error: unknown) {
       message:
         "Attachment storage is unavailable. Ask the PaperBoy operator to check its private storage configuration.",
     };
+  } else if (error instanceof MessageStatusError) {
+    details =
+      error.code === "MESSAGE_NOT_FOUND"
+        ? {
+            code: "message_not_found",
+            message: "No email or attachment with that ID exists in this organization.",
+          }
+        : {
+            code: "membership_required",
+            message: "Create a new API key from a current organization member.",
+          };
+  } else if (error instanceof ShareConfigurationError) {
+    details = {
+      code: "share_unavailable",
+      message:
+        "Share link signing is unavailable. Ask the PaperBoy operator to check PAPERBOY_SHARE_SIGNING_KEY.",
+    };
+  } else if (
+    error instanceof Error &&
+    error.name === "EmailMetricsError" &&
+    "code" in error
+  ) {
+    const metricsError = error as Error & {
+      code?: string;
+      issues?: { field: string; message: string }[];
+    };
+    details =
+      metricsError.code === "MEMBERSHIP_REQUIRED"
+        ? {
+            code: "membership_required",
+            message: "Create a new API key from a current organization member.",
+          }
+        : {
+            code: "validation_error",
+            fields: Array.isArray(metricsError.issues) ? metricsError.issues : [],
+            message:
+              metricsError.issues?.[0]?.message ??
+              "Check the email metrics query parameters and try again.",
+          };
   } else if (error instanceof AuthorizationError) {
     details = {
       code: "forbidden",
       message:
-        "This API key is not granted the messages.send scope required to send email.",
+        error.permission === "messages.send"
+          ? "This API key is not granted the messages.send scope required to send email."
+          : `The API key or creator's current role does not grant ${error.permission}.`,
     };
   }
 
@@ -879,7 +922,7 @@ export function registerPaperBoyEmailTools(input: {
       description: PAPERBOY_EMAIL_MCP_TOOL_DEFINITIONS[5].description,
       inputSchema: z
         .object({
-          broadcastId: z.string().uuid().optional(),
+          broadcastId: z.string().optional(),
           dimensions: z.string().optional(),
           domainId: z.string().optional(),
           emailId: z.string().optional(),
@@ -938,9 +981,17 @@ export function registerPaperBoyEmailTools(input: {
 }
 
 function publicOrigin(): string {
-  const raw =
-    process.env.PAPERBOY_PUBLIC_URL ??
-    process.env.BETTER_AUTH_URL ??
-    "http://localhost";
-  return raw.replace(/\/$/, "");
+  const candidates = [
+    process.env.PAPERBOY_PUBLIC_URL?.trim(),
+    process.env.BETTER_AUTH_URL?.trim(),
+  ];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    try {
+      return new URL(candidate).origin;
+    } catch {
+      continue;
+    }
+  }
+  return "http://localhost";
 }
