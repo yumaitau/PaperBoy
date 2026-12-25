@@ -116,6 +116,7 @@ export default async function TemplatesPage({
               </label>
               <textarea
                 id="template-required-variables"
+                maxLength={16_384}
                 name="requiredVariables"
                 placeholder={"reader.name\npublication.name"}
                 rows={3}
@@ -229,6 +230,7 @@ export default async function TemplatesPage({
                     <textarea
                       defaultValue={template.requiredVariables.join("\n")}
                       id={`template-required-${template.id}`}
+                      maxLength={16_384}
                       name="requiredVariables"
                       rows={3}
                     />

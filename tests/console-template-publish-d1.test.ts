@@ -27,7 +27,7 @@ beforeEach(async () => {
   }));
   mock.module("@/lib/session", () => ({
     requireOrganization: async () => ({
-      organization: { id: orgId },
+      organization: { id: orgId, role: "admin" },
       session: { user: { id: actorUserId } },
     }),
   }));

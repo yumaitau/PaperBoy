@@ -188,6 +188,7 @@ export default async function BroadcastsPage({
                 autoCapitalize="none"
                 id="broadcast-from"
                 list="broadcast-sender-identities"
+                maxLength={320}
                 name="from"
                 placeholder={`news@${readyDomains[0] ?? "example.com"}`}
                 required

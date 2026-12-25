@@ -85,15 +85,23 @@ test("console server actions and pages enforce auth, size caps, revalidation, an
         suppressionImportSection.indexOf("upload.arrayBuffer()"),
   );
 
-  // Broadcast update rejects missing, dot-segment, or slash-bearing IDs before building preview redirect paths
+  // Broadcast update checks broadcasts.control and validates UUID/dot/slash IDs before parsing schedules
   const updateBroadcastSection = broadcastActions.slice(
     broadcastActions.indexOf("export async function updateBroadcastAction"),
     broadcastActions.indexOf("function testSendErrorMessage"),
   );
+  const controlPermIdx = updateBroadcastSection.indexOf('can(organization.role, "broadcasts.control")');
   const dotGuardIdx = updateBroadcastSection.indexOf('broadcastId === ".."');
   const slashGuardIdx = updateBroadcastSection.indexOf("/[/\\\\]/.test(broadcastId)");
+  const uuidGuardIdx = updateBroadcastSection.indexOf("!/^[0-9a-f]{8}-");
   const scheduleParseIdx = updateBroadcastSection.indexOf("parseNaturalLanguageSchedule");
-  assert.ok(dotGuardIdx > 0 && slashGuardIdx > dotGuardIdx && scheduleParseIdx > slashGuardIdx);
+  assert.ok(
+    controlPermIdx > 0 &&
+      dotGuardIdx > controlPermIdx &&
+      slashGuardIdx > dotGuardIdx &&
+      uuidGuardIdx > slashGuardIdx &&
+      scheduleParseIdx > uuidGuardIdx,
+  );
 
   // Cross-page cache revalidation for related console views
   const [domainActions, apiKeyActions, logsPage] = await Promise.all([
@@ -113,8 +121,10 @@ test("console server actions and pages enforce auth, size caps, revalidation, an
   assert.match(broadcastActions, /RECIPIENT_SUPPRESSED/);
   assert.match(sendActions, /RECIPIENT_SUPPRESSED/);
 
-  // Log dispatch revalidates logs and message drawer restores focus
+  // Log dispatch revalidates logs, passes actorUserId, and message drawer restores focus
   assert.match(logActions, /revalidatePath\("\/app\/logs"\)/);
+  assert.match(logActions, /actorUserId:\s*session\.user\.id/);
+  assert.match(logActions, /error instanceof AuthorizationError/);
   assert.match(logActions, /typeof messageId !== "string"/);
   assert.match(previewActions, /typeof templateId !== "string"/);
   assert.match(orgActions, /if \(value === null\) return null;\s*if \(typeof value !== "string"/);
@@ -133,6 +143,7 @@ test("console server actions and pages enforce auth, size caps, revalidation, an
   assert.doesNotMatch(apiKeysPage, /<th>/);
   assert.match(apiKeysPage, /safeConsoleErrorMessage/);
   assert.doesNotMatch(audiencesPage, /<th>/);
+  assert.match(audiencesPage, /UUID_PATTERN\.test\(rawRequestedAudience\)/);
   assert.match(audiencesPage, /Promise\.all\(\[\s*canReadSegments/);
   assert.doesNotMatch(suppressionsPage, /<th>/);
 
@@ -154,6 +165,10 @@ test("console server actions and pages enforce auth, size caps, revalidation, an
         "utf8",
       ),
     ]);
+  assert.match(templateActions, /MAX_REQUIRED_VARIABLES_RAW_CHARS/);
+  assert.match(templateActions, /MAX_REQUIRED_VARIABLES_LINES/);
+  assert.match(templateActions, /can\(organization\.role,\s*"templates\.create"\)/);
+  assert.match(templateActions, /can\(organization\.role,\s*"templates\.update"\)/);
   assert.match(previewActions, /The template preview could not be rendered\./);
   assert.match(settingsActions, /\/app\/settings\?error=save-failed/);
   assert.match(orgActions, /\/app\/organization\?error=unexpected/);

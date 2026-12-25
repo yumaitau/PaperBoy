@@ -45,12 +45,32 @@ function formString(formData: FormData, key: string): string {
 }
 
 const MAX_REQUIRED_VARIABLES_SCAN = 101;
+const MAX_REQUIRED_VARIABLES_RAW_CHARS = 16_384;
+const MAX_REQUIRED_VARIABLES_LINES = 500;
 
 function parseRequiredVariablesText(raw: string): string[] {
   const requiredVariables: string[] = [];
   if (raw.length === 0) return requiredVariables;
+  if (raw.length > MAX_REQUIRED_VARIABLES_RAW_CHARS) {
+    throw new TemplateError("VALIDATION_ERROR", [
+      {
+        field: "required_variables",
+        message: "List at most 100 required variables.",
+      },
+    ]);
+  }
   let start = 0;
+  let scannedLines = 0;
   while (start <= raw.length && requiredVariables.length < MAX_REQUIRED_VARIABLES_SCAN) {
+    scannedLines += 1;
+    if (scannedLines > MAX_REQUIRED_VARIABLES_LINES) {
+      throw new TemplateError("VALIDATION_ERROR", [
+        {
+          field: "required_variables",
+          message: "List at most 100 required variables.",
+        },
+      ]);
+    }
     const next = raw.indexOf("\n", start);
     const end = next === -1 ? raw.length : next;
     const trimmed = raw
@@ -83,6 +103,9 @@ function templatePayload(formData: FormData) {
 
 export async function createTemplateAction(formData: FormData) {
   const { organization, session } = await requireOrganization();
+  if (!can(organization.role, "templates.create")) {
+    errorRedirect(new AuthorizationError("templates.create"));
+  }
 
   try {
     await createTemplate({
@@ -100,6 +123,9 @@ export async function createTemplateAction(formData: FormData) {
 
 export async function updateTemplateAction(formData: FormData) {
   const { organization, session } = await requireOrganization();
+  if (!can(organization.role, "templates.update")) {
+    errorRedirect(new AuthorizationError("templates.update"));
+  }
 
   try {
     await updateTemplate({
@@ -147,6 +173,9 @@ export async function deleteTemplateAction(formData: FormData) {
 
 export async function publishTemplateAction(formData: FormData) {
   const { organization, session } = await requireOrganization();
+  if (!can(organization.role, "templates.update")) {
+    errorRedirect(new AuthorizationError("templates.update"));
+  }
   try {
     await publishTemplate({
       actorUserId: session.user.id,

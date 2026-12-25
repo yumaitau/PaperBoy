@@ -148,7 +148,7 @@ export async function getMessageDrawerAction(
 }
 
 export async function sendQueuedMessagesAction(): Promise<void> {
-  const { organization } = await requireOrganization();
+  const { organization, session } = await requireOrganization();
   if (!can(organization.role, "messages.send")) {
     redirect("/app/logs?status=queued&error=forbidden");
   }
@@ -156,9 +156,13 @@ export async function sendQueuedMessagesAction(): Promise<void> {
   let result;
   try {
     result = await dispatchQueuedOrganizationMessages({
+      actorUserId: session.user.id,
       orgId: organization.id,
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof AuthorizationError) {
+      redirect("/app/logs?status=queued&error=forbidden");
+    }
     console.error("PaperBoy console queued dispatch failed.");
     redirect("/app/logs?status=queued&error=send");
   }

@@ -699,6 +699,7 @@ export default async function OrganizationPage({
                     <input
                       autoComplete="email"
                       id="invite-email"
+                      maxLength={320}
                       name="email"
                       required
                       type="email"

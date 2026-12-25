@@ -27,6 +27,9 @@ import { listSegments } from "@/lib/segments";
 import { requireOrganization } from "@/lib/session";
 import { formatDateTime } from "@/lib/time";
 
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 type Props = {
   searchParams: Promise<{
     audience?: string | string[];
@@ -104,7 +107,11 @@ export default async function AudiencesPage({ searchParams }: Props) {
   ]);
   const errorMessage = safeConsoleErrorMessage(firstSearchParam(status.error));
   const savedKey = firstSearchParam(status.saved);
-  const requestedAudience = firstSearchParam(status.audience);
+  const rawRequestedAudience = firstSearchParam(status.audience);
+  const requestedAudience =
+    rawRequestedAudience && UUID_PATTERN.test(rawRequestedAudience)
+      ? rawRequestedAudience
+      : undefined;
   const matched = records.find((record) => record.id === requestedAudience) ?? null;
   const selected =
     matched

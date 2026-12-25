@@ -190,6 +190,9 @@ export async function deleteBroadcastAction(formData: FormData) {
 
 export async function updateBroadcastAction(formData: FormData) {
   const { organization, session } = await requireOrganization();
+  if (!can(organization.role, "broadcasts.control")) {
+    redirect("/app/broadcasts?error=forbidden");
+  }
   const rawBroadcastId = formData.get("broadcastId");
   const broadcastId = typeof rawBroadcastId === "string" ? rawBroadcastId : "";
   if (
@@ -198,7 +201,10 @@ export async function updateBroadcastAction(formData: FormData) {
     broadcastId === "." ||
     broadcastId === ".." ||
     /[/\\]/.test(broadcastId) ||
-    /[\u0000-\u001f\u007f]/.test(broadcastId)
+    /[\u0000-\u001f\u007f]/.test(broadcastId) ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      broadcastId,
+    )
   ) {
     redirect("/app/broadcasts?error=not-found");
   }

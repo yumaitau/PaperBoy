@@ -156,6 +156,7 @@ export default async function Send({ searchParams }: SendPageProps) {
                 autoCapitalize="none"
                 autoComplete="email"
                 id="send-to"
+                maxLength={320}
                 name="to"
                 placeholder="reader@example.com"
                 required
@@ -187,6 +188,7 @@ export default async function Send({ searchParams }: SendPageProps) {
             <textarea
               defaultValue="PaperBoy test email."
               id="send-text"
+              maxLength={2 * 1024 * 1024}
               name="text"
               rows={6}
             />

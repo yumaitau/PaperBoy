@@ -216,7 +216,11 @@ export function isInviteableOrgRole(
 }
 
 export function can(role: OrgRole, permission: OrgPermission): boolean {
-  return rolePermissions[role].has(permission);
+  return (
+    typeof role === "string" &&
+    Object.hasOwn(rolePermissions, role) &&
+    rolePermissions[role].has(permission)
+  );
 }
 
 export function rolesWithPermission(permission: OrgPermission): OrgRole[] {

@@ -33,6 +33,7 @@ export function TemplatePreviewForm({
           <textarea
             defaultValue={initialData}
             id="template-preview-data"
+            maxLength={256 * 1024}
             name="data"
             rows={12}
             spellCheck={false}
