@@ -163,11 +163,13 @@ function sesError(error: unknown, now: Date): OutboundDeliveryError {
   if (error instanceof OutboundDeliveryError) return error;
   if (error && typeof error === "object") {
     const candidate = error as {
+      $fault?: unknown;
       $metadata?: { httpStatusCode?: unknown };
       name?: unknown;
     };
     const status = candidate.$metadata?.httpStatusCode;
     const name = typeof candidate.name === "string" ? candidate.name : "";
+    const hasHttpStatus = typeof status === "number" && Number.isInteger(status);
     const quotaThrottled =
       name === "ThrottlingException" ||
       name === "TooManyRequestsException" ||
@@ -175,24 +177,30 @@ function sesError(error: unknown, now: Date): OutboundDeliveryError {
     const retryable =
       TRANSIENT_ERROR_NAMES.has(name) ||
       status === 429 ||
-      (typeof status === "number" && status >= 500);
-    return new OutboundDeliveryError({
-      code: quotaThrottled
-        ? "aws_ses_quota_throttled"
-        : retryable
-          ? "aws_ses_temporary_error"
-          : "aws_ses_rejected",
-      ...(quotaThrottled
-        ? {
-            consumeAttempt: false,
-            retryAt: new Date(now.getTime() + AWS_SES_QUOTA_REFRESH_MS),
-          }
-        : {}),
-      reason: retryable
-        ? "Amazon SES could not accept the message temporarily."
-        : "Amazon SES rejected the configured sender, message, or credentials.",
-      retryable,
-    });
+      (hasHttpStatus && status >= 500);
+    if (quotaThrottled || retryable) {
+      return new OutboundDeliveryError({
+        code: quotaThrottled
+          ? "aws_ses_quota_throttled"
+          : "aws_ses_temporary_error",
+        ...(quotaThrottled
+          ? {
+              consumeAttempt: false,
+              retryAt: new Date(now.getTime() + AWS_SES_QUOTA_REFRESH_MS),
+            }
+          : {}),
+        reason: "Amazon SES could not accept the message temporarily.",
+        retryable: true,
+      });
+    }
+    if (hasHttpStatus || candidate.$fault === "client") {
+      return new OutboundDeliveryError({
+        code: "aws_ses_rejected",
+        reason:
+          "Amazon SES rejected the configured sender, message, or credentials.",
+        retryable: false,
+      });
+    }
   }
   return new OutboundDeliveryError({
     code: "aws_ses_connection_error",
@@ -272,8 +280,8 @@ function bulkCompatibility(messages: OutboundDeliveryMessage[]): string[] {
     if (
       message.from !== first.from ||
       !sameReplyTo ||
-      Boolean(message.html) !== Boolean(first.html) ||
-      Boolean(message.text) !== Boolean(first.text) ||
+      (message.html === null) !== (first.html === null) ||
+      (message.text === null) !== (first.text === null) ||
       attachmentFingerprint(message) !== attachmentKey
     ) {
       throw new OutboundDeliveryError({
@@ -382,7 +390,7 @@ function eventEnvelope(payload: unknown): {
 }
 
 function tagValue(tags: unknown, name: string): string | null {
-  if (!isRecord(tags)) return null;
+  if (!isRecord(tags) || !Object.hasOwn(tags, name)) return null;
   const value = tags[name];
   if (typeof value === "string") return value;
   return Array.isArray(value) && typeof value[0] === "string"
@@ -514,10 +522,21 @@ export function mapAwsSesEvent(input: {
 
 function bulkFailure(
   results: BulkEmailEntryResult[],
+  expectedCount: number,
   failedAt: Date,
 ): OutboundDeliveryError {
+  const succeeded = results.filter((result) => result.Status === "SUCCESS");
   const failed = results.filter((result) => result.Status !== "SUCCESS");
-  const partial = failed.length !== results.length;
+  const countMismatch = results.length !== expectedCount;
+  const partial = succeeded.length > 0 && (failed.length > 0 || countMismatch);
+  if (countMismatch && !partial) {
+    return new OutboundDeliveryError({
+      code: "aws_ses_invalid_response",
+      reason:
+        "Amazon SES returned an unexpected number of bulk entry results; PaperBoy will not replay the batch.",
+      retryable: false,
+    });
+  }
   const quotaDeferred =
     !partial &&
     failed.length > 0 &&
@@ -550,7 +569,7 @@ function bulkFailure(
       ? "Amazon SES accepted only part of the bulk request; PaperBoy will not replay successful entries."
       : quotaDeferred
         ? "Amazon SES temporarily reported no safe recipient capacity."
-      : "Amazon SES rejected the bulk request entries.",
+        : "Amazon SES rejected the bulk request entries.",
     retryable,
   });
 }
@@ -757,12 +776,12 @@ export function createAwsSesAdapter(
         ...(replyTo.length > 0 ? { ReplyToAddresses: replyTo } : {}),
       }),
     )) as SendBulkEmailCommandOutput;
-    const results = output.BulkEmailEntryResults ?? [];
+    const results = output?.BulkEmailEntryResults ?? [];
     if (
       results.length !== messages.length ||
       results.some((result) => result.Status !== "SUCCESS")
     ) {
-      throw bulkFailure(results, now());
+      throw bulkFailure(results, messages.length, now());
     }
     return results.map((result) => {
       const providerMessageId = safeProviderMessageId(result.MessageId);
@@ -843,7 +862,7 @@ export function createAwsSesAdapter(
             FromEmailAddress: message.from,
           }),
         )) as SendEmailCommandOutput;
-        const providerMessageId = safeProviderMessageId(output.MessageId);
+        const providerMessageId = safeProviderMessageId(output?.MessageId);
         if (!providerMessageId) {
           throw new OutboundDeliveryError({
             code: "aws_ses_invalid_response",

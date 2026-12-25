@@ -747,3 +747,75 @@ test("SES sendBatch forwards shared ReplyToAddresses, rejects mismatched replyTo
       error.retryable === false,
   );
 });
+
+test("SES retries transport errors without HTTP status, rejects empty-vs-null bulk mismatch, and never retries truncated bulk responses", async () => {
+  const networkAdapter = createAwsSesAdapter({
+    client: {
+      async send() {
+        throw new TypeError("fetch failed: ECONNRESET");
+      },
+    },
+    configuration,
+  });
+  await assert.rejects(
+    networkAdapter.send(message()),
+    (error) =>
+      error instanceof OutboundDeliveryError &&
+      error.code === "aws_ses_connection_error" &&
+      error.retryable === true,
+  );
+
+  const clientFaultAdapter = createAwsSesAdapter({
+    client: {
+      async send() {
+        const err = new Error("MessageRejected");
+        err.name = "MessageRejected";
+        err.$fault = "client";
+        err.$metadata = { httpStatusCode: 400 };
+        throw err;
+      },
+    },
+    configuration,
+  });
+  await assert.rejects(
+    clientFaultAdapter.send(message()),
+    (error) =>
+      error instanceof OutboundDeliveryError &&
+      error.code === "aws_ses_rejected" &&
+      error.retryable === false,
+  );
+
+  // Empty string html vs null html must be rejected as incompatible before calling SES
+  await assert.rejects(
+    networkAdapter.sendBatch([
+      message({ html: "", id: "11111111-1111-4111-8111-111111111111" }),
+      message({ html: null, id: "22222222-2222-4222-8222-222222222222" }),
+    ]),
+    (error) =>
+      error instanceof OutboundDeliveryError &&
+      error.code === "aws_ses_incompatible_batch" &&
+      error.retryable === false,
+  );
+
+  // Truncated bulk response with a transient entry must NOT retry blindly
+  const truncatedAdapter = createAwsSesAdapter({
+    client: {
+      async send() {
+        return {
+          BulkEmailEntryResults: [{ Status: "ACCOUNT_THROTTLED" }],
+        };
+      },
+    },
+    configuration,
+  });
+  await assert.rejects(
+    truncatedAdapter.sendBatch([
+      message({ id: "11111111-1111-4111-8111-111111111111", to: ["a@example.net"] }),
+      message({ id: "22222222-2222-4222-8222-222222222222", to: ["b@example.net"] }),
+    ]),
+    (error) =>
+      error instanceof OutboundDeliveryError &&
+      error.code === "aws_ses_invalid_response" &&
+      error.retryable === false,
+  );
+});

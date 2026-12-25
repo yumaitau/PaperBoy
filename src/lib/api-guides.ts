@@ -195,7 +195,7 @@ export const API_GUIDES: ApiGuide[] = [
     title: "Sending, sharing, and metrics",
   },
   {
-    body: "Suppressions block sends by address with manual, unsubscribed, bounced, or complained reasons, and support CSV import. Inbound mail arrives through receiving endpoints and keeps attachments. Open tracking and click tracking are per-domain opt-in features with signed pixels and links.",
+    body: "Suppressions block sends by address with manual, unsubscribed, bounced, or complained reasons, and support CSV import. Inbound mail arrives through receiving endpoints and keeps attachments. Open tracking is an organization-wide opt-in feature and click tracking is a per-domain opt-in feature, using signed pixels and redirect links.",
     examples: [
       {
         body: JSON.stringify({ email: "gone@example.net", reason: "manual" }),

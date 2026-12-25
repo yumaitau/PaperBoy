@@ -68,11 +68,16 @@ function configurationError(message: string): Error {
 }
 
 function decodeCredential(value: string): string {
+  let decoded: string;
   try {
-    return decodeURIComponent(value);
+    decoded = decodeURIComponent(value);
   } catch {
     throw configurationError("SMTP_URL contains invalid credentials.");
   }
+  if (/[\u0000-\u001f\u007f]/.test(decoded)) {
+    throw configurationError("SMTP_URL contains invalid credentials.");
+  }
+  return decoded;
 }
 
 function tlsMode(
@@ -443,8 +448,8 @@ export function createSmtpAdapter(
           raw,
         });
 
-        const accepted = Array.isArray(result.accepted) ? result.accepted : [];
-        const rejected = Array.isArray(result.rejected) ? result.rejected : [];
+        const accepted = Array.isArray(result?.accepted) ? result.accepted : [];
+        const rejected = Array.isArray(result?.rejected) ? result.rejected : [];
         if (rejected.length > 0 || accepted.length !== envelopeTo.length) {
           throw new OutboundDeliveryError({
             code: "smtp_recipient_rejected",
@@ -453,7 +458,7 @@ export function createSmtpAdapter(
           });
         }
         const providerMessageId =
-          typeof result.messageId === "string" &&
+          typeof result?.messageId === "string" &&
           result.messageId.length > 0 &&
           result.messageId.length <= 1000 &&
           !/[\u0000-\u001f\u007f]/.test(result.messageId)

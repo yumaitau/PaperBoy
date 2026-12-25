@@ -42,7 +42,7 @@ identity is redacted; no real recipients or credentials are shown.
 
 ## Stack (locked)
 
-- Next.js 16.3 App Router
+- Next.js 16.4 App Router
 - Instant navigation (no full reloads on dashboard routes)
 - Drizzle ORM + Cloudflare D1 (SQLite)
 - Bun 1.4 runtime, package manager, and test runner
@@ -342,7 +342,7 @@ Each contact stores normalized `email`, optional `name`, and UTC `unsubscribed_a
 }
 ```
 
-Creation snapshots the template and active contacts, then begins enqueueing immediately. Template data exposes `name`, `email`, `contact.name`, `contact.email`, and `unsubscribe_url`. PaperBoy appends an unsubscribe footer to every available body format when the stored template omitted that variable. Before each recipient is enqueued, PaperBoy checks `unsubscribed_at`, the organization-owned `email_suppressions` table, the shared organization rate limit, and whether the originating API key remains active. Suppressed addresses never create message rows and are counted separately; key revocation or a reached rate limit pauses the broadcast without failing the pending recipient. Broadcasts use the same organization open-tracking flag and provider-neutral queue as single and batch sends. When opted in, HTML recipients receive one signed pixel; click tracking is not implemented.
+Creation snapshots the template and active contacts, then begins enqueueing immediately. Template data exposes `name`, `email`, `contact.name`, `contact.email`, and `unsubscribe_url`. PaperBoy appends an unsubscribe footer to every available body format when the stored template omitted that variable. Before each recipient is enqueued, PaperBoy checks `unsubscribed_at`, the organization-owned `email_suppressions` table, the shared organization rate limit, and whether the originating API key remains active. Suppressed addresses never create message rows and are counted separately; key revocation or a reached rate limit pauses the broadcast without failing the pending recipient. Broadcasts use the same organization open-tracking flag, per-domain click-tracking flag, and provider-neutral queue as single and batch sends. When opted in, HTML recipients receive one signed open-tracking pixel and signed click-tracking redirects.
 
 Set `PAPERBOY_PUBLIC_URL` to the stable externally reachable origin and `PAPERBOY_UNSUBSCRIBE_SIGNING_KEY` to a dedicated Base64-encoded 32-byte key in every web and MCP process that can create broadcasts. Opening `/unsubscribe?token=...` is read-only so mail scanners cannot opt a contact out. Explicit confirmation verifies the HMAC-SHA256 PaperBoy token, sets `unsubscribed_at` for that address across the organization's audiences, and creates an `unsubscribed` suppression in one transaction. Tokens intentionally remain valid for old mail; rotating the signing key invalidates outstanding links.
 
@@ -375,7 +375,7 @@ PaperBoy exposes the same organization-safe application services to agents throu
 - Streamable HTTP at `https://<paperboy-host>/api/mcp`
 - stdio with `bun run mcp:stdio`
 
-Streamable HTTP clients must send `Authorization: Bearer <PaperBoy API key>`. Local stdio clients provide `DATABASE_URL` and `PAPERBOY_API_KEY` through the child process environment:
+Streamable HTTP clients must send `Authorization: Bearer <PaperBoy API key>`. Local stdio clients provide `PAPERBOY_LOCAL_DATABASE_PATH` and `PAPERBOY_API_KEY` through the child process environment:
 
 ```json
 {
@@ -384,7 +384,7 @@ Streamable HTTP clients must send `Authorization: Bearer <PaperBoy API key>`. Lo
       "command": "bun",
       "args": ["--cwd", "/absolute/path/to/PaperBoy", "run", "mcp:stdio"],
       "env": {
-        "DATABASE_URL": "<injected database URL>",
+        "PAPERBOY_LOCAL_DATABASE_PATH": "/absolute/path/to/paperboy.sqlite",
         "PAPERBOY_API_KEY": "<injected PaperBoy API key>",
         "PAPERBOY_LIVE_RATE_LIMIT_PER_MINUTE": "60",
         "PAPERBOY_TEST_RATE_LIMIT_PER_MINUTE": "600",
@@ -392,9 +392,8 @@ Streamable HTTP clients must send `Authorization: Bearer <PaperBoy API key>`. Lo
         "PAPERBOY_WEBHOOK_ENCRYPTION_KEY": "<injected different base64-encoded 32-byte key>",
         "PAPERBOY_UNSUBSCRIBE_SIGNING_KEY": "<injected dedicated base64-encoded 32-byte key>",
         "PAPERBOY_PUBLIC_URL": "https://paperboy.example",
-        "PAPERBOY_ATTACHMENT_STORAGE_DRIVER": "s3",
-        "PAPERBOY_ATTACHMENT_S3_BUCKET": "<private bucket>",
-        "PAPERBOY_ATTACHMENT_S3_REGION": "ap-southeast-2"
+        "PAPERBOY_ATTACHMENT_STORAGE_DRIVER": "local",
+        "PAPERBOY_ATTACHMENT_STORAGE_PATH": "/var/lib/paperboy/attachments"
       }
     }
   }

@@ -593,4 +593,35 @@ test("SMTP adapter validates From even with bounce address and guards malformed 
       error.code === "smtp_recipient_rejected" &&
       error.retryable === false,
   );
+
+  // Percent-encoded control characters in SMTP_URL credentials must be rejected
+  assert.throws(
+    () =>
+      smtpTransportOptions({
+        SMTP_TLS_MODE: "disabled",
+        SMTP_URL: "smtp://user%0d%0a:pass@127.0.0.1:1025",
+      }),
+    /SMTP_URL contains invalid credentials/,
+  );
+
+  // Null transport sendMail return must fail permanently as smtp_recipient_rejected, not retry
+  const nullResultFake = fakeTransport({
+    async sendMail() {
+      return null;
+    },
+  });
+  const nullResultAdapter = createSmtpAdapter({
+    environment: {
+      SMTP_TLS_MODE: "disabled",
+      SMTP_URL: "smtp://127.0.0.1:1025",
+    },
+    transportFactory: () => nullResultFake.client,
+  });
+  await assert.rejects(
+    nullResultAdapter.send(message()),
+    (error) =>
+      error instanceof OutboundDeliveryError &&
+      error.code === "smtp_recipient_rejected" &&
+      error.retryable === false,
+  );
 });
