@@ -19,11 +19,16 @@ const isCleanValue = (value: string | undefined): value is string =>
   Boolean(value) &&
   value!.trim() === value &&
   !/[\u0000-\u001f\u007f]/.test(value!);
+const ACCOUNT_ID_PATTERN = /^[a-f0-9]{32}$/i;
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 if (
   !isCleanValue(databaseId) ||
+  !UUID_PATTERN.test(databaseId) ||
   !file ||
   !isCleanValue(token) ||
-  !isCleanValue(account)
+  !isCleanValue(account) ||
+  !ACCOUNT_ID_PATTERN.test(account)
 ) {
   console.error("usage: cf-vault bun scripts/d1-import.ts <database-id> <file.sql>");
   process.exit(64);
@@ -89,7 +94,12 @@ if (typeof init.upload_url === "string") {
   } catch {
     throw new Error("D1 import init returned an invalid upload URL.");
   }
-  if (uploadUrl.protocol !== "https:" || uploadUrl.username || uploadUrl.password) {
+  if (
+    uploadUrl.protocol !== "https:" ||
+    !uploadUrl.hostname ||
+    uploadUrl.username ||
+    uploadUrl.password
+  ) {
     throw new Error("D1 import init returned an unsafe upload URL.");
   }
   const upload = await fetch(uploadUrl.toString(), {
@@ -98,8 +108,16 @@ if (typeof init.upload_url === "string") {
     redirect: "error",
     signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
   });
-  if (!upload.ok) throw new Error(`upload failed: HTTP ${upload.status}`);
-  const uploadedEtag = upload.headers.get("etag")?.replaceAll('"', "");
+  if (!upload.ok) {
+    await upload.body?.cancel().catch(() => undefined);
+    throw new Error(`upload failed: HTTP ${upload.status}`);
+  }
+  const uploadedEtag = upload.headers
+    .get("etag")
+    ?.trim()
+    .replace(/^W\//i, "")
+    .replaceAll('"', "")
+    .toLowerCase();
   if (uploadedEtag && uploadedEtag !== etag) {
     throw new Error(`upload etag mismatch: ${uploadedEtag} != ${etag}`);
   }

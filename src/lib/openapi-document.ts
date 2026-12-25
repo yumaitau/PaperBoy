@@ -25,12 +25,13 @@ export async function readOpenApiSpec(): Promise<string> {
 }
 
 export function parseOpenApiDocument(source: string): OpenApiDocumentView {
-  const mcp = parseMcpEquivalents(source);
+  const normalized = source.replace(/\r\n?/g, "\n");
+  const mcp = parseMcpEquivalents(normalized);
   return {
-    description: foldedBlock(source, "  description:") ?? "PaperBoy HTTP API",
-    operations: parseOperations(source, mcp),
-    title: scalarField(source, "  title:") ?? "PaperBoy HTTP API",
-    version: scalarField(source, "  version:") ?? "1.0.0",
+    description: foldedBlock(normalized, "  description:") ?? "PaperBoy HTTP API",
+    operations: parseOperations(normalized, mcp),
+    title: scalarField(normalized, "  title:") ?? "PaperBoy HTTP API",
+    version: scalarField(normalized, "  version:") ?? "1.0.0",
   };
 }
 
@@ -38,7 +39,7 @@ function parseMcpEquivalents(source: string): Map<string, string> {
   const equivalents = new Map<string, string>();
   const block = source.match(/x-paperboy-mcp:[\s\S]*?\npaths:\n/);
   if (!block) return equivalents;
-  for (const match of block[0].matchAll(/^ {4}([A-Za-z]+): (paperboy_[a-z0-9_]+)$/gm)) {
+  for (const match of block[0].matchAll(/^ {4}([A-Za-z0-9]+): (paperboy_[a-z0-9_]+)$/gm)) {
     equivalents.set(match[1], match[2]);
   }
   return equivalents;

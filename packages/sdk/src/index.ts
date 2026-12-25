@@ -499,10 +499,11 @@ export class PaperBoy {
       id.trim() !== id ||
       id === "." ||
       id === ".." ||
-      hasControlChars(id)
+      hasControlChars(id) ||
+      /[\ud800-\udfff]/.test(id.replace(/[\ud800-\udbff][\udc00-\udfff]/g, ""))
     ) {
       throw new TypeError(
-        "PaperBoy email id must be a non-empty unpadded string without dot segments or control characters.",
+        "PaperBoy email id must be a non-empty unpadded string without dot segments, lone surrogates, or control characters.",
       );
     }
 
