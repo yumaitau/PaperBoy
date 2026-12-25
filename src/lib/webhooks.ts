@@ -138,20 +138,30 @@ export async function configureWebhookEndpoint(input: {
   });
   const now = input.now ?? new Date();
 
+  const actorAuthorized = actorHasWebhookPermission(
+    { actorUserId, orgId: input.orgId },
+    "webhooks.manage",
+  );
+
   const updateExisting = async (endpointId: string) => {
-    const [updated] = await db
-      .update(webhookEndpoints)
-      .set({ updatedAt: now, url })
-      .where(
-        and(
-          eq(webhookEndpoints.id, endpointId),
-          eq(webhookEndpoints.orgId, input.orgId),
-        ),
-      )
-      .returning();
+    const [[currentMembership], [updated]] = await db.batch([
+      membershipQuery({ actorUserId, orgId: input.orgId }),
+      db
+        .update(webhookEndpoints)
+        .set({ updatedAt: now, url })
+        .where(
+          and(
+            eq(webhookEndpoints.id, endpointId),
+            eq(webhookEndpoints.orgId, input.orgId),
+            actorAuthorized,
+          ),
+        )
+        .returning(),
+    ]);
+    assertWebhookPermission(currentMembership, "webhooks.manage");
 
     if (!updated) {
-      throw new Error("Webhook endpoint update returned no row.");
+      throw new WebhookError("WEBHOOK_NOT_FOUND");
     }
 
     return { endpoint: endpointFromRow(updated), signingSecret: null };
@@ -169,18 +179,23 @@ export async function configureWebhookEndpoint(input: {
       input.encryptionKey ?? configuredWebhookEncryptionKey(),
     secret: signingSecret,
   });
-  // Insert only while the organisation still has no endpoint, so concurrent
-  // configure calls cannot create two (the Postgres version locked the org row).
-  const inserted = await db.values<[string]>(sql`
-    insert into ${webhookEndpoints}
-      (id, org_id, created_by_user_id, url, enabled, encrypted_secret, created_at, updated_at)
-    select ${id}, ${input.orgId}, ${actorUserId}, ${url}, 1, ${encryptedSecret},
-           ${now.getTime()}, ${now.getTime()}
-    where not exists (
-      select 1 from ${webhookEndpoints} where ${webhookEndpoints.orgId} = ${input.orgId}
-    )
-    returning id
-  `);
+  // Insert only while the actor still has webhooks.manage and the organisation
+  // still has no endpoint, so concurrent configure calls cannot create two.
+  const [[currentMembership], inserted] = await db.batch([
+    membershipQuery({ actorUserId, orgId: input.orgId }),
+    db.values<[string]>(sql`
+      insert into ${webhookEndpoints}
+        (id, org_id, created_by_user_id, url, enabled, encrypted_secret, created_at, updated_at)
+      select ${id}, ${input.orgId}, ${actorUserId}, ${url}, 1, ${encryptedSecret},
+             ${now.getTime()}, ${now.getTime()}
+      where ${actorAuthorized}
+        and not exists (
+          select 1 from ${webhookEndpoints} where ${webhookEndpoints.orgId} = ${input.orgId}
+        )
+      returning id
+    `),
+  ]);
+  assertWebhookPermission(currentMembership, "webhooks.manage");
 
   if (inserted.length === 0) {
     const [raced] = await db
@@ -736,10 +751,14 @@ export async function replayWebhookEvent(input: {
     eq(webhookDeliveries.orgId, input.orgId),
     eq(webhookDeliveries.endpointId, input.webhookId),
   );
-  // The `status <> 'sending'` and enabled-endpoint guards replace row locks:
-  // a delivery a worker holds right now is never requeued underneath it, and
-  // a concurrently disabled or deleted endpoint cannot be replayed. Batch the
-  // event-type lookup in the same round trip to avoid a third D1 hop.
+  const actorAuthorized = actorHasWebhookPermission(
+    { actorUserId: input.actorUserId, orgId: input.orgId },
+    "webhooks.manage",
+  );
+  // The `status <> 'sending'`, actor permission, and enabled-endpoint guards
+  // replace row locks: a delivery a worker holds right now is never requeued
+  // underneath it, and a concurrently demoted actor or disabled/deleted endpoint
+  // cannot replay. Batch the event-type lookup in the same round trip to avoid a third D1 hop.
   const [[requeued], [eventRow]] = await db.batch([
     db
       .update(webhookDeliveries)
@@ -761,6 +780,7 @@ export async function replayWebhookEvent(input: {
       .where(
         and(
           scoped,
+          actorAuthorized,
           ne(webhookDeliveries.status, "sending"),
           exists(
             db
@@ -798,7 +818,8 @@ export async function replayWebhookEvent(input: {
   ]);
 
   if (!requeued) {
-    const [[currentEndpoint], [existing]] = await db.batch([
+    const [[currentMembership], [currentEndpoint], [existing]] = await db.batch([
+      membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
       db
         .select({ enabled: webhookEndpoints.enabled })
         .from(webhookEndpoints)
@@ -815,6 +836,7 @@ export async function replayWebhookEvent(input: {
         .where(scoped)
         .limit(1),
     ]);
+    assertWebhookPermission(currentMembership, "webhooks.manage");
     if (!currentEndpoint) {
       throw new WebhookError("WEBHOOK_NOT_FOUND");
     }

@@ -458,29 +458,16 @@ export async function verifyDomain(input: {
   });
   const checkedAt = new Date();
   const status: DomainStatus = verified ? "verified" : "pending";
-  const [[membership], [current]] = await db.batch([
-    membershipQuery({
-      actorUserId: input.actorUserId,
-      orgId: input.orgId,
-    }),
-    db
-      .select({ verifiedAt: domains.verifiedAt })
-      .from(domains)
-      .where(
-        and(eq(domains.id, input.domainId), eq(domains.orgId, input.orgId)),
-      )
-      .limit(1),
-  ]);
-  assertOrganizationRole(membership, "domains.verify");
+  const actorCanVerify = sql`exists (select 1 from ${orgMembers}
+    where ${orgMembers.orgId} = ${input.orgId}
+      and ${orgMembers.userId} = ${input.actorUserId}
+      and ${inArray(orgMembers.role, rolesWithPermission("domains.verify"))})`;
 
-  if (!current) {
-    throw new DomainError("DOMAIN_NOT_FOUND");
-  }
-
-  // The DNS checks ran against `currentKeys`. Every write is guarded on the
-  // domain's non-retired key set still being exactly that set (same IDs and
-  // states), replacing the old row locks: if a rotation or finalisation raced
-  // the lookup, no write applies and the caller sees DOMAIN_NOT_FOUND, as before.
+  // The DNS checks ran against `currentKeys`. Re-check actor permission and
+  // apply every write in one atomic D1 batch, guarded on both `actorCanVerify`
+  // and the domain's non-retired key set still being exactly that set (same
+  // IDs and states): if access was revoked or a rotation/finalisation raced
+  // the lookup, no write applies.
   const keySetUnchanged = sql`(select count(*) from ${domainDkimKeys}
       where ${domainDkimKeys.domainId} = ${input.domainId}
         and ${domainDkimKeys.status} <> 'retired') = ${currentKeys.length}
@@ -494,7 +481,12 @@ export async function verifyDomain(input: {
             )})`
           : sql`0`}) = ${currentKeys.length}`;
 
-  const statements: Parameters<typeof db.batch>[0][number][] = [];
+  const statements: Parameters<typeof db.batch>[0][number][] = [
+    membershipQuery({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+    }),
+  ];
   for (const [keyId, dnsStatus] of keyChecks) {
     statements.push(
       db
@@ -504,6 +496,7 @@ export async function verifyDomain(input: {
           and(
             eq(domainDkimKeys.id, keyId),
             eq(domainDkimKeys.domainId, input.domainId),
+            actorCanVerify,
             keySetUnchanged,
           ),
         ),
@@ -513,9 +506,9 @@ export async function verifyDomain(input: {
   if (activatePending && pending) {
     // Promote pending -> active and demote active -> retiring together. The
     // demotion runs first so the partial unique index on active keys holds.
-    // Both are guarded on the pre-promotion key set; the promotion re-checks
-    // the demotion happened (or no active key existed) instead of reusing the
-    // set guard, which the demotion itself just invalidated.
+    // Both are guarded on actor permission and the pre-promotion key set; the
+    // promotion re-checks the demotion happened (or no active key existed)
+    // instead of reusing the set guard, which the demotion itself just invalidated.
     if (active) {
       statements.push(
         db
@@ -526,6 +519,7 @@ export async function verifyDomain(input: {
               eq(domainDkimKeys.id, active.id),
               eq(domainDkimKeys.domainId, input.domainId),
               eq(domainDkimKeys.status, "active"),
+              actorCanVerify,
               keySetUnchanged,
             ),
           ),
@@ -545,6 +539,7 @@ export async function verifyDomain(input: {
             eq(domainDkimKeys.id, pending.id),
             eq(domainDkimKeys.domainId, input.domainId),
             eq(domainDkimKeys.status, "pending"),
+            actorCanVerify,
             active
               ? sql`exists (select 1 from ${domainDkimKeys} as demoted
                   where demoted.id = ${active.id}
@@ -596,12 +591,15 @@ export async function verifyDomain(input: {
         lastCheckedAt: checkedAt,
         status,
         updatedAt: checkedAt,
-        verifiedAt: verified ? current.verifiedAt ?? checkedAt : null,
+        verifiedAt: verified
+          ? sql`coalesce(${domains.verifiedAt}, ${checkedAt.getTime()})`
+          : null,
       })
       .where(
         and(
           eq(domains.id, input.domainId),
           eq(domains.orgId, input.orgId),
+          actorCanVerify,
           keySetAsIntended,
         ),
       )
@@ -619,6 +617,9 @@ export async function verifyDomain(input: {
       ...Parameters<typeof db.batch>[0][number][],
     ],
   );
+  const [membership] = results[0] as Array<{ role: string }>;
+  assertOrganizationRole(membership, "domains.verify");
+
   const [updated] = results[results.length - 2] as Array<{
     clickTrackingEnabled: boolean;
     clickTrackingSubdomain: string | null;

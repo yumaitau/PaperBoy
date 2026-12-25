@@ -482,7 +482,13 @@ export function verifyWebhookSignature(input: {
     const timestampText = headerValue(input.headers, "webhook-timestamp");
     const signatures = headerValue(input.headers, "webhook-signature");
 
-    if (!id || !timestampText || !signatures || !/^\d{1,12}$/.test(timestampText)) {
+    if (
+      !id ||
+      !timestampText ||
+      !signatures ||
+      signatures.length > 4096 ||
+      !/^\d{1,12}$/.test(timestampText)
+    ) {
       return false;
     }
 
@@ -518,6 +524,7 @@ export function verifyWebhookSignature(input: {
       if (
         version !== "v1" ||
         !encoded ||
+        encoded.length > 128 ||
         extra !== undefined ||
         !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)
       ) {

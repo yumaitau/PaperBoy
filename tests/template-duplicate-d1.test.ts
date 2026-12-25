@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { and, eq } from "drizzle-orm";
 import type { LocalDatabase } from "../src/db/local";
-import { emailTemplates } from "../src/db/schema";
+import { emailTemplates, orgMembers } from "../src/db/schema";
 import { AuthorizationError } from "../src/lib/authorization";
 import {
   createTemplate,
@@ -10,7 +11,11 @@ import {
   publishTemplate,
   updateTemplate,
 } from "../src/lib/templates";
-import { installD1TestDatabase, seedOrgUsers } from "./d1-test-helpers";
+import {
+  installD1TestDatabase,
+  interleaveBeforeNextBatch,
+  seedOrgUsers,
+} from "./d1-test-helpers";
 
 let local: LocalDatabase;
 let orgId: string;
@@ -167,4 +172,55 @@ test("template read and mutation helpers enforce membership and role permissions
     (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
     local.sqlite.query = originalQuery;
   }
+});
+
+test("updateTemplate, publishTemplate, and duplicateTemplate fail closed if actor is concurrently demoted", async () => {
+  const source = await createTemplate({
+    actorUserId,
+    orgId,
+    payload: {
+      name: `${"a".repeat(110)} trailing`,
+      subject: "Initial",
+      text: "Body",
+    },
+  });
+
+  // Truncating at 120 chars trims trailing whitespace cleanly.
+  const copy = await duplicateTemplate({ actorUserId, orgId, templateId: source.id });
+  expect(copy.name.endsWith(" ")).toBe(false);
+  expect(copy.name.length).toBeLessThanOrEqual(120);
+
+  const restoreAdmin = async () => {
+    await local.db
+      .update(orgMembers)
+      .set({ role: "admin" })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, actorUserId)));
+  };
+  const demoteAdmin = async () => {
+    await local.db
+      .update(orgMembers)
+      .set({ role: "member" })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, actorUserId)));
+  };
+
+  for (const run of [
+    () => updateTemplate({ actorUserId, orgId, payload: { subject: "Mutated" }, templateId: source.id }),
+    () => publishTemplate({ actorUserId, orgId, templateId: source.id }),
+    () => duplicateTemplate({ actorUserId, orgId, templateId: source.id }),
+  ]) {
+    await restoreAdmin();
+    const race = interleaveBeforeNextBatch(local, demoteAdmin);
+    try {
+      await expect(run()).rejects.toBeInstanceOf(AuthorizationError);
+      expect(race.fired()).toBe(true);
+    } finally {
+      race.restore();
+    }
+  }
+
+  const rows = await local.db.select().from(emailTemplates);
+  expect(rows).toHaveLength(2);
+  const unchanged = rows.find((row) => row.id === source.id)!;
+  expect(unchanged.subject).toBe("Initial");
+  expect(unchanged.status).toBe("draft");
 });

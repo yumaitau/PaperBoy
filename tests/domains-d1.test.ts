@@ -1,6 +1,6 @@
 import "./support/d1-test-env";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { installTestDatabase, type LocalDatabase } from "../src/db/local";
 import { domainDkimKeys, domains, orgMembers, orgs, users } from "../src/db/schema";
 import { dkimDnsValue } from "../src/lib/dkim-core";
@@ -253,5 +253,88 @@ test("configuredSpfRecord rejects control characters and oversized SPF records",
   } finally {
     if (priorSpf === undefined) delete process.env.PAPERBOY_SPF_RECORD;
     else process.env.PAPERBOY_SPF_RECORD = priorSpf;
+  }
+});
+
+test("verifyDomain guards against concurrent actor demotion and finalizeDomainDkimRotation commits in one atomic batch", async () => {
+  const { AuthorizationError } = await import("../src/lib/authorization");
+  const { orgId, ownerId } = await seed();
+  const adminId = crypto.randomUUID();
+  await local.db.insert(users).values({ email: `${adminId}@example.com`, id: adminId, name: "Admin" });
+  await local.db.insert(orgMembers).values({ orgId, role: "admin", userId: adminId });
+  const domain = await createDomain({ actorUserId: ownerId, name: "toctou.example.com", orgId });
+  const [first] = await nonRetiredKeys(domain.id);
+  const resolver = resolverFor(domain, [first]);
+
+  // Demote admin during DNS resolution: verifyDomain must fail closed and leave domain/DKIM untouched.
+  let demoted = false;
+  await expect(
+    verifyDomain({
+      actorUserId: adminId,
+      domainId: domain.id,
+      orgId,
+      resolveTxt: async (hostname) => {
+        if (!demoted) {
+          demoted = true;
+          await local.db
+            .update(orgMembers)
+            .set({ role: "member" })
+            .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+        }
+        return resolver(hostname);
+      },
+    }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  const [stillPending] = await local.db.select().from(domains).where(eq(domains.id, domain.id));
+  expect(stillPending?.status).toBe("pending");
+  expect(stillPending?.verifiedAt).toBeNull();
+  const [stillPendingKey] = await nonRetiredKeys(domain.id);
+  expect(stillPendingKey?.status).toBe("pending");
+
+  // Complete verification & rotation setup as owner, then verify finalizeDomainDkimRotation runs in 1 D1 batch.
+  await verifyDomain({ actorUserId: ownerId, domainId: domain.id, orgId, resolveTxt: resolver });
+  await rotateDomainDkim({ actorUserId: ownerId, domainId: domain.id, orgId });
+  const rotated = await nonRetiredKeys(domain.id);
+  const next = rotated.find((key) => key.status === "pending")!;
+  await verifyDomain({
+    actorUserId: ownerId,
+    domainId: domain.id,
+    orgId,
+    resolveTxt: resolverFor(domain, [first, next]),
+  });
+
+  // Demoted member cannot finalize rotation.
+  await expect(
+    finalizeDomainDkimRotation({ actorUserId: adminId, domainId: domain.id, orgId }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  expect((await nonRetiredKeys(domain.id)).some((key) => key.status === "retiring")).toBe(true);
+
+  let batchCalls = 0;
+  let standaloneStatements = 0;
+  let insideBatch = false;
+  const originalBatch = local.db.batch.bind(local.db);
+  const originalQuery = local.sqlite.query.bind(local.sqlite);
+  (local.db as unknown as { batch: typeof local.db.batch }).batch = (async (
+    statements: Parameters<typeof local.db.batch>[0],
+  ) => {
+    batchCalls += 1;
+    insideBatch = true;
+    try {
+      return await originalBatch(statements);
+    } finally {
+      insideBatch = false;
+    }
+  }) as unknown as typeof local.db.batch;
+  local.sqlite.query = ((...args: Parameters<typeof local.sqlite.query>) => {
+    if (!insideBatch) standaloneStatements += 1;
+    return originalQuery(...args);
+  }) as typeof local.sqlite.query;
+  try {
+    await finalizeDomainDkimRotation({ actorUserId: ownerId, domainId: domain.id, orgId });
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+  } finally {
+    (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
+    local.sqlite.query = originalQuery;
   }
 });

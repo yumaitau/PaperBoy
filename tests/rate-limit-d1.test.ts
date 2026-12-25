@@ -17,6 +17,7 @@ import {
   sendRateLimitWindows,
   users,
 } from "../src/db/schema";
+import { AuthorizationError } from "../src/lib/authorization";
 import { generateApiKey } from "../src/lib/api-key-crypto";
 import { queueEmail } from "../src/lib/messages";
 import { RateLimitError, RateLimitSettingsError } from "../src/lib/rate-limit-core";
@@ -308,6 +309,27 @@ test("rate-limit settings validate the merged result and require membership", as
     .from(orgs)
     .where(sql`${orgs.id} = ${orgId}`);
   expect(row.live).toBe(7);
+
+  // Demoting the actor between the initial read and the write batch rejects without writing.
+  const race = interleaveBeforeNextBatch(local, async () => {
+    await local.db
+      .update(orgMembers)
+      .set({ role: "member" })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, userId)));
+  });
+  try {
+    await expect(
+      updateRateLimitSettings({ actorUserId: userId, orgId, payload: { live_limit_per_minute: 9 } }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+    expect(race.fired()).toBe(true);
+  } finally {
+    race.restore();
+  }
+  const [unchanged] = await local.db
+    .select({ live: orgs.liveRateLimitPerMinute })
+    .from(orgs)
+    .where(eq(orgs.id, orgId));
+  expect(unchanged?.live).toBe(7);
 });
 
 test("a capped broadcast is scheduled for the next window", async () => {

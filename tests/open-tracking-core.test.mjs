@@ -66,6 +66,17 @@ test("open-tracking public URLs require HTTPS outside local development", () => 
     () => openTrackingPublicUrl("https://paperboy.example/?query=1"),
     OpenTrackingConfigurationError,
   );
+  for (const padded of [
+    " https://paperboy.example",
+    "https://paperboy.example ",
+    "https://paperboy.example\n",
+    "https://paperboy.example\t/app",
+  ]) {
+    assert.throws(
+      () => openTrackingPublicUrl(padded),
+      OpenTrackingConfigurationError,
+    );
+  }
 });
 
 test("open-tracking signatures are bound to one message", () => {

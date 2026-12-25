@@ -72,6 +72,16 @@ function assertOrganizationPermission(
   requirePermission(membership.role, permission);
 }
 
+function actorHasTemplatePermission(
+  input: { actorUserId: string; orgId: string },
+  permission: OrgPermission,
+) {
+  return sql`exists (select 1 from ${orgMembers}
+    where ${orgMembers.orgId} = ${input.orgId}
+      and ${orgMembers.userId} = ${input.actorUserId}
+      and ${inArray(orgMembers.role, rolesWithPermission(permission))})`;
+}
+
 async function requireOrganizationPermission(input: {
   actorUserId: string;
   orgId: string;
@@ -151,19 +161,6 @@ function templateRowQuery(input: { orgId: string; templateId: string }) {
     .limit(1);
 }
 
-async function readTemplateRow(input: {
-  orgId: string;
-  templateId: string;
-}): Promise<TemplateRecord> {
-  const [row] = await templateRowQuery(input);
-
-  if (!row) {
-    throw new TemplateError("TEMPLATE_NOT_FOUND");
-  }
-
-  return row;
-}
-
 export async function getTemplate(input: {
   actorUserId: string;
   orgId: string;
@@ -214,34 +211,46 @@ export async function updateTemplate(input: {
 
   try {
     for (let attempt = 0; attempt < TEMPLATE_WRITE_ATTEMPTS; attempt += 1) {
-      const current =
-        attempt === 0
-          ? initial
-          : await readTemplateRow(input);
+      let current: TemplateRecord | undefined;
+      if (attempt === 0) {
+        current = initial;
+      } else {
+        const [[retryMembership], [row]] = await db.batch([
+          membershipQuery(input),
+          templateRowQuery(input),
+        ]);
+        assertOrganizationPermission(retryMembership, "templates.update");
+        current = row;
+      }
       if (!current) {
         throw new TemplateError("TEMPLATE_NOT_FOUND");
       }
       const definition = parseUpdateTemplateInput(input.payload, current);
-      const [updated] = await db
-        .update(emailTemplates)
-        .set({
-          html: definition.html,
-          name: definition.name,
-          react: definition.react,
-          requiredVariables: definition.requiredVariables,
-          subject: definition.subject,
-          textBody: definition.text,
-          updatedAt: new Date(),
-          version: current.version + 1,
-        })
-        .where(
-          and(
-            eq(emailTemplates.id, input.templateId),
-            eq(emailTemplates.orgId, input.orgId),
-            eq(emailTemplates.version, current.version),
-          ),
-        )
-        .returning(templateSelection);
+      const [[writeMembership], [updated]] = await db.batch([
+        membershipQuery(input),
+        db
+          .update(emailTemplates)
+          .set({
+            html: definition.html,
+            name: definition.name,
+            react: definition.react,
+            requiredVariables: definition.requiredVariables,
+            subject: definition.subject,
+            textBody: definition.text,
+            updatedAt: new Date(),
+            version: current.version + 1,
+          })
+          .where(
+            and(
+              eq(emailTemplates.id, input.templateId),
+              eq(emailTemplates.orgId, input.orgId),
+              eq(emailTemplates.version, current.version),
+              actorHasTemplatePermission(input, "templates.update"),
+            ),
+          )
+          .returning(templateSelection),
+      ]);
+      assertOrganizationPermission(writeMembership, "templates.update");
 
       if (updated) {
         return updated;
@@ -281,10 +290,17 @@ export async function publishTemplate(input: {
   const now = input.now ?? new Date();
 
   for (let attempt = 0; attempt < TEMPLATE_WRITE_ATTEMPTS; attempt += 1) {
-    const template =
-      attempt === 0
-        ? initial
-        : await readTemplateRow(input);
+    let template: TemplateRecord | undefined;
+    if (attempt === 0) {
+      template = initial;
+    } else {
+      const [[retryMembership], [row]] = await db.batch([
+        membershipQuery(input),
+        templateRowQuery(input),
+      ]);
+      assertOrganizationPermission(retryMembership, "templates.update");
+      template = row;
+    }
     if (!template) {
       throw new TemplateError("TEMPLATE_NOT_FOUND");
     }
@@ -292,23 +308,28 @@ export async function publishTemplate(input: {
       return template;
     }
 
-    const [published] = await db
-      .update(emailTemplates)
-      .set({
-        publishedAt: now,
-        publishedVersion: template.version,
-        status: "published",
-        updatedAt: now,
-      })
-      .where(
-        and(
-          eq(emailTemplates.id, input.templateId),
-          eq(emailTemplates.orgId, input.orgId),
-          eq(emailTemplates.version, template.version),
-          ne(emailTemplates.status, "published"),
-        ),
-      )
-      .returning(templateSelection);
+    const [[writeMembership], [published]] = await db.batch([
+      membershipQuery(input),
+      db
+        .update(emailTemplates)
+        .set({
+          publishedAt: now,
+          publishedVersion: template.version,
+          status: "published",
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(emailTemplates.id, input.templateId),
+            eq(emailTemplates.orgId, input.orgId),
+            eq(emailTemplates.version, template.version),
+            ne(emailTemplates.status, "published"),
+            actorHasTemplatePermission(input, "templates.update"),
+          ),
+        )
+        .returning(templateSelection),
+    ]);
+    assertOrganizationPermission(writeMembership, "templates.update");
 
     if (published) {
       return published;
@@ -348,23 +369,39 @@ export async function duplicateTemplate(input: {
       if (/[\ud800-\udbff]$/.test(boundedName)) {
         boundedName = boundedName.slice(0, -1);
       }
+      boundedName = boundedName.trimEnd();
       try {
-        const [created] = await db
-          .insert(emailTemplates)
-          .values({
-            html: source.html,
-            name: boundedName,
-            orgId: input.orgId,
-            react: source.react,
-            requiredVariables: source.requiredVariables,
-            status: "draft",
-            subject: source.subject,
-            textBody: source.text,
-            version: 1,
-          })
-          // Skip occupied copy names without raising before the next attempt.
-          .onConflictDoNothing()
-          .returning(templateSelection);
+        const nowMs = Date.now();
+        const [[writeMembership], [created]] = await db.batch([
+          membershipQuery(input),
+          db
+            .insert(emailTemplates)
+            .select(
+              db
+                .select({
+                  id: sql`${crypto.randomUUID()}`.as("id"),
+                  orgId: sql`${input.orgId}`.as("org_id"),
+                  name: sql`${boundedName}`.as("name"),
+                  requiredVariables: sql`${JSON.stringify(source.requiredVariables)}`.as("required_variables"),
+                  subject: sql`${source.subject}`.as("subject"),
+                  html: sql`${source.html}`.as("html"),
+                  textBody: sql`${source.text}`.as("text"),
+                  react: sql`${source.react}`.as("react"),
+                  status: sql`'draft'`.as("status"),
+                  version: sql`1`.as("version"),
+                  publishedVersion: sql`null`.as("published_version"),
+                  publishedAt: sql`null`.as("published_at"),
+                  createdAt: sql`${nowMs}`.as("created_at"),
+                  updatedAt: sql`${nowMs}`.as("updated_at"),
+                })
+                .from(sql`(select 1)`)
+                .where(actorHasTemplatePermission(input, "templates.create")),
+            )
+            // Skip occupied copy names without raising before the next attempt.
+            .onConflictDoNothing()
+            .returning(templateSelection),
+        ]);
+        assertOrganizationPermission(writeMembership, "templates.create");
 
         if (!created) {
           continue;
@@ -417,10 +454,7 @@ export async function deleteTemplate(input: {
         and(
           eq(emailTemplates.id, input.templateId),
           eq(emailTemplates.orgId, input.orgId),
-          sql`exists (select 1 from ${orgMembers}
-            where ${orgMembers.orgId} = ${input.orgId}
-              and ${orgMembers.userId} = ${input.actorUserId}
-              and ${inArray(orgMembers.role, rolesWithPermission("templates.delete"))})`,
+          actorHasTemplatePermission(input, "templates.delete"),
         ),
       )
       .returning({ id: emailTemplates.id }),

@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { installTestDatabase, type LocalDatabase } from "../src/db/local";
 import {
   messages,
+  orgMembers,
   receivedEmails,
   webhookDeliveries,
   webhookEndpoints,
 } from "../src/db/schema";
+import { AuthorizationError } from "../src/lib/authorization";
+import { interleaveBeforeNextBatch } from "./d1-test-helpers";
 import { insertMessageEvent } from "../src/lib/message-events";
 import { postgresWebhookStore } from "../src/lib/postgres-webhook-store";
 import { postgresWorkerStore } from "../src/lib/postgres-worker-store";
@@ -422,4 +425,112 @@ test("replayWebhookEvent returns event types for both outbound and inbound webho
     (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
     local.sqlite.query = originalQuery;
   }
+});
+
+test("configureWebhookEndpoint and replayWebhookEvent fail closed if actor is concurrently demoted", async () => {
+  const { db } = local;
+  const orgId = await seedOrg(db, "Webhook TOCTOU");
+  const userId = await seedMember(db, [orgId], "admin");
+  const encryptionKey = Buffer.alloc(32, 19);
+
+  // 1. Demoted before configureWebhookEndpoint insert batch writes nothing.
+  const insertRace = interleaveBeforeNextBatch(local, async () => {
+    await db
+      .update(orgMembers)
+      .set({ role: "member" })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, userId)));
+  });
+  try {
+    await expect(
+      configureWebhookEndpoint({
+        actorUserId: userId,
+        encryptionKey,
+        orgId,
+        payload: { url: "https://hooks.example.com/toctou" },
+      }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+    expect(insertRace.fired()).toBe(true);
+  } finally {
+    insertRace.restore();
+  }
+  expect(
+    await db.select().from(webhookEndpoints).where(eq(webhookEndpoints.orgId, orgId)),
+  ).toHaveLength(0);
+
+  // Restore admin, create endpoint + failed delivery, then demote before replayWebhookEvent write batch.
+  await db
+    .update(orgMembers)
+    .set({ role: "admin" })
+    .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, userId)));
+  const { endpoint } = await configureWebhookEndpoint({
+    actorUserId: userId,
+    encryptionKey,
+    orgId,
+    payload: { url: "https://hooks.example.com/toctou" },
+  });
+  const [stored] = await db
+    .select({ encryptedSecret: webhookEndpoints.encryptedSecret })
+    .from(webhookEndpoints)
+    .where(eq(webhookEndpoints.id, endpoint.id));
+  const at = new Date("2026-08-24T01:00:00.000Z");
+  const [inboundEmail] = await db
+    .insert(receivedEmails)
+    .values({
+      contentSha256: "b".repeat(64),
+      createdAt: at,
+      from: "sender@example.org",
+      orgId,
+      subject: "Hello",
+      textBody: "Body",
+      to: ["inbox@example.com"],
+      updatedAt: at,
+    })
+    .returning({ id: receivedEmails.id });
+  const [delivery] = await db
+    .insert(webhookDeliveries)
+    .values({
+      attemptCount: 1,
+      body: JSON.stringify({ type: "email.received" }),
+      createdAt: at,
+      encryptedSecret: stored!.encryptedSecret,
+      endpointId: endpoint.id,
+      failedAt: at,
+      failureReason: "HTTP 500",
+      lastAttemptAt: at,
+      lastErrorCode: "webhook_http_500",
+      nextAttemptAt: at,
+      orgId,
+      receivedEmailId: inboundEmail!.id,
+      responseStatus: 500,
+      status: "failed",
+      updatedAt: at,
+      url: endpoint.url,
+    })
+    .returning({ id: webhookDeliveries.id });
+
+  const replayRace = interleaveBeforeNextBatch(local, async () => {
+    await db
+      .update(orgMembers)
+      .set({ role: "member" })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, userId)));
+  });
+  try {
+    await expect(
+      replayWebhookEvent({
+        actorUserId: userId,
+        eventId: delivery!.id,
+        now: new Date("2026-08-24T01:05:00.000Z"),
+        orgId,
+        webhookId: endpoint.id,
+      }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+    expect(replayRace.fired()).toBe(true);
+  } finally {
+    replayRace.restore();
+  }
+  const [stillFailed] = await db
+    .select({ status: webhookDeliveries.status })
+    .from(webhookDeliveries)
+    .where(eq(webhookDeliveries.id, delivery!.id));
+  expect(stillFailed?.status).toBe("failed");
 });

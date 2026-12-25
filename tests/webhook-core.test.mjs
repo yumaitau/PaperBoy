@@ -97,6 +97,30 @@ test("tampered bodies, stale timestamps, and wrong secrets fail verification", (
     }),
     false,
   );
+  assert.equal(
+    verifyWebhookSignature({
+      body: fixture.body,
+      headers: {
+        ...headers,
+        "webhook-signature": `v1,${"A".repeat(200)}`,
+      },
+      now: new Date(fixture.timestamp * 1000),
+      secret: fixture.secret,
+    }),
+    false,
+  );
+  assert.equal(
+    verifyWebhookSignature({
+      body: fixture.body,
+      headers: {
+        ...headers,
+        "webhook-signature": `${" ".repeat(4100)}${fixture.signature}`,
+      },
+      now: new Date(fixture.timestamp * 1000),
+      secret: fixture.secret,
+    }),
+    false,
+  );
 });
 
 test("signing secrets are context-bound encrypted and shown raw only at creation", () => {

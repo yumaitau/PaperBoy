@@ -83,7 +83,9 @@ export function parseOpenTrackingSigningKey(
 export function openTrackingPublicUrl(
   raw = process.env.PAPERBOY_PUBLIC_URL ?? process.env.BETTER_AUTH_URL,
 ): URL {
-  if (!raw) throw new OpenTrackingConfigurationError();
+  if (!raw || raw !== raw.trim() || /[\u0000-\u001f\u007f]/.test(raw)) {
+    throw new OpenTrackingConfigurationError();
+  }
   let url: URL;
   try {
     url = new URL(raw);

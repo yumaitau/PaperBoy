@@ -1,4 +1,4 @@
-import { and, eq, gt, gte, lt, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, gt, gte, inArray, lt, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import {
   orgMembers,
@@ -9,6 +9,7 @@ import type { ApiKeyEnvironment } from "@/lib/api-key-crypto";
 import {
   isOrgRole,
   requirePermission,
+  rolesWithPermission,
 } from "@/lib/authorization";
 import {
   configuredRateLimitDefaults,
@@ -109,22 +110,42 @@ export async function updateRateLimitSettings(input: {
   const now = input.now ?? new Date();
 
   // D1 has no row locks. Read the current overrides, validate the merged
-  // result, then write only if the overrides are still what we validated.
-  // A concurrent change makes the guarded update miss, so re-read and retry.
+  // result, then write only if the actor still holds rateLimits.manage and the
+  // overrides are still what we validated. A concurrent change makes the
+  // guarded update miss, so re-read membership and overrides and retry.
+  const actorCanManage = sql`exists (select 1 from ${orgMembers}
+    where ${orgMembers.orgId} = ${input.orgId}
+      and ${orgMembers.userId} = ${input.actorUserId}
+      and ${inArray(orgMembers.role, rolesWithPermission("rateLimits.manage"))})`;
+  const readMembershipAndOverrides = () =>
+    db
+      .select({
+        liveRateLimitPerMinute: orgs.liveRateLimitPerMinute,
+        role: orgMembers.role,
+        testRateLimitPerMinute: orgs.testRateLimitPerMinute,
+      })
+      .from(orgMembers)
+      .innerJoin(orgs, eq(orgs.id, orgMembers.orgId))
+      .where(
+        and(
+          eq(orgMembers.orgId, input.orgId),
+          eq(orgMembers.userId, input.actorUserId),
+        ),
+      )
+      .limit(1);
+
   let organization: {
     liveRateLimitPerMinute: number | null;
+    role: string;
     testRateLimitPerMinute: number | null;
   } | undefined = initial;
   for (let attempt = 0; attempt < 5; attempt += 1) {
     if (attempt > 0) {
-      [organization] = await db
-        .select({
-          liveRateLimitPerMinute: orgs.liveRateLimitPerMinute,
-          testRateLimitPerMinute: orgs.testRateLimitPerMinute,
-        })
-        .from(orgs)
-        .where(eq(orgs.id, input.orgId))
-        .limit(1);
+      [organization] = await readMembershipAndOverrides();
+      if (!organization || !isOrgRole(organization.role)) {
+        throw new RateLimitSettingsError("MEMBERSHIP_REQUIRED");
+      }
+      requirePermission(organization.role, "rateLimits.manage");
     }
     if (!organization) throw new RateLimitSettingsError("MEMBERSHIP_REQUIRED");
 
@@ -147,25 +168,42 @@ export async function updateRateLimitSettings(input: {
       ]);
     }
 
-    const [updated] = await db
-      .update(orgs)
-      .set({
-        liveRateLimitPerMinute: liveOverride,
-        testRateLimitPerMinute: testOverride,
-        updatedAt: now,
-      })
-      .where(
-        and(
-          eq(orgs.id, input.orgId),
-          sql`${orgs.liveRateLimitPerMinute} is ${organization.liveRateLimitPerMinute}`,
-          sql`${orgs.testRateLimitPerMinute} is ${organization.testRateLimitPerMinute}`,
-        ),
-      )
-      .returning({
-        liveRateLimitPerMinute: orgs.liveRateLimitPerMinute,
-        testRateLimitPerMinute: orgs.testRateLimitPerMinute,
-        updatedAt: orgs.updatedAt,
-      });
+    const [[currentMembership], [updated]] = await db.batch([
+      db
+        .select({ role: orgMembers.role })
+        .from(orgMembers)
+        .where(
+          and(
+            eq(orgMembers.orgId, input.orgId),
+            eq(orgMembers.userId, input.actorUserId),
+          ),
+        )
+        .limit(1),
+      db
+        .update(orgs)
+        .set({
+          liveRateLimitPerMinute: liveOverride,
+          testRateLimitPerMinute: testOverride,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(orgs.id, input.orgId),
+            actorCanManage,
+            sql`${orgs.liveRateLimitPerMinute} is ${organization.liveRateLimitPerMinute}`,
+            sql`${orgs.testRateLimitPerMinute} is ${organization.testRateLimitPerMinute}`,
+          ),
+        )
+        .returning({
+          liveRateLimitPerMinute: orgs.liveRateLimitPerMinute,
+          testRateLimitPerMinute: orgs.testRateLimitPerMinute,
+          updatedAt: orgs.updatedAt,
+        }),
+    ]);
+    if (!currentMembership || !isOrgRole(currentMembership.role)) {
+      throw new RateLimitSettingsError("MEMBERSHIP_REQUIRED");
+    }
+    requirePermission(currentMembership.role, "rateLimits.manage");
     if (updated) return settingsFromRow(updated, defaults);
   }
   throw new Error("Rate-limit settings changed concurrently; retry the update.");

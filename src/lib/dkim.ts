@@ -331,58 +331,35 @@ export async function finalizeDomainDkimRotation(input: {
     return;
   }
 
-  const [[roleRow], keys] = await db.batch([
+  // Check actor access, domain ownership, and rotation readiness in one atomic
+  // batch: a concurrently demoted/removed actor or racing rotation leaves keys untouched.
+  const [[roleRow], retired] = await db.batch([
     dkimRoleQuery(input),
     db
-      .select({ id: domainDkimKeys.id, status: domainDkimKeys.status })
-      .from(domainDkimKeys)
+      .update(domainDkimKeys)
+      .set({
+        encryptedPrivateKey: null,
+        retiredAt,
+        status: "retired",
+        updatedAt: retiredAt,
+      })
       .where(
         and(
           eq(domainDkimKeys.domainId, input.domainId),
-          ne(domainDkimKeys.status, "retired"),
+          eq(domainDkimKeys.status, "retiring"),
+          actorHasDkimRole(input),
+          domainInOrg(input),
+          sql`exists (select 1 from ${domainDkimKeys} as active_key
+            where active_key.domain_id = ${input.domainId} and active_key.status = 'active')`,
+          sql`not exists (select 1 from ${domainDkimKeys} as pending_key
+            where pending_key.domain_id = ${input.domainId} and pending_key.status = 'pending')`,
         ),
-      ),
+      )
+      .returning({ id: domainDkimKeys.id }),
   ]);
   assertDkimRole(roleRow, input.domainId);
 
-  if (
-    keys.some((key) => key.status === "pending") ||
-    !keys.some((key) => key.status === "active")
-  ) {
-    throw new DkimError("ROTATION_NOT_READY");
-  }
-
-  const retiring = keys.find((key) => key.status === "retiring");
-
-  if (!retiring) {
-    throw new DkimError("ROTATION_NOT_READY");
-  }
-
-  // Guarded on the same readiness: still retiring, an active key present and
-  // no pending key, so a racing rotation leaves the key in place.
-  const [retired] = await db
-    .update(domainDkimKeys)
-    .set({
-      encryptedPrivateKey: null,
-      retiredAt,
-      status: "retired",
-      updatedAt: retiredAt,
-    })
-    .where(
-      and(
-        eq(domainDkimKeys.id, retiring.id),
-        eq(domainDkimKeys.domainId, input.domainId),
-        eq(domainDkimKeys.status, "retiring"),
-        domainInOrg(input),
-        sql`exists (select 1 from ${domainDkimKeys} as active_key
-          where active_key.domain_id = ${input.domainId} and active_key.status = 'active')`,
-        sql`not exists (select 1 from ${domainDkimKeys} as pending_key
-          where pending_key.domain_id = ${input.domainId} and pending_key.status = 'pending')`,
-      ),
-    )
-    .returning({ id: domainDkimKeys.id });
-
-  if (!retired) {
+  if (retired.length === 0) {
     throw new DkimError("ROTATION_NOT_READY");
   }
 }
