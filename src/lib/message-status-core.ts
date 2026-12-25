@@ -57,9 +57,17 @@ export function parseMessageLogQuery(
   value: unknown,
 ): string | undefined {
   if (typeof value !== "string") return undefined;
-  const query = value.trim();
+  const query = value
+    .toWellFormed()
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .trim();
   if (!query) return undefined;
-  return query.slice(0, MESSAGE_LOG_QUERY_MAX);
+  if (query.length <= MESSAGE_LOG_QUERY_MAX) return query;
+  let bounded = query.slice(0, MESSAGE_LOG_QUERY_MAX);
+  if (/[\ud800-\udbff]$/.test(bounded)) {
+    bounded = bounded.slice(0, -1);
+  }
+  return bounded.trimEnd() || undefined;
 }
 
 export function parseMessageLogSort(

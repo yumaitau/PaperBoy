@@ -123,6 +123,12 @@ test("scheduled broadcast update rejects unsafe subjects", () => {
       error instanceof BroadcastError &&
       error.issues.some((issue) => issue.field === "subject"),
   );
+  assert.throws(
+    () => parseUpdateBroadcastInput({ from: "Newsroom <news@example.com>\r\n" }),
+    (error) =>
+      error instanceof BroadcastError &&
+      error.issues.some((issue) => issue.field === "from"),
+  );
 });
 
 test("scheduled broadcast update rejects empty or unsupported changes", () => {

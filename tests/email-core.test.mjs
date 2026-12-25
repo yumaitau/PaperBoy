@@ -420,6 +420,40 @@ test("unquoted display-name address-list injection and control bytes are rejecte
       `expected subject=${JSON.stringify(badSubject)} to fail`,
     );
   }
+
+  for (const trailingControl of [
+    "reader@example.com\r\n",
+    "\treader@example.com",
+  ]) {
+    assert.throws(
+      () =>
+        parseSendEmailInput({
+          from: "sender@example.com",
+          subject: "Hello",
+          text: "Body",
+          to: trailingControl,
+        }),
+      (error) =>
+        error instanceof EmailError &&
+        error.code === "VALIDATION_ERROR" &&
+        error.issues.some((issue) => issue.field === "to.0"),
+    );
+  }
+
+  assert.throws(
+    () =>
+      parseSendEmailInput({
+        from: "sender@example.com",
+        scheduled_at: "2026-09-06T01:30:00Z\r\n",
+        subject: "Hello",
+        text: "Body",
+        to: "reader@example.com",
+      }),
+    (error) =>
+      error instanceof EmailError &&
+      error.code === "VALIDATION_ERROR" &&
+      error.issues.some((issue) => issue.field === "scheduled_at"),
+  );
 });
 
 test("oversized to arrays cap per-recipient validation issues at 50 entries", () => {

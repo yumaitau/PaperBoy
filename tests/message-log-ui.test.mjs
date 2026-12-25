@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
+  MESSAGE_LOG_QUERY_MAX,
   parseMessageLogOrder,
   parseMessageLogPage,
   parseMessageLogQuery,
@@ -64,6 +65,11 @@ test("emails log shows subject in the list and body in the drawer", async () => 
 
 test("delivery log query params parse search, sort, and page", () => {
   assert.equal(parseMessageLogQuery("  ticket 118  "), "ticket 118");
+  assert.equal(parseMessageLogQuery("  ticket\r\n\x00118 "), "ticket 118");
+  assert.equal(
+    parseMessageLogQuery(`${"a".repeat(MESSAGE_LOG_QUERY_MAX - 1)}🚀tail`),
+    "a".repeat(MESSAGE_LOG_QUERY_MAX - 1),
+  );
   assert.equal(parseMessageLogQuery(""), undefined);
   assert.equal(parseMessageLogQuery(["a", "b"]), undefined);
   assert.equal(parseMessageLogSort("subject"), "subject");

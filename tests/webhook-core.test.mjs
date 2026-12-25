@@ -7,6 +7,7 @@ import {
   decryptWebhookSigningSecret,
   encryptWebhookSigningSecret,
   parseWebhookConfigurationInput,
+  parseWebhookEncryptionKey,
   signWebhook,
   verifyWebhookSignature,
   webhookEventBody,
@@ -153,6 +154,8 @@ test("webhook URLs require HTTPS except explicit loopback development", () => {
     { url: "https://localhost./events" },
     { url: "https://sub.localhost./events" },
     { url: "file:///tmp/webhook" },
+    { url: "https://hooks.example.com/events\r\n" },
+    { url: "https://hooks.example.com/ev\tents" },
     { extra: true, url: "https://hooks.example.com/events" },
   ]) {
     assert.throws(
@@ -160,6 +163,23 @@ test("webhook URLs require HTTPS except explicit loopback development", () => {
       WebhookError,
     );
   }
+
+  assert.throws(
+    () =>
+      decryptWebhookSigningSecret({
+        context: {
+          endpointId: "11111111-1111-4111-8111-111111111111",
+          orgId: "22222222-2222-4222-8222-222222222222",
+        },
+        encryptedSecret: "v1.!!!!.!!!!.!!!!",
+        encryptionKey: parseWebhookEncryptionKey("A".repeat(43)),
+      }),
+    (error) => error instanceof WebhookError && error.code === "SECRET_UNAVAILABLE",
+  );
+  assert.throws(
+    () => parseWebhookEncryptionKey("A".repeat(200)),
+    (error) => error instanceof WebhookError && error.code === "CONFIGURATION_INVALID",
+  );
 });
 
 test("event bodies are stable, content-free, and UTC", () => {

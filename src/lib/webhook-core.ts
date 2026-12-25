@@ -89,6 +89,10 @@ export function parseWebhookEncryptionKey(value: unknown): Buffer {
 
   const encoded = value.trim();
 
+  if (!encoded || encoded.length > 64) {
+    throw new WebhookError("CONFIGURATION_INVALID");
+  }
+
   if (/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
     const key = Buffer.from(encoded, "base64");
     const canonical = key.toString("base64");
@@ -167,7 +171,10 @@ export function decryptWebhookSigningSecret(input: {
     version !== ENCRYPTION_VERSION ||
     !encodedIv ||
     !encodedTag ||
-    !encodedCiphertext
+    !encodedCiphertext ||
+    !/^[A-Za-z0-9_-]+$/.test(encodedIv) ||
+    !/^[A-Za-z0-9_-]+$/.test(encodedTag) ||
+    !/^[A-Za-z0-9_-]+$/.test(encodedCiphertext)
   ) {
     throw new WebhookError("SECRET_UNAVAILABLE");
   }
@@ -323,7 +330,7 @@ export function parseWebhookUrl(
   value: unknown,
   options: { allowInsecureLoopback?: boolean; allowPrivateNetwork?: boolean } = {},
 ): string {
-  if (typeof value !== "string") {
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
     throw new WebhookError("INVALID_URL");
   }
 

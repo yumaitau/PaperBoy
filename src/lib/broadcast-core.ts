@@ -152,9 +152,14 @@ export function parseCreateBroadcastInput(value: unknown): CreateBroadcastInput 
     });
   }
 
-  const from = typeof value.from === "string" ? value.from.trim() : "";
+  const rawFrom = typeof value.from === "string" ? value.from : "";
+  const from = rawFrom.trim();
 
-  if (!from || !normalizeEmailAddress(from)) {
+  if (
+    !from ||
+    /[\u0000-\u001f\u007f]/.test(rawFrom) ||
+    !normalizeEmailAddress(from)
+  ) {
     issues.push({
       field: "from",
       message: "Enter a sender such as Newsroom <news@example.com>.",
@@ -235,8 +240,13 @@ export function parseUpdateBroadcastInput(value: unknown): UpdateBroadcastInput 
   }
 
   if (Object.hasOwn(value, "from")) {
-    const from = typeof value.from === "string" ? value.from.trim() : "";
-    if (!from || !normalizeEmailAddress(from)) {
+    const rawFrom = typeof value.from === "string" ? value.from : "";
+    const from = rawFrom.trim();
+    if (
+      !from ||
+      /[\u0000-\u001f\u007f]/.test(rawFrom) ||
+      !normalizeEmailAddress(from)
+    ) {
       issues.push({
         field: "from",
         message: "Enter a sender such as Newsroom <news@example.com>.",

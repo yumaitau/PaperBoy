@@ -130,13 +130,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function parseAddress(value: unknown) {
-  if (typeof value !== "string") {
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
     return null;
   }
 
   const input = value.trim();
 
-  if (!input || input.length > 320 || /[\u0000-\u001f\u007f]/.test(input)) {
+  if (!input || input.length > 320) {
     return null;
   }
 
@@ -328,7 +328,7 @@ function parseScheduledAt(
     return null;
   }
 
-  if (typeof value !== "string") {
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
     issues.push({
       field: "scheduled_at",
       message: "Use an ISO 8601 UTC instant such as 2026-09-06T01:30:00Z.",

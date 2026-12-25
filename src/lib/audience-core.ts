@@ -85,7 +85,9 @@ function audienceName(value: unknown): string | null {
 }
 
 function contactEmail(value: unknown): string | null {
-  if (typeof value !== "string" || /[<>\r\n]/.test(value)) return null;
+  if (typeof value !== "string" || /[<>\u0000-\u001f\u007f]/.test(value)) {
+    return null;
+  }
   return normalizeEmailAddress(value.trim());
 }
 
@@ -106,13 +108,16 @@ function contactName(value: unknown): string | null | undefined {
  */
 export function parseAudienceSearch(value: unknown): string | null {
   if (typeof value !== "string") return null;
-  const term = value.toWellFormed().trim();
+  const term = value
+    .toWellFormed()
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .trim();
   if (!term) return null;
   let bounded = term.slice(0, MAX_AUDIENCE_SEARCH_LENGTH);
   if (/[\ud800-\udbff]$/.test(bounded)) {
     bounded = bounded.slice(0, -1);
   }
-  return bounded || null;
+  return bounded.trimEnd() || null;
 }
 
 export function parseCreateAudienceInput(value: unknown): { name: string } {

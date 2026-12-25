@@ -291,6 +291,7 @@ export function parseUpdateTopicInput(value: unknown): {
   }
 
   if (
+    issues.length === 0 &&
     result.name === undefined &&
     result.description === undefined &&
     result.visibility === undefined
@@ -392,7 +393,7 @@ export function parseUpdateContactPropertyInput(
 
   const issues = unsupportedFields(value, new Set(["fallback_value"]));
 
-  if (!Object.hasOwn(value, "fallback_value")) {
+  if (issues.length === 0 && !Object.hasOwn(value, "fallback_value")) {
     issues.push(
       invalid("body", "Provide fallback_value to update."),
     );
@@ -444,7 +445,9 @@ export function parseUpdateContactPropertyInput(
 }
 
 export function contactEmail(value: unknown): string | null {
-  if (typeof value !== "string" || /[<>\r\n]/.test(value)) return null;
+  if (typeof value !== "string" || /[<>\u0000-\u001f\u007f]/.test(value)) {
+    return null;
+  }
   return normalizeEmailAddress(value.trim());
 }
 
@@ -453,12 +456,12 @@ function personName(
 ): string | null | undefined {
   if (value === undefined) return undefined;
   if (value === null || value === "") return null;
-  if (typeof value !== "string") return undefined;
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
+    return undefined;
+  }
   const name = value.trim();
   if (!name) return null;
-  return name.length <= 200 && !/[\u0000-\u001f\u007f]/.test(name)
-    ? name
-    : undefined;
+  return name.length <= 200 ? name : undefined;
 }
 
 export function parseContactProperties(
@@ -711,7 +714,7 @@ export function parseTopLevelUpdateContactInput(value: unknown): {
     }
   }
 
-  if (Object.keys(result).length === 0) {
+  if (issues.length === 0 && Object.keys(result).length === 0) {
     issues.push({
       field: "body",
       message: "Provide email, a name, properties, or unsubscribed to update.",
@@ -738,7 +741,9 @@ export function parseColumnMap(value: unknown): Record<string, string> | null {
     if (
       !["email", "first_name", "last_name", "unsubscribed"].includes(field) ||
       typeof column !== "string" ||
-      !column.trim()
+      /[\u0000-\u001f\u007f]/.test(column) ||
+      !column.trim() ||
+      column.trim().length > 200
     ) {
       return null;
     }
@@ -865,17 +870,21 @@ export function parseContactImportInput(value: unknown): {
   }
 
   let fileName: string | null = null;
-  if (typeof value.file_name === "string") {
-    const cleaned = value.file_name
-      .toWellFormed()
-      .replace(/[\u0000-\u001f\u007f]+/g, " ")
-      .trim();
-    if (cleaned) {
-      let bounded = cleaned.slice(0, 254);
-      if (/[\ud800-\udbff]$/.test(bounded)) {
-        bounded = bounded.slice(0, -1);
+  if (value.file_name !== undefined && value.file_name !== null) {
+    if (typeof value.file_name !== "string") {
+      issues.push(invalid("file_name", "Must be a string."));
+    } else {
+      const cleaned = value.file_name
+        .toWellFormed()
+        .replace(/[\u0000-\u001f\u007f]+/g, " ")
+        .trim();
+      if (cleaned) {
+        let bounded = cleaned.slice(0, 254);
+        if (/[\ud800-\udbff]$/.test(bounded)) {
+          bounded = bounded.slice(0, -1);
+        }
+        fileName = bounded.trimEnd() || null;
       }
-      fileName = bounded || null;
     }
   }
 

@@ -184,4 +184,9 @@ test("audience search terms are trimmed, bounded, and case-preserving", () => {
   assert.equal(emojiBoundary.length, MAX_AUDIENCE_SEARCH_LENGTH - 1);
   assert.equal(emojiBoundary.isWellFormed(), true);
   assert.equal(parseAudienceSearch(" %_\\ "), "%_\\");
+  assert.equal(parseAudienceSearch("  news\r\n\x00letter "), "news letter");
+  assert.throws(
+    () => parseCreateContactInput({ email: "reader@example.net\t" }),
+    (error) => error instanceof AudienceError && error.code === "VALIDATION_ERROR",
+  );
 });

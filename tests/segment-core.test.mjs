@@ -293,4 +293,56 @@ test("contact imports accept JSON and string-encoded references", () => {
       }),
     (error) => error instanceof SegmentError && error.code === "VALIDATION_ERROR",
   );
+
+  // Control characters before trimming, non-string file_name, and clean single-field update errors.
+  assert.throws(
+    () =>
+      parseTopLevelCreateContactInput({
+        email: "reader@example.net\t",
+      }),
+    (error) => error instanceof SegmentError && error.code === "VALIDATION_ERROR",
+  );
+  assert.throws(
+    () =>
+      parseTopLevelCreateContactInput({
+        email: "reader@example.net",
+        first_name: "Ada\r\n",
+      }),
+    (error) => error instanceof SegmentError && error.code === "VALIDATION_ERROR",
+  );
+  assert.throws(
+    () => parseTopLevelUpdateContactInput({ email: "bad" }),
+    (error) =>
+      error instanceof SegmentError &&
+      error.code === "VALIDATION_ERROR" &&
+      error.issues.length === 1 &&
+      error.issues[0].field === "email",
+  );
+  assert.throws(
+    () => parseUpdateTopicInput({ visibility: "secret" }),
+    (error) =>
+      error instanceof SegmentError &&
+      error.code === "VALIDATION_ERROR" &&
+      error.issues.length === 1 &&
+      error.issues[0].field === "visibility",
+  );
+  assert.throws(
+    () =>
+      parseContactImportInput({
+        column_map: { email: "Email\r\n" },
+        csv: "Email\nreader@example.net\n",
+      }),
+    (error) => error instanceof SegmentError && error.code === "VALIDATION_ERROR",
+  );
+  assert.throws(
+    () =>
+      parseContactImportInput({
+        csv: "email\nreader@example.net\n",
+        file_name: 123,
+      }),
+    (error) =>
+      error instanceof SegmentError &&
+      error.code === "VALIDATION_ERROR" &&
+      error.issues.some((issue) => issue.field === "file_name"),
+  );
 });
