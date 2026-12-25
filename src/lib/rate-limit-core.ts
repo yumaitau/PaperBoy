@@ -127,6 +127,7 @@ export function parseUpdateRateLimitInput(
   ]);
   const issues = Object.keys(value)
     .filter((field) => !allowed.has(field))
+    .slice(0, 100)
     .map((field) => ({ field, message: "This field is not supported." }));
   const result: UpdateRateLimitInput = {};
 
@@ -156,7 +157,7 @@ export function parseUpdateRateLimitInput(
     });
   }
   if (issues.length > 0) {
-    throw new RateLimitSettingsError("VALIDATION_ERROR", issues);
+    throw new RateLimitSettingsError("VALIDATION_ERROR", issues.slice(0, 100));
   }
   return result;
 }

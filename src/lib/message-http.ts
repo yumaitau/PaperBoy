@@ -429,12 +429,14 @@ export async function handleRescheduleMessageRequest(
   const authenticated = await principal(request, dependencies);
 
   if (authenticated instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
     return authenticated;
   }
 
   try {
     requireKeyScope(authenticated.scopes, "messages.send");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return failure(error);
   }
 
@@ -524,12 +526,14 @@ export async function handleShareEmailRequest(
   const authenticated = await principal(request, dependencies);
 
   if (authenticated instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
     return authenticated;
   }
 
   try {
     requireKeyScope(authenticated.scopes, "emails.share");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return failure(error);
   }
 
@@ -560,7 +564,7 @@ export async function handleShareEmailRequest(
     if (unsupported.length > 0) {
       throw new EmailError(
         "VALIDATION_ERROR",
-        unsupported.map((field) => ({
+        unsupported.slice(0, 100).map((field) => ({
           field,
           message: "This field is not supported.",
         })),

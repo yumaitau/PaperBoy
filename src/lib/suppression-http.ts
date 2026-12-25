@@ -256,10 +256,14 @@ export async function handleCreateSuppressionRequest(
   dependencies: SuppressionHttpDependencies,
 ): Promise<Response> {
   const principal = await dependencies.authenticate(request);
-  if (!principal) return unauthorized();
+  if (!principal) {
+    await request.body?.cancel().catch(() => undefined);
+    return unauthorized();
+  }
   try {
     requireKeyScope(principal.scopes, "suppressions.manage");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return failure(error);
   }
 
@@ -299,10 +303,14 @@ export async function handleUpdateSuppressionRequest(
   dependencies: SuppressionHttpDependencies,
 ): Promise<Response> {
   const principal = await dependencies.authenticate(request);
-  if (!principal) return unauthorized();
+  if (!principal) {
+    await request.body?.cancel().catch(() => undefined);
+    return unauthorized();
+  }
   try {
     requireKeyScope(principal.scopes, "suppressions.manage");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return failure(error);
   }
 

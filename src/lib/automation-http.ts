@@ -300,10 +300,14 @@ export async function handleCreateAutomationRequest(
   dependencies: AutomationHttpDependencies,
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
   try {
     requireKeyScope(principal.scopes, "automations.manage");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return automationFailure(error);
   }
   let payload: unknown;
@@ -348,10 +352,14 @@ export async function handleUpdateAutomationRequest(
   dependencies: AutomationHttpDependencies,
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
   try {
     requireKeyScope(principal.scopes, "automations.manage");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return automationFailure(error);
   }
   let payload: unknown;

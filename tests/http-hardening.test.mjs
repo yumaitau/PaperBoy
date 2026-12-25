@@ -895,3 +895,160 @@ test("CSV imports cancel request streams on 415 and malformed UTF-8, and MCP rou
   );
   assert.equal(readErrCancelled, true);
 });
+
+test("core validators and HTTP handlers cap 422 validation issues at 100 entries", async () => {
+  const { parseCreateTemplateInput, TemplateError } = await import(
+    "../src/lib/template-core.ts"
+  );
+  const { parseCreateAutomationInput, AutomationError } = await import(
+    "../src/lib/automation-core.ts"
+  );
+  const { parseCreateEventInput, CustomEventError } = await import(
+    "../src/lib/custom-event-core.ts"
+  );
+  const { parseCreateSegmentInput, SegmentError } = await import(
+    "../src/lib/segment-core.ts"
+  );
+  const { parseCreateAudienceInput, AudienceError } = await import(
+    "../src/lib/audience-core.ts"
+  );
+  const { parseCreateSuppressionInput, SuppressionError } = await import(
+    "../src/lib/suppression-core.ts"
+  );
+  const { parseUpdateRateLimitInput, RateLimitSettingsError } = await import(
+    "../src/lib/rate-limit-core.ts"
+  );
+  const { parseUpdateOutboundProvidersInput, OutboundProviderSettingsError } =
+    await import("../src/lib/outbound-providers.ts");
+  const { handlePreviewTemplateRequest } = await import(
+    "../src/lib/template-http.ts"
+  );
+
+  const bloated = Object.fromEntries(
+    Array.from({ length: 200 }, (_, i) => [`bogus_${i}`, i]),
+  );
+
+  for (const [fn, ErrorClass] of [
+    [parseCreateTemplateInput, TemplateError],
+    [parseCreateAutomationInput, AutomationError],
+    [parseCreateEventInput, CustomEventError],
+    [parseCreateSegmentInput, SegmentError],
+    [parseCreateAudienceInput, AudienceError],
+    [parseCreateSuppressionInput, SuppressionError],
+    [parseUpdateRateLimitInput, RateLimitSettingsError],
+    [parseUpdateOutboundProvidersInput, OutboundProviderSettingsError],
+  ]) {
+    assert.throws(
+      () => fn(bloated),
+      (error) =>
+        error instanceof ErrorClass &&
+        error.code === "VALIDATION_ERROR" &&
+        error.issues.length > 0 &&
+        error.issues.length <= 100,
+    );
+  }
+
+  const previewRes = await handlePreviewTemplateRequest(
+    new Request("https://paperboy.test/api/v1/templates/id/preview", {
+      body: JSON.stringify(bloated),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    }),
+    "11111111-1111-4111-8111-111111111111",
+    {
+      authenticate: async () => principal,
+      services: { preview: async () => assert.fail("must not run") },
+    },
+  );
+  assert.equal(previewRes.status, 422);
+  assert.equal((await previewRes.json()).error.fields.length, 100);
+
+  const shareRes = await handleShareEmailRequest(
+    new Request("https://paperboy.test/api/v1/emails/id/share", {
+      body: JSON.stringify(bloated),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    }),
+    "11111111-1111-4111-8111-111111111111",
+    {
+      authenticate: async () => principal,
+      services: { share: async () => assert.fail("must not run") },
+    },
+  );
+  assert.equal(shareRes.status, 422);
+  assert.equal((await shareRes.json()).error.fields.length, 100);
+});
+
+test("all remaining HTTP write handlers cancel request bodies on early 401/403 rejections", async () => {
+  const { handleCreateTemplateRequest } = await import("../src/lib/template-http.ts");
+  const { handleCreateAutomationRequest } = await import("../src/lib/automation-http.ts");
+  const { handleCreateWebhookRequest } = await import("../src/lib/webhook-http.ts");
+  const { handleCreateApiKeyRequest } = await import("../src/lib/api-key-http.ts");
+  const { handleCreateEventRequest } = await import("../src/lib/custom-event-http.ts");
+  const { handleRescheduleMessageRequest } = await import("../src/lib/message-http.ts");
+  const { handleUpdateOutboundProvidersRequest } = await import("../src/lib/outbound-provider-http.ts");
+  const { handleUpdateRateLimitsRequest } = await import("../src/lib/rate-limit-http.ts");
+  const { handleCreateAudienceRequest } = await import("../src/lib/audience-http.ts");
+  const { handleCreateSuppressionRequest } = await import("../src/lib/suppression-http.ts");
+  const { handleCreateSegmentRequest } = await import("../src/lib/segment-http.ts");
+
+  const makeReq = () => {
+    let cancelled = false;
+    const body = new ReadableStream({
+      cancel() {
+        cancelled = true;
+      },
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("{}"));
+      },
+    });
+    const req = new Request("https://paperboy.test/api/v1/write", {
+      body,
+      duplex: "half",
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    return { isCancelled: () => cancelled, req };
+  };
+  const noopServices = new Proxy(
+    {},
+    { get: () => async () => assert.fail("must not reach service") },
+  );
+  const id = "11111111-1111-4111-8111-111111111111";
+
+  const runners = [
+    (req, deps) => handleCreateTemplateRequest(req, deps),
+    (req, deps) => handleCreateAutomationRequest(req, deps),
+    (req, deps) => handleCreateWebhookRequest(req, deps),
+    (req, deps) => handleCreateApiKeyRequest(req, deps),
+    (req, deps) => handleCreateEventRequest(req, deps),
+    (req, deps) => handleRescheduleMessageRequest(req, id, deps),
+    (req, deps) => handleShareEmailRequest(req, id, deps),
+    (req, deps) => handleUpdateOutboundProvidersRequest(req, deps),
+    (req, deps) => handleUpdateRateLimitsRequest(req, deps),
+    (req, deps) => handleCreateAudienceRequest(req, deps),
+    (req, deps) => handleCreateSuppressionRequest(req, deps),
+    (req, deps) => handleCreateSegmentRequest(req, deps),
+  ];
+
+  for (const run of runners) {
+    const r401 = makeReq();
+    assert.equal(
+      (await run(r401.req, { authenticate: async () => null, services: noopServices })).status,
+      401,
+    );
+    assert.equal(r401.isCancelled(), true);
+
+    const r403 = makeReq();
+    assert.equal(
+      (
+        await run(r403.req, {
+          authenticate: async () => ({ ...principal, scopes: ["logs.read"] }),
+          services: noopServices,
+        })
+      ).status,
+      403,
+    );
+    assert.equal(r403.isCancelled(), true);
+  }
+});

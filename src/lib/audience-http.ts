@@ -187,8 +187,14 @@ export async function handleListAudiencesRequest(request: Request, dependencies:
 
 export async function handleCreateAudienceRequest(request: Request, dependencies: AudienceHttpDependencies) {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
-  try { requireKeyScope(principal.scopes, "audiences.manage"); } catch (error) { return failure(error); }
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
+  try { requireKeyScope(principal.scopes, "audiences.manage"); } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
+  }
   let payload: unknown;
   try { payload = await requestBody(request); } catch (error) { return invalidJson(error); }
   try {
@@ -207,8 +213,14 @@ export async function handleGetAudienceRequest(request: Request, audienceId: str
 
 export async function handleUpdateAudienceRequest(request: Request, audienceId: string, dependencies: AudienceHttpDependencies) {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
-  try { requireKeyScope(principal.scopes, "audiences.manage"); } catch (error) { return failure(error); }
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
+  try { requireKeyScope(principal.scopes, "audiences.manage"); } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
+  }
   let payload: unknown;
   try { payload = await requestBody(request); } catch (error) { return invalidJson(error); }
   try {
@@ -238,8 +250,14 @@ export async function handleListContactsRequest(request: Request, audienceId: st
 
 export async function handleCreateContactRequest(request: Request, audienceId: string, dependencies: AudienceHttpDependencies) {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
-  try { requireKeyScope(principal.scopes, "audiences.manage"); } catch (error) { return failure(error); }
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
+  try { requireKeyScope(principal.scopes, "audiences.manage"); } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
+  }
   let payload: unknown;
   try { payload = await requestBody(request); } catch (error) { return invalidJson(error); }
   try {
@@ -258,8 +276,14 @@ export async function handleGetContactRequest(request: Request, audienceId: stri
 
 export async function handleUpdateContactRequest(request: Request, audienceId: string, contactId: string, dependencies: AudienceHttpDependencies) {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
-  try { requireKeyScope(principal.scopes, "audiences.manage"); } catch (error) { return failure(error); }
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
+  try { requireKeyScope(principal.scopes, "audiences.manage"); } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
+  }
   let payload: unknown;
   try { payload = await requestBody(request); } catch (error) { return invalidJson(error); }
   try {

@@ -190,7 +190,7 @@ function previewData(payload: unknown): unknown {
   if (unsupported.length > 0) {
     throw new TemplateError(
       "VALIDATION_ERROR",
-      unsupported.map((field) => ({
+      unsupported.slice(0, 100).map((field) => ({
         field,
         message: "This field is not supported.",
       })),
@@ -237,12 +237,14 @@ export async function handleCreateTemplateRequest(
   const principal = await dependencies.authenticate(request);
 
   if (!principal) {
+    await request.body?.cancel().catch(() => undefined);
     return unauthorized();
   }
 
   try {
     requireKeyScope(principal.scopes, "templates.create");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return failure(error);
   }
 
@@ -290,12 +292,14 @@ export async function handleUpdateTemplateRequest(
   const principal = await dependencies.authenticate(request);
 
   if (!principal) {
+    await request.body?.cancel().catch(() => undefined);
     return unauthorized();
   }
 
   try {
     requireKeyScope(principal.scopes, "templates.update");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return failure(error);
   }
 
@@ -347,12 +351,14 @@ export async function handlePreviewTemplateRequest(
   const principal = await dependencies.authenticate(request);
 
   if (!principal) {
+    await request.body?.cancel().catch(() => undefined);
     return unauthorized();
   }
 
   try {
     requireKeyScope(principal.scopes, "templates.read");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return failure(error);
   }
 

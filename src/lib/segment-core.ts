@@ -109,6 +109,7 @@ function unsupportedFields(
 ): SegmentValidationIssue[] {
   return Object.keys(value)
     .filter((field) => !allowed.has(field))
+    .slice(0, 100)
     .map((field) => ({ field, message: "This field is not supported." }));
 }
 
@@ -145,7 +146,7 @@ export function parseCreateSegmentInput(value: unknown): { name: string } {
     );
   }
   if (issues.length > 0 || !name) {
-    throw new SegmentError("VALIDATION_ERROR", issues);
+    throw new SegmentError("VALIDATION_ERROR", issues.slice(0, 100));
   }
   return { name };
 }
@@ -225,7 +226,7 @@ export function parseCreateTopicInput(value: unknown): {
     !visibility ||
     description === undefined
   ) {
-    throw new SegmentError("VALIDATION_ERROR", issues);
+    throw new SegmentError("VALIDATION_ERROR", issues.slice(0, 100));
   }
   return { defaultSubscription: subscription, description, name, visibility };
 }
@@ -301,7 +302,7 @@ export function parseUpdateTopicInput(value: unknown): {
       message: "Provide name, description, or visibility to update.",
     });
   }
-  if (issues.length > 0) throw new SegmentError("VALIDATION_ERROR", issues);
+  if (issues.length > 0) throw new SegmentError("VALIDATION_ERROR", issues.slice(0, 100));
   return result;
 }
 
@@ -374,7 +375,7 @@ export function parseCreateContactPropertyInput(value: unknown): {
     }
   }
   if (issues.length > 0 || !key || !type) {
-    throw new SegmentError("VALIDATION_ERROR", issues);
+    throw new SegmentError("VALIDATION_ERROR", issues.slice(0, 100));
   }
   return { fallbackValue, key, type };
 }
@@ -439,7 +440,7 @@ export function parseUpdateContactPropertyInput(
     );
   }
   if (issues.length > 0 || fallbackValue === undefined) {
-    throw new SegmentError("VALIDATION_ERROR", issues);
+    throw new SegmentError("VALIDATION_ERROR", issues.slice(0, 100));
   }
   return { fallbackValue };
 }
@@ -641,7 +642,7 @@ export function parseTopLevelCreateContactInput(value: unknown): {
     lastName === undefined ||
     properties === undefined
   ) {
-    throw new SegmentError("VALIDATION_ERROR", issues);
+    throw new SegmentError("VALIDATION_ERROR", issues.slice(0, 100));
   }
   return {
     email,
@@ -720,7 +721,7 @@ export function parseTopLevelUpdateContactInput(value: unknown): {
       message: "Provide email, a name, properties, or unsubscribed to update.",
     });
   }
-  if (issues.length > 0) throw new SegmentError("VALIDATION_ERROR", issues);
+  if (issues.length > 0) throw new SegmentError("VALIDATION_ERROR", issues.slice(0, 100));
   return result;
 }
 
@@ -907,7 +908,7 @@ export function parseContactImportInput(value: unknown): {
   }
 
   if (issues.length > 0 || !csv || !columnMap || !onConflict) {
-    throw new SegmentError("VALIDATION_ERROR", issues);
+    throw new SegmentError("VALIDATION_ERROR", issues.slice(0, 100));
   }
   return {
     columnMap,

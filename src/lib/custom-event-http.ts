@@ -260,10 +260,14 @@ export async function handleCreateEventRequest(
   dependencies: CustomEventHttpDependencies,
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
   try {
     requireKeyScope(principal.scopes, "events.manage");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return customEventFailure(error);
   }
   let payload: unknown;
@@ -302,10 +306,14 @@ export async function handleUpdateEventRequest(
   dependencies: CustomEventHttpDependencies,
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
   try {
     requireKeyScope(principal.scopes, "events.manage");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return customEventFailure(error);
   }
   let payload: unknown;
@@ -347,10 +355,14 @@ export async function handleSendEventRequest(
   dependencies: CustomEventHttpDependencies,
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
   try {
     requireKeyScope(principal.scopes, "events.manage");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return customEventFailure(error);
   }
   let payload: unknown;

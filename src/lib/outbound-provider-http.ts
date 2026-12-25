@@ -203,10 +203,14 @@ export async function handleUpdateOutboundProvidersRequest(
   dependencies: Dependencies,
 ): Promise<Response> {
   const authenticated = await principal(request, dependencies);
-  if (authenticated instanceof Response) return authenticated;
+  if (authenticated instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return authenticated;
+  }
   try {
     requireKeyScope(authenticated.scopes, "outboundProviders.manage");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return failure(error);
   }
   const body = await payload(request);
@@ -228,10 +232,14 @@ export async function handleTestOutboundProviderRequest(
   dependencies: Dependencies,
 ): Promise<Response> {
   const authenticated = await principal(request, dependencies);
-  if (authenticated instanceof Response) return authenticated;
+  if (authenticated instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return authenticated;
+  }
   try {
     requireKeyScope(authenticated.scopes, "outboundProviders.manage");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return failure(error);
   }
   const body = await payload(request);

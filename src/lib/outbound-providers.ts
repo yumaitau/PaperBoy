@@ -103,6 +103,7 @@ export function parseUpdateOutboundProvidersInput(
     .filter(
       (field) => field !== "default_provider" && field !== "domain_overrides",
     )
+    .slice(0, 100)
     .map((field) => ({ field, message: "This field is not supported." }));
   const result: UpdateProviderInput = {};
 
@@ -185,7 +186,10 @@ export function parseUpdateOutboundProvidersInput(
   }
 
   if (issues.length > 0) {
-    throw new OutboundProviderSettingsError("VALIDATION_ERROR", issues);
+    throw new OutboundProviderSettingsError(
+      "VALIDATION_ERROR",
+      issues.slice(0, 100),
+    );
   }
   return result;
 }

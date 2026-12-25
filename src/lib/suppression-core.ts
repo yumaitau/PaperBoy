@@ -102,6 +102,7 @@ function unsupportedFields(
 ): SuppressionValidationIssue[] {
   return Object.keys(value)
     .filter((field) => !allowed.has(field))
+    .slice(0, 100)
     .map((field) => ({
       field,
       message: "This field is not supported.",
@@ -133,7 +134,7 @@ export function parseCreateSuppressionInput(
   }
 
   if (issues.length > 0 || !email || !isSuppressionReason(reason)) {
-    throw new SuppressionError("VALIDATION_ERROR", issues);
+    throw new SuppressionError("VALIDATION_ERROR", issues.slice(0, 100));
   }
 
   return { email, reason };
@@ -187,7 +188,7 @@ export function parseUpdateSuppressionInput(
   }
 
   if (issues.length > 0) {
-    throw new SuppressionError("VALIDATION_ERROR", issues);
+    throw new SuppressionError("VALIDATION_ERROR", issues.slice(0, 100));
   }
 
   return result;
@@ -247,7 +248,7 @@ export function parseSuppressionListInput(
   }
 
   if (issues.length > 0) {
-    throw new SuppressionError("VALIDATION_ERROR", issues);
+    throw new SuppressionError("VALIDATION_ERROR", issues.slice(0, 100));
   }
 
   return {

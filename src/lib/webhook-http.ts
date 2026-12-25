@@ -259,12 +259,14 @@ export async function handleConfigureWebhookRequest(
   const authenticated = await principal(request, dependencies);
 
   if (authenticated instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
     return authenticated;
   }
 
   try {
     requireKeyScope(authenticated.scopes, "webhooks.manage");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return failure(error);
   }
 
@@ -330,12 +332,14 @@ export async function handleCreateWebhookRequest(
   const authenticated = await principal(request, dependencies);
 
   if (authenticated instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
     return authenticated;
   }
 
   try {
     requireKeyScope(authenticated.scopes, "webhooks.manage");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return failure(error);
   }
 
@@ -391,12 +395,14 @@ export async function handleUpdateWebhookRequest(
   const authenticated = await principal(request, dependencies);
 
   if (authenticated instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
     return authenticated;
   }
 
   try {
     requireKeyScope(authenticated.scopes, "webhooks.manage");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return failure(error);
   }
 

@@ -398,7 +398,7 @@ function definitionFromValues(input: {
   );
 
   if (issues.length > 0) {
-    throw new TemplateError("VALIDATION_ERROR", issues);
+    throw new TemplateError("VALIDATION_ERROR", issues.slice(0, 100));
   }
 
   return definition;
@@ -418,7 +418,7 @@ function templateObject(value: unknown): Record<string, unknown> {
   if (unsupported.length > 0) {
     throw new TemplateError(
       "VALIDATION_ERROR",
-      unsupported.map((field) => ({
+      unsupported.slice(0, 100).map((field) => ({
         field,
         message: "This field is not supported.",
       })),

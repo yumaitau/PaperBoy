@@ -211,12 +211,14 @@ export async function handleCreateApiKeyRequest(
   const principal = await dependencies.authenticate(request);
 
   if (!principal) {
+    await request.body?.cancel().catch(() => undefined);
     return unauthorized();
   }
 
   try {
     requireKeyScope(principal.scopes, "apiKeys.create");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return failure(error);
   }
 
@@ -272,12 +274,14 @@ export async function handleUpdateApiKeyRequest(
   const principal = await dependencies.authenticate(request);
 
   if (!principal) {
+    await request.body?.cancel().catch(() => undefined);
     return unauthorized();
   }
 
   try {
     requireKeyScope(principal.scopes, "apiKeys.update");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return failure(error);
   }
 

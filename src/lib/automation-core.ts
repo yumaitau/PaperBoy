@@ -117,6 +117,7 @@ export function parseCreateAutomationInput(value: unknown): {
   for (const field of Object.keys(value)) {
     if (!["connections", "name", "status", "steps"].includes(field)) {
       issues.push(invalid(field, "This field is not supported."));
+      if (issues.length >= 100) break;
     }
   }
 
@@ -155,7 +156,7 @@ export function parseCreateAutomationInput(value: unknown): {
     );
   }
   if (issues.length > 0 || !name || !status || !parsed) {
-    throw new AutomationError("VALIDATION_ERROR", issues);
+    throw new AutomationError("VALIDATION_ERROR", issues.slice(0, 100));
   }
 
   return {
@@ -184,6 +185,7 @@ export function parseUpdateAutomationInput(value: unknown): {
   for (const field of Object.keys(value)) {
     if (!["connections", "name", "status", "steps"].includes(field)) {
       issues.push(invalid(field, "This field is not supported."));
+      if (issues.length >= 100) break;
     }
   }
   const result: {
@@ -245,6 +247,8 @@ export function parseUpdateAutomationInput(value: unknown): {
   if (issues.length === 0 && Object.keys(result).length === 0) {
     issues.push(invalid("body", "Provide name, status, steps, or connections to update."));
   }
-  if (issues.length > 0) throw new AutomationError("VALIDATION_ERROR", issues);
+  if (issues.length > 0) {
+    throw new AutomationError("VALIDATION_ERROR", issues.slice(0, 100));
+  }
   return result;
 }

@@ -104,6 +104,7 @@ export function parseCreateEventInput(value: unknown): {
   for (const field of Object.keys(value)) {
     if (field !== "name" && field !== "schema") {
       issues.push(invalid(field, "This field is not supported."));
+      if (issues.length >= 100) break;
     }
   }
 
@@ -127,7 +128,7 @@ export function parseCreateEventInput(value: unknown): {
     );
   }
   if (issues.length > 0 || !name || schema === undefined) {
-    throw new CustomEventError("VALIDATION_ERROR", issues);
+    throw new CustomEventError("VALIDATION_ERROR", issues.slice(0, 100));
   }
   return { name, schema };
 }
@@ -146,6 +147,7 @@ export function parseUpdateEventInput(value: unknown): {
   for (const field of Object.keys(value)) {
     if (field !== "name" && field !== "schema") {
       issues.push(invalid(field, "This field is not supported."));
+      if (issues.length >= 100) break;
     }
   }
   const result: {
@@ -182,7 +184,9 @@ export function parseUpdateEventInput(value: unknown): {
   if (issues.length === 0 && result.name === undefined && result.schema === undefined) {
     issues.push(invalid("body", "Provide name or schema to update."));
   }
-  if (issues.length > 0) throw new CustomEventError("VALIDATION_ERROR", issues);
+  if (issues.length > 0) {
+    throw new CustomEventError("VALIDATION_ERROR", issues.slice(0, 100));
+  }
   return result;
 }
 
@@ -202,6 +206,7 @@ export function parseSendEventInput(value: unknown): {
   for (const field of Object.keys(value)) {
     if (!["contact_id", "email", "event", "payload"].includes(field)) {
       issues.push(invalid(field, "This field is not supported."));
+      if (issues.length >= 100) break;
     }
   }
 
@@ -277,7 +282,9 @@ export function parseSendEventInput(value: unknown): {
     }
   }
 
-  if (issues.length > 0) throw new CustomEventError("VALIDATION_ERROR", issues);
+  if (issues.length > 0) {
+    throw new CustomEventError("VALIDATION_ERROR", issues.slice(0, 100));
+  }
   return { ...(contactId ? { contactId } : {}), ...(email ? { email } : {}), event, payload };
 }
 

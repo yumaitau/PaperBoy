@@ -71,6 +71,7 @@ function unsupportedFields(
 ): AudienceValidationIssue[] {
   return Object.keys(value)
     .filter((field) => !allowed.has(field))
+    .slice(0, 100)
     .map((field) => ({ field, message: "This field is not supported." }));
 }
 
@@ -136,7 +137,7 @@ export function parseCreateAudienceInput(value: unknown): { name: string } {
     });
   }
   if (issues.length > 0 || !name) {
-    throw new AudienceError("VALIDATION_ERROR", issues);
+    throw new AudienceError("VALIDATION_ERROR", issues.slice(0, 100));
   }
   return { name };
 }
@@ -166,7 +167,7 @@ export function parseCreateContactInput(value: unknown): {
     });
   }
   if (issues.length > 0 || !email || name === undefined) {
-    throw new AudienceError("VALIDATION_ERROR", issues);
+    throw new AudienceError("VALIDATION_ERROR", issues.slice(0, 100));
   }
   return { email, name };
 }
@@ -208,7 +209,7 @@ export function parseUpdateContactInput(value: unknown): {
   ) {
     issues.push({ field: "body", message: "Provide email or name to update." });
   }
-  if (issues.length > 0) throw new AudienceError("VALIDATION_ERROR", issues);
+  if (issues.length > 0) throw new AudienceError("VALIDATION_ERROR", issues.slice(0, 100));
   return result;
 }
 

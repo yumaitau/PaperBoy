@@ -150,10 +150,14 @@ export async function handleUpdateRateLimitsRequest(
   dependencies: RateLimitHttpDependencies,
 ): Promise<Response> {
   const authenticated = await principal(request, dependencies);
-  if (authenticated instanceof Response) return authenticated;
+  if (authenticated instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return authenticated;
+  }
   try {
     requireKeyScope(authenticated.scopes, "rateLimits.manage");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return failure(error);
   }
   const parsed = await readBoundedJsonOrResponse(request, {
