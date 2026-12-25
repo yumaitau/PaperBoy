@@ -150,12 +150,14 @@ export async function recordApiLog(input: {
 
     await db.insert(requestLogs).values({
       apiKeyId: input.apiKeyId ?? null,
-      durationMs: Math.max(0, Math.min(Math.round(input.durationMs), 3600000)),
+      durationMs: Number.isFinite(input.durationMs)
+        ? Math.max(0, Math.min(Math.round(input.durationMs), 3600000))
+        : 0,
       environment: input.environment ?? null,
       method,
       orgId: input.orgId ?? null,
       path: boundedText(input.path || "/", 2048) || "/",
-      status: input.status,
+      status: Number.isInteger(input.status) ? input.status : 0,
       userAgent: input.userAgent ? boundedText(input.userAgent, 256) : null,
     });
   } catch {

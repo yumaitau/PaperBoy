@@ -14,12 +14,12 @@ export function DashboardHeader() {
           size="icon"
           variant="ghost-paper"
         >
-          <Link href="https://github.com/jusso-dev/PaperBoy#readme" rel="noreferrer" target="_blank">
-            <CircleHelp strokeWidth={1.6} />
+          <Link href="https://github.com/jusso-dev/PaperBoy#readme" rel="noopener noreferrer" target="_blank">
+            <CircleHelp aria-hidden="true" strokeWidth={1.6} />
           </Link>
         </Button>
         <Button asChild className="dashboard-docs-button" variant="paper">
-          <Link href="https://github.com/jusso-dev/PaperBoy#readme" rel="noreferrer" target="_blank">
+          <Link href="https://github.com/jusso-dev/PaperBoy#readme" rel="noopener noreferrer" target="_blank">
             Docs
           </Link>
         </Button>

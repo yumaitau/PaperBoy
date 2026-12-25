@@ -209,6 +209,31 @@ test("AuthForm and TwoFactorForm reset pending state when authClient throws", as
     assert.equal(pendingRef.current, false);
     assert.ok(errorMessage && errorMessage.length > 0);
   }
+
+  // Passkey errors must not echo raw backend error messages to unauthenticated users.
+  let passkeyError = null;
+  const passkeyPendingRef = { current: false };
+  const passkeyFn = handlerFromFile("../src/components/auth-form.tsx", "handlePasskeySignIn", {
+    authClient: {
+      signIn: {
+        passkey: async () => ({
+          error: { message: "INTERNAL_SQLITE_DIAGNOSTIC_LEAK" },
+        }),
+      },
+    },
+    callbackURL: "/app",
+    mountedRef: { current: true },
+    pendingRef: passkeyPendingRef,
+    setError(message) {
+      passkeyError = message;
+    },
+    setIsPending() {},
+  });
+  await passkeyFn();
+  assert.equal(
+    passkeyError,
+    "Passkey sign-in was cancelled or could not be verified.",
+  );
 });
 
 test("AuthForm sign-up and TwoFactorForm ignore missing FormData fields instead of sending 'null'", async () => {

@@ -91,7 +91,7 @@ export function parseNaturalLanguageSchedule(
   timeZone: string,
 ): NaturalLanguageScheduleResult {
   const text = typeof value === "string" ? value.trim() : "";
-  if (!text || text.length > 200) {
+  if (!text || text.length > 200 || !Number.isFinite(reference.getTime())) {
     return {
       date: null,
       error: "Type one future date and time.",

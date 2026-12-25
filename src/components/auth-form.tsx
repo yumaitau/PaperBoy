@@ -137,10 +137,7 @@ export function AuthForm({
       const result = await authClient.signIn.passkey();
       if (!mountedRef.current) return;
       if (result.error) {
-        setError(
-          result.error.message ||
-            "Passkey sign-in was cancelled or could not be verified.",
-        );
+        setError("Passkey sign-in was cancelled or could not be verified.");
         pendingRef.current = false;
         setIsPending(false);
         return;

@@ -877,7 +877,16 @@ async function queueAuthorizedEmail(input: {
       );
 
       if (existing) {
-        return replayMessage(existing, email);
+        const replay = replayMessage(existing, email);
+        const suppressions = await readRecipientSuppressions(
+          input.principal.orgId,
+          normalizedRecipients,
+        );
+        requireRecipientsNotSuppressed(
+          { bcc: email.bcc, cc: email.cc, to: email.to },
+          suppressions,
+        );
+        return replay;
       }
     }
 

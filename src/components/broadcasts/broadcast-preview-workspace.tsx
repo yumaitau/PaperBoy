@@ -122,7 +122,7 @@ export function BroadcastPreviewWorkspace({
 
   useEffect(() => {
     const node = deskRef.current;
-    if (!node) return;
+    if (!node || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver((entries) => {
       const box = entries[0]?.contentRect;
       if (!box || box.width < 1 || box.height < 1) return;

@@ -112,4 +112,12 @@ test("natural schedule rejects nonexistent calendar dates even with explicit off
   );
   assert.equal(parsed.date, null);
   assert.ok(parsed.error);
+
+  const invalidRef = parseNaturalLanguageSchedule(
+    "tomorrow at 10 am",
+    new Date("invalid"),
+    timeZone,
+  );
+  assert.equal(invalidRef.date, null);
+  assert.ok(invalidRef.error);
 });
