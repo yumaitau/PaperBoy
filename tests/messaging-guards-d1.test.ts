@@ -428,7 +428,7 @@ describe("Amazon SES quota guard", () => {
     const scheduled = (result as { scheduledAt: Date }).scheduledAt.getTime();
     expect(Math.abs(scheduled - fixedNow.getTime())).toBeLessThan(5_000);
 
-    // Invalid dates fail closed before touching D1.
+    // Invalid dates and corrupted quota snapshots fail closed before touching D1.
     await expect(
       postgresAwsSesQuotaGuard.reserve({
         now: new Date("invalid"),
@@ -440,6 +440,21 @@ describe("Amazon SES quota guard", () => {
           maxSendRate: 10,
           observedAt: fixedNow,
           sentLast24Hours: 0,
+        },
+      }),
+    ).rejects.toBeInstanceOf(RangeError);
+
+    await expect(
+      postgresAwsSesQuotaGuard.reserve({
+        now: fixedNow,
+        recipientCount: 1,
+        reservationKey: keyOf("nan-sent"),
+        scopeHash: fixedScope,
+        snapshot: {
+          max24HourSend: 1_000,
+          maxSendRate: 10,
+          observedAt: fixedNow,
+          sentLast24Hours: Number.NaN,
         },
       }),
     ).rejects.toBeInstanceOf(RangeError);

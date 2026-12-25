@@ -8,6 +8,7 @@ import {
   encryptWebhookSigningSecret,
   parseWebhookConfigurationInput,
   parseWebhookEncryptionKey,
+  parseWebhookUrl,
   signWebhook,
   verifyWebhookSignature,
   webhookEventBody,
@@ -121,6 +122,42 @@ test("tampered bodies, stale timestamps, and wrong secrets fail verification", (
     }),
     false,
   );
+  // Invalid `now` dates must never bypass the replay window via NaN comparison.
+  assert.equal(
+    verifyWebhookSignature({
+      body: fixture.body,
+      headers,
+      now: new Date("invalid"),
+      secret: fixture.secret,
+    }),
+    false,
+  );
+  // Non-canonical Base64 (missing padding or non-zero trailing pad bits) is rejected.
+  assert.equal(
+    verifyWebhookSignature({
+      body: fixture.body,
+      headers: {
+        ...headers,
+        "webhook-signature": fixture.signature.replace(/=$/, ""),
+      },
+      now: new Date(fixture.timestamp * 1000),
+      secret: fixture.secret,
+    }),
+    false,
+  );
+  // Flip a padding-aligned trailing bit in the last Base64 digit ('0' -> '1').
+  assert.equal(
+    verifyWebhookSignature({
+      body: fixture.body,
+      headers: {
+        ...headers,
+        "webhook-signature": fixture.signature.replace(/0=$/, "1="),
+      },
+      now: new Date(fixture.timestamp * 1000),
+      secret: fixture.secret,
+    }),
+    false,
+  );
 });
 
 test("signing secrets are context-bound encrypted and shown raw only at creation", () => {
@@ -177,16 +214,32 @@ test("webhook URLs require HTTPS except explicit loopback development", () => {
     { url: "https://hooks.example.com/events#secret" },
     { url: "https://localhost./events" },
     { url: "https://sub.localhost./events" },
+    { url: "https://metadata/computeMetadata" },
+    { url: "https://hooks.internal/events" },
+    { url: "https://printer.local/events" },
+    { url: "https://router.home.arpa/events" },
     { url: "file:///tmp/webhook" },
     { url: "https://hooks.example.com/events\r\n" },
     { url: "https://hooks.example.com/ev\tents" },
     { extra: true, url: "https://hooks.example.com/events" },
+    new Date(),
+    new Map(),
   ]) {
     assert.throws(
       () => parseWebhookConfigurationInput(value),
       WebhookError,
     );
   }
+  assert.equal(
+    parseWebhookUrl("https://hooks.internal/events", {
+      allowPrivateNetwork: true,
+    }),
+    "https://hooks.internal/events",
+  );
+  assert.equal(
+    parseWebhookUrl("https://metadata/events", { allowPrivateNetwork: true }),
+    "https://metadata/events",
+  );
 
   assert.throws(
     () =>

@@ -364,3 +364,58 @@ test("nextRetryAt and queueDelaySeconds reject invalid dates and clamp non-finit
     /valid date/i,
   );
 });
+
+test("processNextMessage sanitizes providerMessageId and rejects invalid clock dates", async () => {
+  const { calls, store } = fakeStore(message());
+  const result = await processNextMessage({
+    adapter: {
+      name: "noisy-mta",
+      async send() {
+        return {
+          providerMessageId: `  <msg\r\n-id\x00-${"a".repeat(600)}>  `,
+        };
+      },
+    },
+    deliveryModes: ["live"],
+    now: () => fixedNow,
+    store,
+    workerId: "sanitize-worker",
+  });
+
+  assert.equal(result.state, "sent");
+  const markSent = calls.find(([operation]) => operation === "markSent")?.[1];
+  assert.equal(markSent.providerMessageId.length, 512);
+  assert.equal(markSent.providerMessageId.startsWith("<msg-id-aaaa"), true);
+  assert.equal(/[\u0000-\u001f\u007f]/.test(markSent.providerMessageId), false);
+
+  const blank = fakeStore(message());
+  await processNextMessage({
+    adapter: {
+      name: "blank-mta",
+      async send() {
+        return { providerMessageId: " \r\n\t " };
+      },
+    },
+    deliveryModes: ["live"],
+    now: () => fixedNow,
+    store: blank.store,
+    workerId: "sanitize-worker",
+  });
+  assert.equal(
+    blank.calls.find(([operation]) => operation === "markSent")?.[1]
+      .providerMessageId,
+    null,
+  );
+
+  await assert.rejects(
+    () =>
+      processNextMessage({
+        adapter: testSinkAdapter,
+        deliveryModes: ["test-sink"],
+        now: () => new Date("not-a-date"),
+        store: fakeStore(message()).store,
+        workerId: "bad-clock",
+      }),
+    RangeError,
+  );
+});

@@ -43,6 +43,22 @@ test("SES quota snapshots are bounded and reserve operational headroom", () => {
     ),
     null,
   );
+  assert.equal(
+    safeAwsSesRecipientsPerSecond({ ...snapshot, maxSendRate: Number.NaN }),
+    1e-6,
+  );
+  assert.equal(
+    safeAwsSesRecipientsPerSecond({ ...snapshot, maxSendRate: -5 }),
+    1e-6,
+  );
+  assert.equal(
+    safeAwsSesDailyRecipients({ ...snapshot, max24HourSend: Number.NaN }),
+    0,
+  );
+  assert.equal(
+    safeAwsSesDailyRecipients({ ...snapshot, max24HourSend: -5 }),
+    0,
+  );
 });
 
 test("SES quota scope and attempt reservations are deterministic hashes", () => {

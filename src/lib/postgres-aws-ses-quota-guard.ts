@@ -30,8 +30,24 @@ export const postgresAwsSesQuotaGuard: AwsSesQuotaGuard = {
     ) {
       throw new RangeError("Amazon SES quota timestamps must be valid dates.");
     }
+    if (
+      !Number.isFinite(input.snapshot.sentLast24Hours) ||
+      input.snapshot.sentLast24Hours < 0 ||
+      !Number.isFinite(input.snapshot.maxSendRate) ||
+      input.snapshot.maxSendRate <= 0 ||
+      (!Number.isFinite(input.snapshot.max24HourSend) ||
+        (input.snapshot.max24HourSend < 0 && input.snapshot.max24HourSend !== -1))
+    ) {
+      throw new RangeError(
+        "Amazon SES quota snapshot must contain valid finite counts.",
+      );
+    }
     if (!Number.isFinite(input.recipientCount) || input.recipientCount <= 0) {
       return { delayMs: 0, scheduledAt: input.now };
+    }
+    const recipientCount = Math.ceil(input.recipientCount);
+    if (!Number.isSafeInteger(recipientCount)) {
+      throw new RangeError("Amazon SES recipient count must be a safe integer.");
     }
 
     const startedAtMs = Date.now();
@@ -121,7 +137,7 @@ export const postgresAwsSesQuotaGuard: AwsSesQuotaGuard = {
         dailyLimit !== null &&
         input.snapshot.sentLast24Hours +
           Number(reserved?.recipients ?? 0) +
-          input.recipientCount >
+          recipientCount >
           dailyLimit
       ) {
         return {
@@ -140,7 +156,7 @@ export const postgresAwsSesQuotaGuard: AwsSesQuotaGuard = {
       }
       const nextAvailableAt = new Date(
         scheduledAt.getTime() +
-          Math.ceil((input.recipientCount * 1_000) / recipientsPerSecond),
+          Math.ceil((recipientCount * 1_000) / recipientsPerSecond),
       );
 
       const unchanged = sql`exists (select 1 from ${awsSesRateLimitStates} where ${and(
@@ -153,7 +169,7 @@ export const postgresAwsSesQuotaGuard: AwsSesQuotaGuard = {
           insert into ${awsSesSendReservations}
             (id, scope_hash, reservation_key, recipient_count, scheduled_at, created_at)
           select ${crypto.randomUUID()}, ${input.scopeHash}, ${input.reservationKey},
-                 ${input.recipientCount}, ${scheduledAt.getTime()}, ${databaseNow.getTime()}
+                 ${recipientCount}, ${scheduledAt.getTime()}, ${databaseNow.getTime()}
           where ${unchanged}
           on conflict do nothing
         `),

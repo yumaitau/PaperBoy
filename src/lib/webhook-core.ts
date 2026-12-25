@@ -389,6 +389,10 @@ export function parseWebhookUrl(
     !devLoopback &&
     (normalizedHost === "localhost" ||
       normalizedHost.endsWith(".localhost") ||
+      normalizedHost.endsWith(".local") ||
+      normalizedHost.endsWith(".internal") ||
+      normalizedHost.endsWith(".home.arpa") ||
+      (!normalizedHost.includes(".") && !normalizedHost.startsWith("[")) ||
       isNonPublicAddress(normalizedHost))
   ) {
     throw new WebhookError("INVALID_URL");
@@ -406,7 +410,14 @@ export function parseWebhookConfigurationInput(
   value: unknown,
   options?: { allowInsecureLoopback?: boolean },
 ): { url: string } {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
+  const prototype =
+    value && typeof value === "object" ? Object.getPrototypeOf(value) : null;
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    (prototype !== Object.prototype && prototype !== null)
+  ) {
     throw new WebhookError("INVALID_INPUT");
   }
 
@@ -484,7 +495,7 @@ function headerValue(headers: WebhookHeaders, name: string): string | null {
   const entry = Object.entries(headers).find(
     ([key]) => key.toLowerCase() === name,
   );
-  return entry?.[1] ?? null;
+  return typeof entry?.[1] === "string" ? entry[1] : null;
 }
 
 export function verifyWebhookSignature(input: {
@@ -516,6 +527,7 @@ export function verifyWebhookSignature(input: {
 
     if (
       !Number.isSafeInteger(timestamp) ||
+      !Number.isSafeInteger(nowSeconds) ||
       !Number.isFinite(tolerance) ||
       tolerance < 0 ||
       Math.abs(nowSeconds - timestamp) > tolerance
@@ -542,6 +554,7 @@ export function verifyWebhookSignature(input: {
         version !== "v1" ||
         !encoded ||
         encoded.length > 128 ||
+        encoded.length % 4 !== 0 ||
         extra !== undefined ||
         !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)
       ) {
@@ -549,7 +562,11 @@ export function verifyWebhookSignature(input: {
       }
 
       const actual = Buffer.from(encoded, "base64");
-      return actual.length === expected.length && timingSafeEqual(actual, expected);
+      return (
+        actual.toString("base64") === encoded &&
+        actual.length === expected.length &&
+        timingSafeEqual(actual, expected)
+      );
     });
   } catch {
     return false;

@@ -102,6 +102,22 @@ function safeReason(value: string): string {
   return truncated.trimEnd() || "Outbound adapter failed.";
 }
 
+function safeProviderMessageId(
+  value: string | null | undefined,
+): string | null {
+  if (typeof value !== "string") return null;
+  const normalized = value
+    .toWellFormed()
+    .replace(/[\u0000-\u001f\u007f]+/g, "")
+    .trim();
+  if (!normalized) return null;
+  let truncated = normalized.slice(0, 512);
+  if (/[\ud800-\udbff]$/.test(truncated)) {
+    truncated = truncated.slice(0, -1);
+  }
+  return truncated || null;
+}
+
 export class OutboundDeliveryError extends Error {
   readonly code: string;
   readonly consumeAttempt: boolean;
@@ -261,6 +277,9 @@ export async function processNextMessage(input: {
 }): Promise<WorkerResult> {
   const now = input.now ?? (() => new Date());
   const claimedAt = now();
+  if (!Number.isFinite(claimedAt.getTime())) {
+    throw new RangeError("Worker clock must return a valid date.");
+  }
   const claim = await input.store.claim({
     deliveryModes: input.deliveryModes,
     leaseExpiresAt: new Date(claimedAt.getTime() + DELIVERY_LEASE_MS),
@@ -280,7 +299,7 @@ export async function processNextMessage(input: {
       attemptCount: claim.attemptCount,
       messageId: claim.id,
       now: now(),
-      providerMessageId: delivery?.providerMessageId ?? null,
+      providerMessageId: safeProviderMessageId(delivery?.providerMessageId),
       workerId: input.workerId,
     });
     return {

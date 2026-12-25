@@ -66,6 +66,7 @@ export function safeAwsSesRecipientsPerSecond(
   snapshot: AwsSesQuotaSnapshot,
 ): number {
   const safeRate = snapshot.maxSendRate * AWS_SES_RATE_UTILIZATION;
+  if (!Number.isFinite(safeRate) || safeRate <= 0) return 1e-6;
   if (safeRate >= 1) return Math.floor(safeRate);
   return Math.max(safeRate, 1e-6);
 }
@@ -73,12 +74,11 @@ export function safeAwsSesRecipientsPerSecond(
 export function safeAwsSesDailyRecipients(
   snapshot: AwsSesQuotaSnapshot,
 ): number | null {
-  return snapshot.max24HourSend === -1
-    ? null
-    : Math.max(
-        0,
-        Math.floor(snapshot.max24HourSend * AWS_SES_DAILY_UTILIZATION),
-      );
+  if (snapshot.max24HourSend === -1) return null;
+  if (!Number.isFinite(snapshot.max24HourSend) || snapshot.max24HourSend <= 0) {
+    return 0;
+  }
+  return Math.floor(snapshot.max24HourSend * AWS_SES_DAILY_UTILIZATION);
 }
 
 export function awsSesQuotaScopeHash(

@@ -243,6 +243,10 @@ test("malformed, non-HTTPS, and credential-bearing stored webhook URLs fail imme
     "ftp://hooks.example.com/paperboy",
     "http://hooks.example.com/paperboy",
     "https://user:pass@hooks.example.com/paperboy",
+    "https://hooks.example.com/paperboy#secret",
+    "https://hooks.internal/paperboy",
+    "https://printer.local/paperboy",
+    "https://router.home.arpa/paperboy",
     "https://hooks.example.com/\npaperboy",
     "https://hooks.example.com/\tpaperboy",
   ]) {
@@ -406,4 +410,25 @@ test("PAPERBOY_WEBHOOK_ALLOW_PRIVATE_NETWORKS still rejects non-HTTP schemes, cr
       process.env.PAPERBOY_WEBHOOK_ALLOW_PRIVATE_NETWORKS = previous;
     }
   }
+});
+
+test("processNextWebhook rejects an invalid clock Date before claiming", async () => {
+  const { store } = fakeStore({
+    body: "{}",
+    encryptedSecret: "v1.a.b.c",
+    endpointId: "66666666-6666-4666-8666-666666666666",
+    eventId: "88888888-8888-4888-8888-888888888888",
+    id: "99999999-9999-4999-8999-999999999999",
+    orgId: "77777777-7777-4777-8777-777777777777",
+    url: "https://hooks.example.com/paperboy",
+  });
+  await assert.rejects(
+    () =>
+      processNextWebhook({
+        now: () => new Date("invalid"),
+        store,
+        workerId: "webhook-worker",
+      }),
+    RangeError,
+  );
 });

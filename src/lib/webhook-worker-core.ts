@@ -272,6 +272,7 @@ async function assertDeliverableDestination(
     (parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
     parsed.username ||
     parsed.password ||
+    parsed.hash ||
     !parsed.hostname
   ) {
     throw new WebhookDeliveryError({
@@ -282,6 +283,19 @@ async function assertDeliverableDestination(
     });
   }
   if (webhookPrivateNetworksAllowed()) return;
+  const normalizedHost = parsed.hostname.toLowerCase().replace(/\.+$/, "");
+  if (
+    normalizedHost.endsWith(".local") ||
+    normalizedHost.endsWith(".internal") ||
+    normalizedHost.endsWith(".home.arpa")
+  ) {
+    throw new WebhookDeliveryError({
+      code: "webhook_destination_blocked",
+      reason: "Webhook endpoint resolves to a private or reserved network address.",
+      responseStatus: null,
+      retryable: false,
+    });
+  }
   let addresses: string[];
   try {
     addresses = await resolve(parsed.hostname);
@@ -380,6 +394,9 @@ export async function processNextWebhook(input: {
 }): Promise<WebhookWorkerResult> {
   const now = input.now ?? (() => new Date());
   const claimedAt = now();
+  if (!Number.isFinite(claimedAt.getTime())) {
+    throw new RangeError("Webhook worker clock must return a valid date.");
+  }
   const claim = await input.store.claim({
     ...(input.deliveryId ? { deliveryId: input.deliveryId } : {}),
     leaseExpiresAt: new Date(claimedAt.getTime() + DELIVERY_LEASE_MS),
