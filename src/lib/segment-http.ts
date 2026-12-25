@@ -372,7 +372,7 @@ async function readBoundedBytes(
   request: Request,
   maxBytes: number,
 ): Promise<Uint8Array<ArrayBuffer>> {
-  const length = request.headers.get("content-length");
+  const length = request.headers.get("content-length")?.trim();
   if (length && /^\d+$/.test(length) && Number(length) > maxBytes) {
     await request.body?.cancel().catch(() => undefined);
     throw new SegmentError("CSV_TOO_LARGE");
@@ -426,14 +426,22 @@ async function importPayload(request: Request): Promise<unknown> {
         throw new SegmentError("CSV_TOO_LARGE");
       }
       payload["csv"] = file;
-    } else if (file && typeof file === "object" && "text" in file) {
+    } else if (file && typeof file === "object" && "arrayBuffer" in file) {
       const upload = file as File;
       if (typeof upload.size === "number" && upload.size > MAX_CONTACT_CSV_BYTES) {
         throw new SegmentError("CSV_TOO_LARGE");
       }
-      const csv = await upload.text();
-      if (Buffer.byteLength(csv, "utf8") > MAX_CONTACT_CSV_BYTES) {
+      const bytes = new Uint8Array(await upload.arrayBuffer());
+      if (bytes.byteLength > MAX_CONTACT_CSV_BYTES) {
         throw new SegmentError("CSV_TOO_LARGE");
+      }
+      let csv: string;
+      try {
+        csv = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      } catch {
+        throw new SegmentError("VALIDATION_ERROR", [
+          { field: "csv", message: "Must be valid UTF-8 text." },
+        ]);
       }
       payload["csv"] = csv;
       payload["file_name"] =
@@ -1164,6 +1172,11 @@ export async function handleCreateContactImportRequest(
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
+  try {
+    requireKeyScope(principal.scopes, "audiences.manage");
+  } catch (error) {
+    return failure(error);
+  }
   let payload: unknown;
   try {
     payload = await importPayload(request);

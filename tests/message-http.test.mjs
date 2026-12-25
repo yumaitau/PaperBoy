@@ -381,3 +381,24 @@ test("GET email attachments returns signed download URLs", async () => {
   assert.equal(getResponse.status, 200);
   assert.equal((await getResponse.json()).filename, "invoice.pdf");
 });
+
+test("POST emails share enforces emails.share scope before payload validation", async () => {
+  const response = await handleShareEmailRequest(
+    new Request(`http://paperboy.test/api/v1/emails/${messageId}/share`, {
+      body: JSON.stringify({ unsupported: true }),
+      headers: {
+        Authorization: "Bearer test-key",
+        "Content-Type": "application/json",
+      },
+      method: "POST",
+    }),
+    messageId,
+    {
+      ...dependencies(),
+      authenticate: async () => ({ ...principal, scopes: ["messages.read"] }),
+    },
+  );
+
+  assert.equal(response.status, 403);
+  assert.equal((await response.json()).error.code, "forbidden");
+});

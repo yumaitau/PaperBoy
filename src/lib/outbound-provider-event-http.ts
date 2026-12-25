@@ -1,5 +1,5 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
-import { AuthorizationError } from "@/lib/authorization";
+import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
 import { AWS_SES_MAX_EVENT_BYTES } from "@/lib/aws-ses-adapter";
 import type { LiveOutboundProvider } from "@/lib/outbound-provider-core";
 import { OutboundProviderEventError } from "@/lib/outbound-provider-event-core";
@@ -110,7 +110,7 @@ async function requestPayload(request: Request): Promise<unknown | Response> {
       400,
     );
 
-  const contentLength = request.headers.get("content-length");
+  const contentLength = request.headers.get("content-length")?.trim();
   if (
     contentLength &&
     /^\d+$/.test(contentLength) &&
@@ -145,7 +145,10 @@ async function requestPayload(request: Request): Promise<unknown | Response> {
     return invalidJson();
   }
   try {
-    return JSON.parse(Buffer.concat(chunks, size).toString("utf8"));
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(
+      Buffer.concat(chunks, size),
+    );
+    return JSON.parse(text);
   } catch {
     return invalidJson();
   }
@@ -186,6 +189,11 @@ export async function handleIngestOutboundProviderEventRequest(
       401,
       { "WWW-Authenticate": 'Bearer realm="PaperBoy"' },
     );
+  }
+  try {
+    requireKeyScope(principal.scopes, "feedback.ingest");
+  } catch (error) {
+    return failure(error);
   }
   const payload = await requestPayload(request);
   if (payload instanceof Response) return payload;

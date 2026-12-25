@@ -338,6 +338,40 @@ test("contact imports accept JSON and multipart CSV uploads", async () => {
   );
   assert.equal(badMultipartResponse.status, 400);
   assert.equal((await badMultipartResponse.json()).error.code, "invalid_multipart");
+
+  // Invalid UTF-8 bytes in a multipart CSV upload fail with 422 instead of U+FFFD replacement.
+  const invalidUtf8Form = new FormData();
+  invalidUtf8Form.append(
+    "file",
+    new File([new Uint8Array([0xff, 0xfe, 0x80])], "bad.csv", { type: "text/csv" }),
+  );
+  const invalidUtf8Response = await handleCreateContactImportRequest(
+    new Request(contactsUrl + "/imports", {
+      body: invalidUtf8Form,
+      headers: { Authorization: "Bearer valid" },
+      method: "POST",
+    }),
+    deps,
+  );
+  assert.equal(invalidUtf8Response.status, 422);
+  assert.equal((await invalidUtf8Response.json()).error.code, "validation_error");
+
+  // Scoped keys without audiences.manage fail with 403 before streaming multipart bodies.
+  const forbiddenImport = await handleCreateContactImportRequest(
+    new Request(contactsUrl + "/imports", {
+      body: "not-multipart",
+      headers: {
+        Authorization: "Bearer valid",
+        "Content-Type": "multipart/form-data; boundary=----missing",
+      },
+      method: "POST",
+    }),
+    dependencies({
+      authenticate: async () => ({ ...principal, scopes: ["audiences.read"] }),
+    }),
+  );
+  assert.equal(forbiddenImport.status, 403);
+  assert.equal((await forbiddenImport.json()).error.code, "forbidden");
 });
 
 test("PHP contact updates encode empty maps as objects and preserve lists", async () => {

@@ -1,5 +1,5 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
-import { AuthorizationError } from "@/lib/authorization";
+import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
 import {
   MAX_TEMPLATE_JSON_BYTES,
   readBoundedJson,
@@ -172,6 +172,12 @@ function previewData(payload: unknown): unknown {
       { field: "body", message: "Must be a JSON object." },
     ]);
   }
+  const prototype = Object.getPrototypeOf(payload);
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw new TemplateError("VALIDATION_ERROR", [
+      { field: "body", message: "Must be a JSON object." },
+    ]);
+  }
 
   const input = payload as Record<string, unknown>;
   const unsupported = Object.keys(input).filter((field) => field !== "data");
@@ -225,6 +231,12 @@ export async function handleCreateTemplateRequest(
     return unauthorized();
   }
 
+  try {
+    requireKeyScope(principal.scopes, "templates.create");
+  } catch (error) {
+    return failure(error);
+  }
+
   let payload: unknown;
 
   try {
@@ -269,6 +281,12 @@ export async function handleUpdateTemplateRequest(
 
   if (!principal) {
     return unauthorized();
+  }
+
+  try {
+    requireKeyScope(principal.scopes, "templates.update");
+  } catch (error) {
+    return failure(error);
   }
 
   let payload: unknown;
@@ -319,6 +337,12 @@ export async function handlePreviewTemplateRequest(
 
   if (!principal) {
     return unauthorized();
+  }
+
+  try {
+    requireKeyScope(principal.scopes, "templates.read");
+  } catch (error) {
+    return failure(error);
   }
 
   let payload: unknown;

@@ -164,4 +164,14 @@ test("audience REST hides cross-tenant records and rejects invalid bearer tokens
   assert.equal(hidden.status, 404);
   assert.equal((await hidden.json()).error.code, "audience_not_found");
   assert.equal(unauthorized.status, 401);
+
+  const forbiddenImport = await handleImportContactsRequest(
+    request("POST", `/api/v1/audiences/${audience.id}/contacts/import`, "{}", "application/json"),
+    audience.id,
+    dependencies({
+      authenticate: async () => ({ ...principal, scopes: ["audiences.read"] }),
+    }),
+  );
+  assert.equal(forbiddenImport.status, 403);
+  assert.equal((await forbiddenImport.json()).error.code, "forbidden");
 });

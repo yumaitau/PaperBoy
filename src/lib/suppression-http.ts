@@ -1,5 +1,5 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
-import { AuthorizationError } from "@/lib/authorization";
+import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
 import {
   MAX_CONTROL_JSON_BYTES,
   readBoundedJson,
@@ -179,7 +179,7 @@ function invalidJson(error?: unknown): Response {
 }
 
 async function boundedCsv(request: Request): Promise<string> {
-  const length = request.headers.get("content-length");
+  const length = request.headers.get("content-length")?.trim();
 
   if (length && /^\d+$/.test(length) && Number(length) > MAX_SUPPRESSION_CSV_BYTES) {
     await request.body?.cancel().catch(() => undefined);
@@ -329,6 +329,11 @@ export async function handleImportSuppressionsRequest(
 ): Promise<Response> {
   const principal = await dependencies.authenticate(request);
   if (!principal) return unauthorized();
+  try {
+    requireKeyScope(principal.scopes, "suppressions.manage");
+  } catch (error) {
+    return failure(error);
+  }
   const contentType = request.headers
     .get("content-type")
     ?.split(";", 1)[0]

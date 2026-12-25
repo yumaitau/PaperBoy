@@ -1,5 +1,5 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
-import { AuthorizationError } from "@/lib/authorization";
+import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
 import {
   MAX_CONTROL_JSON_BYTES,
   readBoundedJsonOrResponse,
@@ -513,6 +513,12 @@ export async function handleShareEmailRequest(
     return authenticated;
   }
 
+  try {
+    requireKeyScope(authenticated.scopes, "emails.share");
+  } catch (error) {
+    return failure(error);
+  }
+
   const parsed = await readBoundedJsonOrResponse(request, {
     allowEmpty: true,
     invalidMessage: "Request body must be valid JSON.",
@@ -523,6 +529,12 @@ export async function handleShareEmailRequest(
 
   try {
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      throw new EmailError("VALIDATION_ERROR", [
+        { field: "body", message: "Must be a JSON object." },
+      ]);
+    }
+    const prototype = Object.getPrototypeOf(payload);
+    if (prototype !== Object.prototype && prototype !== null) {
       throw new EmailError("VALIDATION_ERROR", [
         { field: "body", message: "Must be a JSON object." },
       ]);
@@ -650,6 +662,9 @@ function metricsQueryParams(url: string): Record<string, string> {
   const searchParams = new URL(url).searchParams;
   const query: Record<string, string> = {};
   for (const key of new Set(searchParams.keys())) {
+    if (key === "__proto__" || key === "constructor" || key === "prototype") {
+      continue;
+    }
     if (METRICS_LIST_PARAMS.has(key)) {
       const values = searchParams
         .getAll(key)

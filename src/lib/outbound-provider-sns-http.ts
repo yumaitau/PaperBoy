@@ -34,7 +34,7 @@ function json(
 }
 
 async function payload(request: Request): Promise<unknown> {
-  const length = request.headers.get("content-length");
+  const length = request.headers.get("content-length")?.trim();
   if (length && /^\d+$/.test(length) && Number(length) > AWS_SES_MAX_EVENT_BYTES) {
     await request.body?.cancel().catch(() => undefined);
     throw new OutboundProviderEventError("INVALID_EVENT");
@@ -56,7 +56,10 @@ async function payload(request: Request): Promise<unknown> {
       chunks.push(Buffer.from(value));
       size += value.byteLength;
     }
-    return JSON.parse(Buffer.concat(chunks, size).toString("utf8"));
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(
+      Buffer.concat(chunks, size),
+    );
+    return JSON.parse(text);
   } catch {
     throw new OutboundProviderEventError("INVALID_EVENT");
   } finally {

@@ -132,6 +132,33 @@ test("authenticated SES event REST ingestion rejects missing auth and oversized 
   assert.equal(streamedOversized.status, 413);
   assert.equal(cancelled, true);
   assert.ok(chunksProduced <= 4);
+
+  const forbidden = await handleIngestOutboundProviderEventRequest(
+    new Request("https://paperboy.test/api/v1/providers/aws-ses/events", {
+      body: "{bad-json",
+      headers: { Authorization: "Bearer test" },
+      method: "POST",
+    }),
+    "aws-ses",
+    {
+      authenticate: async () => ({ ...principal, scopes: ["messages.read"] }),
+      ingest: async () => [],
+    },
+  );
+  assert.equal(forbidden.status, 403);
+  assert.equal((await forbidden.json()).error.code, "forbidden");
+
+  const invalidUtf8 = await handleIngestOutboundProviderEventRequest(
+    new Request("https://paperboy.test/api/v1/providers/aws-ses/events", {
+      body: new Uint8Array([0x7b, 0xff, 0x7d]),
+      headers: { Authorization: "Bearer test" },
+      method: "POST",
+    }),
+    "aws-ses",
+    dependencies,
+  );
+  assert.equal(invalidUtf8.status, 400);
+  assert.equal((await invalidUtf8.json()).error.code, "invalid_json");
 });
 
 test("the public per-org SNS endpoint verifies the configured topic before ingestion", async () => {

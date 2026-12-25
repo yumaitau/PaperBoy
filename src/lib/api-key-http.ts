@@ -166,6 +166,10 @@ function parsePayloadRecord(
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     return null;
   }
+  const prototype = Object.getPrototypeOf(payload);
+  if (prototype !== Object.prototype && prototype !== null) {
+    return null;
+  }
 
   const record = payload as Record<string, unknown>;
   for (const key of Object.keys(record)) {

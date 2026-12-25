@@ -5,7 +5,7 @@ import {
   type AudienceRecord,
   type ContactRecord,
 } from "@/lib/audience-core";
-import { AuthorizationError } from "@/lib/authorization";
+import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
 import type { ContactImportResult } from "@/lib/audiences";
 import {
   MAX_CONTROL_JSON_BYTES,
@@ -128,7 +128,7 @@ function invalidJson(error?: unknown): Response {
 }
 
 async function boundedCsv(request: Request): Promise<string> {
-  const length = request.headers.get("content-length");
+  const length = request.headers.get("content-length")?.trim();
   if (length && /^\d+$/.test(length) && Number(length) > MAX_CONTACT_CSV_BYTES) {
     await request.body?.cancel().catch(() => undefined);
     throw new AudienceError("CSV_TOO_LARGE");
@@ -264,6 +264,11 @@ export async function handleDeleteContactRequest(request: Request, audienceId: s
 export async function handleImportContactsRequest(request: Request, audienceId: string, dependencies: AudienceHttpDependencies) {
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
+  try {
+    requireKeyScope(principal.scopes, "audiences.manage");
+  } catch (error) {
+    return failure(error);
+  }
   const contentType = request.headers
     .get("content-type")
     ?.split(";", 1)[0]

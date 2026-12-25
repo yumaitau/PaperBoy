@@ -330,3 +330,33 @@ test("invalid bearer keys fail before template services run", async () => {
   assert.match(response.headers.get("WWW-Authenticate"), /Bearer/);
   assert.equal(called, false);
 });
+
+test("scoped keys without matching template permissions fail with 403 before body validation", async () => {
+  const scopedDeps = dependencies({
+    authenticate: async () => ({
+      ...principal,
+      scopes: ["messages.read"],
+    }),
+  });
+  const previewForbidden = await handlePreviewTemplateRequest(
+    request("POST", JSON.stringify({ unsupported: true })),
+    template.id,
+    scopedDeps,
+  );
+  const createForbidden = await handleCreateTemplateRequest(
+    request("POST", "{not-json"),
+    scopedDeps,
+  );
+  const updateForbidden = await handleUpdateTemplateRequest(
+    request("PATCH", "{not-json"),
+    template.id,
+    scopedDeps,
+  );
+
+  assert.equal(previewForbidden.status, 403);
+  assert.equal((await previewForbidden.json()).error.code, "forbidden");
+  assert.equal(createForbidden.status, 403);
+  assert.equal((await createForbidden.json()).error.code, "forbidden");
+  assert.equal(updateForbidden.status, 403);
+  assert.equal((await updateForbidden.json()).error.code, "forbidden");
+});

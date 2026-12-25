@@ -118,10 +118,10 @@ export async function handleSendEmailBatchRequest(
     const failure = describeEmailFailure(item.error);
     if (failure.status === 429) {
       rateLimitFailures += 1;
-      retryAfterSeconds = Math.max(
-        retryAfterSeconds,
-        Number(failure.headers?.["Retry-After"] ?? 0),
-      );
+      const retryAfter = Number(failure.headers?.["Retry-After"] ?? 0);
+      if (Number.isFinite(retryAfter) && retryAfter > 0) {
+        retryAfterSeconds = Math.max(retryAfterSeconds, retryAfter);
+      }
     }
     return { error: failure.body.error };
   });
