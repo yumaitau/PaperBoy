@@ -128,7 +128,7 @@ export function httpDeliveryError(status: number): OutboundDeliveryError {
   return new OutboundDeliveryError({
     code: `http_${code}`,
     reason: `Outbound HTTP provider returned ${code}.`,
-    retryable: code >= 500,
+    retryable: code === 408 || code === 429 || code >= 500,
   });
 }
 

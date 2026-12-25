@@ -71,7 +71,10 @@ export async function runJob(job: JobMessage): Promise<void> {
 
 /** Per-minute maintenance: re-dispatch due work and recover expired leases. */
 export async function reconcile(): Promise<void> {
-  await reconcilePendingJobs();
-  await touchJobHeartbeat({ workerId: "cf-cron" });
-  await flushJobDispatches();
+  try {
+    await reconcilePendingJobs();
+    await touchJobHeartbeat({ workerId: "cf-cron" });
+  } finally {
+    await flushJobDispatches();
+  }
 }

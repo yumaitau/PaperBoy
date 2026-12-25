@@ -135,6 +135,11 @@ export function parseUpdateEventInput(value: unknown): {
   }
 
   const issues: CustomEventValidationIssue[] = [];
+  for (const field of Object.keys(value)) {
+    if (field !== "name" && field !== "schema") {
+      issues.push(invalid(field, "This field is not supported."));
+    }
+  }
   const result: {
     name?: string;
     schema?: Record<string, "string" | "number" | "boolean" | "date"> | null;
@@ -192,9 +197,19 @@ export function parseSendEventInput(value: unknown): {
     }
   }
 
-  const event = typeof value.event === "string" ? value.event.trim() : "";
-  if (!event) {
-    issues.push(invalid("event", "Provide the event name to send."));
+  const rawEvent = typeof value.event === "string" ? value.event : "";
+  const event = rawEvent.trim();
+  if (
+    !event ||
+    event.length > 120 ||
+    /[\u0000-\u001f\u007f]/.test(rawEvent)
+  ) {
+    issues.push(
+      invalid(
+        "event",
+        "Provide an event name of 1-120 characters without control characters.",
+      ),
+    );
   }
 
   const hasContactId = value.contact_id !== undefined && value.contact_id !== null;
@@ -226,15 +241,17 @@ export function parseSendEventInput(value: unknown): {
   }
 
   if (hasEmail) {
+    const trimmedEmail = typeof value.email === "string" ? value.email.trim() : "";
     if (
       typeof value.email !== "string" ||
-      value.email.length < 3 ||
-      value.email.length > 254 ||
-      !/^[^<>\s@]+@[^<>\s@]+\.[^<>\s@]+$/.test(value.email.trim())
+      trimmedEmail.length < 3 ||
+      trimmedEmail.length > 254 ||
+      /[\u0000-\u001f\u007f]/.test(trimmedEmail) ||
+      !/^[^<>\s@]+@[^<>\s@]+\.[^<>\s@]+$/.test(trimmedEmail)
     ) {
       issues.push(invalid("email", "Provide a valid email address."));
     } else {
-      email = value.email.trim().toLowerCase();
+      email = trimmedEmail.toLowerCase();
     }
   }
 
@@ -266,7 +283,7 @@ export function validateEventPayload(
       type === "string"
         ? typeof entry === "string"
         : type === "number"
-          ? typeof entry === "number"
+          ? typeof entry === "number" && Number.isFinite(entry)
           : type === "boolean"
             ? typeof entry === "boolean"
             : typeof entry === "string" && !Number.isNaN(Date.parse(entry));

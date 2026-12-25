@@ -73,7 +73,45 @@ const UPDATE_FIELDS = new Set([...CREATE_FIELDS, "html", "subject"]);
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const RFC3339_PATTERN =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?(Z|([+-])(\d{2}):(\d{2}))$/;
+
+function parseStrictRfc3339(raw: unknown): Date | null {
+  if (typeof raw !== "string") return null;
+  const match = RFC3339_PATTERN.exec(raw);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  if (
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31 ||
+    hour > 23 ||
+    minute > 59 ||
+    second > 59
+  ) {
+    return null;
+  }
+  if (match[8] !== "Z") {
+    const offHour = Number(match[10]);
+    const offMinute = Number(match[11]);
+    if (offHour > 23 || offMinute > 59) return null;
+  }
+  const calendarCheck = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calendarCheck.getUTCFullYear() !== year ||
+    calendarCheck.getUTCMonth() !== month - 1 ||
+    calendarCheck.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  const parsed = new Date(raw);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -144,12 +182,8 @@ export function parseCreateBroadcastInput(value: unknown): CreateBroadcastInput 
 
   let scheduledFor: Date | null = null;
   if (Object.hasOwn(value, "scheduled_for")) {
-    const raw = value.scheduled_for;
-    const parsed =
-      typeof raw === "string" && RFC3339_PATTERN.test(raw)
-        ? new Date(raw)
-        : null;
-    if (!parsed || Number.isNaN(parsed.getTime())) {
+    const parsed = parseStrictRfc3339(value.scheduled_for);
+    if (!parsed) {
       issues.push({
         field: "scheduled_for",
         message: "Use an RFC 3339 timestamp with an explicit UTC offset.",
@@ -215,7 +249,7 @@ export function parseUpdateBroadcastInput(value: unknown): UpdateBroadcastInput 
     if (
       !subject.trim() ||
       subject.length > MAX_TEMPLATE_SUBJECT_LENGTH ||
-      /[\r\n]/.test(subject)
+      /[\u0000-\u001f\u007f]/.test(subject)
     ) {
       issues.push({
         field: "subject",
@@ -282,12 +316,8 @@ export function parseUpdateBroadcastInput(value: unknown): UpdateBroadcastInput 
   }
 
   if (Object.hasOwn(value, "scheduled_for")) {
-    const raw = value.scheduled_for;
-    const parsed =
-      typeof raw === "string" && RFC3339_PATTERN.test(raw)
-        ? new Date(raw)
-        : null;
-    if (!parsed || Number.isNaN(parsed.getTime())) {
+    const parsed = parseStrictRfc3339(value.scheduled_for);
+    if (!parsed) {
       issues.push({
         field: "scheduled_for",
         message: "Use an RFC 3339 timestamp with an explicit UTC offset.",

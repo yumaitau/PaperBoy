@@ -315,3 +315,11 @@ test("the mode router keeps test mail out of the live adapter", async () => {
     ["live", message().id],
   ]);
 });
+
+test("HTTP 408 and 429 retry with backoff while other 4xx remain permanent", () => {
+  assert.equal(httpDeliveryError(408).retryable, true);
+  assert.equal(httpDeliveryError(429).retryable, true);
+  assert.equal(httpDeliveryError(503).retryable, true);
+  assert.equal(httpDeliveryError(400).retryable, false);
+  assert.equal(httpDeliveryError(422).retryable, false);
+});

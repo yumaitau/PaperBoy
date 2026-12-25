@@ -62,14 +62,21 @@ function automationStatus(value: unknown): "enabled" | "disabled" | null {
   return value === "enabled" || value === "disabled" ? value : null;
 }
 
+const MAX_AUTOMATION_CONNECTIONS = 500;
+
 function triggerEventFromSteps(steps: unknown[]): string | null {
   for (const step of steps) {
     if (!isRecord(step)) continue;
     if (step["type"] !== "trigger") continue;
 
-    const event =
-      typeof step["event"] === "string" ? step["event"].trim() : "";
-    if (event) return event;
+    const rawEvent = step["event"];
+    if (typeof rawEvent !== "string" || /[\u0000-\u001f\u007f]/.test(rawEvent)) {
+      continue;
+    }
+    const event = rawEvent.trim();
+    if (event && event.length <= 120) {
+      return event;
+    }
   }
 
   return null;
@@ -120,8 +127,13 @@ export function parseCreateAutomationInput(value: unknown): {
   if (!status) {
     issues.push(invalid("status", "Must be enabled or disabled."));
   }
-  if (!Array.isArray(connections)) {
-    issues.push(invalid("connections", "Use an array of step connections."));
+  if (!Array.isArray(connections) || connections.length > MAX_AUTOMATION_CONNECTIONS) {
+    issues.push(
+      invalid(
+        "connections",
+        `Use an array of at most ${MAX_AUTOMATION_CONNECTIONS} step connections.`,
+      ),
+    );
   }
   if (!parsed) {
     issues.push(
@@ -158,6 +170,11 @@ export function parseUpdateAutomationInput(value: unknown): {
   }
 
   const issues: AutomationValidationIssue[] = [];
+  for (const field of Object.keys(value)) {
+    if (!["connections", "name", "status", "steps"].includes(field)) {
+      issues.push(invalid(field, "This field is not supported."));
+    }
+  }
   const result: {
     connections?: unknown[];
     name?: string;
@@ -183,8 +200,19 @@ export function parseUpdateAutomationInput(value: unknown): {
   }
 
   if (Object.hasOwn(value, "connections")) {
-    if (Array.isArray(value.connections)) result.connections = value.connections;
-    else issues.push(invalid("connections", "Use an array of step connections."));
+    if (
+      Array.isArray(value.connections) &&
+      value.connections.length <= MAX_AUTOMATION_CONNECTIONS
+    ) {
+      result.connections = value.connections;
+    } else {
+      issues.push(
+        invalid(
+          "connections",
+          `Use an array of at most ${MAX_AUTOMATION_CONNECTIONS} step connections.`,
+        ),
+      );
+    }
   }
 
   if (Object.hasOwn(value, "steps")) {
