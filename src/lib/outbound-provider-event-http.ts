@@ -115,13 +115,12 @@ async function requestPayload(request: Request): Promise<unknown | Response> {
     );
 
   const contentLength = request.headers.get("content-length")?.trim();
-  if (
-    contentLength &&
-    /^\d+$/.test(contentLength) &&
-    Number(contentLength) > AWS_SES_MAX_EVENT_BYTES
-  ) {
-    await request.body?.cancel().catch(() => undefined);
-    return tooLarge();
+  if (contentLength && /^\d+$/.test(contentLength)) {
+    const declared = Number(contentLength);
+    if (!Number.isFinite(declared) || declared > AWS_SES_MAX_EVENT_BYTES) {
+      await request.body?.cancel().catch(() => undefined);
+      return tooLarge();
+    }
   }
   if (!request.body) {
     return invalidJson();
@@ -133,6 +132,7 @@ async function requestPayload(request: Request): Promise<unknown | Response> {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      if (!value) continue;
       if (value.byteLength > AWS_SES_MAX_EVENT_BYTES - size) {
         await reader.cancel().catch(() => undefined);
         return tooLarge();
@@ -141,6 +141,7 @@ async function requestPayload(request: Request): Promise<unknown | Response> {
       size += value.byteLength;
     }
   } catch {
+    await reader.cancel().catch(() => undefined);
     return invalidJson();
   } finally {
     reader.releaseLock();
@@ -183,6 +184,7 @@ export async function handleIngestOutboundProviderEventRequest(
 ): Promise<Response> {
   const principal = await dependencies.authenticate(request);
   if (!principal) {
+    await request.body?.cancel().catch(() => undefined);
     return json(
       {
         error: {
@@ -197,6 +199,7 @@ export async function handleIngestOutboundProviderEventRequest(
   try {
     requireKeyScope(principal.scopes, "feedback.ingest");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return failure(error);
   }
   const payload = await requestPayload(request);

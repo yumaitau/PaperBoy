@@ -141,9 +141,15 @@ export async function handleReceiveInboundEmailRequest(
   dependencies: InboundHttpDependencies,
 ): Promise<Response> {
   const principal = await dependencies.authenticate(request);
-  if (!principal) return unauthorized();
+  if (!principal) {
+    await request.body?.cancel().catch(() => undefined);
+    return unauthorized();
+  }
   const denied = scopeDenied(principal, "feedback.ingest");
-  if (denied) return denied;
+  if (denied) {
+    await request.body?.cancel().catch(() => undefined);
+    return denied;
+  }
 
   const parsed = await readBoundedJsonOrResponse(request, {
     maxBytes: MAX_EMAIL_JSON_BYTES,

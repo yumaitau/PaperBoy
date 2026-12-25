@@ -830,4 +830,68 @@ test("CSV imports cancel request streams on 415 and malformed UTF-8, and MCP rou
   assert.match(mcpRoute, /if \(rejectsOrigin\(request\)\) \{\s*await request\.body\?\.cancel\(\)/);
   assert.match(mcpRoute, /principal = await authenticateApiRequest\(request\);[\s\S]*status: 500/);
   assert.match(mcpRoute, /headers\.delete\("transfer-encoding"\)/);
+
+  // Early 401/403 rejections cancel streaming bodies on inbound, provider-event, and contact-import endpoints.
+  const { handleReceiveInboundEmailRequest } = await import("../src/lib/inbound-http.ts");
+  const { handleIngestOutboundProviderEventRequest } = await import(
+    "../src/lib/outbound-provider-event-http.ts"
+  );
+  const { readBoundedBytes } = await import("../src/lib/request-json.ts");
+
+  const inb401 = streamRequest("application/json", [new Uint8Array([123, 125])]);
+  assert.equal(
+    (await handleReceiveInboundEmailRequest(inb401.request, {
+      authenticate: async () => null,
+      receive: async () => assert.fail("must not run"),
+    })).status,
+    401,
+  );
+  assert.equal(inb401.isCancelled(), true);
+
+  const prov403 = streamRequest("application/json", [new Uint8Array([123, 125])]);
+  assert.equal(
+    (await handleIngestOutboundProviderEventRequest(prov403.request, "aws-ses", {
+      authenticate: async () => ({ ...principal, scopes: ["messages.read"] }),
+      ingest: async () => assert.fail("must not run"),
+    })).status,
+    403,
+  );
+  assert.equal(prov403.isCancelled(), true);
+
+  const seg403 = streamRequest("multipart/form-data; boundary=x", [new Uint8Array([45, 45])]);
+  assert.equal(
+    (await handleCreateContactImportRequest(seg403.request, {
+      authenticate: async () => ({ ...principal, scopes: ["messages.read"] }),
+      services: unreachableServices,
+    })).status,
+    403,
+  );
+  assert.equal(seg403.isCancelled(), true);
+
+  // readBoundedBytes cancels reader on mid-stream errors.
+  let readErrCancelled = false;
+  let readCalls = 0;
+  await assert.rejects(
+    readBoundedBytes(
+      {
+        body: {
+          getReader: () => ({
+            read: async () => {
+              readCalls += 1;
+              if (readCalls === 1) return { done: false, value: new Uint8Array([1]) };
+              throw new Error("stream abort");
+            },
+            cancel: async () => {
+              readErrCancelled = true;
+            },
+            releaseLock() {},
+          }),
+        },
+        headers: new Headers(),
+      },
+      { maxBytes: 1024 },
+    ),
+    (error) => error?.code === "INVALID_JSON",
+  );
+  assert.equal(readErrCancelled, true);
 });

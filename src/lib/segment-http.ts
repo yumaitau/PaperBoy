@@ -377,9 +377,12 @@ async function readBoundedBytes(
   maxBytes: number,
 ): Promise<Uint8Array<ArrayBuffer>> {
   const length = request.headers.get("content-length")?.trim();
-  if (length && /^\d+$/.test(length) && Number(length) > maxBytes) {
-    await request.body?.cancel().catch(() => undefined);
-    throw new SegmentError("CSV_TOO_LARGE");
+  if (length && /^\d+$/.test(length)) {
+    const declared = Number(length);
+    if (!Number.isFinite(declared) || declared > maxBytes) {
+      await request.body?.cancel().catch(() => undefined);
+      throw new SegmentError("CSV_TOO_LARGE");
+    }
   }
   if (!request.body) return new Uint8Array(0);
   const reader = request.body.getReader();
@@ -389,6 +392,7 @@ async function readBoundedBytes(
     for (;;) {
       const result = await reader.read();
       if (result.done) break;
+      if (!result.value) continue;
       total += result.value.byteLength;
       if (total > maxBytes) {
         await reader.cancel().catch(() => undefined);
@@ -397,6 +401,7 @@ async function readBoundedBytes(
       chunks.push(result.value);
     }
   } catch (error) {
+    await reader.cancel().catch(() => undefined);
     if (error instanceof SegmentError) throw error;
     throw new InvalidMultipartError();
   } finally {
@@ -1036,10 +1041,14 @@ export async function handleCreateContactRequest(
   dependencies: SegmentHttpDependencies,
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
   try {
     requireKeyScope(principal.scopes, "audiences.manage");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return failure(error);
   }
   let payload: unknown;
@@ -1082,10 +1091,14 @@ export async function handleUpdateContactRequest(
   dependencies: SegmentHttpDependencies,
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
   try {
     requireKeyScope(principal.scopes, "audiences.manage");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return failure(error);
   }
   let payload: unknown;
@@ -1179,10 +1192,14 @@ export async function handleSetContactTopicRequest(
   dependencies: SegmentHttpDependencies,
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
   try {
     requireKeyScope(principal.scopes, "audiences.manage");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return failure(error);
   }
   let payload: unknown;
@@ -1238,10 +1255,14 @@ export async function handleCreateContactImportRequest(
   dependencies: SegmentHttpDependencies,
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
   try {
     requireKeyScope(principal.scopes, "audiences.manage");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return failure(error);
   }
   let payload: unknown;
@@ -1355,10 +1376,14 @@ export async function handleUpdateContactTopicsRequest(
   dependencies: SegmentHttpDependencies,
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
   try {
     requireKeyScope(principal.scopes, "audiences.manage");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return failure(error);
   }
   let payload: unknown;

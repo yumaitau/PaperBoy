@@ -279,10 +279,14 @@ export async function handleDeleteContactRequest(request: Request, audienceId: s
 
 export async function handleImportContactsRequest(request: Request, audienceId: string, dependencies: AudienceHttpDependencies) {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
   try {
     requireKeyScope(principal.scopes, "audiences.manage");
   } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
     return failure(error);
   }
   const contentType = request.headers

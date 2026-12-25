@@ -39,6 +39,7 @@ export async function readBoundedBytes(
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      if (!value) continue;
       if (value.byteLength > options.maxBytes - totalBytes) {
         await reader.cancel().catch(() => undefined);
         throw new RequestJsonError("TOO_LARGE");
@@ -47,6 +48,7 @@ export async function readBoundedBytes(
       totalBytes += value.byteLength;
     }
   } catch (error) {
+    await reader.cancel().catch(() => undefined);
     if (error instanceof RequestJsonError) throw error;
     throw new RequestJsonError("INVALID_JSON");
   } finally {
