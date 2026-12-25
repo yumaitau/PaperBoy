@@ -318,6 +318,7 @@ function parseOccurredAt(value: unknown, fallback: Date): Date {
   if (
     typeof value !== "string" ||
     value.length > 64 ||
+    /[\u0000-\u001f\u007f]/.test(value) ||
     !/(?:Z|[+-][0-9]{2}:[0-9]{2})$/.test(value)
   ) {
     return fallback;

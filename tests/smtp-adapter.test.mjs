@@ -256,6 +256,13 @@ test("a dedicated bounce address is explicit and normalized", async () => {
       }),
     /one plain email address/,
   );
+  assert.throws(
+    () =>
+      configuredBounceAddress({
+        PAPERBOY_BOUNCE_ADDRESS: "bounce\u0000@example.com",
+      }),
+    /one plain email address/,
+  );
 
   const fake = fakeTransport();
   const adapter = createSmtpAdapter({
@@ -278,6 +285,8 @@ test("SMTP configuration rejects ambiguous or unsafe URLs", () => {
     { SMTP_URL: "http://mail.example.com" },
     { SMTP_URL: "smtp://mail.example.com/private" },
     { SMTP_URL: "smtp://mail.example.com?requireTLS=false" },
+    { SMTP_URL: "smtp://mail\t.example.com:587" },
+    { SMTP_URL: "smtp://mail.example.com:587/\r\n" },
     { SMTP_URL: "smtp://worker@mail.example.com" },
     {
       SMTP_TLS_MODE: "disabled",

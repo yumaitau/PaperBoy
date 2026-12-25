@@ -178,4 +178,25 @@ test("DSN Action: delayed stays soft_bounce even with 5.x status and UUIDv7 corr
       status: "5.1.1",
     },
   ]);
+
+  // Non-multiple-of-4 base64 is rejected cleanly before decoding.
+  assert.throws(
+    () => decodeFeedbackReportBase64("abc"),
+    (error) => error instanceof FeedbackError && error.code === "INVALID_REPORT",
+  );
+
+  // Duplicate outcomes deduplicate cleanly and >50 unique outcomes are rejected.
+  const manyRecipients = Array.from(
+    { length: 55 },
+    (_, index) =>
+      `Final-Recipient: rfc822; bounce${index}@example.net\r\nAction: failed\r\nStatus: 5.1.1\r\n`,
+  ).join("\r\n");
+  const overLimit = raw.replace(
+    /Final-Recipient:[\s\S]*?Status: 5\.1\.1/,
+    manyRecipients.trim(),
+  );
+  await assert.rejects(
+    () => parseFeedbackReport(Buffer.from(overLimit)),
+    (error) => error instanceof FeedbackError && error.code === "INVALID_REPORT",
+  );
 });

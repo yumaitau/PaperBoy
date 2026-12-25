@@ -1,9 +1,10 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { orgMembers, orgs } from "@/db/schema";
 import {
   isOrgRole,
   requirePermission,
+  rolesWithPermission,
   type OrgPermission,
 } from "@/lib/authorization";
 import { MessageEventError } from "@/lib/message-event-core";
@@ -18,12 +19,8 @@ import {
   type OpenTrackingSettings,
 } from "@/lib/open-tracking-core";
 
-async function requireOrganizationPermission(input: {
-  actorUserId: string;
-  orgId: string;
-  permission: OrgPermission;
-}): Promise<void> {
-  const [membership] = await db
+function membershipQuery(input: { actorUserId: string; orgId: string }) {
+  return db
     .select({ role: orgMembers.role })
     .from(orgMembers)
     .where(
@@ -33,10 +30,25 @@ async function requireOrganizationPermission(input: {
       ),
     )
     .limit(1);
+}
+
+function assertOrganizationPermission(
+  membership: { role: string } | undefined,
+  permission: OrgPermission,
+): void {
   if (!membership || !isOrgRole(membership.role)) {
     throw new OpenTrackingSettingsError("MEMBERSHIP_REQUIRED");
   }
-  requirePermission(membership.role, input.permission);
+  requirePermission(membership.role, permission);
+}
+
+async function requireOrganizationPermission(input: {
+  actorUserId: string;
+  orgId: string;
+  permission: OrgPermission;
+}): Promise<void> {
+  const [membership] = await membershipQuery(input);
+  assertOrganizationPermission(membership, input.permission);
 }
 
 export async function getOpenTrackingSettings(input: {
@@ -74,26 +86,43 @@ export async function updateOpenTrackingSettings(input: {
   orgId: string;
   payload: unknown;
 }): Promise<OpenTrackingSettings> {
-  await requireOrganizationPermission({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "openTracking.manage",
-  });
-  const changes = parseUpdateOpenTrackingInput(input.payload);
-  const now = input.now ?? new Date();
-  if (changes.enabled) {
-    parseOpenTrackingSigningKey();
-    openTrackingPublicUrl();
+  let changes: ReturnType<typeof parseUpdateOpenTrackingInput>;
+  try {
+    changes = parseUpdateOpenTrackingInput(input.payload);
+    if (changes.enabled) {
+      parseOpenTrackingSigningKey();
+      openTrackingPublicUrl();
+    }
+  } catch (error) {
+    await requireOrganizationPermission({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "openTracking.manage",
+    });
+    throw error;
   }
 
-  const [updated] = await db
-    .update(orgs)
-    .set({ openTrackingEnabled: changes.enabled, updatedAt: now })
-    .where(eq(orgs.id, input.orgId))
-    .returning({
-      enabled: orgs.openTrackingEnabled,
-      updatedAt: orgs.updatedAt,
-    });
+  const now = input.now ?? new Date();
+  const [[membership], [updated]] = await db.batch([
+    membershipQuery(input),
+    db
+      .update(orgs)
+      .set({ openTrackingEnabled: changes.enabled, updatedAt: now })
+      .where(
+        and(
+          eq(orgs.id, input.orgId),
+          sql`exists (select 1 from ${orgMembers}
+            where ${orgMembers.orgId} = ${input.orgId}
+              and ${orgMembers.userId} = ${input.actorUserId}
+              and ${inArray(orgMembers.role, rolesWithPermission("openTracking.manage"))})`,
+        ),
+      )
+      .returning({
+        enabled: orgs.openTrackingEnabled,
+        updatedAt: orgs.updatedAt,
+      }),
+  ]);
+  assertOrganizationPermission(membership, "openTracking.manage");
   if (!updated) throw new OpenTrackingSettingsError("MEMBERSHIP_REQUIRED");
   return updated;
 }

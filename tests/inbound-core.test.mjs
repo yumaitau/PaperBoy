@@ -345,4 +345,18 @@ test("inbound MIME caps excessive recipient lists and rejects non-plain JSON obj
     () => parseInboundEmailInput(new Date()),
     (error) => error instanceof EmailError && error.code === "VALIDATION_ERROR",
   );
+
+  // Control-character padded JSON message_id is rejected to null instead of silently trimmed.
+  const withControlMessageId = await parseInboundEmailInput({
+    from: "jane@example.com",
+    message_id: "<msg-1@example.com>\r\n",
+    subject: "Hello",
+    text: "Body",
+    to: ["reply@example.com"],
+  });
+  assert.equal(withControlMessageId.rfc822MessageId, null);
+
+  // Repeated raw headers parse cleanly in linear time without scanning past the header cap.
+  const repeatedHeaders = `${Array.from({ length: 1000 }, (_, i) => `X-Note: v${i}`).join("\r\n")}\r\nAuto-Submitted: auto-replied\r\n\r\n${"b".repeat(50_000)}`;
+  assert.equal(inboundSinkholeReasonFromPayload(repeatedHeaders), "auto_reply");
 });

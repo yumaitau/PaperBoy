@@ -98,7 +98,11 @@ export function configuredBounceAddress(
 
   const normalized = normalizeEmailAddress(configured);
 
-  if (!normalized || configured !== configured.trim() || /[<>\r\n]/.test(configured)) {
+  if (
+    !normalized ||
+    configured !== configured.trim() ||
+    /[<>\u0000-\u001f\u007f]/.test(configured)
+  ) {
     throw configurationError(
       "PAPERBOY_BOUNCE_ADDRESS must be one plain email address.",
     );
@@ -112,7 +116,11 @@ export function smtpTransportOptions(
 ): SMTPTransport.Options {
   const configuredUrl = environment.SMTP_URL;
 
-  if (!configuredUrl || configuredUrl !== configuredUrl.trim()) {
+  if (
+    !configuredUrl ||
+    configuredUrl !== configuredUrl.trim() ||
+    /[\u0000-\u001f\u007f]/.test(configuredUrl)
+  ) {
     throw configurationError(
       "SMTP_URL must be a valid smtp:// or smtps:// URL.",
     );

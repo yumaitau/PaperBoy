@@ -196,4 +196,53 @@ test("open tracking is opt-in and two pixel GETs create one UTC event", async ()
     }),
     (error: any) => error?.code === "FORBIDDEN",
   );
+  // Unauthorized update never mutated openTrackingEnabled and auth beats payload validation.
+  assert.equal((await getOpenTrackingSettings({ actorUserId: userId, orgId })).enabled, true);
+  await assert.rejects(
+    updateOpenTrackingSettings({
+      actorUserId: userId,
+      orgId,
+      payload: { enabled: "bad" },
+    }),
+    (error: any) => error?.code === "FORBIDDEN",
+  );
+
+  // Authorized update commits in one single D1 batch.
+  await db
+    .update(orgMembers)
+    .set({ role: "owner" })
+    .where(eq(orgMembers.orgId, orgId));
+  let batchCalls = 0;
+  let standaloneStatements = 0;
+  let insideBatch = false;
+  const originalBatch = local.db.batch.bind(local.db);
+  const originalQuery = local.sqlite.query.bind(local.sqlite);
+  (local.db as unknown as { batch: typeof local.db.batch }).batch = (async (
+    statements: Parameters<typeof local.db.batch>[0],
+  ) => {
+    batchCalls += 1;
+    insideBatch = true;
+    try {
+      return await originalBatch(statements);
+    } finally {
+      insideBatch = false;
+    }
+  }) as unknown as typeof local.db.batch;
+  local.sqlite.query = ((...args: Parameters<typeof local.sqlite.query>) => {
+    if (!insideBatch) standaloneStatements += 1;
+    return originalQuery(...args);
+  }) as typeof local.sqlite.query;
+  try {
+    const disabled = await updateOpenTrackingSettings({
+      actorUserId: userId,
+      orgId,
+      payload: { enabled: false },
+    });
+    assert.equal(disabled.enabled, false);
+    assert.equal(batchCalls, 1);
+    assert.equal(standaloneStatements, 0);
+  } finally {
+    (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
+    local.sqlite.query = originalQuery;
+  }
 });

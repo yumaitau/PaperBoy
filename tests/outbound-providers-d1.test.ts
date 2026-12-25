@@ -299,3 +299,44 @@ test("outbound provider mutations enforce membership and role before payload val
     }),
   ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
 });
+
+test("updateOutboundProviderSettings commits membership, overrides, org default, and domain read in one D1 batch", async () => {
+  const { domainId, orgId, userId } = await seed();
+  let batchCalls = 0;
+  let standaloneStatements = 0;
+  let insideBatch = false;
+  const originalBatch = local.db.batch.bind(local.db);
+  const originalQuery = local.sqlite.query.bind(local.sqlite);
+  (local.db as unknown as { batch: typeof local.db.batch }).batch = (async (
+    statements: Parameters<typeof local.db.batch>[0],
+  ) => {
+    batchCalls += 1;
+    insideBatch = true;
+    try {
+      return await originalBatch(statements);
+    } finally {
+      insideBatch = false;
+    }
+  }) as unknown as typeof local.db.batch;
+  local.sqlite.query = ((...args: Parameters<typeof local.sqlite.query>) => {
+    if (!insideBatch) standaloneStatements += 1;
+    return originalQuery(...args);
+  }) as typeof local.sqlite.query;
+  try {
+    const updated = await updateOutboundProviderSettings({
+      actorUserId: userId,
+      orgId,
+      payload: {
+        default_provider: "aws-ses",
+        domain_overrides: [{ domain_id: domainId, provider: "cloudflare-email" }],
+      },
+    });
+    expect(updated.defaultProvider).toBe("aws-ses");
+    expect(updated.domains[0]?.overrideProvider).toBe("cloudflare-email");
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+  } finally {
+    (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
+    local.sqlite.query = originalQuery;
+  }
+});

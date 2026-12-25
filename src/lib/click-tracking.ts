@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { domains, orgMembers } from "@/db/schema";
 import {
@@ -11,7 +11,11 @@ import {
   openTrackingPublicUrl,
   parseOpenTrackingSigningKey,
 } from "@/lib/open-tracking-core";
-import { isOrgRole, requirePermission } from "@/lib/authorization";
+import {
+  isOrgRole,
+  requirePermission,
+  rolesWithPermission,
+} from "@/lib/authorization";
 import { MessageEventError } from "@/lib/message-event-core";
 import { recordMessageEvent } from "@/lib/message-events";
 import { MessageStatusError } from "@/lib/message-status-core";
@@ -25,12 +29,8 @@ export type DomainClickTrackingSettings = {
   updatedAt: Date;
 };
 
-async function requireDomainPermission(input: {
-  actorUserId: string;
-  orgId: string;
-  permission: "domains.read" | "domains.verify";
-}): Promise<void> {
-  const [membership] = await db
+function membershipQuery(input: { actorUserId: string; orgId: string }) {
+  return db
     .select({ role: orgMembers.role })
     .from(orgMembers)
     .where(
@@ -40,10 +40,25 @@ async function requireDomainPermission(input: {
       ),
     )
     .limit(1);
+}
+
+function assertDomainPermission(
+  membership: { role: string } | undefined,
+  permission: "domains.read" | "domains.verify",
+): void {
   if (!membership || !isOrgRole(membership.role)) {
     throw new ClickTrackingError("MEMBERSHIP_REQUIRED");
   }
-  requirePermission(membership.role, input.permission);
+  requirePermission(membership.role, permission);
+}
+
+async function requireDomainPermission(input: {
+  actorUserId: string;
+  orgId: string;
+  permission: "domains.read" | "domains.verify";
+}): Promise<void> {
+  const [membership] = await membershipQuery(input);
+  assertDomainPermission(membership, input.permission);
 }
 
 export async function getDomainClickTracking(input: {
@@ -96,40 +111,64 @@ export async function updateDomainClickTracking(input: {
   orgId: string;
   payload: unknown;
 }): Promise<DomainClickTrackingSettings> {
-  await requireDomainPermission({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "domains.verify",
-  });
   if (!DOMAIN_ID_PATTERN.test(input.domainId)) {
+    await requireDomainPermission({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "domains.verify",
+    });
     throw new ClickTrackingError("NOT_FOUND");
   }
-  const changes = parseUpdateDomainClickTrackingInput(input.payload);
-  const now = input.now ?? new Date();
-  if (changes.enabled) {
-    parseOpenTrackingSigningKey();
-    openTrackingPublicUrl();
-  }
-  // Normalise once more before writing.
-  const trackingSubdomain =
-    changes.trackingSubdomain === null
-      ? null
-      : parseTrackingSubdomain(changes.trackingSubdomain);
-  const [updated] = await db
-    .update(domains)
-    .set({
-      clickTrackingEnabled: changes.enabled,
-      clickTrackingSubdomain: trackingSubdomain,
-      updatedAt: now,
-    })
-    .where(
-      and(eq(domains.id, input.domainId), eq(domains.orgId, input.orgId)),
-    )
-    .returning({
-      enabled: domains.clickTrackingEnabled,
-      trackingSubdomain: domains.clickTrackingSubdomain,
-      updatedAt: domains.updatedAt,
+
+  let changes: ReturnType<typeof parseUpdateDomainClickTrackingInput>;
+  let trackingSubdomain: string | null;
+  try {
+    changes = parseUpdateDomainClickTrackingInput(input.payload);
+    if (changes.enabled) {
+      parseOpenTrackingSigningKey();
+      openTrackingPublicUrl();
+    }
+    // Normalise once more before writing.
+    trackingSubdomain =
+      changes.trackingSubdomain === null
+        ? null
+        : parseTrackingSubdomain(changes.trackingSubdomain);
+  } catch (error) {
+    await requireDomainPermission({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "domains.verify",
     });
+    throw error;
+  }
+
+  const now = input.now ?? new Date();
+  const [[membership], [updated]] = await db.batch([
+    membershipQuery(input),
+    db
+      .update(domains)
+      .set({
+        clickTrackingEnabled: changes.enabled,
+        clickTrackingSubdomain: trackingSubdomain,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(domains.id, input.domainId),
+          eq(domains.orgId, input.orgId),
+          sql`exists (select 1 from ${orgMembers}
+            where ${orgMembers.orgId} = ${input.orgId}
+              and ${orgMembers.userId} = ${input.actorUserId}
+              and ${inArray(orgMembers.role, rolesWithPermission("domains.verify"))})`,
+        ),
+      )
+      .returning({
+        enabled: domains.clickTrackingEnabled,
+        trackingSubdomain: domains.clickTrackingSubdomain,
+        updatedAt: domains.updatedAt,
+      }),
+  ]);
+  assertDomainPermission(membership, "domains.verify");
   if (!updated) throw new ClickTrackingError("NOT_FOUND");
   return {
     enabled: updated.enabled ?? false,

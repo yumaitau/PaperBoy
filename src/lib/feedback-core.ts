@@ -49,7 +49,13 @@ type HeaderFields = Map<string, string[]>;
 
 function pushField(fields: HeaderFields, name: string, value: string): void {
   const normalized = name.toLowerCase();
-  fields.set(normalized, [...(fields.get(normalized) ?? []), value.trim()]);
+  const trimmed = value.trim();
+  const existing = fields.get(normalized);
+  if (existing) {
+    existing.push(trimmed);
+  } else {
+    fields.set(normalized, [trimmed]);
+  }
 }
 
 function parseHeaderBlocks(content: Buffer, headersOnly = false): HeaderFields[] {
@@ -320,6 +326,7 @@ export function decodeFeedbackReportBase64(value: unknown): Buffer {
     typeof value !== "string" ||
     value.length === 0 ||
     value.length > MAX_FEEDBACK_REPORT_BASE64_LENGTH ||
+    value.length % 4 !== 0 ||
     !/^[A-Za-z0-9+/]+={0,2}$/.test(value)
   ) {
     throw new FeedbackError(
@@ -389,23 +396,24 @@ export async function parseFeedbackReport(
     throw new FeedbackError("INVALID_REPORT");
   }
 
-  outcomes = outcomes.filter(
-    (outcome, index, all) =>
-      index ===
-      all.findIndex(
-        (candidate) =>
-          candidate.classification === outcome.classification &&
-          candidate.messageId === outcome.messageId &&
-          candidate.recipient === outcome.recipient,
-      ),
-  );
+  const uniqueOutcomes: ParsedFeedbackOutcome[] = [];
+  const seenOutcomes = new Set<string>();
+  for (const outcome of outcomes) {
+    const key = `${outcome.classification}\0${outcome.messageId}\0${outcome.recipient}`;
+    if (seenOutcomes.has(key)) continue;
+    seenOutcomes.add(key);
+    uniqueOutcomes.push(outcome);
+    if (uniqueOutcomes.length > 50) {
+      throw new FeedbackError("INVALID_REPORT");
+    }
+  }
 
-  if (outcomes.length === 0 || outcomes.length > 50) {
+  if (uniqueOutcomes.length === 0) {
     throw new FeedbackError("INVALID_REPORT");
   }
 
   return {
-    outcomes,
+    outcomes: uniqueOutcomes,
     reportSha256: createHash("sha256").update(raw).digest("hex"),
   };
 }

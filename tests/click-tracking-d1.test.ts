@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { installTestDatabase, type LocalDatabase } from "../src/db/local";
+import { orgMembers, users } from "../src/db/schema";
 import {
   createClickTrackingSignature,
   verifyClickTrackingSignature,
@@ -91,6 +92,72 @@ test("enabling domain click tracking requires signing key and public URL configu
   const loaded = await getDomainClickTracking({ actorUserId, domainId, orgId });
   expect(loaded.enabled).toBe(true);
   expect(loaded.trackingSubdomain).toBe("links.click.example.net");
+
+  // Single-batch atomic update and auth-before-validation precedence.
+  const memberId = crypto.randomUUID();
+  await local.db.insert(users).values({
+    email: `${memberId}@example.com`,
+    id: memberId,
+    name: "Member",
+    timezone: "Australia/Sydney",
+  });
+  await local.db.insert(orgMembers).values({
+    orgId,
+    role: "member",
+    userId: memberId,
+  });
+  await expect(
+    updateDomainClickTracking({
+      actorUserId: memberId,
+      domainId,
+      orgId,
+      payload: { enabled: "invalid" },
+    }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await expect(
+    updateDomainClickTracking({
+      actorUserId: memberId,
+      domainId,
+      orgId,
+      payload: { enabled: false },
+    }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  expect((await getDomainClickTracking({ actorUserId, domainId, orgId })).enabled).toBe(true);
+
+  let batchCalls = 0;
+  let standaloneStatements = 0;
+  let insideBatch = false;
+  const originalBatch = local.db.batch.bind(local.db);
+  const originalQuery = local.sqlite.query.bind(local.sqlite);
+  (local.db as unknown as { batch: typeof local.db.batch }).batch = (async (
+    statements: Parameters<typeof local.db.batch>[0],
+  ) => {
+    batchCalls += 1;
+    insideBatch = true;
+    try {
+      return await originalBatch(statements);
+    } finally {
+      insideBatch = false;
+    }
+  }) as unknown as typeof local.db.batch;
+  local.sqlite.query = ((...args: Parameters<typeof local.sqlite.query>) => {
+    if (!insideBatch) standaloneStatements += 1;
+    return originalQuery(...args);
+  }) as typeof local.sqlite.query;
+  try {
+    const toggled = await updateDomainClickTracking({
+      actorUserId,
+      domainId,
+      orgId,
+      payload: { enabled: false, tracking_subdomain: null },
+    });
+    expect(toggled.enabled).toBe(false);
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+  } finally {
+    (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
+    local.sqlite.query = originalQuery;
+  }
 });
 
 test("unsubscribe tokens reject trailing dots and extra segments", () => {

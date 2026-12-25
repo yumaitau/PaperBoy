@@ -84,13 +84,11 @@ function parseAddressInput(
 }
 
 function normalizeMessageId(value: unknown): string | null {
-  if (typeof value !== "string") return null;
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
+    return null;
+  }
   const trimmed = value.trim().replace(/^<|>$/g, "").trim();
-  if (
-    trimmed.length < 3 ||
-    trimmed.length > 998 ||
-    /[\u0000-\u001f\u007f]/.test(trimmed)
-  ) {
+  if (trimmed.length < 3 || trimmed.length > 998) {
     return null;
   }
   return trimmed;
@@ -427,8 +425,9 @@ function firstHeader(headers: Map<string, string[]>, name: string): string | nul
 }
 
 function parseRawHeaders(raw: string): Map<string, string[]> {
-  const headerEnd = raw.search(/\r?\n\r?\n/);
-  const block = (headerEnd === -1 ? raw : raw.slice(0, headerEnd)).slice(
+  const prefix = raw.slice(0, MAX_INBOUND_HEADER_CHARS + 4);
+  const headerEnd = prefix.search(/\r?\n\r?\n/);
+  const block = (headerEnd === -1 ? prefix : prefix.slice(0, headerEnd)).slice(
     0,
     MAX_INBOUND_HEADER_CHARS,
   );
@@ -456,10 +455,13 @@ function parseRawHeaders(raw: string): Map<string, string[]> {
       continue;
     }
 
-    headers.set(currentName, [
-      ...(headers.get(currentName) ?? []),
-      line.slice(separator + 1).trim(),
-    ]);
+    const value = line.slice(separator + 1).trim();
+    const existing = headers.get(currentName);
+    if (existing) {
+      existing.push(value);
+    } else {
+      headers.set(currentName, [value]);
+    }
   }
 
   return headers;
