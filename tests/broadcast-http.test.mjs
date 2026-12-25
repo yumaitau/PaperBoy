@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { AudienceError } from "../src/lib/audience-core.ts";
 import { BroadcastError } from "../src/lib/broadcast-core.ts";
 import {
   handleCancelBroadcastRequest,
@@ -287,7 +288,7 @@ test("broadcast REST lists recipients and clicked links", async () => {
       ],
     }),
   });
-  const recipientsUrl = `http://paperboy.test/api/v1/broadcasts/${record.id}/recipients?type=delivered`;
+  const recipientsUrl = `http://paperboy.test/api/v1/broadcasts/${record.id}/recipients?type=delivered&limit=1e2`;
   const recipients = await handleListBroadcastRecipientsRequest(
     new Request(recipientsUrl, {
       headers: { Authorization: "Bearer test" },
@@ -309,4 +310,19 @@ test("broadcast REST lists recipients and clicked links", async () => {
   assert.deepEqual((await links.json()).data, [
     { click_count: 2, unique_clicks: 2, url: "https://example.com/news" },
   ]);
+
+  const audienceValidation = await handleCreateBroadcastRequest(
+    request("POST", JSON.stringify({})),
+    dependencies({
+      services: services({
+        create: async () => {
+          throw new AudienceError("VALIDATION_ERROR", [
+            { field: "audience_id", message: "Invalid audience." },
+          ]);
+        },
+      }),
+    }),
+  );
+  assert.equal(audienceValidation.status, 422);
+  assert.equal((await audienceValidation.json()).error.code, "validation_error");
 });

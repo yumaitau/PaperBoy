@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, lte, or, sql } from "drizzle-orm";
 import { decodeHTML } from "entities";
 import { db } from "@/db";
 import {
@@ -912,10 +912,13 @@ export async function updateScheduledBroadcast(
       ]);
     }
 
-    // Optimistic guard in place of the row lock: the edit applies only if the
-    // broadcast is still scheduled and unchanged since it was read. The
-    // recipient rewrite is conditioned on that edit having committed.
-    const applied = sql`exists (select 1 from ${broadcasts} where ${broadcasts.id} = ${input.broadcastId} and ${broadcasts.status} = 'scheduled' and ${broadcasts.updatedAt} = ${now.getTime()})`;
+    // Optimistic guard in place of the row lock: advance updatedAt strictly
+    // past current.updatedAt so same-millisecond edits never collide on the
+    // recipient-rewrite guard, and condition the rewrite on that edit committing.
+    const editTime = new Date(
+      Math.max(now.getTime(), current.updatedAt.getTime() + 1),
+    );
+    const applied = sql`exists (select 1 from ${broadcasts} where ${broadcasts.id} = ${input.broadcastId} and ${broadcasts.status} = 'scheduled' and ${broadcasts.updatedAt} = ${editTime.getTime()})`;
     const [updatedRows] = await db.batch([
       db
         .update(broadcasts)
@@ -942,7 +945,7 @@ export async function updateScheduledBroadcast(
           ...(definition.html !== undefined
             ? { templateHtml: nextTemplateHtml }
             : {}),
-          updatedAt: now,
+          updatedAt: editTime,
         })
         .where(
           and(
@@ -963,7 +966,7 @@ export async function updateScheduledBroadcast(
                   applied,
                 ),
               ),
-            ...recipientInsertStatements(input.broadcastId, recipients, now, applied),
+            ...recipientInsertStatements(input.broadcastId, recipients, editTime, applied),
           ]
         : []),
     ]);
@@ -1488,6 +1491,7 @@ export async function listBroadcastRecipients(input: {
           })
           .from(events)
           .where(inArray(events.messageId, jsonValues(messageIds)))
+          .orderBy(asc(events.createdAt), asc(events.sequence))
       : [];
 
   const eventsByMessage = new Map<string, Map<string, { createdAt: Date; data: Record<string, unknown> }>>();
@@ -1502,20 +1506,35 @@ export async function listBroadcastRecipients(input: {
   }
 
   const emails = [...new Set(rows.map((row) => row.email))];
-  const suppressionRows =
+  const [suppressionRows, unsubscribedContactRows] =
     emails.length > 0
-      ? await db
-          .select({ email: emailSuppressions.email })
-          .from(emailSuppressions)
-          .where(
-            and(
-              eq(emailSuppressions.orgId, input.orgId),
-              eq(emailSuppressions.reason, "unsubscribed"),
-              inArray(emailSuppressions.email, jsonValues(emails)),
+      ? await Promise.all([
+          db
+            .select({ email: emailSuppressions.email })
+            .from(emailSuppressions)
+            .where(
+              and(
+                eq(emailSuppressions.orgId, input.orgId),
+                eq(emailSuppressions.reason, "unsubscribed"),
+                inArray(emailSuppressions.email, jsonValues(emails)),
+              ),
             ),
-          )
-      : [];
-  const unsubscribedEmails = new Set(suppressionRows.map((row) => row.email));
+          db
+            .select({ email: contacts.email })
+            .from(contacts)
+            .where(
+              and(
+                eq(contacts.orgId, input.orgId),
+                isNotNull(contacts.unsubscribedAt),
+                inArray(contacts.email, jsonValues(emails)),
+              ),
+            ),
+        ])
+      : [[], []];
+  const unsubscribedEmails = new Set([
+    ...suppressionRows.map((row) => row.email),
+    ...unsubscribedContactRows.map((row) => row.email),
+  ]);
 
   const views = rows.map((row): BroadcastRecipientView & { types: Set<BroadcastRecipientEventType> } => {
     const messageEvents = row.messageId
@@ -1532,7 +1551,7 @@ export async function listBroadcastRecipients(input: {
       messageId: row.messageId,
       openedAt: messageEvents.get("opened")?.createdAt ?? null,
       position: row.position,
-      sentAt: row.processedAt,
+      sentAt: row.messageId || row.status === "queued" ? row.processedAt : null,
       status: row.status,
       unsubscribed,
     };

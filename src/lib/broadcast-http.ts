@@ -163,6 +163,11 @@ function failure(error: unknown): Response {
       code = "audience_empty";
       message = "The audience has no active subscribed contacts.";
       status = 409;
+    } else {
+      code = "validation_error";
+      fields = error.issues;
+      message = "Correct the invalid audience fields and try again.";
+      status = 422;
     }
   } else if (error instanceof UnsubscribeConfigurationError) {
     code = "unsubscribe_unavailable";
@@ -437,7 +442,8 @@ export async function handleListBroadcastRecipientsRequest(
   }
 
   const query = new URL(request.url).searchParams;
-  const limit = Number(query.get("limit"));
+  const rawLimit = query.get("limit")?.trim() ?? "";
+  const limit = /^\d+$/.test(rawLimit) ? Number(rawLimit) : Number.NaN;
 
   try {
     const recipients = await dependencies.services.listRecipients(
@@ -446,7 +452,9 @@ export async function handleListBroadcastRecipientsRequest(
       {
         ...(query.get("bounce_type") ? { bounceType: query.get("bounce_type") as string } : {}),
         ...(query.get("email") ? { email: query.get("email") as string } : {}),
-        ...(Number.isInteger(limit) && limit >= 1 ? { limit: Math.min(limit, 100) } : {}),
+        ...(Number.isSafeInteger(limit) && limit >= 1
+          ? { limit: Math.min(limit, 100) }
+          : {}),
         ...(query.get("type") ? { type: query.get("type") as string } : {}),
       },
     );

@@ -20,11 +20,11 @@ function actorUserId(
   principal: ApiKeyPrincipal,
   permission: OrgPermission,
 ): string {
+  requireKeyScope(principal.scopes, permission);
+
   if (!principal.actorUserId) {
     throw new BroadcastError("MEMBERSHIP_REQUIRED");
   }
-
-  requireKeyScope(principal.scopes, permission);
 
   return principal.actorUserId;
 }

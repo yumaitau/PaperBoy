@@ -66,7 +66,8 @@ export function safeAwsSesRecipientsPerSecond(
   snapshot: AwsSesQuotaSnapshot,
 ): number {
   const safeRate = snapshot.maxSendRate * AWS_SES_RATE_UTILIZATION;
-  return safeRate >= 1 ? Math.floor(safeRate) : safeRate;
+  if (safeRate >= 1) return Math.floor(safeRate);
+  return Math.max(safeRate, 1e-6);
 }
 
 export function safeAwsSesDailyRecipients(

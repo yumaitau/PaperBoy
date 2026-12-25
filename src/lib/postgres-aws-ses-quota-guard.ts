@@ -36,6 +36,16 @@ export const postgresAwsSesQuotaGuard: AwsSesQuotaGuard = {
       })
       .onConflictDoNothing();
 
+    await db.delete(awsSesSendReservations).where(
+      and(
+        eq(awsSesSendReservations.scopeHash, input.scopeHash),
+        lt(
+          awsSesSendReservations.scheduledAt,
+          new Date(Date.now() - RESERVATION_RETENTION_MS),
+        ),
+      ),
+    );
+
     for (let attempt = 0; attempt < MAX_RESERVE_ATTEMPTS; attempt += 1) {
       const databaseNow = new Date();
       const [state] = await db
@@ -52,16 +62,6 @@ export const postgresAwsSesQuotaGuard: AwsSesQuotaGuard = {
           scheduledAt: existing.scheduledAt,
         };
       }
-
-      await db.delete(awsSesSendReservations).where(
-        and(
-          eq(awsSesSendReservations.scopeHash, input.scopeHash),
-          lt(
-            awsSesSendReservations.scheduledAt,
-            new Date(databaseNow.getTime() - RESERVATION_RETENTION_MS),
-          ),
-        ),
-      );
 
       const observationBoundary = new Date(
         Math.min(input.snapshot.observedAt.getTime(), databaseNow.getTime()),
