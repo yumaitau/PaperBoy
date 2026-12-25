@@ -115,6 +115,9 @@ test("console server actions and pages enforce auth, size caps, revalidation, an
 
   // Log dispatch revalidates logs and message drawer restores focus
   assert.match(logActions, /revalidatePath\("\/app\/logs"\)/);
+  assert.match(logActions, /typeof messageId !== "string"/);
+  assert.match(previewActions, /typeof templateId !== "string"/);
+  assert.match(orgActions, /if \(value === null\) return null;\s*if \(typeof value !== "string"/);
   assert.match(logTable, /triggerElement/);
   assert.match(logTable, /trigger\.focus\(\)/);
 

@@ -219,6 +219,10 @@ export function can(role: OrgRole, permission: OrgPermission): boolean {
   return rolePermissions[role].has(permission);
 }
 
+export function rolesWithPermission(permission: OrgPermission): OrgRole[] {
+  return ORG_ROLES.filter((role) => rolePermissions[role].has(permission));
+}
+
 export function requirePermission(
   role: OrgRole,
   permission: OrgPermission,

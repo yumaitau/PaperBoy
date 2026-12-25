@@ -266,11 +266,17 @@ function parseStrictExpiryTimestamp(value: string): Date | null {
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
+const MAX_SCOPES_INPUT = 200;
+
 // Absent means no expiry. A supplied expiry must be a future instant, given as
 // a Date or an RFC 3339 timestamp with explicit timezone offset.
 function normalizeExpiresAt(value: unknown, now: Date): Date | null {
   if (value === undefined || value === null) {
     return null;
+  }
+
+  if (typeof value === "string" && /[\u0000-\u001f\u007f]/.test(value)) {
+    throw new ApiKeyError("INVALID_EXPIRY");
   }
 
   const expiresAt =
@@ -295,19 +301,22 @@ function normalizeScopes(
     return null;
   }
 
-  if (!Array.isArray(value)) {
+  if (!Array.isArray(value) || value.length > MAX_SCOPES_INPUT) {
     throw new ApiKeyError("INVALID_SCOPES");
   }
 
   const scopes: OrgPermission[] = [];
+  const seen = new Set<OrgPermission>();
 
   for (const entry of value) {
     if (typeof entry !== "string" || !can(role, entry as OrgPermission)) {
       throw new ApiKeyError("INVALID_SCOPES");
     }
 
-    if (!scopes.includes(entry as OrgPermission)) {
-      scopes.push(entry as OrgPermission);
+    const permission = entry as OrgPermission;
+    if (!seen.has(permission)) {
+      seen.add(permission);
+      scopes.push(permission);
     }
   }
 

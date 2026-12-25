@@ -1,10 +1,11 @@
-import { and, asc, eq, ne, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { domainDkimKeys, domains, orgMembers } from "@/db/schema";
 import { jsonValues } from "@/lib/d1-bulk";
 import {
   isOrgRole,
   requirePermission,
+  rolesWithPermission,
   type OrgRole,
 } from "@/lib/authorization";
 import {
@@ -110,12 +111,22 @@ function domainInOrg(input: { domainId: string; orgId: string }) {
     where ${domains.id} = ${input.domainId} and ${domains.orgId} = ${input.orgId})`;
 }
 
+/** SQL predicate: the actor still holds domains.manageDkim in this org. */
+function actorHasDkimRole(input: { actorUserId: string; orgId: string }) {
+  return sql`exists (select 1 from ${orgMembers}
+    where ${orgMembers.orgId} = ${input.orgId}
+      and ${orgMembers.userId} = ${input.actorUserId}
+      and ${inArray(orgMembers.role, rolesWithPermission("domains.manageDkim"))})`;
+}
+
 /**
- * Insert a pending key only while the domain has no key in the states listed
- * in `forbidden` and (when `requireActive`) still has an active key. The
- * partial unique index on pending keys backs this up under concurrency.
+ * Insert a pending key only while the actor still has permission, the domain
+ * still belongs to the org, has no key in the forbidden states, and (when
+ * `requireActive`) still has an active key. The partial unique index on
+ * pending keys backs this up under concurrency.
  */
 function insertPendingKeyStatement(input: {
+  actorUserId: string;
   domainId: string;
   now?: Date;
   orgId: string;
@@ -141,7 +152,7 @@ function insertPendingKeyStatement(input: {
       select ${input.prepared.id}, ${input.domainId}, ${input.prepared.selector},
         ${input.prepared.publicKey}, ${input.prepared.encryptedPrivateKey},
         'pending', 'unchecked', ${now}, ${now}
-      where ${domainInOrg(input)} ${activeGuard}
+      where ${actorHasDkimRole(input)} and ${domainInOrg(input)} ${activeGuard}
       returning ${domainDkimKeys.id}
     `);
 }
@@ -220,15 +231,19 @@ export async function setupDomainDkim(input: {
     now: input.now,
   });
 
-  // Re-check access, then insert only if the domain still has no current key.
-  await requireDkimRole(input);
-  await insertPendingKeyStatement({
-    domainId: input.domainId,
-    now: input.now,
-    orgId: input.orgId,
-    prepared,
-    requireActive: false,
-  });
+  // Re-check access and insert atomically if the domain still has no current key.
+  const [[currentRoleRow]] = await db.batch([
+    dkimRoleQuery(input),
+    insertPendingKeyStatement({
+      actorUserId: input.actorUserId,
+      domainId: input.domainId,
+      now: input.now,
+      orgId: input.orgId,
+      prepared,
+      requireActive: false,
+    }),
+  ]);
+  assertDkimRole(currentRoleRow, input.domainId);
 }
 
 export async function rotateDomainDkim(input: {
@@ -271,17 +286,21 @@ export async function rotateDomainDkim(input: {
     now: input.now,
   });
 
-  // The insert is guarded on the state checked above (one active key and no
-  // pending or retiring key), so a concurrent rotation cannot add a second
-  // pending key. Report the reason if the guard rejected it.
-  await requireDkimRole(input);
-  const inserted = await insertPendingKeyStatement({
-    domainId: input.domainId,
-    now: input.now,
-    orgId: input.orgId,
-    prepared,
-    requireActive: true,
-  });
+  // The insert is guarded on actor access and the state checked above (one
+  // active key and no pending or retiring key), so a concurrent revocation or
+  // rotation cannot add a second pending key. Report the reason if rejected.
+  const [[currentRoleRow], inserted] = await db.batch([
+    dkimRoleQuery(input),
+    insertPendingKeyStatement({
+      actorUserId: input.actorUserId,
+      domainId: input.domainId,
+      now: input.now,
+      orgId: input.orgId,
+      prepared,
+      requireActive: true,
+    }),
+  ]);
+  assertDkimRole(currentRoleRow, input.domainId);
   if (inserted.length > 0) return;
 
   const keys = await db

@@ -194,9 +194,11 @@ export async function updateBroadcastAction(formData: FormData) {
   const broadcastId = typeof rawBroadcastId === "string" ? rawBroadcastId : "";
   if (
     !broadcastId ||
+    broadcastId.length > 128 ||
     broadcastId === "." ||
     broadcastId === ".." ||
-    /[/\\]/.test(broadcastId)
+    /[/\\]/.test(broadcastId) ||
+    /[\u0000-\u001f\u007f]/.test(broadcastId)
   ) {
     redirect("/app/broadcasts?error=not-found");
   }

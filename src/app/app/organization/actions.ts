@@ -180,7 +180,10 @@ export async function removeMemberAction(formData: FormData) {
 const UNSIGNED_INT_PATTERN = /^\d+$/;
 
 function formLimit(value: FormDataEntryValue | null): number | null {
-  if (typeof value !== "string") return null;
+  if (value === null) return null;
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
+    return Number.NaN;
+  }
   const trimmed = value.trim();
   if (trimmed === "") return null;
   if (!UNSIGNED_INT_PATTERN.test(trimmed)) return Number.NaN;

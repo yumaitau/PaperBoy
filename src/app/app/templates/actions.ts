@@ -44,12 +44,32 @@ function formString(formData: FormData, key: string): string {
   return typeof value === "string" ? value : "";
 }
 
+const MAX_REQUIRED_VARIABLES_SCAN = 101;
+
+function parseRequiredVariablesText(raw: string): string[] {
+  const requiredVariables: string[] = [];
+  if (raw.length === 0) return requiredVariables;
+  let start = 0;
+  while (start <= raw.length && requiredVariables.length < MAX_REQUIRED_VARIABLES_SCAN) {
+    const next = raw.indexOf("\n", start);
+    const end = next === -1 ? raw.length : next;
+    const trimmed = raw
+      .slice(start, end > start && raw[end - 1] === "\r" ? end - 1 : end)
+      .trim();
+    if (trimmed) {
+      requiredVariables.push(trimmed);
+    }
+    if (next === -1) break;
+    start = next + 1;
+  }
+  return requiredVariables;
+}
+
 function templatePayload(formData: FormData) {
   const html = formString(formData, "html");
-  const requiredVariables = formString(formData, "requiredVariables")
-    .split(/\r?\n/)
-    .map((path) => path.trim())
-    .filter(Boolean);
+  const requiredVariables = parseRequiredVariablesText(
+    formString(formData, "requiredVariables"),
+  );
   const text = formString(formData, "text");
 
   return {

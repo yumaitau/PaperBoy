@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { domainDkimKeys, domains, orgMembers, orgs } from "@/db/schema";
 import { jsonValues } from "@/lib/d1-bulk";
@@ -32,6 +32,7 @@ import {
 import {
   isOrgRole,
   requirePermission,
+  rolesWithPermission,
   type OrgPermission,
   type OrgRole,
 } from "@/lib/authorization";
@@ -72,14 +73,29 @@ function isUniqueViolation(error: unknown): boolean {
   return isPostgresErrorCode(error, "23505");
 }
 
+const MAX_SPF_RECORD_LENGTH = 2048;
+
 export function configuredSpfRecord(): string {
-  const configured = process.env.PAPERBOY_SPF_RECORD?.trim();
+  const raw = process.env.PAPERBOY_SPF_RECORD;
+
+  if (raw === undefined) {
+    return DEFAULT_SPF_RECORD;
+  }
+
+  if (/[\u0000-\u001f\u007f]/.test(raw)) {
+    throw new DomainError("DNS_CONFIGURATION_INVALID");
+  }
+
+  const configured = raw.trim();
 
   if (!configured) {
     return DEFAULT_SPF_RECORD;
   }
 
-  if (!/^v=spf1(?:\s|$)/i.test(configured)) {
+  if (
+    configured.length > MAX_SPF_RECORD_LENGTH ||
+    !/^v=spf1(?:\s|$)/i.test(configured)
+  ) {
     throw new DomainError("DNS_CONFIGURATION_INVALID");
   }
 
@@ -636,22 +652,32 @@ export async function deleteDomain(input: {
   domainId: string;
   orgId: string;
 }): Promise<void> {
-  await requireOrganizationRole({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "domains.delete",
-  });
-
   if (!UUID_PATTERN.test(input.domainId)) {
+    await requireOrganizationRole({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "domains.delete",
+    });
     throw new DomainError("DOMAIN_NOT_FOUND");
   }
 
-  const [deleted] = await db
-    .delete(domains)
-    .where(
-      and(eq(domains.id, input.domainId), eq(domains.orgId, input.orgId)),
-    )
-    .returning({ id: domains.id });
+  const [[membership], [deleted]] = await db.batch([
+    membershipQuery(input),
+    db
+      .delete(domains)
+      .where(
+        and(
+          eq(domains.id, input.domainId),
+          eq(domains.orgId, input.orgId),
+          sql`exists (select 1 from ${orgMembers}
+            where ${orgMembers.orgId} = ${input.orgId}
+              and ${orgMembers.userId} = ${input.actorUserId}
+              and ${inArray(orgMembers.role, rolesWithPermission("domains.delete"))})`,
+        ),
+      )
+      .returning({ id: domains.id }),
+  ]);
+  assertOrganizationRole(membership, "domains.delete");
 
   if (!deleted) {
     throw new DomainError("DOMAIN_NOT_FOUND");

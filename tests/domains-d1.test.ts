@@ -231,3 +231,27 @@ test("setupDomainDkim and rotateDomainDkim honor caller-supplied now timestamps 
   expect(pendingKey!.createdAt.getTime()).toBe(rotatedAt.getTime());
   expect(pendingKey!.updatedAt.getTime()).toBe(rotatedAt.getTime());
 });
+
+test("configuredSpfRecord rejects control characters and oversized SPF records", () => {
+  const priorSpf = process.env.PAPERBOY_SPF_RECORD;
+  try {
+    process.env.PAPERBOY_SPF_RECORD = "   ";
+    expect(configuredSpfRecord()).toContain("v=spf1");
+
+    process.env.PAPERBOY_SPF_RECORD = "  v=spf1 include:_spf.example.com ~all  ";
+    expect(configuredSpfRecord()).toBe("v=spf1 include:_spf.example.com ~all");
+
+    for (const bad of [
+      "v=spf1 include:a\r\nevil",
+      "v=spf1\tinclude:a ~all",
+      "v=spf1 include:a\u0000 ~all",
+      `v=spf1 ${"a".repeat(2050)}`,
+    ]) {
+      process.env.PAPERBOY_SPF_RECORD = bad;
+      expect(() => configuredSpfRecord()).toThrow("DNS_CONFIGURATION_INVALID");
+    }
+  } finally {
+    if (priorSpf === undefined) delete process.env.PAPERBOY_SPF_RECORD;
+    else process.env.PAPERBOY_SPF_RECORD = priorSpf;
+  }
+});

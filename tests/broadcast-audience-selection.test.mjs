@@ -74,12 +74,14 @@ test("broadcast edits omit an unselected audience but preserve explicit replacem
     },
     errorCode(error) { throw error; },
   });
-  for (const badId of [".", "..", "../other", "a\\b"]) {
+  for (const badId of [".", "..", "../other", "a\\b", "bad\r\nid", "x".repeat(129)]) {
     const form = new FormData();
     form.set("broadcastId", badId);
     await assert.rejects(guardedAction(form), Redirect);
   }
   assert.deepEqual(redirectTargets, [
+    "/app/broadcasts?error=not-found",
+    "/app/broadcasts?error=not-found",
     "/app/broadcasts?error=not-found",
     "/app/broadcasts?error=not-found",
     "/app/broadcasts?error=not-found",

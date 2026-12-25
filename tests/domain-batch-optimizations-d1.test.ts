@@ -10,9 +10,16 @@ import {
   emailSuppressions,
   events,
   messages,
+  orgs,
+  users,
 } from "../src/db/schema";
 import { dkimKeysByDomainIds } from "../src/lib/dkim";
-import { normalizeInviteEmail } from "../src/lib/organizations";
+import { deleteDomain } from "../src/lib/domains";
+import {
+  ensureDefaultOrganization,
+  normalizeInviteEmail,
+  renameOrganization,
+} from "../src/lib/organizations";
 import {
   createAudience,
   createContact,
@@ -395,7 +402,27 @@ test("dkimKeysByDomainIds scales past D1 100-parameter limit and normalizeInvite
   expect(normalizeInviteEmail("Ada <ada@example.com>")).toBeNull();
   expect(normalizeInviteEmail("ada@exa<script>mple.com")).toBeNull();
   expect(normalizeInviteEmail("ada@example.com;evil")).toBeNull();
+  expect(normalizeInviteEmail("ada@example.com\t")).toBeNull();
+  expect(normalizeInviteEmail("\u000bada@example.com")).toBeNull();
+  expect(normalizeInviteEmail("ada@example.com\r\n")).toBeNull();
   expect(normalizeInviteEmail(`${"a".repeat(65)}@example.com`)).toBeNull();
+
+  // ensureDefaultOrganization strips ASCII control characters from default workspace names.
+  const controlUserId = crypto.randomUUID();
+  await local.db.insert(users).values({
+    email: "ctrl@example.com",
+    id: controlUserId,
+    name: "Ada\r\n\tLovelace\u0000",
+  });
+  const provisioned = await ensureDefaultOrganization({
+    id: controlUserId,
+    name: "Ada\r\n\tLovelace\u0000",
+  });
+  const [createdOrg] = await local.db
+    .select({ name: orgs.name })
+    .from(orgs)
+    .where(eq(orgs.id, provisioned.defaultOrgId));
+  expect(createdOrg?.name).toBe("Ada Lovelace's workspace");
 });
 
 test("listAudiences, listSegments, listSuppressions, and getActiveAudienceContacts run in a single D1 batch", async () => {
@@ -494,4 +521,79 @@ test("listAudiences, listSegments, listSuppressions, and getActiveAudienceContac
       orgId,
     }),
   ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+});
+
+test("renameOrganization and deleteDomain run in a single D1 batch and enforce auth precedence", async () => {
+  const orgId = crypto.randomUUID();
+  const ownerId = crypto.randomUUID();
+  const memberId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [
+      { orgId, role: "owner", userId: ownerId },
+      { orgId, role: "member", userId: memberId },
+    ],
+    orgs: [orgId],
+  });
+  const domainId = crypto.randomUUID();
+  await local.db.insert(domains).values({
+    id: domainId,
+    name: "batch-delete.example.com",
+    orgId,
+  });
+
+  // Member cannot rename or delete, and invalid name checks authorization first.
+  await expect(
+    renameOrganization({ actorUserId: memberId, name: "New Name", orgId }),
+  ).rejects.toThrow();
+  await expect(
+    renameOrganization({ actorUserId: memberId, name: "", orgId }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await expect(
+    deleteDomain({ actorUserId: memberId, domainId, orgId }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  // Domain was NOT deleted by the unauthorized member call.
+  expect(
+    await local.db.select({ id: domains.id }).from(domains).where(eq(domains.id, domainId)),
+  ).toHaveLength(1);
+
+  let batchCalls = 0;
+  let standaloneStatements = 0;
+  let insideBatch = false;
+  const originalBatch = local.db.batch.bind(local.db);
+  const originalQuery = local.sqlite.query.bind(local.sqlite);
+  (local.db as unknown as { batch: typeof local.db.batch }).batch = (async (
+    statements: Parameters<typeof local.db.batch>[0],
+  ) => {
+    batchCalls += 1;
+    insideBatch = true;
+    try {
+      return await originalBatch(statements);
+    } finally {
+      insideBatch = false;
+    }
+  }) as unknown as typeof local.db.batch;
+  local.sqlite.query = ((...args: Parameters<typeof local.sqlite.query>) => {
+    if (!insideBatch) standaloneStatements += 1;
+    return originalQuery(...args);
+  }) as typeof local.sqlite.query;
+
+  try {
+    const renamed = await renameOrganization({
+      actorUserId: ownerId,
+      name: "Renamed Workspace",
+      orgId,
+    });
+    expect(renamed.name).toBe("Renamed Workspace");
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+
+    batchCalls = 0;
+    standaloneStatements = 0;
+    await deleteDomain({ actorUserId: ownerId, domainId, orgId });
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+  } finally {
+    (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
+    local.sqlite.query = originalQuery;
+  }
 });

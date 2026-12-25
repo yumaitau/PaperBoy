@@ -189,3 +189,37 @@ test("member removal revokes and audits every live key with its stored scopes", 
   await expect(removeOrganizationMember({ actorUserId: ownerId, membershipId: ownerMembership.id }))
     .rejects.toMatchObject({ code: "CANNOT_REMOVE_SELF" });
 });
+
+test("createApiKey rejects control-char expiry padding and oversized scope lists", async () => {
+  const { orgId, ownerId } = await seed();
+  const futureIso = new Date(Date.now() + oneDay).toISOString();
+
+  await expect(
+    createApiKey({
+      actorUserId: ownerId,
+      environment: "live",
+      expiresAt: `${futureIso}\r\n`,
+      name: "Padded expiry",
+      orgId,
+    }),
+  ).rejects.toMatchObject({ code: "INVALID_EXPIRY" });
+
+  await expect(
+    createApiKey({
+      actorUserId: ownerId,
+      environment: "live",
+      name: "Huge scopes",
+      orgId,
+      scopes: Array.from({ length: 201 }, () => "messages.read"),
+    }),
+  ).rejects.toMatchObject({ code: "INVALID_SCOPES" });
+
+  const deduped = await createApiKey({
+    actorUserId: ownerId,
+    environment: "live",
+    name: "Deduped scopes",
+    orgId,
+    scopes: ["messages.read", "messages.read", "apiKeys.read"],
+  });
+  expect(deduped.scopes).toEqual(["messages.read", "apiKeys.read"]);
+});

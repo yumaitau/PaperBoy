@@ -32,6 +32,9 @@ export async function previewTemplateAction(
   if (!can(organization.role, "templates.read")) {
     return { ...previousState, error: "Your role does not allow template previews." };
   }
+  if (typeof templateId !== "string") {
+    return { ...previousState, error: "That template is no longer available." };
+  }
   const rawData = formData.get("data");
 
   if (typeof rawData !== "string") {

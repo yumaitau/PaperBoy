@@ -12,6 +12,7 @@ import {
   isInviteableOrgRole,
   isOrgRole,
   requirePermission,
+  rolesWithPermission,
   type OrgRole,
 } from "@/lib/authorization";
 import { revokeMemberApiKeysStatements } from "@/lib/api-keys";
@@ -53,7 +54,11 @@ export class OrganizationError extends Error {
 }
 
 function defaultOrganizationName(name: string): string {
-  let ownerName = name.trim().slice(0, 80);
+  let ownerName = name
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .trim()
+    .slice(0, 80)
+    .trimEnd();
   if (/[\ud800-\udbff]$/.test(ownerName)) {
     ownerName = ownerName.slice(0, -1);
   }
@@ -61,7 +66,7 @@ function defaultOrganizationName(name: string): string {
 }
 
 export function normalizeInviteEmail(value: unknown): string | null {
-  if (typeof value !== "string" || /[<>\r\n]/.test(value)) {
+  if (typeof value !== "string" || /[<>\u0000-\u001f\u007f]/.test(value)) {
     return null;
   }
 
@@ -640,7 +645,8 @@ export async function renameOrganization(input: {
   name: unknown;
   orgId: string;
 }) {
-  const [membership] = await db
+  const name = normalizeOrganizationName(input.name);
+  const membershipQuery = db
     .select({ role: orgMembers.role })
     .from(orgMembers)
     .where(
@@ -651,20 +657,37 @@ export async function renameOrganization(input: {
     )
     .limit(1);
 
+  if (!name) {
+    const [membership] = await membershipQuery;
+    if (!membership || !isOrgRole(membership.role)) {
+      throw new OrganizationError("MEMBERSHIP_REQUIRED");
+    }
+    requirePermission(membership.role, "organizations.rename");
+    throw new OrganizationError("INVALID_NAME");
+  }
+
+  const [[membership], [updated]] = await db.batch([
+    membershipQuery,
+    db
+      .update(orgs)
+      .set({ name, updatedAt: new Date() })
+      .where(
+        and(
+          eq(orgs.id, input.orgId),
+          sql`exists (select 1 from ${orgMembers}
+            where ${orgMembers.orgId} = ${input.orgId}
+              and ${orgMembers.userId} = ${input.actorUserId}
+              and ${inArray(orgMembers.role, rolesWithPermission("organizations.rename"))})`,
+        ),
+      )
+      .returning({ id: orgs.id, name: orgs.name }),
+  ]);
+
   if (!membership || !isOrgRole(membership.role)) {
     throw new OrganizationError("MEMBERSHIP_REQUIRED");
   }
 
   requirePermission(membership.role, "organizations.rename");
-
-  const name = normalizeOrganizationName(input.name);
-  if (!name) throw new OrganizationError("INVALID_NAME");
-
-  const [updated] = await db
-    .update(orgs)
-    .set({ name, updatedAt: new Date() })
-    .where(eq(orgs.id, input.orgId))
-    .returning({ id: orgs.id, name: orgs.name });
 
   if (!updated) throw new OrganizationError("MEMBERSHIP_REQUIRED");
   return updated;

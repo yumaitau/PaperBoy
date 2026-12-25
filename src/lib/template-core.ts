@@ -177,7 +177,10 @@ function parseRequiredVariables(
   const seen = new Set<string>();
 
   value.slice(0, 100).forEach((candidate, index) => {
-    const path = typeof candidate === "string" ? candidate.trim() : "";
+    const path =
+      typeof candidate === "string" && !/[\u0000-\u001f\u007f]/.test(candidate)
+        ? candidate.trim()
+        : "";
 
     if (!path || !validVariablePath(path)) {
       issues.push({

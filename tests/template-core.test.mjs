@@ -290,4 +290,18 @@ test("rejects control characters in template subjects and rendered subject varia
       error.code === "VALIDATION_ERROR" &&
       error.issues.some((issue) => issue.field === "subject"),
   );
+
+  assert.throws(
+    () =>
+      parseCreateTemplateInput({
+        name: "Control var",
+        required_variables: ["reader.name\r\n"],
+        subject: "Hello {{reader.name}}",
+        text: "Body",
+      }),
+    (error) =>
+      error instanceof TemplateError &&
+      error.code === "VALIDATION_ERROR" &&
+      error.issues.some((issue) => issue.field === "required_variables.0"),
+  );
 });

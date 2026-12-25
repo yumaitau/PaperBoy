@@ -83,6 +83,15 @@ export async function getMessageDrawerAction(
   messageId: string,
 ): Promise<MessageDrawerResult> {
   const { organization, session } = await requireOrganization();
+  if (!can(organization.role, "messages.read")) {
+    return { error: "Your role cannot read this message.", ok: false };
+  }
+  if (typeof messageId !== "string") {
+    return {
+      error: "That message is no longer available in this organisation.",
+      ok: false,
+    };
+  }
 
   try {
     const { events, message } = await getMessageDetailWithEvents({
