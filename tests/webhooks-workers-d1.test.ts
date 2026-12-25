@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { installTestDatabase, type LocalDatabase } from "../src/db/local";
 import { webhookDeliveries, webhookEndpoints } from "../src/db/schema";
 import {
   AttachmentStorageError,
+  attachmentObjectKey,
   attachmentStorageKey,
   createLocalAttachmentStore,
   createR2AttachmentStore,
@@ -317,9 +318,28 @@ test("R2 and local attachment stores reject oversized read payloads and non-file
     await expect(localStore.read(storageKey)).rejects.toMatchObject({
       code: "READ_FAILED",
     });
+
+    // Reject symlinks even when they point to a valid regular file.
+    const symlinkKey = attachmentStorageKey({
+      attachmentId: crypto.randomUUID(),
+      messageId: crypto.randomUUID(),
+      orgId: crypto.randomUUID(),
+    });
+    const outsideFile = join(root, "outside.txt");
+    await writeFile(outsideFile, "secret");
+    const symlinkTarget = join(root, symlinkKey);
+    await mkdir(dirname(symlinkTarget), { recursive: true });
+    await symlink(outsideFile, symlinkTarget);
+    await expect(localStore.read(symlinkKey)).rejects.toMatchObject({
+      code: "READ_FAILED",
+    });
   } finally {
     await rm(root, { force: true, recursive: true });
   }
+
+  expect(() => attachmentObjectKey("../escape", storageKey)).toThrow(
+    AttachmentStorageError,
+  );
 });
 
 // --- Webhook delivery claim ----------------------------------------------------

@@ -19,7 +19,7 @@ export function jsonChunks<T>(items: readonly T[]): string[] {
   let current: string[] = [];
   let bytes = 2;
   for (const item of items) {
-    const encoded = JSON.stringify(item);
+    const encoded = JSON.stringify(item) ?? "null";
     const size = encoder.encode(encoded).length + 1;
     if (
       current.length > 0 &&

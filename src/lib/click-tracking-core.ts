@@ -32,7 +32,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export function parseTrackingSubdomain(value: unknown): string | null {
   if (value === undefined || value === null || value === "") return null;
-  if (typeof value !== "string") return null;
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
+    return null;
+  }
   const input = value.trim().toLowerCase().replace(/\.$/, "");
   if (input.length === 0 || input.length > 253) return null;
   const labels = input.split(".");

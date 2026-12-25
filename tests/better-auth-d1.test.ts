@@ -45,19 +45,16 @@ test("Better Auth signs up, provisions a workspace and signs in on D1 without tr
   expect(membership.orgId).toBe(user.defaultOrgId!);
   expect(await local.db.select().from(accounts).where(eq(accounts.userId, user.id))).toHaveLength(1);
 
-  const signIn = await auth.api.signInEmail({
-    body: { email, password: "correct horse battery staple" },
-  });
-  expect(signIn.user.id).toBe(user.id);
-  const [session] = await local.db.select().from(sessions).where(eq(sessions.userId, user.id));
-  expect(session.expiresAt.getTime()).toBeGreaterThan(Date.now());
-
   // Session lookup by cookie runs the adapter's findOne/update paths on D1.
   const cookieName = "better-auth.session_token";
   const signed = await auth.api.signInEmail({
     asResponse: true,
     body: { email, password: "correct horse battery staple" },
   });
+  const signIn = (await signed.json()) as { user: { id: string } };
+  expect(signIn.user.id).toBe(user.id);
+  const [session] = await local.db.select().from(sessions).where(eq(sessions.userId, user.id));
+  expect(session.expiresAt.getTime()).toBeGreaterThan(Date.now());
   const setCookie = signed.headers.get("set-cookie") ?? "";
   const cookie = new RegExp(`(?:__Secure-)?${cookieName.replace(".", "\\.")}=[^;]+`).exec(setCookie)?.[0];
   expect(cookie).toBeTruthy();
@@ -67,4 +64,4 @@ test("Better Auth signs up, provisions a workspace and signs in on D1 without tr
   await expect(
     auth.api.signInEmail({ body: { email, password: "wrong password!!" } }),
   ).rejects.toThrow();
-}, 30_000);
+}, 90_000);

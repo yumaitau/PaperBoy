@@ -63,7 +63,7 @@ export function parseUpdateOpenTrackingInput(value: unknown): {
 export function parseOpenTrackingSigningKey(
   raw = process.env.PAPERBOY_OPEN_TRACKING_SIGNING_KEY,
 ): Buffer {
-  if (!raw) throw new OpenTrackingConfigurationError();
+  if (!raw || raw.length > 64) throw new OpenTrackingConfigurationError();
   const hasStandard = /[+/=]/.test(raw);
   const hasUrlSafe = /[-_]/.test(raw);
   if (hasStandard && hasUrlSafe) {

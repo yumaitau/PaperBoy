@@ -105,10 +105,11 @@ export function createEnvironmentOutboundRouter(input: {
   runtime?: ProviderRuntime;
 } = {}): OutboundAdapter & { close: () => void } {
   const adapters = new Map<string, OutboundProviderAdapter>();
-  const maxCached = Math.max(
-    1,
-    Math.trunc(input.maxCachedAdapters ?? MAX_CACHED_ADAPTERS),
-  );
+  const maxCached =
+    typeof input.maxCachedAdapters === "number" &&
+    Number.isFinite(input.maxCachedAdapters)
+      ? Math.max(1, Math.trunc(input.maxCachedAdapters))
+      : MAX_CACHED_ADAPTERS;
 
   return {
     name: "environment-outbound-provider-router",
@@ -128,7 +129,10 @@ export function createEnvironmentOutboundRouter(input: {
       }
       const key = `${message.orgId}:${message.provider}`;
       let adapter = adapters.get(key);
-      if (!adapter) {
+      if (adapter) {
+        adapters.delete(key);
+        adapters.set(key, adapter);
+      } else {
         try {
           adapter = createConfiguredOutboundProvider({
             ...(input.awsSesQuotaGuard

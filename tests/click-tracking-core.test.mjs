@@ -53,6 +53,7 @@ test("tracking subdomains normalise to lowercase hostnames", () => {
   assert.equal(parseTrackingSubdomain("not a host!!"), null);
   assert.equal(parseTrackingSubdomain("localhost"), null);
   assert.equal(parseTrackingSubdomain("127.0.0.1"), null);
+  assert.equal(parseTrackingSubdomain("click.example.com\n"), null);
 });
 
 test("click-tracking signatures bind one message to one URL", () => {

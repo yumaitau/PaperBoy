@@ -75,7 +75,7 @@ export function isDnsCheckStatus(value: unknown): value is DnsCheckStatus {
 }
 
 export function normalizeSendingDomain(value: unknown): string | null {
-  if (typeof value !== "string") {
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
     return null;
   }
 

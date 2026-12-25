@@ -210,4 +210,38 @@ test("environment outbound router bounds its adapter cache cleanly across orgs",
   } finally {
     router.close();
   }
+
+  // NaN maxCachedAdapters must fall back to the bounded default instead of disabling eviction.
+  const nanRouter = createEnvironmentOutboundRouter({
+    environment: {
+      PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS: "example.com",
+    },
+    maxCachedAdapters: Number.NaN,
+    runtime: {
+      emailBinding: {
+        async send() {},
+      },
+    },
+  });
+  try {
+    await nanRouter.send({
+      attachments: [],
+      bcc: [],
+      cc: [],
+      deliveryMode: "live",
+      from: "sender@example.com",
+      headers: {},
+      html: null,
+      id: crypto.randomUUID(),
+      orgId,
+      provider: "cloudflare-email",
+      replyTo: [],
+      subject: "Hi",
+      tags: [],
+      text: "Hello",
+      to: ["reader@example.net"],
+    });
+  } finally {
+    nanRouter.close();
+  }
 });

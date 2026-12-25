@@ -19,6 +19,8 @@ test("sending domains are canonical ASCII hostnames", () => {
   assert.equal(normalizeSendingDomain("127.0.0.1"), null);
   assert.equal(normalizeSendingDomain("localhost"), null);
   assert.equal(normalizeSendingDomain("bad_label.example"), null);
+  assert.equal(normalizeSendingDomain("example.com\r\n"), null);
+  assert.equal(normalizeSendingDomain("example.com\t"), null);
 });
 
 test("DNS instructions are deterministic and do not fake DKIM material", () => {

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { isAbsolute, parse, resolve, sep } from "node:path";
 
 export type AttachmentStore = {
@@ -107,11 +107,12 @@ function objectPrefix(value: string | undefined): string {
  * The layout matches the former S3 driver, so S3 objects copy to R2 one-to-one.
  */
 export function attachmentObjectKey(prefix: string, storageKey: string): string {
+  const normalizedPrefix = objectPrefix(prefix);
   if (!STORAGE_KEY_PATTERN.test(storageKey)) {
     throw new AttachmentStorageError("INTEGRITY_FAILED");
   }
 
-  return `${prefix.replace(/\/+$/, "")}/${storageKey}`;
+  return `${normalizedPrefix}/${storageKey}`;
 }
 
 export function attachmentStorageKey(input: {
@@ -199,10 +200,10 @@ export function createLocalAttachmentStore(
       const root = storageRoot(configuredRoot);
       const path = storedPath(root, storageKey);
 
-      const { readFile, stat } = await fs();
-      let info: Awaited<ReturnType<typeof stat>>;
+      const { lstat, readFile } = await fs();
+      let info: Awaited<ReturnType<typeof lstat>>;
       try {
-        info = await stat(path);
+        info = await lstat(path);
       } catch {
         throw new AttachmentStorageError("READ_FAILED");
       }
@@ -362,9 +363,17 @@ export function verifyStoredAttachment(input: {
   contentSha256: string;
   size: number;
 }) {
-  const digest = createHash("sha256").update(input.content).digest("hex");
+  if (
+    input.content.length !== input.size ||
+    !/^[0-9a-f]{64}$/i.test(input.contentSha256)
+  ) {
+    throw new AttachmentStorageError("INTEGRITY_FAILED");
+  }
 
-  if (input.content.length !== input.size || digest !== input.contentSha256) {
+  const digest = createHash("sha256").update(input.content).digest();
+  const expected = Buffer.from(input.contentSha256, "hex");
+
+  if (!timingSafeEqual(digest, expected)) {
     throw new AttachmentStorageError("INTEGRITY_FAILED");
   }
 }

@@ -138,7 +138,9 @@ async function readBoundedDohJson(
       combined.set(chunk, offset);
       offset += chunk.byteLength;
     }
-    return JSON.parse(new TextDecoder("utf-8").decode(combined)) as DohResponse;
+    return JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(combined),
+    ) as DohResponse;
   } catch {
     throw new DnsLookupError("EBADRESP", hostname);
   }
@@ -165,6 +167,7 @@ export function createDohTxtResolver(
     try {
       response = await fetchImpl(url.toString(), {
         headers: { accept: "application/dns-json" },
+        redirect: "error",
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch {
@@ -177,7 +180,7 @@ export function createDohTxtResolver(
 
     const body = await readBoundedDohJson(response, hostname);
 
-    if (!body || typeof body !== "object") {
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
       throw new DnsLookupError("EBADRESP", hostname);
     }
 

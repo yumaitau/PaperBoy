@@ -133,3 +133,21 @@ test("DoH resolver rejects oversized response streams with EBADRESP without buff
   expect(cancelled).toBe(true);
   expect(chunksRead).toBeLessThanOrEqual(8);
 });
+
+test("DoH resolver refuses redirects and rejects invalid UTF-8 response payloads", async () => {
+  let seenRedirect: RequestRedirect | undefined;
+  const resolveInvalidUtf8 = createDohTxtResolver({
+    fetch: (async (_input: string | URL | Request, options?: RequestInit) => {
+      seenRedirect = options?.redirect;
+      return new Response(new Uint8Array([0x7b, 0xff, 0xfe, 0x7d]), {
+        headers: { "content-type": "application/dns-json" },
+        status: 200,
+      });
+    }) as unknown as typeof fetch,
+  });
+
+  const error = await resolveInvalidUtf8("example.com").catch((caught) => caught);
+  expect(seenRedirect).toBe("error");
+  expect(error).toBeInstanceOf(DnsLookupError);
+  expect(error.code).toBe("EBADRESP");
+});

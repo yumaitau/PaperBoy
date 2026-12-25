@@ -202,6 +202,11 @@ async function loadPaperBoyDashboard(input: {
   const recentQuery = db
     .select({
       createdAt: messages.createdAt,
+      eventTypes: sql<string | null>`(
+        select group_concat(distinct "events"."type")
+        from "events"
+        where "events"."message_id" = "messages"."id"
+      )`,
       id: messages.id,
       recipient: messages.to,
       status: messages.status,
@@ -219,9 +224,10 @@ async function loadPaperBoyDashboard(input: {
     status: typeof messages.$inferSelect.status;
     subject: string;
   };
+  type RecentMessageRow = MessageRow & { eventTypes: string | null };
   let membership: { role: string } | undefined;
   let slotRows: { count: number; slot: number; type: string }[];
-  let recentRows: MessageRow[];
+  let recentRows: RecentMessageRow[];
   let exportMessageRows: MessageRow[] = [];
 
   if (input.includeExportMessages) {
@@ -374,25 +380,6 @@ async function loadPaperBoyDashboard(input: {
     opened: point.opened,
   }));
 
-  const recentIds = recentRows.map((message) => message.id);
-  const recentEventRows = recentIds.length
-    ? await db
-        .selectDistinct({ messageId: events.messageId, type: events.type })
-        .from(events)
-        .where(inArray(events.messageId, recentIds))
-    : [];
-  const eventTypesByMessage = new Map<string, string[]>();
-
-  for (const event of recentEventRows) {
-    const types = eventTypesByMessage.get(event.messageId);
-
-    if (types) {
-      types.push(event.type);
-    } else {
-      eventTypesByMessage.set(event.messageId, [event.type]);
-    }
-  }
-
   const dashboard: PaperBoyDashboard = {
     activity,
     bucket: plan.bucket,
@@ -403,7 +390,7 @@ async function loadPaperBoyDashboard(input: {
       recipient: message.recipient[0] ?? "No recipient",
       status: resolveDashboardEmailStatus(
         message.status,
-        eventTypesByMessage.get(message.id) ?? [],
+        message.eventTypes ? message.eventTypes.split(",") : [],
       ),
       subject: message.subject,
     })),

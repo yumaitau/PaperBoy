@@ -62,6 +62,9 @@ export function parseDkimEncryptionKey(value: unknown): Buffer {
   }
 
   const encoded = value.trim();
+  if (encoded.length === 0 || encoded.length > 64) {
+    throw new DkimError("CONFIGURATION_INVALID");
+  }
 
   if (/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
     const key = Buffer.from(encoded, "base64");
@@ -137,7 +140,10 @@ export function decryptDkimPrivateKey(input: {
     version !== ENCRYPTION_VERSION ||
     !encodedIv ||
     !encodedTag ||
-    !encodedCiphertext
+    !encodedCiphertext ||
+    !/^[A-Za-z0-9_-]+$/.test(encodedIv) ||
+    !/^[A-Za-z0-9_-]+$/.test(encodedTag) ||
+    !/^[A-Za-z0-9_-]+$/.test(encodedCiphertext)
   ) {
     throw new DkimError("PRIVATE_KEY_UNAVAILABLE");
   }
@@ -172,6 +178,9 @@ export function createDkimSelector(
   now: Date = new Date(),
   suffix: string = randomBytes(4).toString("hex"),
 ): string {
+  if (!Number.isFinite(now.getTime())) {
+    throw new DkimError("CONFIGURATION_INVALID");
+  }
   const date = now.toISOString().slice(0, 10).replaceAll("-", "");
   const normalizedSuffix = suffix.toLowerCase().replace(/[^a-z0-9]/g, "");
 
@@ -274,6 +283,9 @@ function rawHeaderNames(rawMessage: Buffer): string[] {
 
   for (const line of rawHeaderBlock(rawMessage).split(/\r?\n/)) {
     if (/^[ \t]/.test(line)) {
+      if (names.length === 0) {
+        throw new DkimError("RAW_MESSAGE_INVALID");
+      }
       continue;
     }
 

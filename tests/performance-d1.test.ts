@@ -107,6 +107,47 @@ test("dashboard aggregation preserves timezone totals", async () => {
   const empty = await getPaperBoyDashboard({ actorUserId, orgId: otherOrgId, now, range: "all", timeZone: "UTC" });
   assert.equal(empty.metrics[0].value, 0);
   assert.deepEqual(empty.recentEmails, []);
+
+  // Dashboard loads (including recent-email event status resolution) run in a single D1 batch.
+  let batchCalls = 0;
+  let totalStatements = 0;
+  let standaloneStatements = 0;
+  let insideBatch = false;
+  const originalBatch = local.db.batch.bind(local.db);
+  const originalQuery = local.sqlite.query.bind(local.sqlite);
+  (local.db as unknown as { batch: typeof local.db.batch }).batch = (async (
+    statements: Parameters<typeof local.db.batch>[0],
+  ) => {
+    batchCalls += 1;
+    insideBatch = true;
+    try {
+      return await originalBatch(statements);
+    } finally {
+      insideBatch = false;
+    }
+  }) as unknown as typeof local.db.batch;
+  local.sqlite.query = ((...args: Parameters<typeof local.sqlite.query>) => {
+    totalStatements += 1;
+    if (!insideBatch) standaloneStatements += 1;
+    return originalQuery(...args);
+  }) as typeof local.sqlite.query;
+  try {
+    const singleTrip = await getPaperBoyDashboard({
+      actorUserId,
+      orgId,
+      now,
+      range: 7,
+      timeZone: "UTC",
+    });
+    assert.equal(batchCalls, 1);
+    assert.equal(standaloneStatements, 0);
+    assert.equal(totalStatements, 3);
+    assert.equal(singleTrip.recentEmails[0].status, "complained");
+    assert.equal(singleTrip.recentEmails[1].status, "clicked");
+  } finally {
+    (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
+    local.sqlite.query = originalQuery;
+  }
 });
 
 test("broadcast list reports grouped progress (smoke)", async () => {
