@@ -277,35 +277,60 @@ async function membershipsForContacts(
   return result;
 }
 
-async function membershipsForContact(
-  contactId: string,
-  orgId: string,
-): Promise<Pick<SegmentContactRecord, "segments" | "topics">> {
-  return (
-    (await membershipsForContacts([contactId], orgId)).get(contactId) ?? {
-      segments: [],
-      topics: [],
-    }
-  );
-}
-
 async function segmentContactRecord(
   contactId: string,
   orgId: string,
 ): Promise<SegmentContactRecord> {
-  const [row] = await db
-    .select(contactSelection)
-    .from(contacts)
-    .where(and(eq(contacts.id, contactId), eq(contacts.orgId, orgId)))
-    .limit(1);
+  const [[row], segmentRows, topicRows] = await db.batch([
+    db
+      .select(contactSelection)
+      .from(contacts)
+      .where(and(eq(contacts.id, contactId), eq(contacts.orgId, orgId)))
+      .limit(1),
+    db
+      .select({
+        id: segments.id,
+        name: segments.name,
+      })
+      .from(contactSegments)
+      .innerJoin(segments, eq(segments.id, contactSegments.segmentId))
+      .where(
+        and(
+          eq(contactSegments.contactId, contactId),
+          eq(segments.orgId, orgId),
+        ),
+      )
+      .orderBy(asc(segments.name), asc(segments.id)),
+    db
+      .select({
+        id: topics.id,
+        name: topics.name,
+        subscription: contactTopics.subscription,
+      })
+      .from(contactTopics)
+      .innerJoin(topics, eq(topics.id, contactTopics.topicId))
+      .where(
+        and(
+          eq(contactTopics.contactId, contactId),
+          eq(topics.orgId, orgId),
+        ),
+      )
+      .orderBy(asc(topics.name), asc(topics.id)),
+  ]);
 
   if (!row) {
     throw new SegmentError("CONTACT_NOT_FOUND");
   }
 
-  const membership = await membershipsForContact(contactId, orgId);
-
-  return { ...row, ...membership };
+  return {
+    ...row,
+    segments: segmentRows.map((entry) => ({ id: entry.id, name: entry.name })),
+    topics: topicRows.map((entry) => ({
+      id: entry.id,
+      name: entry.name,
+      subscription: entry.subscription as "opt_in" | "opt_out",
+    })),
+  };
 }
 
 async function resolveContactId(

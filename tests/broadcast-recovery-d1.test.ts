@@ -400,3 +400,30 @@ test("large broadcasts insert in D1-sized chunks and process in bounded, re-disp
   const [done] = await local.db.select().from(broadcasts).where(eq(broadcasts.id, broadcast.id));
   expect(done!.status).toBe("completed");
 });
+
+test("narrowing an API key's scopes to remove broadcasts.create pauses an in-flight broadcast", async () => {
+  const f = await fixture(true);
+  // Narrow the API key so it only holds messages.read (not broadcasts.create).
+  await local.db
+    .update(apiKeys)
+    .set({ scopes: ["messages.read"] })
+    .where(eq(apiKeys.id, f.principal.apiKeyId!));
+
+  await f.process({ now: () => start });
+  expect(await f.status()).toBe("paused");
+  expect((await f.read()).status).toBe("pending");
+  expect(await f.queued()).toHaveLength(0);
+
+  // Restoring broadcasts.create scope and resuming allows completion.
+  await local.db
+    .update(apiKeys)
+    .set({ scopes: ["broadcasts.create", "messages.read"] })
+    .where(eq(apiKeys.id, f.principal.apiKeyId!));
+  await local.db
+    .update(broadcasts)
+    .set({ pausedAt: null, status: "running" })
+    .where(eq(broadcasts.id, f.broadcastId));
+
+  await f.process({ now: () => start });
+  await f.assertComplete();
+});

@@ -318,36 +318,37 @@ export async function getOutboundProviderSettings(input: {
   environment?: Readonly<Record<string, string | undefined>>;
   orgId: string;
 }): Promise<OutboundProviderSettings> {
-  const [membership] = await db
-    .select({
-      defaultProvider: orgs.outboundProvider,
-      role: orgMembers.role,
-      updatedAt: orgs.updatedAt,
-    })
-    .from(orgMembers)
-    .innerJoin(orgs, eq(orgs.id, orgMembers.orgId))
-    .where(
-      and(
-        eq(orgMembers.orgId, input.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
-    .limit(1);
+  const [[membership], domainRows] = await db.batch([
+    db
+      .select({
+        defaultProvider: orgs.outboundProvider,
+        role: orgMembers.role,
+        updatedAt: orgs.updatedAt,
+      })
+      .from(orgMembers)
+      .innerJoin(orgs, eq(orgs.id, orgMembers.orgId))
+      .where(
+        and(
+          eq(orgMembers.orgId, input.orgId),
+          eq(orgMembers.userId, input.actorUserId),
+        ),
+      )
+      .limit(1),
+    db
+      .select({
+        id: domains.id,
+        name: domains.name,
+        overrideProvider: domains.outboundProvider,
+        updatedAt: domains.updatedAt,
+      })
+      .from(domains)
+      .where(eq(domains.orgId, input.orgId))
+      .orderBy(asc(domains.name)),
+  ]);
   if (!membership || !isOrgRole(membership.role)) {
     throw new OutboundProviderSettingsError("MEMBERSHIP_REQUIRED");
   }
   requirePermission(membership.role, "outboundProviders.read");
-
-  const domainRows = await db
-    .select({
-      id: domains.id,
-      name: domains.name,
-      overrideProvider: domains.outboundProvider,
-      updatedAt: domains.updatedAt,
-    })
-    .from(domains)
-    .where(eq(domains.orgId, input.orgId))
-    .orderBy(asc(domains.name));
 
   return settingsFromRows({
     domainRows,

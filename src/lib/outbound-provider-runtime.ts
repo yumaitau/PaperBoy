@@ -96,12 +96,19 @@ export async function testConfiguredOutboundProvider(input: {
   }
 }
 
+const MAX_CACHED_ADAPTERS = 100;
+
 export function createEnvironmentOutboundRouter(input: {
   awsSesQuotaGuard?: AwsSesQuotaGuard;
   environment?: Readonly<Record<string, string | undefined>>;
+  maxCachedAdapters?: number;
   runtime?: ProviderRuntime;
 } = {}): OutboundAdapter & { close: () => void } {
   const adapters = new Map<string, OutboundProviderAdapter>();
+  const maxCached = Math.max(
+    1,
+    Math.trunc(input.maxCachedAdapters ?? MAX_CACHED_ADAPTERS),
+  );
 
   return {
     name: "environment-outbound-provider-router",
@@ -141,6 +148,18 @@ export function createEnvironmentOutboundRouter(input: {
             });
           }
           throw error;
+        }
+        if (adapters.size >= maxCached) {
+          const oldestKey = adapters.keys().next().value;
+          if (oldestKey !== undefined) {
+            const oldestAdapter = adapters.get(oldestKey);
+            adapters.delete(oldestKey);
+            try {
+              oldestAdapter?.close?.();
+            } catch {
+              // Best-effort cleanup on eviction.
+            }
+          }
         }
         adapters.set(key, adapter);
       }

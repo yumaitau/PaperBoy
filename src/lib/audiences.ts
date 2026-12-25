@@ -68,12 +68,11 @@ function requireId(value: string, code: "AUDIENCE_NOT_FOUND" | "CONTACT_NOT_FOUN
   if (!UUID_PATTERN.test(value)) throw new AudienceError(code);
 }
 
-async function requireOrganizationPermission(input: {
+function audienceMembershipQuery(input: {
   actorUserId: string;
   orgId: string;
-  permission: OrgPermission;
-}): Promise<void> {
-  const [membership] = await db
+}) {
+  return db
     .select({ role: orgMembers.role })
     .from(orgMembers)
     .where(
@@ -83,10 +82,25 @@ async function requireOrganizationPermission(input: {
       ),
     )
     .limit(1);
+}
+
+function assertAudiencePermission(
+  membership: { role: string } | undefined,
+  permission: OrgPermission,
+): void {
   if (!membership || !isOrgRole(membership.role)) {
     throw new AudienceError("MEMBERSHIP_REQUIRED");
   }
-  requirePermission(membership.role, input.permission);
+  requirePermission(membership.role, permission);
+}
+
+async function requireOrganizationPermission(input: {
+  actorUserId: string;
+  orgId: string;
+  permission: OrgPermission;
+}): Promise<void> {
+  const [membership] = await audienceMembershipQuery(input);
+  assertAudiencePermission(membership, input.permission);
 }
 
 async function countsByAudienceIds(
@@ -147,47 +161,27 @@ async function readAudience(input: { audienceId: string; orgId: string }) {
   return row;
 }
 
-async function readContact(input: {
-  audienceId: string;
-  contactId: string;
-  orgId: string;
-}) {
-  requireId(input.audienceId, "AUDIENCE_NOT_FOUND");
-  requireId(input.contactId, "CONTACT_NOT_FOUND");
-  const [row] = await db
-    .select(contactSelection)
-    .from(contacts)
-    .innerJoin(audiences, eq(audiences.id, contacts.audienceId))
-    .where(
-      and(
-        eq(contacts.id, input.contactId),
-        eq(contacts.audienceId, input.audienceId),
-        eq(audiences.orgId, input.orgId),
-      ),
-    )
-    .limit(1);
-  if (!row) throw new AudienceError("CONTACT_NOT_FOUND");
-  return row;
-}
-
 export async function listAudiences(input: {
   actorUserId: string;
   orgId: string;
   search?: string | null;
 }): Promise<AudienceRecord[]> {
-  await requireOrganizationPermission({ ...input, permission: "audiences.read" });
-  const rows = await db
-    .select(audienceSelection)
-    .from(audiences)
-    .where(
-      and(
-        eq(audiences.orgId, input.orgId),
-        input.search
-          ? containsInsensitive(audiences.name, input.search)
-          : undefined,
-      ),
-    )
-    .orderBy(desc(audiences.updatedAt), asc(audiences.name), asc(audiences.id));
+  const [[membership], rows] = await db.batch([
+    audienceMembershipQuery(input),
+    db
+      .select(audienceSelection)
+      .from(audiences)
+      .where(
+        and(
+          eq(audiences.orgId, input.orgId),
+          input.search
+            ? containsInsensitive(audiences.name, input.search)
+            : undefined,
+        ),
+      )
+      .orderBy(desc(audiences.updatedAt), asc(audiences.name), asc(audiences.id)),
+  ]);
+  assertAudiencePermission(membership, "audiences.read");
   const counts = await countsByAudienceIds(rows.map((row) => row.id));
   return rows.map((row) => ({
     ...row,
@@ -200,8 +194,33 @@ export async function getAudience(input: {
   audienceId: string;
   orgId: string;
 }): Promise<AudienceRecord> {
-  await requireOrganizationPermission({ ...input, permission: "audiences.read" });
-  return audienceRecord(await readAudience(input));
+  if (!UUID_PATTERN.test(input.audienceId)) {
+    await requireOrganizationPermission({ ...input, permission: "audiences.read" });
+    throw new AudienceError("AUDIENCE_NOT_FOUND");
+  }
+  const [[membership], [row], [countRow]] = await db.batch([
+    audienceMembershipQuery(input),
+    db
+      .select(audienceSelection)
+      .from(audiences)
+      .where(
+        and(eq(audiences.id, input.audienceId), eq(audiences.orgId, input.orgId)),
+      )
+      .limit(1),
+    db
+      .select({
+        active: sql<number>`sum(case when ${contacts.unsubscribedAt} is null then 1 else 0 end)`,
+        total: count(contacts.id),
+      })
+      .from(contacts)
+      .where(eq(contacts.audienceId, input.audienceId)),
+  ]);
+  assertAudiencePermission(membership, "audiences.read");
+  if (!row) throw new AudienceError("AUDIENCE_NOT_FOUND");
+  return audienceRecord(row, {
+    activeContactCount: Number(countRow?.active ?? 0),
+    contactCount: Number(countRow?.total ?? 0),
+  });
 }
 
 export async function createAudience(input: {
@@ -274,23 +293,38 @@ export async function listContacts(input: {
   orgId: string;
   search?: string | null;
 }): Promise<ContactRecord[]> {
-  await requireOrganizationPermission({ ...input, permission: "audiences.read" });
-  await readAudience(input);
-  return db
-    .select(contactSelection)
-    .from(contacts)
-    .where(
-      and(
-        eq(contacts.audienceId, input.audienceId),
-        input.search
-          ? or(
-              containsInsensitive(contacts.email, input.search),
-              containsInsensitive(contacts.name, input.search),
-            )
-          : undefined,
-      ),
-    )
-    .orderBy(asc(contacts.email), asc(contacts.id));
+  if (!UUID_PATTERN.test(input.audienceId)) {
+    await requireOrganizationPermission({ ...input, permission: "audiences.read" });
+    throw new AudienceError("AUDIENCE_NOT_FOUND");
+  }
+  const [[membership], [audience], rows] = await db.batch([
+    audienceMembershipQuery(input),
+    db
+      .select({ id: audiences.id })
+      .from(audiences)
+      .where(
+        and(eq(audiences.id, input.audienceId), eq(audiences.orgId, input.orgId)),
+      )
+      .limit(1),
+    db
+      .select(contactSelection)
+      .from(contacts)
+      .where(
+        and(
+          eq(contacts.audienceId, input.audienceId),
+          input.search
+            ? or(
+                containsInsensitive(contacts.email, input.search),
+                containsInsensitive(contacts.name, input.search),
+              )
+            : undefined,
+        ),
+      )
+      .orderBy(asc(contacts.email), asc(contacts.id)),
+  ]);
+  assertAudiencePermission(membership, "audiences.read");
+  if (!audience) throw new AudienceError("AUDIENCE_NOT_FOUND");
+  return rows;
 }
 
 export async function getContact(input: {
@@ -299,8 +333,32 @@ export async function getContact(input: {
   contactId: string;
   orgId: string;
 }): Promise<ContactRecord> {
-  await requireOrganizationPermission({ ...input, permission: "audiences.read" });
-  return readContact(input);
+  if (!UUID_PATTERN.test(input.audienceId)) {
+    await requireOrganizationPermission({ ...input, permission: "audiences.read" });
+    throw new AudienceError("AUDIENCE_NOT_FOUND");
+  }
+  if (!UUID_PATTERN.test(input.contactId)) {
+    await requireOrganizationPermission({ ...input, permission: "audiences.read" });
+    throw new AudienceError("CONTACT_NOT_FOUND");
+  }
+  const [[membership], [row]] = await db.batch([
+    audienceMembershipQuery(input),
+    db
+      .select(contactSelection)
+      .from(contacts)
+      .innerJoin(audiences, eq(audiences.id, contacts.audienceId))
+      .where(
+        and(
+          eq(contacts.id, input.contactId),
+          eq(contacts.audienceId, input.audienceId),
+          eq(audiences.orgId, input.orgId),
+        ),
+      )
+      .limit(1),
+  ]);
+  assertAudiencePermission(membership, "audiences.read");
+  if (!row) throw new AudienceError("CONTACT_NOT_FOUND");
+  return row;
 }
 
 export async function createContact(input: {

@@ -214,3 +214,24 @@ test("angle-bracketed envelope addresses route and slow webhook dispatches flush
   expect(sent).toHaveLength(1);
   expect(sent[0]?.kind).toBe("webhook");
 });
+
+test("malformed envelope recipient is rejected without querying D1 or reading the stream", async () => {
+  let queried = false;
+  const originalSelect = local.db.select;
+  (local.db as { select: unknown }).select = function (...args: unknown[]) {
+    queried = true;
+    return (originalSelect as (...a: unknown[]) => unknown).apply(this, args);
+  };
+  try {
+    const { message, rejections, streamRead } = fakeMessage(
+      mime("a@example.net"),
+      "not-an-address\r\ninjected",
+    );
+    await handleInboundEmail(message);
+    expect(rejections).toEqual(["Unknown recipient."]);
+    expect(streamRead()).toBe(false);
+    expect(queried).toBe(false);
+  } finally {
+    (local.db as { select: unknown }).select = originalSelect;
+  }
+});

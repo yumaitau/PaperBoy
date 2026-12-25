@@ -163,3 +163,51 @@ test("Amazon SES supports an organization IAM role and rejects partial keys", ()
     "configuration-invalid",
   );
 });
+
+test("environment outbound router bounds its adapter cache cleanly across orgs", async () => {
+  const { createEnvironmentOutboundRouter } = await import(
+    "../src/lib/outbound-provider-runtime.ts"
+  );
+  const sent = [];
+  const router = createEnvironmentOutboundRouter({
+    environment: {
+      PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS: "example.com",
+    },
+    maxCachedAdapters: 2,
+    runtime: {
+      emailBinding: {
+        async send(message) {
+          sent.push(message.from);
+        },
+      },
+    },
+  });
+  try {
+    for (const org of [
+      "11111111-1111-4111-8111-111111111111",
+      "22222222-2222-4222-8222-222222222222",
+      "33333333-3333-4333-8333-333333333333",
+    ]) {
+      await router.send({
+        attachments: [],
+        bcc: [],
+        cc: [],
+        deliveryMode: "live",
+        from: "sender@example.com",
+        headers: {},
+        html: null,
+        id: crypto.randomUUID(),
+        orgId: org,
+        provider: "cloudflare-email",
+        replyTo: [],
+        subject: "Hi",
+        tags: [],
+        text: "Hello",
+        to: ["reader@example.net"],
+      });
+    }
+    assert.equal(sent.length, 3);
+  } finally {
+    router.close();
+  }
+});

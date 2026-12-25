@@ -41,16 +41,8 @@ function isUniqueViolation(error: unknown): boolean {
   return isPostgresErrorCode(error, "23505");
 }
 
-async function requireEventsPermission(input: {
-  actorUserId: string | null;
-  orgId: string;
-  permission: OrgPermission;
-}): Promise<string> {
-  if (!input.actorUserId) {
-    throw new CustomEventError("MEMBERSHIP_REQUIRED");
-  }
-
-  const [membership] = await db
+function eventMembershipQuery(input: { actorUserId: string; orgId: string }) {
+  return db
     .select({ role: orgMembers.role })
     .from(orgMembers)
     .where(
@@ -60,12 +52,33 @@ async function requireEventsPermission(input: {
       ),
     )
     .limit(1);
+}
 
+function assertEventPermission(
+  membership: { role: string } | undefined,
+  permission: OrgPermission,
+): void {
   if (!membership || !isOrgRole(membership.role)) {
     throw new CustomEventError("MEMBERSHIP_REQUIRED");
   }
+  requirePermission(membership.role, permission);
+}
 
-  requirePermission(membership.role, input.permission);
+async function requireEventsPermission(input: {
+  actorUserId: string | null;
+  orgId: string;
+  permission: OrgPermission;
+}): Promise<string> {
+  if (!input.actorUserId) {
+    throw new CustomEventError("MEMBERSHIP_REQUIRED");
+  }
+
+  const [membership] = await eventMembershipQuery({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+  });
+
+  assertEventPermission(membership, input.permission);
   return input.actorUserId;
 }
 
@@ -158,15 +171,20 @@ export async function listEvents(input: {
   limit?: number;
   orgId: string;
 }): Promise<EventDefinitionRecord[]> {
-  await requireEventsPermission({ ...input, permission: "events.read" });
+  if (!input.actorUserId) {
+    throw new CustomEventError("MEMBERSHIP_REQUIRED");
+  }
   const limit = boundedLimit(input.limit);
-
-  const rows = await db
-    .select(definitionSelection)
-    .from(customEvents)
-    .where(eq(customEvents.orgId, input.orgId))
-    .orderBy(asc(customEvents.name), asc(customEvents.id))
-    .limit(limit);
+  const [[membership], rows] = await db.batch([
+    eventMembershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    db
+      .select(definitionSelection)
+      .from(customEvents)
+      .where(eq(customEvents.orgId, input.orgId))
+      .orderBy(asc(customEvents.name), asc(customEvents.id))
+      .limit(limit),
+  ]);
+  assertEventPermission(membership, "events.read");
 
   return rows.map(toDefinition);
 }
@@ -176,8 +194,38 @@ export async function getEvent(input: {
   identifier: string;
   orgId: string;
 }): Promise<EventDefinitionRecord> {
-  await requireEventsPermission({ ...input, permission: "events.read" });
-  return resolveDefinition(input.orgId, input.identifier);
+  if (!input.actorUserId) {
+    throw new CustomEventError("MEMBERSHIP_REQUIRED");
+  }
+  const isUuid = UUID_PATTERN.test(input.identifier);
+  const name = input.identifier.trim();
+  if (!isUuid && !name) {
+    await requireEventsPermission({ ...input, permission: "events.read" });
+    throw new CustomEventError("EVENT_NOT_FOUND");
+  }
+  const [[membership], [row]] = await db.batch([
+    eventMembershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    db
+      .select(definitionSelection)
+      .from(customEvents)
+      .where(
+        isUuid
+          ? and(
+              eq(customEvents.id, input.identifier),
+              eq(customEvents.orgId, input.orgId),
+            )
+          : and(
+              eq(customEvents.orgId, input.orgId),
+              sql`lower(${customEvents.name}) = lower(${name})`,
+            ),
+      )
+      .limit(1),
+  ]);
+  assertEventPermission(membership, "events.read");
+  if (!row) {
+    throw new CustomEventError("EVENT_NOT_FOUND");
+  }
+  return toDefinition(row);
 }
 
 export async function updateEvent(input: {
@@ -363,20 +411,26 @@ export async function listEventOccurrences(input: {
   limit?: number;
   orgId: string;
 }): Promise<EventOccurrenceRecord[]> {
-  await requireEventsPermission({ ...input, permission: "events.read" });
+  if (!input.actorUserId) {
+    throw new CustomEventError("MEMBERSHIP_REQUIRED");
+  }
   const limit = boundedLimit(input.limit);
-
-  return db
-    .select({
-      contactEmail: customEventOccurrences.contactEmail,
-      createdAt: customEventOccurrences.createdAt,
-      eventId: customEventOccurrences.eventId,
-      id: customEventOccurrences.id,
-      name: customEventOccurrences.name,
-      payload: customEventOccurrences.payload,
-    })
-    .from(customEventOccurrences)
-    .where(eq(customEventOccurrences.orgId, input.orgId))
-    .orderBy(desc(customEventOccurrences.createdAt), desc(customEventOccurrences.id))
-    .limit(limit);
+  const [[membership], rows] = await db.batch([
+    eventMembershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    db
+      .select({
+        contactEmail: customEventOccurrences.contactEmail,
+        createdAt: customEventOccurrences.createdAt,
+        eventId: customEventOccurrences.eventId,
+        id: customEventOccurrences.id,
+        name: customEventOccurrences.name,
+        payload: customEventOccurrences.payload,
+      })
+      .from(customEventOccurrences)
+      .where(eq(customEventOccurrences.orgId, input.orgId))
+      .orderBy(desc(customEventOccurrences.createdAt), desc(customEventOccurrences.id))
+      .limit(limit),
+  ]);
+  assertEventPermission(membership, "events.read");
+  return rows;
 }

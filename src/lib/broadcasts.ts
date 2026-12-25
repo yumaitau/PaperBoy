@@ -16,8 +16,10 @@ import { AudienceError } from "@/lib/audience-core";
 import { getActiveAudienceContacts } from "@/lib/audiences";
 import {
   can,
+  isKeyScopeGranted,
   isOrgRole,
   requirePermission,
+  type KeyScopes,
   type OrgPermission,
 } from "@/lib/authorization";
 import {
@@ -163,16 +165,18 @@ function emptyProgress(): BroadcastProgress {
   };
 }
 
-async function requireOrganizationPermission(input: {
-  actorUserId: string | null;
-  orgId: string;
-  permission: OrgPermission;
-}): Promise<string> {
-  if (!input.actorUserId) {
+function assertOrganizationRole(
+  membership: { role: string } | undefined,
+  permission: OrgPermission,
+): void {
+  if (!membership || !isOrgRole(membership.role)) {
     throw new BroadcastError("MEMBERSHIP_REQUIRED");
   }
+  requirePermission(membership.role, permission);
+}
 
-  const [membership] = await db
+function broadcastMembershipQuery(input: { actorUserId: string; orgId: string }) {
+  return db
     .select({ role: orgMembers.role })
     .from(orgMembers)
     .where(
@@ -182,12 +186,23 @@ async function requireOrganizationPermission(input: {
       ),
     )
     .limit(1);
+}
 
-  if (!membership || !isOrgRole(membership.role)) {
+async function requireOrganizationPermission(input: {
+  actorUserId: string | null;
+  orgId: string;
+  permission: OrgPermission;
+}): Promise<string> {
+  if (!input.actorUserId) {
     throw new BroadcastError("MEMBERSHIP_REQUIRED");
   }
 
-  requirePermission(membership.role, input.permission);
+  const [membership] = await broadcastMembershipQuery({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+  });
+
+  assertOrganizationRole(membership, input.permission);
   return input.actorUserId;
 }
 
@@ -291,21 +306,34 @@ const runningBroadcast = (broadcastId: string) =>
   sql`exists (select 1 from ${broadcasts} where ${broadcasts.id} = ${broadcastId} and ${broadcasts.status} = 'running')`;
 
 async function broadcastCreatorMaySend(
-  broadcast: { apiKeyId: string | null; createdByUserId: string | null; orgId: string },
+  broadcast: {
+    apiKeyId: string | null;
+    createdByUserId: string | null;
+    environment: "live" | "test";
+    orgId: string;
+  },
   now: Date,
 ): Promise<boolean> {
-  // API-key broadcasts act for the key's creator, so both the key and the
-  // creator's current membership must still allow sending.
-  let creatorId: string | null = broadcast.createdByUserId;
+  // API-key broadcasts act for the key's creator, so the key, its scopes,
+  // environment, and the creator's current membership must still allow sending.
   if (broadcast.apiKeyId) {
     const [credential] = await db
       .select({
-        createdByUserId: apiKeys.createdByUserId,
         deletedAt: apiKeys.deletedAt,
+        environment: apiKeys.environment,
         expiresAt: apiKeys.expiresAt,
         revokedAt: apiKeys.revokedAt,
+        role: orgMembers.role,
+        scopes: apiKeys.scopes,
       })
       .from(apiKeys)
+      .leftJoin(
+        orgMembers,
+        and(
+          eq(orgMembers.orgId, apiKeys.orgId),
+          eq(orgMembers.userId, apiKeys.createdByUserId),
+        ),
+      )
       .where(
         and(
           eq(apiKeys.id, broadcast.apiKeyId),
@@ -317,13 +345,27 @@ async function broadcastCreatorMaySend(
       !credential ||
       credential.deletedAt ||
       credential.revokedAt ||
-      (credential.expiresAt && credential.expiresAt <= now)
+      (credential.expiresAt && credential.expiresAt <= now) ||
+      credential.environment !== broadcast.environment
     ) {
       return false;
     }
-    creatorId = credential.createdByUserId;
+    const scopes: KeyScopes =
+      credential.scopes === null || credential.scopes === undefined
+        ? null
+        : Array.isArray(credential.scopes)
+          ? (credential.scopes as KeyScopes)
+          : [];
+    if (!isKeyScopeGranted(scopes, "broadcasts.create")) {
+      return false;
+    }
+    return Boolean(
+      credential.role &&
+        isOrgRole(credential.role) &&
+        can(credential.role, "broadcasts.create"),
+    );
   }
-  if (!creatorId) return false;
+  if (!broadcast.createdByUserId) return false;
 
   const [membership] = await db
     .select({ role: orgMembers.role })
@@ -331,7 +373,7 @@ async function broadcastCreatorMaySend(
     .where(
       and(
         eq(orgMembers.orgId, broadcast.orgId),
-        eq(orgMembers.userId, creatorId),
+        eq(orgMembers.userId, broadcast.createdByUserId),
       ),
     )
     .limit(1);
@@ -1091,12 +1133,21 @@ export async function listBroadcasts(input: {
   actorUserId: string | null;
   orgId: string;
 }): Promise<BroadcastRecord[]> {
-  await requireOrganizationPermission({ ...input, permission: "broadcasts.read" });
-  const rows = await db
-    .select()
-    .from(broadcasts)
-    .where(eq(broadcasts.orgId, input.orgId))
-    .orderBy(desc(broadcasts.createdAt), desc(broadcasts.id));
+  if (!input.actorUserId) {
+    throw new BroadcastError("MEMBERSHIP_REQUIRED");
+  }
+  const [[membership], rows] = await db.batch([
+    broadcastMembershipQuery({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+    }),
+    db
+      .select()
+      .from(broadcasts)
+      .where(eq(broadcasts.orgId, input.orgId))
+      .orderBy(desc(broadcasts.createdAt), desc(broadcasts.id)),
+  ]);
+  assertOrganizationRole(membership, "broadcasts.read");
 
   const progressById = await broadcastProgress(rows.map((row) => row.id));
   return Promise.all(
@@ -1109,8 +1160,47 @@ export async function getBroadcast(input: {
   broadcastId: string;
   orgId: string;
 }): Promise<BroadcastRecord> {
-  await requireOrganizationPermission({ ...input, permission: "broadcasts.read" });
-  return recordFromRow(await readBroadcastRow(input));
+  if (!input.actorUserId) {
+    throw new BroadcastError("MEMBERSHIP_REQUIRED");
+  }
+  if (!BROADCAST_ID_PATTERN.test(input.broadcastId)) {
+    await requireOrganizationPermission({ ...input, permission: "broadcasts.read" });
+    throw new BroadcastError("BROADCAST_NOT_FOUND");
+  }
+  const [[membership], [row], progressRows] = await db.batch([
+    broadcastMembershipQuery({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+    }),
+    db
+      .select()
+      .from(broadcasts)
+      .where(
+        and(
+          eq(broadcasts.id, input.broadcastId),
+          eq(broadcasts.orgId, input.orgId),
+        ),
+      )
+      .limit(1),
+    db
+      .select({
+        count: count(),
+        status: broadcastRecipients.status,
+      })
+      .from(broadcastRecipients)
+      .where(eq(broadcastRecipients.broadcastId, input.broadcastId))
+      .groupBy(broadcastRecipients.status),
+  ]);
+  assertOrganizationRole(membership, "broadcasts.read");
+  if (!row) {
+    throw new BroadcastError("BROADCAST_NOT_FOUND");
+  }
+  const progress = emptyProgress();
+  for (const entry of progressRows) {
+    progress[entry.status] = entry.count;
+    progress.total += entry.count;
+  }
+  return recordFromRow(row, progress);
 }
 
 async function setBroadcastStatus(input: {
@@ -1437,13 +1527,37 @@ export async function listBroadcastRecipients(input: {
   orgId: string;
   type?: string | null;
 }): Promise<BroadcastRecipientView[]> {
-  await requireOrganizationPermission({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "broadcasts.read",
-  });
-  requireBroadcastId(input.broadcastId);
-  await readBroadcastRow({ broadcastId: input.broadcastId, orgId: input.orgId });
+  if (!input.actorUserId) {
+    throw new BroadcastError("MEMBERSHIP_REQUIRED");
+  }
+  if (!BROADCAST_ID_PATTERN.test(input.broadcastId)) {
+    await requireOrganizationPermission({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "broadcasts.read",
+    });
+    throw new BroadcastError("BROADCAST_NOT_FOUND");
+  }
+  const [[membership], [broadcast]] = await db.batch([
+    broadcastMembershipQuery({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+    }),
+    db
+      .select({ id: broadcasts.id })
+      .from(broadcasts)
+      .where(
+        and(
+          eq(broadcasts.id, input.broadcastId),
+          eq(broadcasts.orgId, input.orgId),
+        ),
+      )
+      .limit(1),
+  ]);
+  assertOrganizationRole(membership, "broadcasts.read");
+  if (!broadcast) {
+    throw new BroadcastError("BROADCAST_NOT_FOUND");
+  }
 
   const eventType =
     input.type !== undefined && input.type !== null
@@ -1654,33 +1768,56 @@ export async function listBroadcastClickedLinks(input: {
   limit?: number;
   orgId: string;
 }): Promise<BroadcastClickedLink[]> {
-  await requireOrganizationPermission({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "broadcasts.read",
-  });
-  requireBroadcastId(input.broadcastId);
-  const broadcast = await readBroadcastRow({
-    broadcastId: input.broadcastId,
-    orgId: input.orgId,
-  });
+  if (!input.actorUserId) {
+    throw new BroadcastError("MEMBERSHIP_REQUIRED");
+  }
+  if (!BROADCAST_ID_PATTERN.test(input.broadcastId)) {
+    await requireOrganizationPermission({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "broadcasts.read",
+    });
+    throw new BroadcastError("BROADCAST_NOT_FOUND");
+  }
+  const [[membership], [broadcast], clickRows] = await db.batch([
+    broadcastMembershipQuery({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+    }),
+    db
+      .select({
+        templateHtml: broadcasts.templateHtml,
+        templateText: broadcasts.templateText,
+      })
+      .from(broadcasts)
+      .where(
+        and(
+          eq(broadcasts.id, input.broadcastId),
+          eq(broadcasts.orgId, input.orgId),
+        ),
+      )
+      .limit(1),
+    db
+      .select({ data: events.data, messageId: events.messageId })
+      .from(events)
+      .innerJoin(
+        broadcastRecipients,
+        eq(broadcastRecipients.messageId, events.messageId),
+      )
+      .where(
+        and(
+          eq(broadcastRecipients.broadcastId, input.broadcastId),
+          eq(events.type, "clicked"),
+        ),
+      ),
+  ]);
+  assertOrganizationRole(membership, "broadcasts.read");
+  if (!broadcast) {
+    throw new BroadcastError("BROADCAST_NOT_FOUND");
+  }
 
   const limit = boundedLimit(input.limit);
   const templateLinks = extractLinks(broadcast.templateHtml, broadcast.templateText);
-
-  const clickRows = await db
-    .select({ data: events.data, messageId: events.messageId })
-    .from(events)
-    .innerJoin(
-      broadcastRecipients,
-      eq(broadcastRecipients.messageId, events.messageId),
-    )
-    .where(
-      and(
-        eq(broadcastRecipients.broadcastId, input.broadcastId),
-        eq(events.type, "clicked"),
-      ),
-    );
 
   const uniqueMessagesByUrl = new Map<string, Set<string>>();
   const totalClicksByUrl = new Map<string, number>();

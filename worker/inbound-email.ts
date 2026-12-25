@@ -76,14 +76,20 @@ export async function handleInboundEmail(
   }
 
   const parsedTo = parseEmailAddressField(message.to);
-  const recipient = parsedTo?.address ?? message.to.trim().toLowerCase();
-  const recipientDomain = parsedTo?.domain ?? (recipient.split("@").pop() || "?");
+  const recipientDomain = parsedTo?.domain ?? "?";
   // Outcome log: recipient domain and result only, never addresses or content.
   const outcome = (result: string, detail?: string) =>
     console.log(
       JSON.stringify({ inbound: result, domain: recipientDomain, ...(detail ? { detail } : {}) }),
     );
 
+  if (!parsedTo) {
+    outcome("rejected", "invalid envelope recipient");
+    message.setReject("Unknown recipient.");
+    return;
+  }
+
+  const recipient = parsedTo.address;
   const orgId = await findLiveOrgForInboundRecipients([recipient]);
   if (!orgId) {
     outcome("rejected", "no organisation owns this recipient domain");

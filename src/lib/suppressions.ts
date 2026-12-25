@@ -165,27 +165,52 @@ export async function listSuppressions(input: {
     .limit(filter.limit);
 }
 
+function suppressionMembershipQuery(input: {
+  actorUserId: string;
+  orgId: string;
+}) {
+  return db
+    .select({ role: orgMembers.role })
+    .from(orgMembers)
+    .where(
+      and(
+        eq(orgMembers.orgId, input.orgId),
+        eq(orgMembers.userId, input.actorUserId),
+      ),
+    )
+    .limit(1);
+}
+
 export async function getSuppression(input: {
   actorUserId: string;
   orgId: string;
   suppressionId: string;
 }): Promise<SuppressionRecord> {
-  await requireOrganizationPermission({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "suppressions.read",
-  });
-  requireSuppressionId(input.suppressionId);
-  const [row] = await db
-    .select(suppressionSelection)
-    .from(emailSuppressions)
-    .where(
-      and(
-        eq(emailSuppressions.id, input.suppressionId),
-        eq(emailSuppressions.orgId, input.orgId),
-      ),
-    )
-    .limit(1);
+  if (!SUPPRESSION_ID_PATTERN.test(input.suppressionId)) {
+    await requireOrganizationPermission({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "suppressions.read",
+    });
+    throw new SuppressionError("SUPPRESSION_NOT_FOUND");
+  }
+  const [[membership], [row]] = await db.batch([
+    suppressionMembershipQuery(input),
+    db
+      .select(suppressionSelection)
+      .from(emailSuppressions)
+      .where(
+        and(
+          eq(emailSuppressions.id, input.suppressionId),
+          eq(emailSuppressions.orgId, input.orgId),
+        ),
+      )
+      .limit(1),
+  ]);
+  if (!membership || !isOrgRole(membership.role)) {
+    throw new SuppressionError("MEMBERSHIP_REQUIRED");
+  }
+  requirePermission(membership.role, "suppressions.read");
 
   if (!row) {
     throw new SuppressionError("SUPPRESSION_NOT_FOUND");

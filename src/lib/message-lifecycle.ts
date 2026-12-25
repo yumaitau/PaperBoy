@@ -34,43 +34,42 @@ export class MessageLifecycleError extends Error {
   }
 }
 
-async function requireSendPermission(principal: ApiKeyPrincipal): Promise<void> {
-  if (!principal.actorUserId) {
-    throw new MessageLifecycleError("MEMBERSHIP_REQUIRED");
-  }
-  const actorUserId: string = principal.actorUserId;
-  const [membership] = await db
-    .select({ role: orgMembers.role })
-    .from(orgMembers)
-    .where(
-      and(
-        eq(orgMembers.orgId, principal.orgId),
-        eq(orgMembers.userId, actorUserId),
-      ),
-    )
-    .limit(1);
+function assertSendPermission(membership: { role: string } | undefined): void {
   if (!membership || !isOrgRole(membership.role)) {
     throw new MessageLifecycleError("MEMBERSHIP_REQUIRED");
   }
   requirePermission(membership.role, "messages.send");
 }
 
+function membershipQuery(principal: { actorUserId: string; orgId: string }) {
+  return db
+    .select({ role: orgMembers.role })
+    .from(orgMembers)
+    .where(
+      and(
+        eq(orgMembers.orgId, principal.orgId),
+        eq(orgMembers.userId, principal.actorUserId),
+      ),
+    )
+    .limit(1);
+}
+
+async function requireSendPermission(principal: ApiKeyPrincipal): Promise<void> {
+  if (!principal.actorUserId) {
+    throw new MessageLifecycleError("MEMBERSHIP_REQUIRED");
+  }
+  const [membership] = await membershipQuery({
+    actorUserId: principal.actorUserId,
+    orgId: principal.orgId,
+  });
+  assertSendPermission(membership);
+}
+
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-/**
- * Load the caller's message and require it to still be queued. Throws
- * MESSAGE_NOT_FOUND outside the principal's org/environment, else `notQueued`.
- */
-async function readQueuedMessage(
-  principal: ApiKeyPrincipal,
-  messageId: string,
-  notQueued: "NOT_CANCELLABLE" | "NOT_RESCHEDULABLE",
-) {
-  if (!UUID_PATTERN.test(messageId)) {
-    throw new MessageLifecycleError("MESSAGE_NOT_FOUND");
-  }
-  const [row] = await db
+function queuedMessageQuery(principal: ApiKeyPrincipal, messageId: string) {
+  return db
     .select({
       attemptCount: messages.attemptCount,
       id: messages.id,
@@ -86,6 +85,21 @@ async function readQueuedMessage(
       ),
     )
     .limit(1);
+}
+
+/**
+ * Load the caller's message and require it to still be queued. Throws
+ * MESSAGE_NOT_FOUND outside the principal's org/environment, else `notQueued`.
+ */
+async function readQueuedMessage(
+  principal: ApiKeyPrincipal,
+  messageId: string,
+  notQueued: "NOT_CANCELLABLE" | "NOT_RESCHEDULABLE",
+) {
+  if (!UUID_PATTERN.test(messageId)) {
+    throw new MessageLifecycleError("MESSAGE_NOT_FOUND");
+  }
+  const [row] = await queuedMessageQuery(principal, messageId);
   if (!row) throw new MessageLifecycleError("MESSAGE_NOT_FOUND");
   if (row.status !== "queued") throw new MessageLifecycleError(notQueued);
   return row;
@@ -107,7 +121,32 @@ export async function rescheduleEmail(input: {
   principal: ApiKeyPrincipal;
 }): Promise<MessageDetailRecord> {
   const now = input.now ?? new Date();
-  await requireSendPermission(input.principal);
+  if (!input.principal.actorUserId) {
+    throw new MessageLifecycleError("MEMBERSHIP_REQUIRED");
+  }
+  const isUuid = UUID_PATTERN.test(input.messageId);
+  let row:
+    | {
+        attemptCount: number;
+        id: string;
+        nextAttemptAt: Date;
+        status: string;
+      }
+    | undefined;
+  if (isUuid) {
+    const [[membership], [found]] = await db.batch([
+      membershipQuery({
+        actorUserId: input.principal.actorUserId,
+        orgId: input.principal.orgId,
+      }),
+      queuedMessageQuery(input.principal, input.messageId),
+    ]);
+    assertSendPermission(membership);
+    row = found;
+  } else {
+    await requireSendPermission(input.principal);
+  }
+
   let scheduledAt: Date | null;
   try {
     scheduledAt = parseRescheduledAt(input.payload, now);
@@ -118,7 +157,10 @@ export async function rescheduleEmail(input: {
     throw error;
   }
 
-  const row = await readQueuedMessage(input.principal, input.messageId, "NOT_RESCHEDULABLE");
+  if (!row) throw new MessageLifecycleError("MESSAGE_NOT_FOUND");
+  if (row.status !== "queued") {
+    throw new MessageLifecycleError("NOT_RESCHEDULABLE");
+  }
   // Guard on the state we read: if the worker claimed the message or another
   // request rescheduled or cancelled it meanwhile, the update misses.
   const [updated] = await db
@@ -165,9 +207,25 @@ export async function cancelEmail(input: {
   principal: ApiKeyPrincipal;
 }): Promise<MessageDetailRecord> {
   const now = input.now ?? new Date();
-
-  await requireSendPermission(input.principal);
-  const row = await readQueuedMessage(input.principal, input.messageId, "NOT_CANCELLABLE");
+  if (!input.principal.actorUserId) {
+    throw new MessageLifecycleError("MEMBERSHIP_REQUIRED");
+  }
+  if (!UUID_PATTERN.test(input.messageId)) {
+    await requireSendPermission(input.principal);
+    throw new MessageLifecycleError("MESSAGE_NOT_FOUND");
+  }
+  const [[membership], [row]] = await db.batch([
+    membershipQuery({
+      actorUserId: input.principal.actorUserId,
+      orgId: input.principal.orgId,
+    }),
+    queuedMessageQuery(input.principal, input.messageId),
+  ]);
+  assertSendPermission(membership);
+  if (!row) throw new MessageLifecycleError("MESSAGE_NOT_FOUND");
+  if (row.status !== "queued") {
+    throw new MessageLifecycleError("NOT_CANCELLABLE");
+  }
   const queued = and(
     eq(messages.id, row.id),
     eq(messages.orgId, input.principal.orgId),
