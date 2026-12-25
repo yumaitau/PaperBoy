@@ -44,7 +44,7 @@ export async function unsubscribe(input: {
       .update(contacts)
       .set({
         unsubscribedAt: sql`coalesce(${contacts.unsubscribedAt}, ${now.getTime()})`,
-        updatedAt: now,
+        updatedAt: sql`case when ${contacts.unsubscribedAt} is null then ${now.getTime()} else ${contacts.updatedAt} end`,
       })
       .where(
         and(

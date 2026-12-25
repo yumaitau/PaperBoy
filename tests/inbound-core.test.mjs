@@ -225,3 +225,44 @@ test("inbound attachment filenames strip path traversal and preserve valid UTF-1
   assert.equal(parsed.attachments[3].filename.length, 254);
   assert.equal(parsed.attachments[3].filename.isWellFormed(), true);
 });
+
+test("inbound parsing rejects control-char subjects, bounds MIME subjects, and recognises parameterized Auto-Submitted", async () => {
+  await assert.rejects(
+    () =>
+      parseInboundEmailInput({
+        from: "jane@example.com",
+        subject: "Hi\u0000there",
+        text: "Body",
+        to: ["reply@mail.snagspot.test"],
+      }),
+    EmailError,
+  );
+
+  const longSubjectMime = [
+    "From: Jane <jane@example.com>",
+    "To: reply@mail.snagspot.test",
+    `Subject: ${"x".repeat(997)}😀`,
+    "MIME-Version: 1.0",
+    "Content-Type: text/plain; charset=utf-8",
+    "",
+    "Body",
+  ].join("\r\n");
+  const parsed = await parseInboundMime(longSubjectMime);
+  assert.equal(parsed.subject.length, 997);
+  assert.equal(parsed.subject.isWellFormed(), true);
+
+  const parameterizedAutoReply = [
+    "From: Jane <jane@example.com>",
+    "To: hello@mail.snagspot.test",
+    "Subject: Re: Ticket",
+    "Auto-Submitted: auto-replied; owner-email=postmaster@example.com",
+    "MIME-Version: 1.0",
+    "Content-Type: text/plain; charset=utf-8",
+    "",
+    "Away.",
+  ].join("\r\n");
+  assert.equal(
+    inboundSinkholeReasonFromPayload({ email: parameterizedAutoReply }),
+    "auto_reply",
+  );
+});

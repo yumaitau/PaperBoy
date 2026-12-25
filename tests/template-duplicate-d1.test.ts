@@ -63,3 +63,22 @@ test("template names are unique case-insensitively and edits bump the version", 
   expect(again.publishedAt?.getTime()).toBe(published.publishedAt?.getTime());
   expect(await local.db.select().from(emailTemplates)).toHaveLength(1);
 });
+
+test("duplicateTemplate keeps valid UTF-16 when truncating emoji names at 120 chars", async () => {
+  const source = await createTemplate({
+    actorUserId,
+    orgId,
+    payload: {
+      name: `${"a".repeat(111)}🚀`,
+      subject: "Hello",
+      text: "Body",
+    },
+  });
+  const copy = await duplicateTemplate({
+    actorUserId,
+    orgId,
+    templateId: source.id,
+  });
+  expect(copy.name.length).toBeLessThanOrEqual(120);
+  expect(copy.name.isWellFormed()).toBe(true);
+});

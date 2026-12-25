@@ -282,14 +282,18 @@ export async function duplicateTemplate(input: {
 
   try {
     for (let attempt = 0; attempt < 10; attempt += 1) {
-      const name =
+      const rawName =
         attempt === 0 ? `Copy of ${source.name}` : `Copy ${attempt + 1} of ${source.name}`;
+      let boundedName = rawName.slice(0, 120);
+      if (/[\ud800-\udbff]$/.test(boundedName)) {
+        boundedName = boundedName.slice(0, -1);
+      }
       try {
         const [created] = await db
           .insert(emailTemplates)
           .values({
             html: source.html,
-            name: name.slice(0, 120),
+            name: boundedName,
             orgId: input.orgId,
             react: source.react,
             requiredVariables: source.requiredVariables,

@@ -22,6 +22,7 @@ import {
   type OrgPermission,
 } from "@/lib/authorization";
 import { DomainError } from "@/lib/domain-core";
+import { jsonValues } from "@/lib/d1-bulk";
 import { authorizeSendingDomain } from "@/lib/domains";
 import { MessageStatusError } from "@/lib/message-status-core";
 import {
@@ -216,7 +217,7 @@ export async function findLiveOrgForInboundRecipients(
   const domainOwners = await db
     .selectDistinct({ orgId: domains.orgId })
     .from(domains)
-    .where(inArray(domains.name, recipientDomains));
+    .where(sql`${domains.name} in ${jsonValues(recipientDomains)}`);
 
   const checkedOrgIds = new Set<string>();
   const matches: string[] = [];
@@ -409,6 +410,10 @@ export async function getReceivedEmail(input: {
   receivedEmailId: string;
   environment: "live" | "test";
 }): Promise<ReceivedEmailRecord> {
+  if (!UUID_PATTERN.test(input.receivedEmailId)) {
+    throw new MessageStatusError("MESSAGE_NOT_FOUND");
+  }
+
   const [row] = await db
     .select()
     .from(receivedEmails)

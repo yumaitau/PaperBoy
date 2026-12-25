@@ -116,7 +116,12 @@ export async function configureWebhookEndpoint(input: {
     const [updated] = await db
       .update(webhookEndpoints)
       .set({ updatedAt: now, url })
-      .where(eq(webhookEndpoints.id, endpointId))
+      .where(
+        and(
+          eq(webhookEndpoints.id, endpointId),
+          eq(webhookEndpoints.orgId, input.orgId),
+        ),
+      )
       .returning();
 
     if (!updated) {
@@ -223,6 +228,20 @@ function parseEnabled(value: unknown): boolean | undefined {
   throw new WebhookError("INVALID_INPUT");
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+const WEBHOOK_MUTATION_FIELDS = new Set(["enabled", "url"]);
+
+function requireKnownWebhookFields(body: Record<string, unknown>): void {
+  if (Object.keys(body).some((field) => !WEBHOOK_MUTATION_FIELDS.has(field))) {
+    throw new WebhookError("INVALID_INPUT");
+  }
+}
+
 export async function createWebhook(input: {
   actorUserId: string | null;
   encryptionKey?: Buffer;
@@ -240,11 +259,12 @@ export async function createWebhook(input: {
     permission: "webhooks.manage",
   });
 
-  if (!input.payload || typeof input.payload !== "object" || Array.isArray(input.payload)) {
+  if (!isPlainObject(input.payload)) {
     throw new WebhookError("INVALID_INPUT");
   }
 
-  const body = input.payload as Record<string, unknown>;
+  const body = input.payload;
+  requireKnownWebhookFields(body);
   const { url } = parseWebhookConfigurationInput(
     { url: body["url"] },
     { allowInsecureLoopback: process.env.NODE_ENV !== "production" },
@@ -338,11 +358,12 @@ export async function updateWebhook(input: {
   });
   requireWebhookId(input.webhookId);
 
-  if (!input.payload || typeof input.payload !== "object" || Array.isArray(input.payload)) {
+  if (!isPlainObject(input.payload)) {
     throw new WebhookError("INVALID_INPUT");
   }
 
-  const body = input.payload as Record<string, unknown>;
+  const body = input.payload;
+  requireKnownWebhookFields(body);
   const patch: { enabled?: boolean; updatedAt: Date; url?: string } = {
     updatedAt: new Date(),
   };

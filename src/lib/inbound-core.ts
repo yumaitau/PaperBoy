@@ -137,7 +137,7 @@ export async function parseInboundEmailInput(
     typeof value.subject === "string" &&
     value.subject.trim().length > 0 &&
     value.subject.length <= 998 &&
-    !/[\r\n]/.test(value.subject)
+    !/[\u0000-\u001f\u007f]/.test(value.subject)
       ? value.subject
       : null;
   if (!subject) {
@@ -210,12 +210,16 @@ export async function parseInboundMime(raw: string): Promise<InboundEmailInput> 
 
   const from = formattedAddresses(mail.from)[0];
   const to = formattedAddresses(mail.to);
-  const subject =
+  const rawSubject =
     typeof mail.subject === "string" &&
     mail.subject.trim().length > 0 &&
-    !/[\r\n]/.test(mail.subject)
+    !/[\u0000-\u001f\u007f]/.test(mail.subject)
       ? mail.subject.trim()
       : null;
+  let subject = rawSubject ? rawSubject.slice(0, 998) : null;
+  if (subject && /[\ud800-\udbff]$/.test(subject)) {
+    subject = subject.slice(0, -1) || null;
+  }
   const html = boundedBody(typeof mail.html === "string" ? mail.html : null);
   const text = boundedBody(typeof mail.text === "string" ? mail.text : null);
   const issues: EmailValidationIssue[] = [];
@@ -488,8 +492,9 @@ function inboundSinkholeReasonFromHeaders(
   headers: Map<string, string[]>,
 ): InboundSinkholeReason | null {
   const autoSubmitted = (firstHeader(headers, "auto-submitted") ?? "")
-    .trim()
-    .toLowerCase();
+    .split(";")[0]
+    ?.trim()
+    .toLowerCase() ?? "";
   const contentType = (firstHeader(headers, "content-type") ?? "").toLowerCase();
   const from = firstHeader(headers, "from");
   const subject = firstHeader(headers, "subject");

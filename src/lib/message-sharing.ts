@@ -52,32 +52,6 @@ export type MessageAttachmentRecord = {
   messageId: string;
 };
 
-async function requireSharePermission(input: {
-  actorUserId: string | null;
-  orgId: string;
-}): Promise<void> {
-  if (!input.actorUserId) {
-    throw new MessageStatusError("MEMBERSHIP_REQUIRED");
-  }
-
-  const [membership] = await db
-    .select({ role: orgMembers.role })
-    .from(orgMembers)
-    .where(
-      and(
-        eq(orgMembers.orgId, input.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
-    .limit(1);
-
-  if (!membership || !isOrgRole(membership.role)) {
-    throw new MessageStatusError("MEMBERSHIP_REQUIRED");
-  }
-
-  requirePermission(membership.role, "emails.share");
-}
-
 async function requireMessageInOrg(input: {
   actorUserId: string | null;
   environment: ApiKeyEnvironment;
@@ -140,10 +114,16 @@ function publicBaseUrl(baseUrl?: string): string {
   } catch {
     throw new ShareConfigurationError();
   }
-  if (url.protocol !== "https:" && url.protocol !== "http:") {
+  if (
+    (url.protocol !== "https:" && url.protocol !== "http:") ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  ) {
     throw new ShareConfigurationError();
   }
-  return url.toString().replace(/\/$/, "");
+  return url.toString().replace(/\/+$/, "");
 }
 
 export async function shareEmail(input: {
@@ -155,7 +135,6 @@ export async function shareEmail(input: {
   now?: Date;
   orgId: string;
 }): Promise<{ expiresAt: Date; id: string; url: string }> {
-  await requireSharePermission({ actorUserId: input.actorUserId, orgId: input.orgId });
   const message = await requireMessageInOrg({
     actorUserId: input.actorUserId,
     environment: input.environment,

@@ -13,7 +13,9 @@ import { verifyWebhookSignature } from "../src/lib/webhook-core";
 import { processNextWebhook } from "../src/lib/webhook-worker-core";
 import {
   configureWebhookEndpoint,
+  createWebhook,
   getWebhookEndpoint,
+  updateWebhook,
 } from "../src/lib/webhooks";
 import { seedMember, seedOrg, startHookServer } from "./helpers/d1-seed";
 
@@ -189,4 +191,36 @@ test("D1 fans message events into signed retrying webhook deliveries", async () 
   } finally {
     hooks.stop();
   }
+});
+
+test("createWebhook and updateWebhook reject unsupported fields", async () => {
+  const { db } = local;
+  const orgId = await seedOrg(db, "Strict webhooks");
+  const userId = await seedMember(db, [orgId]);
+  const encryptionKey = Buffer.alloc(32, 12);
+
+  await expect(
+    createWebhook({
+      actorUserId: userId,
+      encryptionKey,
+      orgId,
+      payload: { extra: true, url: "https://hooks.example.com/events" },
+    }),
+  ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+
+  const { endpoint } = await createWebhook({
+    actorUserId: userId,
+    encryptionKey,
+    orgId,
+    payload: { url: "https://hooks.example.com/events" },
+  });
+
+  await expect(
+    updateWebhook({
+      actorUserId: userId,
+      orgId,
+      payload: { enabled: false, bogus: 1 },
+      webhookId: endpoint.id,
+    }),
+  ).rejects.toMatchObject({ code: "INVALID_INPUT" });
 });

@@ -18,7 +18,7 @@ import { postWebhook, WebhookDeliveryError } from "../src/lib/webhook-worker-cor
 
 test("CSV export neutralizes formula-leading text but keeps numbers", () => {
   assert.equal(csvCell('=HYPERLINK("https://x.test","open")'), `"'=HYPERLINK(""https://x.test"",""open"")"`);
-  for (const prefix of ["=", "+", "-", "@", "\t"]) {
+  for (const prefix of ["=", "+", "-", "@", "\t", "  =", "\n+"]) {
     assert.ok(csvCell(`${prefix}1+1`).replace(/^"/, "").startsWith("'"), prefix);
   }
   assert.equal(csvCell(-5), "-5");
