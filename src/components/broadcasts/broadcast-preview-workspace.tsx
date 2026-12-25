@@ -64,6 +64,7 @@ const EDIT_ERROR_MESSAGES: Record<string, string> = {
   "invalid-schedule": "Type one unambiguous future date and time.",
   "invalid-transition": "This broadcast can no longer be edited.",
   "not-found": "That broadcast is no longer available.",
+  "unsubscribe-unavailable": "Public unsubscribe signing is not configured.",
   unexpected: "That broadcast update could not be completed. Try again.",
   validation: "Check the sender address, subject, HTML body, and schedule.",
 };
@@ -92,9 +93,17 @@ export function BroadcastPreviewWorkspace({
   userInitial,
 }: BroadcastPreviewWorkspaceProps) {
   const deskRef = useRef<HTMLDivElement>(null);
+  const persistedVersion = `${from}\0${subject}\0${html ?? ""}\0${scheduleInput}\0${sourceAudienceId ?? ""}`;
+  const [syncedVersion, setSyncedVersion] = useState(persistedVersion);
   const [htmlValue, setHtmlValue] = useState(html ?? "");
   const [fromValue, setFromValue] = useState(from);
   const [subjectValue, setSubjectValue] = useState(subject);
+  if (persistedVersion !== syncedVersion) {
+    setSyncedVersion(persistedVersion);
+    setHtmlValue(html ?? "");
+    setFromValue(from);
+    setSubjectValue(subject);
+  }
   const previewDocument = useMemo(
     () => templateBrowserPreviewDocument(htmlValue),
     [htmlValue],
@@ -208,6 +217,7 @@ export function BroadcastPreviewWorkspace({
                 autoComplete="email"
                 defaultValue={userEmail}
                 id="broadcast-test-to"
+                maxLength={320}
                 name="to"
                 required
                 spellCheck={false}
@@ -314,6 +324,7 @@ export function BroadcastPreviewWorkspace({
                         autoCapitalize="none"
                         id="broadcast-edit-from"
                         inputMode="email"
+                        maxLength={320}
                         name="from"
                         onChange={(event) => setFromValue(event.currentTarget.value)}
                         required
@@ -326,6 +337,7 @@ export function BroadcastPreviewWorkspace({
                       <select
                         defaultValue={sourceAudienceId ?? ""}
                         id="broadcast-edit-audience"
+                        key={sourceAudienceId ?? ""}
                         name="audienceId"
                       >
                         <option value="">Keep current recipients</option>
@@ -339,6 +351,7 @@ export function BroadcastPreviewWorkspace({
                     <NaturalLanguageScheduleField
                       defaultValue={scheduleInput}
                       inputId="broadcast-edit-schedule"
+                      key={scheduleInput}
                       referenceTime={referenceTime}
                       timeZone={timeZone}
                     />

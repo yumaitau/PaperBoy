@@ -9,6 +9,7 @@ function failure(message: string, status: number): Response {
     headers: {
       "Cache-Control": "private, no-store",
       "Content-Type": "text/plain; charset=utf-8",
+      "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
     },
     status,
@@ -28,13 +29,15 @@ export async function GET(
       messageId,
       orgId: organization.id,
     });
-    const safeId = messageId.replace(/[^a-zA-Z0-9_-]/g, "") || "message";
+    const safeId =
+      messageId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64) || "message";
     return new Response(new Uint8Array(content), {
       headers: {
         "Cache-Control": "private, no-store",
         "Content-Disposition": `attachment; filename="paperboy-${safeId}.eml"`,
         "Content-Security-Policy": "default-src 'none'; sandbox",
         "Content-Type": "message/rfc822",
+        "Referrer-Policy": "no-referrer",
         "X-Content-Type-Options": "nosniff",
       },
       status: 200,

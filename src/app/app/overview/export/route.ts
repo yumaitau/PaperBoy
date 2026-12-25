@@ -16,6 +16,7 @@ function failure(message: string, status: number): Response {
     headers: {
       "Cache-Control": "private, no-store",
       "Content-Type": "text/plain; charset=utf-8",
+      "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
     },
     status,
@@ -55,6 +56,7 @@ export async function GET(request: Request) {
         "Content-Disposition": `attachment; filename="${dashboardExportFilename({ now, range })}"`,
         "Content-Security-Policy": "default-src 'none'; sandbox",
         "Content-Type": "text/csv; charset=utf-8",
+        "Referrer-Policy": "no-referrer",
         "X-Content-Type-Options": "nosniff",
       },
       status: 200,

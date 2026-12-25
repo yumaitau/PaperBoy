@@ -136,7 +136,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
   // number labels the bulk delete, which always removes every unsubscribed
   // contact in the audience regardless of any search.
   const unsubscribedCount = selected
-    ? selected.contactCount - selected.activeContactCount
+    ? Math.max(0, selected.contactCount - selected.activeContactCount)
     : 0;
   const saved =
     savedKey === "segment-created" ? "Segment created."

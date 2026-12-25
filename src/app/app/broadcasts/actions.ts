@@ -43,10 +43,16 @@ function errorCode(error: unknown): string {
   }
 
   if (error instanceof AudienceError) {
+    if (error.code === "MEMBERSHIP_REQUIRED") {
+      return "forbidden";
+    }
     return error.code === "AUDIENCE_EMPTY" ? "audience-empty" : "audience-not-found";
   }
 
   if (error instanceof TemplateError) {
+    if (error.code === "MEMBERSHIP_REQUIRED") {
+      return "forbidden";
+    }
     if (error.code === "TEMPLATE_NOT_FOUND") {
       return "template-not-found";
     }

@@ -169,6 +169,7 @@ export default async function OrganizationPage({
   const testedSesMode =
     savedKey === "provider-tested" &&
     (providerMode === "sandbox" || providerMode === "production") &&
+    (providerSending === "true" || providerSending === "false") &&
     typeof providerRegion === "string" &&
     providerRegion.length <= 32 &&
     /^[a-z]{2}(?:-[a-z0-9]+)+-[0-9]$/.test(providerRegion)
@@ -193,9 +194,11 @@ export default async function OrganizationPage({
       ? ""
       : testedSesDomainCount === 0
         ? " No verified sending domains were found."
-        : ` Verified domains (${testedSesDomainCount}): ${testedSesDomains.join(", ")}${
-            testedSesDomainCount > testedSesDomains.length ? ", …" : ""
-          }.`;
+        : testedSesDomains.length === 0
+          ? ` Verified domains (${testedSesDomainCount}).`
+          : ` Verified domains (${testedSesDomainCount}): ${testedSesDomains.join(", ")}${
+              testedSesDomainCount > testedSesDomains.length ? ", …" : ""
+            }.`;
   const successMessage = testedSesMode
     ? `Amazon SES connection passed in ${providerRegion}: ${testedSesMode} access, sending ${
         providerSending === "true" ? "enabled" : "disabled"

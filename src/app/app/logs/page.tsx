@@ -174,16 +174,6 @@ export default async function Logs({ searchParams }: LogsPageProps) {
     createdAtBefore = null;
   }
 
-  const currentFilters = {
-    domain: domainId,
-    from: createdAtFrom ? fromQuery : undefined,
-    order,
-    q: search,
-    sort,
-    status,
-    to: createdAtBefore ? toQuery : undefined,
-  };
-
   const overviewInput = {
     actorUserId: session.user.id,
     createdAtBefore: createdAtBefore ?? undefined,
@@ -228,6 +218,15 @@ export default async function Logs({ searchParams }: LogsPageProps) {
   if (domainId && !selectedDomain) {
     filterErrors.push("That domain is no longer available in this organisation.");
   }
+  const currentFilters = {
+    domain: selectedDomain || undefined,
+    from: createdAtFrom ? fromQuery : undefined,
+    order,
+    q: search,
+    sort,
+    status,
+    to: createdAtBefore ? toQuery : undefined,
+  };
   const rows: MessageLogRow[] = overview.messages.map((message) => {
     const stateTime = eventTime(message);
     return {

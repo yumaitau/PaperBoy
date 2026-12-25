@@ -38,6 +38,7 @@ export function OpenApiReference({ document }: { document: OpenApiDocumentView }
         <label htmlFor="openapi-filter">Filter routes</label>
         <input
           id="openapi-filter"
+          maxLength={200}
           onChange={(event) => setQuery(event.currentTarget.value)}
           placeholder="Search path, method, or operation"
           type="search"

@@ -203,4 +203,48 @@ test("console server actions and pages enforce auth, size caps, revalidation, an
       `${label} must map unexpected errors gracefully instead of rethrowing raw`,
     );
   }
+
+  // Batch 94 hardening: membership/unsubscribe error codes, preview sync & input bounds,
+  // SES tested-domain summary, stale-domain filter drop, and no-referrer on downloads
+  const [mimeRoute, overviewExportRoute, openApiReference] =
+    await Promise.all([
+      readFile(
+        new URL("../src/app/app/logs/[messageId]/mime/route.ts", import.meta.url),
+        "utf8",
+      ),
+      readFile(
+        new URL("../src/app/app/overview/export/route.ts", import.meta.url),
+        "utf8",
+      ),
+      readFile(
+        new URL("../src/components/docs/openapi-reference.tsx", import.meta.url),
+        "utf8",
+      ),
+    ]);
+  assert.match(
+    broadcastActions,
+    /error instanceof AudienceError[\s\S]*MEMBERSHIP_REQUIRED[\s\S]*return "forbidden"/,
+  );
+  assert.match(
+    broadcastActions,
+    /error instanceof TemplateError[\s\S]*MEMBERSHIP_REQUIRED[\s\S]*return "forbidden"/,
+  );
+  assert.match(broadcastWorkspace, /"unsubscribe-unavailable":/);
+  assert.match(broadcastWorkspace, /id="broadcast-test-to"[\s\S]*maxLength=\{320\}/);
+  assert.match(broadcastWorkspace, /id="broadcast-edit-from"[\s\S]*maxLength=\{320\}/);
+  assert.match(broadcastWorkspace, /persistedVersion !== syncedVersion/);
+  assert.match(
+    orgPage,
+    /\(providerSending === "true" \|\| providerSending === "false"\)/,
+  );
+  assert.match(
+    orgPage,
+    /testedSesDomains\.length === 0[\s\S]*` Verified domains \(\$\{testedSesDomainCount\}\)\.`/,
+  );
+  assert.match(logsPage, /domain:\s*selectedDomain \|\| undefined/);
+  assert.match(audiencesPage, /Math\.max\(0, selected\.contactCount - selected\.activeContactCount\)/);
+  assert.match(mimeRoute, /"Referrer-Policy":\s*"no-referrer"/);
+  assert.match(mimeRoute, /\.slice\(0,\s*64\)/);
+  assert.match(overviewExportRoute, /"Referrer-Policy":\s*"no-referrer"/);
+  assert.match(openApiReference, /id="openapi-filter"[\s\S]*maxLength=\{200\}/);
 });
