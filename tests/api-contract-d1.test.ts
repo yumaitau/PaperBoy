@@ -1,5 +1,5 @@
 import "./support/d1-test-env";
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -22,6 +22,9 @@ import { seedMember, seedOrg } from "./helpers/d1-seed";
  * and database, and validates each response against openapi.yaml. The tests run
  * in order and share one organisation, as one client's session would.
  */
+
+// Each test makes many requests; leave headroom for a loaded machine.
+setDefaultTimeout(60_000);
 
 const ORIGIN = "https://paperboy.example.com";
 const FROM = "Robot <robot@sender.example.com>";

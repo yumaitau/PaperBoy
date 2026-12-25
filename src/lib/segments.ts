@@ -299,7 +299,7 @@ async function resolveContactId(
     .where(
       and(
         eq(contacts.orgId, orgId),
-        sql`lower(${contacts.email}) = lower(${email})`,
+        eq(contacts.email, email),
       ),
     )
     .orderBy(
@@ -1344,7 +1344,7 @@ export async function getTopLevelContact(input: {
       .where(
         and(
           eq(contacts.orgId, input.orgId),
-          sql`lower(${contacts.email}) = lower(${email})`,
+          eq(contacts.email, email),
         ),
       )
       .orderBy(

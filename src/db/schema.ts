@@ -688,7 +688,11 @@ export const emailSuppressions = sqliteTable(
       table.orgId,
       table.email,
     ),
-    index("email_suppressions_org_id_idx").on(table.orgId),
+    // Newest-first listing. The unique (org_id, email) index covers org_id alone.
+    index("email_suppressions_org_id_updated_at_idx").on(
+      table.orgId,
+      table.updatedAt,
+    ),
     check(
       "email_suppressions_email_check",
       sql`length(${table.email}) between 3 and 254 and lower(${table.email}) = ${table.email}`,
@@ -764,7 +768,8 @@ export const contacts = sqliteTable(
     uniqueIndex("contacts_org_id_email_unique")
       .on(table.orgId, sql`lower(${table.email})`)
       .where(sql`${table.audienceId} is null`),
-    index("contacts_org_id_idx").on(table.orgId),
+    // Serves lookups by address and the listing order; also covers org_id alone.
+    index("contacts_org_id_email_id_idx").on(table.orgId, table.email, table.id),
     index("contacts_audience_id_created_at_idx").on(
       table.audienceId,
       table.createdAt,
