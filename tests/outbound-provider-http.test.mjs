@@ -193,4 +193,14 @@ test("provider REST returns explicit auth, validation, and credential 4xx errors
   assert.equal(invalid.status, 422);
   assert.equal(missing.status, 422);
   assert.equal((await missing.json()).error.code, "provider_credentials_missing");
+
+  const missingReadScope = await handleGetOutboundProvidersRequest(
+    request("/api/v1/providers"),
+    {
+      ...dependencies(),
+      authenticate: async () => ({ ...principal, scopes: ["messages.read"] }),
+    },
+  );
+  assert.equal(missingReadScope.status, 403);
+  assert.equal((await missingReadScope.json()).error.code, "forbidden");
 });

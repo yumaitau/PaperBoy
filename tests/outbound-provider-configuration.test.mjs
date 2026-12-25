@@ -96,9 +96,21 @@ test("Cloudflare Email requires its API-token SMTP endpoint", () => {
   assert.deepEqual(
     cloudflareEmailSenderDomains({
       PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS:
-        "Example.com, example.com, bad\ndomain.example, mail.example.org ",
+        "Example.com, example.com, bad\ndomain.example, https://bad.example, 127.0.0.1, mail.example.org. ",
     }),
     ["example.com", "mail.example.org"],
+  );
+  // Malformed PAPERBOY_BOUNCE_ADDRESS reports configuration-invalid for SMTP rather than ready.
+  assert.equal(
+    providerRuntimeStatus({
+      environment: {
+        PAPERBOY_BOUNCE_ADDRESS: "Display Name <bounces@example.com>",
+        SMTP_URL: "smtp://user:test-token@mail.example.com:587",
+      },
+      orgId,
+      provider: "smtp",
+    }).state,
+    "configuration-invalid",
   );
 });
 

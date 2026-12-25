@@ -192,6 +192,7 @@ export async function handleListApiKeysRequest(
   }
 
   try {
+    requireKeyScope(principal.scopes, "apiKeys.read");
     const keys = await dependencies.services.list(principal);
     return json({ data: keys.map(serialize) }, 200);
   } catch (error) {
@@ -252,6 +253,7 @@ export async function handleGetApiKeyRequest(
   }
 
   try {
+    requireKeyScope(principal.scopes, "apiKeys.read");
     return json(serialize(await dependencies.services.get(principal, apiKeyId)), 200);
   } catch (error) {
     return failure(error);
@@ -303,6 +305,7 @@ export async function handleRevokeApiKeyRequest(
   }
 
   try {
+    requireKeyScope(principal.scopes, "apiKeys.revoke");
     await dependencies.services.revoke(principal, apiKeyId);
     return json({ deleted: true, id: apiKeyId }, 200);
   } catch (error) {

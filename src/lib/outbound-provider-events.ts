@@ -8,7 +8,11 @@ import {
   orgMembers,
   providerEventIngestions,
 } from "@/db/schema";
-import { isOrgRole, requirePermission } from "@/lib/authorization";
+import {
+  isOrgRole,
+  requirePermission,
+  rolesWithPermission,
+} from "@/lib/authorization";
 import { AWS_SES_MAX_EVENT_BYTES, mapAwsSesEvent } from "@/lib/aws-ses-adapter";
 import { jsonValues } from "@/lib/d1-bulk";
 import { normalizeEmailAddress } from "@/lib/email-core";
@@ -63,14 +67,10 @@ function serializedPayload(payload: unknown): {
   };
 }
 
-async function requireActor(input: {
-  actorUserId: string | null;
-  orgId: string;
-}): Promise<void> {
-  if (!input.actorUserId) {
-    throw new OutboundProviderEventError("MEMBERSHIP_REQUIRED");
-  }
-  const [membership] = await db
+const FEEDBACK_INGEST_ROLES = rolesWithPermission("feedback.ingest");
+
+function membershipQuery(input: { actorUserId: string; orgId: string }) {
+  return db
     .select({ role: orgMembers.role })
     .from(orgMembers)
     .where(
@@ -80,10 +80,39 @@ async function requireActor(input: {
       ),
     )
     .limit(1);
+}
+
+function assertActorRole(membership: { role: string } | undefined): void {
   if (!membership || !isOrgRole(membership.role)) {
     throw new OutboundProviderEventError("MEMBERSHIP_REQUIRED");
   }
   requirePermission(membership.role, "feedback.ingest");
+}
+
+function hasFeedbackIngestPermissionSql(input: {
+  actorUserId: string;
+  orgId: string;
+}) {
+  return sql`exists (
+    select 1 from ${orgMembers}
+    where ${orgMembers.orgId} = ${input.orgId}
+      and ${orgMembers.userId} = ${input.actorUserId}
+      and ${inArray(orgMembers.role, FEEDBACK_INGEST_ROLES)}
+  )`;
+}
+
+async function requireActor(input: {
+  actorUserId: string | null;
+  orgId: string;
+}): Promise<void> {
+  if (!input.actorUserId) {
+    throw new OutboundProviderEventError("MEMBERSHIP_REQUIRED");
+  }
+  const [membership] = await membershipQuery({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+  });
+  assertActorRole(membership);
 }
 
 function mappedEvents(input: IngestInput, receivedAt: Date) {
@@ -271,6 +300,13 @@ async function ingestMapped(
     else messagesByProviderMessageId.set(row.providerMessageId, [row]);
   }
 
+  const actorGuard = input.actorUserId
+    ? hasFeedbackIngestPermissionSql({
+        actorUserId: input.actorUserId,
+        orgId: input.orgId,
+      })
+    : undefined;
+
   for (const [index, providerEvent] of mapped.entries()) {
     const providerEventId =
       providerEvent.providerEventId ?? `${payloadSha256}:${index}`;
@@ -358,44 +394,75 @@ async function ingestMapped(
         suppression_count: suppressions.length,
       },
       messageId: message.id,
+      ...(actorGuard ? { onlyIf: actorGuard } : {}),
       type: providerEvent.type,
     });
     statements.push(...event.statements);
     newEventIds.push(event.eventId);
 
     for (const suppression of suppressions) {
-      statements.push(
-        db
-          .insert(emailSuppressions)
-          .values({
-            createdAt: occurredAt,
-            email: suppression.email,
-            orgId: input.orgId,
-            reason: suppression.reason,
-            updatedAt: occurredAt,
-          })
-          .onConflictDoUpdate({
-            set: {
-              reason: sql`case when ${emailSuppressions.reason} = 'complained' then 'complained' else ${suppression.reason} end`,
-              updatedAt: sql`case when ${emailSuppressions.reason} = 'complained' and ${suppression.reason} != 'complained' then ${emailSuppressions.updatedAt} else ${occurredAt.getTime()} end`,
-            },
-            target: [emailSuppressions.orgId, emailSuppressions.email],
-          }),
-      );
+      if (actorGuard) {
+        statements.push(
+          db.run(sql`
+            insert into ${emailSuppressions}
+              (id, org_id, email, reason, created_at, updated_at)
+            select ${crypto.randomUUID()}, ${input.orgId}, ${suppression.email},
+              ${suppression.reason}, ${occurredAt.getTime()}, ${occurredAt.getTime()}
+            from (select 1)
+            where ${actorGuard}
+            on conflict (org_id, email) do update set
+              reason = case when ${emailSuppressions.reason} = 'complained' then 'complained' else ${suppression.reason} end,
+              updated_at = case when ${emailSuppressions.reason} = 'complained' and ${suppression.reason} != 'complained' then ${emailSuppressions.updatedAt} else ${occurredAt.getTime()} end
+          `),
+        );
+      } else {
+        statements.push(
+          db
+            .insert(emailSuppressions)
+            .values({
+              createdAt: occurredAt,
+              email: suppression.email,
+              orgId: input.orgId,
+              reason: suppression.reason,
+              updatedAt: occurredAt,
+            })
+            .onConflictDoUpdate({
+              set: {
+                reason: sql`case when ${emailSuppressions.reason} = 'complained' then 'complained' else ${suppression.reason} end`,
+                updatedAt: sql`case when ${emailSuppressions.reason} = 'complained' and ${suppression.reason} != 'complained' then ${emailSuppressions.updatedAt} else ${occurredAt.getTime()} end`,
+              },
+              target: [emailSuppressions.orgId, emailSuppressions.email],
+            }),
+        );
+      }
     }
 
-    statements.push(
-      db.insert(providerEventIngestions).values({
-        createdAt: receivedAt,
-        eventId: event.eventId,
-        messageId: message.id,
-        orgId: input.orgId,
-        payloadSha256,
-        provider: input.provider,
-        providerEventId,
-        suppressionCount: suppressions.length,
-      }),
-    );
+    if (actorGuard) {
+      statements.push(
+        db.run(sql`
+          insert into ${providerEventIngestions}
+            (id, org_id, provider, provider_event_id, message_id, event_id, payload_sha256, suppression_count, created_at)
+          select ${crypto.randomUUID()}, ${input.orgId}, ${input.provider},
+            ${providerEventId}, ${message.id}, ${event.eventId},
+            ${payloadSha256}, ${suppressions.length}, ${receivedAt.getTime()}
+          from (select 1)
+          where ${actorGuard}
+        `),
+      );
+    } else {
+      statements.push(
+        db.insert(providerEventIngestions).values({
+          createdAt: receivedAt,
+          eventId: event.eventId,
+          messageId: message.id,
+          orgId: input.orgId,
+          payloadSha256,
+          provider: input.provider,
+          providerEventId,
+          suppressionCount: suppressions.length,
+        }),
+      );
+    }
     const createdResult: OutboundProviderEventIngestionResult = {
       createdAt: receivedAt,
       eventId: event.eventId,
@@ -410,7 +477,16 @@ async function ingestMapped(
     results.push(createdResult);
   }
   if (statements.length > 0) {
-    await db.batch(statements as [BatchStatement, ...BatchStatement[]]);
+    if (input.actorUserId) {
+      const writeResults = await db.batch([
+        membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+        ...statements,
+      ] as [BatchStatement, ...BatchStatement[]]);
+      const [writeMembership] = writeResults[0] as Array<{ role: string }>;
+      assertActorRole(writeMembership);
+    } else {
+      await db.batch(statements as [BatchStatement, ...BatchStatement[]]);
+    }
     requestEventWebhookJobs(newEventIds);
   }
   return results;

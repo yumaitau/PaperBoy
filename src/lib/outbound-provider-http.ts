@@ -182,6 +182,7 @@ export async function handleGetOutboundProvidersRequest(
   const authenticated = await principal(request, dependencies);
   if (authenticated instanceof Response) return authenticated;
   try {
+    requireKeyScope(authenticated.scopes, "outboundProviders.read");
     return json(
       serializeOutboundProviderSettings(
         await dependencies.services.get(authenticated),

@@ -179,4 +179,38 @@ test("SNS parser rejects newline smuggling in single-line envelope fields and no
       error instanceof AwsSnsVerificationError &&
       error.code === "INVALID_MESSAGE",
   );
+  // Loose non-ISO timestamps are rejected.
+  for (const timestamp of ["2026", "Jan 1 2026", "2026-08-24 01:02:03Z"]) {
+    assert.throws(
+      () => parseAwsSnsEnvelope({ ...payload, Timestamp: timestamp }),
+      (error) =>
+        error instanceof AwsSnsVerificationError &&
+        error.code === "INVALID_MESSAGE",
+    );
+  }
+});
+
+test("SNS verification rejects certificates whose validFrom date is in the future", async () => {
+  // Self-signed Ed25519 certificate valid 2035-01-01 .. 2036-01-01 (private key discarded).
+  const futureCert =
+    "-----BEGIN CERTIFICATE-----\n" +
+    "MIIBHzCB0qADAgECAhR5AN30BXPtGEI2y5e7hTIWqVF7LDAFBgMrZXAwFjEUMBIG\n" +
+    "A1UEAwwLZnV0dXJlLXRlc3QwHhcNMzUwMTAxMDAwMDAwWhcNMzYwMTAxMDAwMDAw\n" +
+    "WjAWMRQwEgYDVQQDDAtmdXR1cmUtdGVzdDAqMAUGAytlcAMhAFpL42Et+P0wd3B/\n" +
+    "Nd8RJug/4NuKJW0cymA6KrhT8WxUozIwMDAdBgNVHQ4EFgQUAlzNoVboe5a4LPu6\n" +
+    "YLNn4AUzLakwDwYDVR0TAQH/BAUwAwEB/zAFBgMrZXADQQCQVmKCUUDk41J6HRi3\n" +
+    "2owU68vJDZ/atVPEcn5iigRHERww8EofSoW/UhTcSyTfyg2uJcCLQfzc5VLKDzRl\n" +
+    "+BAB\n" +
+    "-----END CERTIFICATE-----\n";
+  await assert.rejects(
+    () =>
+      verifyAwsSnsEnvelope({
+        expectedTopicArn: payload.TopicArn,
+        fetcher: async () => new Response(futureCert),
+        payload,
+      }),
+    (error) =>
+      error instanceof AwsSnsVerificationError &&
+      error.code === "CERTIFICATE_UNAVAILABLE",
+  );
 });

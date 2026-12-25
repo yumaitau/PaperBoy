@@ -1,17 +1,22 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
-import { asc, count, eq } from "drizzle-orm";
+import { and, asc, count, eq } from "drizzle-orm";
 import { installTestDatabase, type LocalDatabase } from "../src/db/local";
 import {
   emailSuppressions,
   events,
   messages,
+  orgMembers,
   providerEventIngestions,
+  webhookDeliveries,
+  webhookEndpoints,
 } from "../src/db/schema";
+import { AuthorizationError } from "../src/lib/authorization";
 import {
   ingestOutboundProviderEvent,
   OutboundProviderEventError,
 } from "../src/lib/outbound-provider-events";
+import { interleaveBeforeNextBatch } from "./d1-test-helpers";
 import { seedMember, seedOrg } from "./helpers/d1-seed";
 
 let local: LocalDatabase;
@@ -276,4 +281,57 @@ test("SES event ingestion batches lookups and correlates by providerMessageId al
   } finally {
     (db as { batch: unknown }).batch = originalBatch;
   }
+});
+
+test("ingestOutboundProviderEvent fails closed on concurrent actor demotion before write batch", async () => {
+  const { db } = local;
+  const orgId = await seedOrg(db, "SES demotion race");
+  const userId = await seedMember(db, [orgId]);
+  const messageId = crypto.randomUUID();
+  const receivedAt = new Date("2026-08-24T01:06:00.000Z");
+  await db.insert(webhookEndpoints).values({
+    encryptedSecret: "integration-only-secret-placeholder-32",
+    orgId,
+    url: "https://hooks.example.com/ses",
+  });
+  await db.insert(messages).values({
+    deliveryMode: "live",
+    environment: "live",
+    from: "news@example.com",
+    id: messageId,
+    orgId,
+    outboundProvider: "aws-ses",
+    providerMessageId: "010001-ses-message-fixture",
+    sentAt: receivedAt,
+    status: "sent",
+    subject: "Demotion race",
+    textBody: "Body",
+    to: ["reader@example.net"],
+  });
+
+  const payload = await fixture("aws-ses-sns-bounce", messageId);
+  const race = interleaveBeforeNextBatch(local, async () => {
+    await db
+      .update(orgMembers)
+      .set({ role: "member" })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, userId)));
+  });
+  try {
+    await expect(
+      ingestOutboundProviderEvent({
+        actorUserId: userId,
+        now: receivedAt,
+        orgId,
+        payload,
+        provider: "aws-ses",
+      }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+  } finally {
+    race.restore();
+  }
+  expect(race.fired()).toBe(true);
+  expect(await db.select().from(events)).toHaveLength(0);
+  expect(await db.select().from(emailSuppressions)).toHaveLength(0);
+  expect(await db.select().from(providerEventIngestions)).toHaveLength(0);
+  expect(await db.select().from(webhookDeliveries)).toHaveLength(0);
 });

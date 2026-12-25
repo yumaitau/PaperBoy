@@ -71,6 +71,9 @@ function requiredLine(
     : null;
 }
 
+const AWS_SNS_TIMESTAMP_PATTERN =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+
 export function parseAwsSnsEnvelope(payload: unknown): AwsSnsEnvelope {
   if (!isRecord(payload)) {
     throw new AwsSnsVerificationError("INVALID_MESSAGE");
@@ -91,6 +94,7 @@ export function parseAwsSnsEnvelope(payload: unknown): AwsSnsEnvelope {
     !messageId ||
     !topicArn ||
     !timestamp ||
+    !AWS_SNS_TIMESTAMP_PATTERN.test(timestamp) ||
     (signatureVersion !== "1" && signatureVersion !== "2") ||
     !signature ||
     signature.length % 4 !== 0 ||
@@ -256,6 +260,8 @@ async function certificate(
   if (useCache) {
     const cached = certificateCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
+      certificateCache.delete(cacheKey);
+      certificateCache.set(cacheKey, cached);
       return cached.cert;
     }
     if (cached) {
@@ -289,8 +295,14 @@ async function certificate(
     throw new AwsSnsVerificationError("CERTIFICATE_UNAVAILABLE");
   }
   const nowMs = Date.now();
+  const validFromMs = parsed.validFromDate.getTime();
   const validToMs = parsed.validToDate.getTime();
-  if (!Number.isFinite(validToMs) || validToMs <= nowMs) {
+  if (
+    !Number.isFinite(validFromMs) ||
+    validFromMs > nowMs ||
+    !Number.isFinite(validToMs) ||
+    validToMs <= nowMs
+  ) {
     throw new AwsSnsVerificationError("CERTIFICATE_UNAVAILABLE");
   }
   if (useCache) {

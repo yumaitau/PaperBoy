@@ -257,6 +257,6 @@ test("multi-recipient DSN feedback ingests in constant D1 SELECT count", async (
 
   expect(ingested).toHaveLength(4);
   expect(ingested.every((item) => !item.replayed && item.suppressed)).toBe(true);
-  // 1 orgMembers lookup + 1 messages lookup + 1 feedbackIngestions lookup regardless of recipient count.
-  expect(selectCount).toBe(3);
+  // 1 upfront orgMembers check + 1 messages lookup + 1 feedbackIngestions lookup + 1 write-batch TOCTOU membership check regardless of recipient count.
+  expect(selectCount).toBe(4);
 });

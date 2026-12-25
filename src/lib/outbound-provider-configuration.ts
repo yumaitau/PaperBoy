@@ -1,4 +1,8 @@
-import { smtpTransportOptions } from "@/lib/smtp-adapter";
+import { normalizeSendingDomain } from "@/lib/domain-core";
+import {
+  configuredBounceAddress,
+  smtpTransportOptions,
+} from "@/lib/smtp-adapter";
 import {
   isWorkersRuntime,
   workerEmailBinding,
@@ -69,8 +73,7 @@ export function cloudflareEmailSenderDomains(
 ): string[] {
   const seen = new Set<string>();
   for (const part of (environment.PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS ?? "").split(",")) {
-    if (/[\u0000-\u001f\u007f]/.test(part)) continue;
-    const normalized = part.trim().toLowerCase();
+    const normalized = normalizeSendingDomain(part);
     if (normalized) seen.add(normalized);
   }
   return [...seen];
@@ -516,6 +519,9 @@ export function providerRuntimeStatus(input: {
 
   try {
     const options = smtpTransportOptions(configuration.environment);
+    if (input.provider === "smtp") {
+      configuredBounceAddress(configuration.environment);
+    }
     if (
       input.provider === "cloudflare-email" &&
       (options.host?.toLowerCase() !== "smtp.mx.cloudflare.net" ||

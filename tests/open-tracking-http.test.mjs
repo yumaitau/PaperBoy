@@ -97,6 +97,12 @@ test("open-tracking REST returns explicit auth, validation, and configuration er
     assert.equal(response.status, status);
     assert.equal((await response.json()).error.code, code);
   }
+  const missingReadScope = await handleGetOpenTrackingRequest(request(), {
+    authenticate: async () => ({ ...principal, scopes: ["messages.read"] }),
+    services: { get: async () => settings, update: async () => settings },
+  });
+  assert.equal(missingReadScope.status, 403);
+  assert.equal((await missingReadScope.json()).error.code, "forbidden");
 });
 
 test("tracking pixel response is identical and uncacheable for valid and invalid hits", async () => {

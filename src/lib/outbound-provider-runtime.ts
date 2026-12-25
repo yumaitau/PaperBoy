@@ -151,6 +151,18 @@ export function createEnvironmentOutboundRouter(input: {
               retryable: false,
             });
           }
+          if (error instanceof Error && error.name === "SmtpConfigurationError") {
+            throw new OutboundDeliveryError({
+              code: "provider_configuration_error",
+              reason: providerConfigurationErrorMessage(
+                new OutboundProviderConfigurationError(
+                  "CONFIGURATION_INVALID",
+                  message.provider,
+                ),
+              ),
+              retryable: false,
+            });
+          }
           throw error;
         }
         if (adapters.size >= maxCached) {

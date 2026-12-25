@@ -6,6 +6,7 @@ import {
   type AttachmentStore,
 } from "@/lib/attachment-storage";
 import {
+  apiKeys,
   domains,
   orgMembers,
   orgs,
@@ -19,6 +20,7 @@ import {
   AuthorizationError,
   isOrgRole,
   requirePermission,
+  rolesWithPermission,
   type OrgPermission,
 } from "@/lib/authorization";
 import { DomainError } from "@/lib/domain-core";
@@ -34,6 +36,8 @@ import {
 import { requestPendingWebhook } from "@/lib/job-queue";
 import { isPostgresErrorCode } from "@/lib/postgres-errors";
 import { receivedEmailWebhookBody } from "@/lib/webhook-core";
+
+const INBOUND_INGEST_ROLES = rolesWithPermission("feedback.ingest");
 
 /** Received-mail API calls act for the key's creator, like every other key route. */
 export async function requireInboundActor(
@@ -267,6 +271,7 @@ export async function receiveInboundEmail(input: {
   envelopeRecipients?: string[];
   payload: unknown;
   principal: Pick<ApiKeyPrincipal, "environment" | "orgId"> & {
+    actorUserId?: string | null;
     apiKeyId?: string | null;
   };
 }): Promise<ReceivedEmailRecord | DiscardedInboundEmail> {
@@ -347,46 +352,164 @@ export async function receiveInboundEmail(input: {
       text: email.text,
       to: email.to,
     };
-    const batchResults = await db.batch([
-      db.insert(receivedEmails).values({
-        apiKeyId: input.principal.apiKeyId ?? null,
-        domainId: domain.domainId,
-        environment: input.principal.environment,
-        from: email.from,
-        html: email.html,
-        id: receivedEmailId,
-        orgId: input.principal.orgId,
-        rfc822MessageId: email.rfc822MessageId,
-        contentSha256: email.contentSha256,
-        subject: email.subject,
-        textBody: email.text,
-        to: email.to,
-        cc: email.cc,
-        bcc: email.bcc,
-        createdAt,
-        updatedAt: createdAt,
-      }),
-      ...preparedAttachments.map(
-        ({ attachment, attachmentId, position, storageKey }) =>
-          db.insert(receivedEmailAttachments).values({
-            byteSize: attachment.size,
-            contentId: attachment.contentId,
-            contentSha256: attachment.contentSha256,
-            contentType: attachment.contentType,
-            createdAt,
-            filename: attachment.filename,
-            id: attachmentId,
-            position,
-            receivedEmailId,
-            storageKey,
-          }),
-      ),
+    const hasActorContext = input.principal.actorUserId !== undefined;
+    const actorUserId = input.principal.actorUserId ?? null;
+    const apiKeyId = input.principal.apiKeyId ?? null;
+    const actorGuard = hasActorContext
+      ? actorUserId
+        ? and(
+            sql`exists (select 1 from ${orgMembers}
+              where ${orgMembers.orgId} = ${input.principal.orgId}
+                and ${orgMembers.userId} = ${actorUserId}
+                and ${inArray(orgMembers.role, INBOUND_INGEST_ROLES)})`,
+            apiKeyId
+              ? sql`exists (select 1 from ${apiKeys}
+                  where ${apiKeys.id} = ${apiKeyId}
+                    and ${apiKeys.orgId} = ${input.principal.orgId}
+                    and ${apiKeys.revokedAt} is null
+                    and ${apiKeys.deletedAt} is null
+                    and (${apiKeys.expiresAt} is null or ${apiKeys.expiresAt} > ${createdAt.getTime()}))`
+              : undefined,
+          )
+        : sql`0`
+      : undefined;
+    const receivedEmailExists = sql`exists (select 1 from ${receivedEmails} where ${receivedEmails.id} = ${receivedEmailId})`;
+    const writeStatements: BatchStatement[] = [];
+    if (hasActorContext && actorUserId) {
+      writeStatements.push(
+        db
+          .select({ role: orgMembers.role })
+          .from(orgMembers)
+          .where(
+            and(
+              eq(orgMembers.orgId, input.principal.orgId),
+              eq(orgMembers.userId, actorUserId),
+            ),
+          )
+          .limit(1),
+      );
+      if (apiKeyId) {
+        writeStatements.push(
+          db
+            .select({
+              deletedAt: apiKeys.deletedAt,
+              expiresAt: apiKeys.expiresAt,
+              revokedAt: apiKeys.revokedAt,
+            })
+            .from(apiKeys)
+            .where(
+              and(
+                eq(apiKeys.id, apiKeyId),
+                eq(apiKeys.orgId, input.principal.orgId),
+              ),
+            )
+            .limit(1),
+        );
+      }
+    }
+    if (actorGuard) {
+      writeStatements.push(
+        db.run(sql`
+          insert into ${receivedEmails}
+            (id, org_id, domain_id, api_key_id, environment, "from", "to", cc, bcc,
+             subject, html, text, rfc822_message_id, content_sha256, created_at, updated_at)
+          select ${receivedEmailId}, ${input.principal.orgId}, ${domain.domainId},
+            ${apiKeyId}, ${input.principal.environment}, ${email.from},
+            ${JSON.stringify(email.to)}, ${JSON.stringify(email.cc)}, ${JSON.stringify(email.bcc)},
+            ${email.subject}, ${email.html}, ${email.text},
+            ${email.rfc822MessageId}, ${email.contentSha256},
+            ${createdAt.getTime()}, ${createdAt.getTime()}
+          from (select 1)
+          where ${actorGuard}
+        `),
+        ...preparedAttachments.map(
+          ({ attachment, attachmentId, position, storageKey }) =>
+            db.run(sql`
+              insert into ${receivedEmailAttachments}
+                (id, received_email_id, position, filename, content_type, content_id,
+                 byte_size, content_sha256, storage_key, created_at)
+              select ${attachmentId}, ${receivedEmailId}, ${position},
+                ${attachment.filename}, ${attachment.contentType}, ${attachment.contentId},
+                ${attachment.size}, ${attachment.contentSha256}, ${storageKey},
+                ${createdAt.getTime()}
+              from (select 1)
+              where ${receivedEmailExists}
+            `),
+        ),
+      );
+    } else {
+      writeStatements.push(
+        db.insert(receivedEmails).values({
+          apiKeyId,
+          domainId: domain.domainId,
+          environment: input.principal.environment,
+          from: email.from,
+          html: email.html,
+          id: receivedEmailId,
+          orgId: input.principal.orgId,
+          rfc822MessageId: email.rfc822MessageId,
+          contentSha256: email.contentSha256,
+          subject: email.subject,
+          textBody: email.text,
+          to: email.to,
+          cc: email.cc,
+          bcc: email.bcc,
+          createdAt,
+          updatedAt: createdAt,
+        }),
+        ...preparedAttachments.map(
+          ({ attachment, attachmentId, position, storageKey }) =>
+            db.insert(receivedEmailAttachments).values({
+              byteSize: attachment.size,
+              contentId: attachment.contentId,
+              contentSha256: attachment.contentSha256,
+              contentType: attachment.contentType,
+              createdAt,
+              filename: attachment.filename,
+              id: attachmentId,
+              position,
+              receivedEmailId,
+              storageKey,
+            }),
+        ),
+      );
+    }
+    writeStatements.push(
       receivedEmailWebhookStatement({ email: record, orgId: input.principal.orgId }),
       db
         .select({ id: webhookDeliveries.id })
         .from(webhookDeliveries)
         .where(eq(webhookDeliveries.receivedEmailId, receivedEmailId)),
-    ]);
+    );
+    const batchResults = await db.batch(
+      writeStatements as [BatchStatement, ...BatchStatement[]],
+    );
+
+    if (hasActorContext) {
+      if (!actorUserId) {
+        throw new AuthorizationError("feedback.ingest");
+      }
+      const [writeMembership] = batchResults[0] as Array<{ role: string }>;
+      if (!writeMembership || !isOrgRole(writeMembership.role)) {
+        throw new AuthorizationError("feedback.ingest");
+      }
+      requirePermission(writeMembership.role, "feedback.ingest");
+      if (apiKeyId) {
+        const [key] = batchResults[1] as Array<{
+          deletedAt: Date | null;
+          expiresAt: Date | null;
+          revokedAt: Date | null;
+        }>;
+        if (
+          !key ||
+          key.revokedAt !== null ||
+          key.deletedAt !== null ||
+          (key.expiresAt !== null && key.expiresAt <= createdAt)
+        ) {
+          throw new AuthorizationError("feedback.ingest");
+        }
+      }
+    }
 
     const deliveries = batchResults[batchResults.length - 1] as Array<{
       id: string;

@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import {
   installTestDatabase,
   openLocalDatabase,
@@ -18,11 +18,14 @@ import {
   events,
   feedbackIngestions,
   messages,
+  orgMembers,
   webhookDeliveries,
 } from "../src/db/schema";
 import { generateApiKey } from "../src/lib/api-key-crypto";
+import { AuthorizationError } from "../src/lib/authorization";
 import { ingestFeedbackReport } from "../src/lib/feedback";
 import { configureWebhookEndpoint } from "../src/lib/webhooks";
+import { interleaveBeforeNextBatch } from "./d1-test-helpers";
 import { seedMember, seedOrg } from "./helpers/d1-seed";
 import type { Database } from "../src/db/index";
 
@@ -257,3 +260,39 @@ test("the Postfix pipe CLI ingests into a local SQLite database", async () => {
     await rm(directory, { force: true, recursive: true });
   }
 }, 30_000);
+
+test("ingestFeedbackReport fails closed on concurrent actor demotion before write batch", async () => {
+  const { db } = local;
+  const { orgId, userId } = await seedFeedbackTenant(db);
+  await configureWebhookEndpoint({
+    actorUserId: userId,
+    encryptionKey: Buffer.alloc(32, 12),
+    orgId,
+    payload: { url: "https://hooks.example.com/feedback-race" },
+  });
+
+  const raw = await fixture("hard-bounce");
+  const race = interleaveBeforeNextBatch(local, async () => {
+    await db
+      .update(orgMembers)
+      .set({ role: "member" })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, userId)));
+  });
+  try {
+    await expect(
+      ingestFeedbackReport({
+        actorUserId: userId,
+        now: new Date("2026-08-24T02:20:00.000Z"),
+        orgId,
+        raw,
+      }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+  } finally {
+    race.restore();
+  }
+  expect(race.fired()).toBe(true);
+  expect(await db.select().from(events)).toHaveLength(0);
+  expect(await db.select().from(emailSuppressions)).toHaveLength(0);
+  expect(await db.select().from(feedbackIngestions)).toHaveLength(0);
+  expect(await db.select().from(webhookDeliveries)).toHaveLength(0);
+});
