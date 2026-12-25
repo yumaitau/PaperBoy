@@ -1,6 +1,7 @@
 export const DEFAULT_TIME_ZONE = "Australia/Sydney";
 
 const calendarFormatters = new Map<string, Intl.DateTimeFormat>();
+const dateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
 const localDateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
 const canonicalTimeZones = new Set([
   ...Intl.supportedValuesOf("timeZone"),
@@ -166,15 +167,21 @@ export function formatDateTime(
   value: Date | number | string,
   timeZone: string,
 ): string {
-  return new Intl.DateTimeFormat("en-AU", {
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    month: "short",
-    timeZone: normalizeTimeZone(timeZone),
-    timeZoneName: "short",
-    year: "numeric",
-  }).format(new Date(value));
+  const zone = normalizeTimeZone(timeZone);
+  let formatter = dateTimeFormatters.get(zone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-AU", {
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      month: "short",
+      timeZone: zone,
+      timeZoneName: "short",
+      year: "numeric",
+    });
+    dateTimeFormatters.set(zone, formatter);
+  }
+  return formatter.format(new Date(value));
 }
 
 export function protocolTimestamp(value: Date | number | string): string {

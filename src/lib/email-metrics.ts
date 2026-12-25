@@ -55,6 +55,20 @@ export type EmailMetricsResult = {
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+const ISO_DATE_ONLY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+const ISO_DATETIME_PATTERN =
+  /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-](\d{2}):(\d{2}))$/i;
+
+function isRealCalendarDate(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const check = new Date(Date.UTC(year, month - 1, day));
+  return (
+    check.getUTCFullYear() === year &&
+    check.getUTCMonth() === month - 1 &&
+    check.getUTCDate() === day
+  );
+}
+
 function parseDate(value: unknown, field: string): Date | null {
   if (value === undefined || value === null || value === "") return null;
   if (typeof value !== "string") {
@@ -63,7 +77,50 @@ function parseDate(value: unknown, field: string): Date | null {
     ]);
   }
 
-  const date = new Date(value);
+  const trimmed = value.trim();
+  const dateOnly = ISO_DATE_ONLY_PATTERN.exec(trimmed);
+  if (dateOnly) {
+    const year = Number(dateOnly[1]);
+    const month = Number(dateOnly[2]);
+    const day = Number(dateOnly[3]);
+    if (!isRealCalendarDate(year, month, day)) {
+      throw new EmailMetricsError("VALIDATION_ERROR", [
+        { field, message: "Use a valid ISO 8601 calendar date." },
+      ]);
+    }
+    return new Date(Date.UTC(year, month - 1, day));
+  }
+
+  const dateTime = ISO_DATETIME_PATTERN.exec(trimmed);
+  if (!dateTime) {
+    throw new EmailMetricsError("VALIDATION_ERROR", [
+      { field, message: "Use an ISO 8601 date or datetime." },
+    ]);
+  }
+
+  const year = Number(dateTime[1]);
+  const month = Number(dateTime[2]);
+  const day = Number(dateTime[3]);
+  const hour = Number(dateTime[4]);
+  const minute = Number(dateTime[5]);
+  const second = dateTime[6] === undefined ? 0 : Number(dateTime[6]);
+  const offsetHour = dateTime[9] === undefined ? 0 : Number(dateTime[9]);
+  const offsetMinute = dateTime[10] === undefined ? 0 : Number(dateTime[10]);
+
+  if (
+    !isRealCalendarDate(year, month, day) ||
+    hour > 23 ||
+    minute > 59 ||
+    second > 59 ||
+    offsetHour > 23 ||
+    offsetMinute > 59
+  ) {
+    throw new EmailMetricsError("VALIDATION_ERROR", [
+      { field, message: "Use a valid ISO 8601 date or datetime." },
+    ]);
+  }
+
+  const date = new Date(trimmed);
   if (Number.isNaN(date.getTime())) {
     throw new EmailMetricsError("VALIDATION_ERROR", [
       { field, message: "Use an ISO 8601 date or datetime." },
@@ -194,7 +251,12 @@ export function parseMetricsQuery(value: {
       ? "UTC"
       : value.timezone;
 
-  if (typeof timezone !== "string") {
+  if (
+    typeof timezone !== "string" ||
+    timezone.length > 100 ||
+    timezone !== timezone.trim() ||
+    /[\u0000-\u001f\u007f]/.test(timezone)
+  ) {
     throw new EmailMetricsError("VALIDATION_ERROR", [
       { field: "timezone", message: "Use an IANA timezone name." },
     ]);
@@ -436,10 +498,18 @@ type MergedMetricGroup = {
   sortKeys: Array<number | string | null>;
 };
 
+const zonedPartsFormatters = new Map<string, Intl.DateTimeFormat>();
+const MAX_ZONED_FORMATTERS = 500;
+
 /** Wall-clock parts of an instant in a time zone. */
 function zonedParts(instant: number, timeZone: string) {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", {
+  let formatter = zonedPartsFormatters.get(timeZone);
+  if (!formatter) {
+    if (zonedPartsFormatters.size >= MAX_ZONED_FORMATTERS) {
+      const oldest = zonedPartsFormatters.keys().next().value;
+      if (oldest !== undefined) zonedPartsFormatters.delete(oldest);
+    }
+    formatter = new Intl.DateTimeFormat("en-US", {
       day: "numeric",
       hour: "numeric",
       hourCycle: "h23",
@@ -448,7 +518,11 @@ function zonedParts(instant: number, timeZone: string) {
       second: "numeric",
       timeZone,
       year: "numeric",
-    })
+    });
+    zonedPartsFormatters.set(timeZone, formatter);
+  }
+  const parts = Object.fromEntries(
+    formatter
       .formatToParts(new Date(instant))
       .filter((part) => part.type !== "literal")
       .map((part) => [part.type, Number(part.value)]),

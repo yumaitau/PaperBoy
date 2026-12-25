@@ -15,6 +15,8 @@ test("dashboard range accepts presets and all time", () => {
   assert.equal(parseDashboardRange("all"), "all");
   assert.equal(parseDashboardRange("90"), 7);
   assert.equal(parseDashboardRange("forever"), 7);
+  assert.equal(parseDashboardRange(" 14 "), 7);
+  assert.equal(parseDashboardRange(["14"]), 7);
 });
 
 test("all-time label does not invent a calendar window", () => {

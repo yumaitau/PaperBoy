@@ -68,3 +68,14 @@ test("browser preview injects CSP into the real head and ignores comments, attri
     /<html lang="en" data-x=">"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy"[^>]+><meta name="referrer" content="no-referrer"><\/head><script>alert\(1\)<\/script>/,
   );
 });
+
+test("browser preview blocks base/form hijacking in CSP and strips meta refresh tags", () => {
+  const document = templateBrowserPreviewDocument(
+    '<!DOCTYPE html><html><head><meta http-equiv="refresh" content="0;url=https://evil.test"><meta http-equiv=Refresh content="1;url=/app"></head><body><p>Safe</p></body></html>',
+  );
+
+  assert.match(document, /base-uri 'none'/);
+  assert.match(document, /form-action 'none'/);
+  assert.doesNotMatch(document, /http-equiv\s*=\s*["']?\s*refresh/i);
+  assert.match(document, /<p>Safe<\/p>/);
+});

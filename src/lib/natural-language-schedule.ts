@@ -8,35 +8,50 @@ export type NaturalLanguageScheduleResult =
 const WEEKDAY_PATTERN =
   /\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i;
 
+const scheduleLabelFormatters = new Map<string, Intl.DateTimeFormat>();
+const scheduleInputFormatters = new Map<string, Intl.DateTimeFormat>();
+
 export function formatNaturalLanguageSchedule(
   value: Date | string,
   timeZone: string,
 ): string {
-  return new Intl.DateTimeFormat("en-AU", {
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    month: "long",
-    timeZone: normalizeTimeZone(timeZone),
-    timeZoneName: "short",
-    weekday: "long",
-    year: "numeric",
-  }).format(new Date(value));
+  const zone = normalizeTimeZone(timeZone);
+  let formatter = scheduleLabelFormatters.get(zone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-AU", {
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      month: "long",
+      timeZone: zone,
+      timeZoneName: "short",
+      weekday: "long",
+      year: "numeric",
+    });
+    scheduleLabelFormatters.set(zone, formatter);
+  }
+  return formatter.format(new Date(value));
 }
 
 export function naturalLanguageScheduleInput(
   value: Date | string,
   timeZone: string,
 ): string {
-  return new Intl.DateTimeFormat("en-AU", {
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    month: "long",
-    timeZone: normalizeTimeZone(timeZone),
-    weekday: "long",
-    year: "numeric",
-  }).format(new Date(value));
+  const zone = normalizeTimeZone(timeZone);
+  let formatter = scheduleInputFormatters.get(zone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-AU", {
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      month: "long",
+      timeZone: zone,
+      weekday: "long",
+      year: "numeric",
+    });
+    scheduleInputFormatters.set(zone, formatter);
+  }
+  return formatter.format(new Date(value));
 }
 
 /**
@@ -105,6 +120,24 @@ export function parseNaturalLanguageSchedule(
     return {
       date: null,
       error: "Type one unambiguous future date and time.",
+      label: null,
+    };
+  }
+  const calendarCheck = new Date(
+    Date.UTC(localParts.year, localParts.month - 1, localParts.day),
+  );
+  if (
+    calendarCheck.getUTCFullYear() !== localParts.year ||
+    calendarCheck.getUTCMonth() !== localParts.month - 1 ||
+    calendarCheck.getUTCDate() !== localParts.day ||
+    localParts.hour < 0 ||
+    localParts.hour > 23 ||
+    localParts.minute < 0 ||
+    localParts.minute > 59
+  ) {
+    return {
+      date: null,
+      error: "Type a real calendar date and time.",
       label: null,
     };
   }

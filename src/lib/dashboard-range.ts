@@ -24,8 +24,15 @@ export function isDashboardRangeDays(value: unknown): value is DashboardRangeDay
   return DASHBOARD_RANGE_PRESETS.includes(value as DashboardRangeDays);
 }
 
-export function parseDashboardRange(value: string | undefined): DashboardRange {
+const localDateKeyFormatters = new Map<string, Intl.DateTimeFormat>();
+const displayDateFormatters = new Map<string, Intl.DateTimeFormat>();
+const displayMonthFormatters = new Map<string, Intl.DateTimeFormat>();
+const rangeLabelFormatters = new Map<string, Intl.DateTimeFormat>();
+
+export function parseDashboardRange(value: unknown): DashboardRange {
+  if (typeof value !== "string") return 7;
   if (value === DASHBOARD_RANGE_ALL) return DASHBOARD_RANGE_ALL;
+  if (!/^\d+$/.test(value)) return 7;
   const parsed = Number(value);
   return isDashboardRangeDays(parsed) ? parsed : 7;
 }
@@ -35,15 +42,21 @@ export function dashboardRangeParam(range: DashboardRange): string {
 }
 
 export function localDateKey(value: Date, timeZone: string): string {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-CA", {
+  const zone = normalizeTimeZone(timeZone);
+  let formatter = localDateKeyFormatters.get(zone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-CA", {
       calendar: "iso8601",
       day: "2-digit",
       month: "2-digit",
       numberingSystem: "latn",
-      timeZone,
+      timeZone: zone,
       year: "numeric",
-    })
+    });
+    localDateKeyFormatters.set(zone, formatter);
+  }
+  const parts = Object.fromEntries(
+    formatter
       .formatToParts(value)
       .filter((part) => part.type !== "literal")
       .map((part) => [part.type, part.value]),
@@ -82,19 +95,31 @@ export function rangeBoundary(value: string, timeZone: string): Date {
 }
 
 export function displayDate(dateKey: string, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-AU", {
-    day: "numeric",
-    month: "short",
-    timeZone,
-  }).format(rangeBoundary(dateKey, timeZone));
+  const zone = normalizeTimeZone(timeZone);
+  let formatter = displayDateFormatters.get(zone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-AU", {
+      day: "numeric",
+      month: "short",
+      timeZone: zone,
+    });
+    displayDateFormatters.set(zone, formatter);
+  }
+  return formatter.format(rangeBoundary(dateKey, zone));
 }
 
 export function displayMonth(monthKey: string, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-AU", {
-    month: "short",
-    timeZone,
-    year: "numeric",
-  }).format(rangeBoundary(`${monthKey}-01`, timeZone));
+  const zone = normalizeTimeZone(timeZone);
+  let formatter = displayMonthFormatters.get(zone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-AU", {
+      month: "short",
+      timeZone: zone,
+      year: "numeric",
+    });
+    displayMonthFormatters.set(zone, formatter);
+  }
+  return formatter.format(rangeBoundary(`${monthKey}-01`, zone));
 }
 
 export function daySpan(startKey: string, endKey: string): number {
@@ -193,24 +218,24 @@ export function dashboardRangeLabel(input: {
   const startKey = shiftDateKey(endKey, -(input.range - 1));
   const start = rangeBoundary(startKey, timeZone);
   const end = rangeBoundary(endKey, timeZone);
-  const startParts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-AU", {
+  let formatter = rangeLabelFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-AU", {
       day: "numeric",
       month: "short",
       timeZone,
       year: "numeric",
-    })
+    });
+    rangeLabelFormatters.set(timeZone, formatter);
+  }
+  const startParts = Object.fromEntries(
+    formatter
       .formatToParts(start)
       .filter((part) => part.type !== "literal")
       .map((part) => [part.type, part.value]),
   );
   const endParts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-AU", {
-      day: "numeric",
-      month: "short",
-      timeZone,
-      year: "numeric",
-    })
+    formatter
       .formatToParts(end)
       .filter((part) => part.type !== "literal")
       .map((part) => [part.type, part.value]),

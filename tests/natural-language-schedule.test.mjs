@@ -103,3 +103,13 @@ test("natural schedule rejects ranges instead of silently choosing their start",
     assert.match(parsed.error ?? "", /one unambiguous future date and time/, text);
   }
 });
+
+test("natural schedule rejects nonexistent calendar dates even with explicit offsets", () => {
+  const parsed = parseNaturalLanguageSchedule(
+    "30 February 2027 10 am UTC",
+    reference,
+    timeZone,
+  );
+  assert.equal(parsed.date, null);
+  assert.ok(parsed.error);
+});

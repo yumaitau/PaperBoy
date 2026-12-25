@@ -28,10 +28,11 @@ export async function GET(
       messageId,
       orgId: organization.id,
     });
+    const safeId = messageId.replace(/[^a-zA-Z0-9_-]/g, "") || "message";
     return new Response(new Uint8Array(content), {
       headers: {
         "Cache-Control": "private, no-store",
-        "Content-Disposition": `attachment; filename="paperboy-${messageId}.eml"`,
+        "Content-Disposition": `attachment; filename="paperboy-${safeId}.eml"`,
         "Content-Type": "message/rfc822",
         "X-Content-Type-Options": "nosniff",
       },

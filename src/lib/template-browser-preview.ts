@@ -6,7 +6,7 @@ const EMPTY_PREVIEW = `
 `;
 
 const PREVIEW_CSP =
-  "default-src 'none'; img-src data: blob: https: http:; style-src 'unsafe-inline' https: http:; font-src data: https: http:";
+  "default-src 'none'; base-uri 'none'; form-action 'none'; img-src data: blob: https: http:; style-src 'unsafe-inline' https: http:; font-src data: https: http:";
 
 const PREVIEW_HEAD = `<meta charset="utf-8">
     <meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}">
@@ -67,12 +67,15 @@ function skipPrologueTrivia(html: string, start: number): number {
   return i;
 }
 
+const OPENING_TAG_PATTERN = /<([a-z][a-z0-9:-]*)(?=[\s/>])/iy;
+
 function readOpeningTag(
   html: string,
   start: number,
 ): { end: number; name: string } | null {
   if (html[start] !== "<") return null;
-  const match = /^<([a-z][a-z0-9:-]*)(?=[\s/>])/i.exec(html.slice(start));
+  OPENING_TAG_PATTERN.lastIndex = start;
+  const match = OPENING_TAG_PATTERN.exec(html);
   if (!match) return null;
   const end = findTagEnd(html, start + 1 + match[1].length);
   if (end === -1) return null;
@@ -133,11 +136,16 @@ function injectPreviewGuards(documentHtml: string): string {
 const OPEN_TRACKING_PIXEL_PATTERN =
   /<img[^>]*\bsrc=["'][^"']*\/o\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/[A-Za-z0-9_-]{43}\.gif["'][^>]*>/gi;
 
+const META_REFRESH_PATTERN =
+  /<meta\b[^>]*\bhttp-equiv\s*=\s*(?:"\s*refresh\s*"|'\s*refresh\s*'|refresh(?=[\s/>]))[^>]*>/gi;
+
 export function templateBrowserPreviewDocument(
   html: string,
   options: { showEmptyState?: boolean } = {},
 ): string {
-  const sanitized = html.replace(OPEN_TRACKING_PIXEL_PATTERN, "");
+  const sanitized = html
+    .replace(OPEN_TRACKING_PIXEL_PATTERN, "")
+    .replace(META_REFRESH_PATTERN, "");
   const content = sanitized.trim() || (options.showEmptyState ? EMPTY_PREVIEW : "");
   if (!content) {
     return wrapFragment("");

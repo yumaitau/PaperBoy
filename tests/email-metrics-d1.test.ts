@@ -275,4 +275,10 @@ test("100-UUID ID filters stay within D1's 100-parameter limit and reject non-st
 
   expect(() => parseMetricsQuery({ email_id: [123] })).toThrow("VALIDATION_ERROR");
   expect(() => parseMetricsQuery({ metrics: [123] })).toThrow("VALIDATION_ERROR");
+  expect(() => parseMetricsQuery({ start_date: "2026-02-30" })).toThrow("VALIDATION_ERROR");
+  expect(() => parseMetricsQuery({ end_date: "2026-02-30T10:00:00Z" })).toThrow("VALIDATION_ERROR");
+  expect(() => parseMetricsQuery({ timezone: " UTC " })).toThrow("VALIDATION_ERROR");
+  expect(parseMetricsQuery({ start_date: "2026-10-01", end_date: "2026-10-02" }).startDate.toISOString()).toBe(
+    "2026-10-01T00:00:00.000Z",
+  );
 });
