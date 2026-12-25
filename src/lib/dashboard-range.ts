@@ -69,7 +69,7 @@ export function shiftDateKey(value: string, days: number): string {
   const [year, month, day] = value.split("-").map(Number);
   const shifted = new Date(Date.UTC(year, month - 1, day + days));
   return [
-    shifted.getUTCFullYear(),
+    String(shifted.getUTCFullYear()).padStart(4, "0"),
     String(shifted.getUTCMonth() + 1).padStart(2, "0"),
     String(shifted.getUTCDate()).padStart(2, "0"),
   ].join("-");
@@ -79,7 +79,7 @@ export function shiftMonthKey(value: string, months: number): string {
   const [year, month] = value.split("-").map(Number);
   const shifted = new Date(Date.UTC(year, month - 1 + months, 1));
   return [
-    shifted.getUTCFullYear(),
+    String(shifted.getUTCFullYear()).padStart(4, "0"),
     String(shifted.getUTCMonth() + 1).padStart(2, "0"),
   ].join("-");
 }
@@ -189,7 +189,7 @@ export function dashboardSeriesPlan(input: {
     };
   }
 
-  if (!input.firstDateKey) {
+  if (!input.firstDateKey || input.firstDateKey > input.today) {
     return { bucket: "day", keys: [input.today] };
   }
 

@@ -104,8 +104,9 @@ export function VisualEmailEditor({ content, label, onChange }: VisualEmailEdito
 
   function handleDrop(event: DragEvent<HTMLDivElement>) {
     const index = event.dataTransfer.getData(blockMimeType);
+    if (!/^\d+$/.test(index)) return;
     const item = defaultSlashCommands[Number(index)];
-    if (!index || !item || !editor) return;
+    if (!item || !editor) return;
     event.preventDefault();
     event.stopPropagation();
     const position = editor.view.posAtCoords({

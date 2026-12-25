@@ -44,7 +44,15 @@ for (const name of ["changePassword", "addPasskey"]) {
     ]);
     const submit = handler(name, {
       authClient: { changePassword: () => request, passkey: { addPasskey: () => request } },
-      begin() { pending = true; },
+      begin() {
+        if (pending) return false;
+        pending = true;
+        return true;
+      },
+      finish() {
+        pending = false;
+      },
+      mountedRef: { current: true },
       setError(message) { assert.fail(message); },
       setIsPending(value) { pending = value; },
       setStatus(value) { status = value; },
@@ -57,6 +65,8 @@ for (const name of ["changePassword", "addPasskey"]) {
     const event = { preventDefault() {}, currentTarget: form };
     const completed = submit(event);
     assert.equal(pending, true);
+    // Re-entrant submission while in flight is ignored.
+    await submit({ preventDefault() {}, currentTarget: form });
     event.currentTarget = null;
     const passkey = { id: "new-passkey", name: "Work laptop" };
     finish({ error: null, data: passkey });
@@ -83,8 +93,14 @@ for (const name of ["changePassword", "addPasskey"]) {
         passkey: { addPasskey: () => Promise.reject(new Error("NotAllowedError")) },
       },
       begin() {
+        if (pending) return false;
         pending = true;
+        return true;
       },
+      finish() {
+        pending = false;
+      },
+      mountedRef: { current: true },
       setError(message) {
         errorMessage = message;
       },
@@ -154,6 +170,8 @@ test("AuthForm and TwoFactorForm reset pending state when authClient throws", as
   ]) {
     let pending = false;
     let errorMessage = null;
+    const pendingRef = { current: false };
+    const mountedRef = { current: true };
     const fn = handlerFromFile(scenario.file, scenario.name, {
       authClient: {
         signIn: {
@@ -172,6 +190,8 @@ test("AuthForm and TwoFactorForm reset pending state when authClient throws", as
       callbackURL: "/app",
       method: "totp",
       mode: "sign-in",
+      mountedRef,
+      pendingRef,
       setError(message) {
         errorMessage = message;
       },
@@ -186,6 +206,62 @@ test("AuthForm and TwoFactorForm reset pending state when authClient throws", as
     });
     await scenario.invoke(fn);
     assert.equal(pending, false, `${scenario.file}:${scenario.name} stuck pending`);
+    assert.equal(pendingRef.current, false);
     assert.ok(errorMessage && errorMessage.length > 0);
   }
+});
+
+test("AuthForm sign-up and TwoFactorForm ignore missing FormData fields instead of sending 'null'", async () => {
+  const captured = [];
+  const signUp = handlerFromFile("../src/components/auth-form.tsx", "handleSubmit", {
+    authClient: {
+      signIn: { email: () => Promise.resolve({ error: { message: "err" } }) },
+      signUp: {
+        email: (payload) => {
+          captured.push(payload);
+          return Promise.resolve({ error: { message: "err" } });
+        },
+      },
+    },
+    browserTimeZone: () => "UTC",
+    callbackURL: "/app",
+    mode: "sign-up",
+    mountedRef: { current: true },
+    pendingRef: { current: false },
+    setError() {},
+    setIsPending() {},
+    FormData: class {
+      get() {
+        return null;
+      }
+    },
+  });
+  await signUp({ preventDefault() {}, currentTarget: {} });
+  assert.equal(captured[0].name, "");
+  assert.equal(captured[0].email, "");
+  assert.equal(captured[0].password, "");
+
+  const verify = handlerFromFile("../src/components/two-factor-form.tsx", "handleSubmit", {
+    authClient: {
+      twoFactor: {
+        verifyTotp: (payload) => {
+          captured.push(payload);
+          return Promise.resolve({ error: { code: "INVALID" } });
+        },
+      },
+    },
+    callbackURL: "/app",
+    method: "totp",
+    mountedRef: { current: true },
+    pendingRef: { current: false },
+    setError() {},
+    setIsPending() {},
+    FormData: class {
+      get() {
+        return null;
+      }
+    },
+  });
+  await verify({ preventDefault() {}, currentTarget: {} });
+  assert.equal(captured[1].code, "");
 });

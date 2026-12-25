@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import { safeAuthCallbackPath } from "@/lib/organization-invite-access";
 import { browserTimeZone } from "@/lib/time";
@@ -49,16 +49,31 @@ export function AuthForm({
   const callbackURL = safeAuthCallbackPath(rawCallbackURL);
   const [error, setError] = useState<string | null>(null);
   const [isPending, setIsPending] = useState(false);
+  const mountedRef = useRef(true);
+  const pendingRef = useRef(false);
   const labels = copy[mode];
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pendingRef.current) return;
+    pendingRef.current = true;
     setError(null);
     setIsPending(true);
 
     const formData = new FormData(event.currentTarget);
-    const email = String(formData.get("email") ?? "").trim();
-    const password = String(formData.get("password") ?? "");
+    const rawEmail = formData.get("email");
+    const rawPassword = formData.get("password");
+    const rawName = formData.get("name");
+    const email = typeof rawEmail === "string" ? rawEmail.trim() : "";
+    const password = typeof rawPassword === "string" ? rawPassword : "";
+    const name = typeof rawName === "string" ? rawName.trim() : "";
 
     try {
       const result =
@@ -68,9 +83,11 @@ export function AuthForm({
               callbackURL,
               email,
               password,
-              name: String(formData.get("name")),
+              name,
               timezone: browserTimeZone(),
             });
+
+      if (!mountedRef.current) return;
 
       if (result.error) {
         setError(
@@ -78,6 +95,7 @@ export function AuthForm({
             ? "Email or password is incorrect."
             : "We could not create that account. Try signing in or use a different email.",
         );
+        pendingRef.current = false;
         setIsPending(false);
         return;
       }
@@ -98,32 +116,42 @@ export function AuthForm({
 
       window.location.replace(callbackURL);
     } catch {
-      setError(
-        mode === "sign-in"
-          ? "Sign-in could not be completed. Check your connection and try again."
-          : "We could not create that account. Check your connection and try again.",
-      );
-      setIsPending(false);
+      pendingRef.current = false;
+      if (mountedRef.current) {
+        setError(
+          mode === "sign-in"
+            ? "Sign-in could not be completed. Check your connection and try again."
+            : "We could not create that account. Check your connection and try again.",
+        );
+        setIsPending(false);
+      }
     }
   }
 
   async function handlePasskeySignIn() {
+    if (pendingRef.current) return;
+    pendingRef.current = true;
     setError(null);
     setIsPending(true);
     try {
       const result = await authClient.signIn.passkey();
+      if (!mountedRef.current) return;
       if (result.error) {
         setError(
           result.error.message ||
             "Passkey sign-in was cancelled or could not be verified.",
         );
+        pendingRef.current = false;
         setIsPending(false);
         return;
       }
       window.location.replace(callbackURL);
     } catch {
-      setError("Passkey sign-in was cancelled or could not be verified.");
-      setIsPending(false);
+      pendingRef.current = false;
+      if (mountedRef.current) {
+        setError("Passkey sign-in was cancelled or could not be verified.");
+        setIsPending(false);
+      }
     }
   }
 

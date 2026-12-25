@@ -96,6 +96,12 @@ export function MessageLogTable({
   }, []);
 
   useEffect(() => {
+    return () => {
+      requestToken.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
     if (!selected) return;
     closeButton.current?.focus();
     const closeOnEscape = (event: globalThis.KeyboardEvent) => {
@@ -456,7 +462,7 @@ export function MessageLogTable({
                     </p>
                     <a
                       className="btn"
-                      href={`/app/logs/${result.message.id}/mime`}
+                      href={`/app/logs/${encodeURIComponent(result.message.id)}/mime`}
                     >
                       Download MIME (.eml)
                     </a>

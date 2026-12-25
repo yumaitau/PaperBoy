@@ -25,8 +25,8 @@ function ActivityTooltip({
   return (
     <div className="activity-tooltip">
       <strong>{label}</strong>
-      {payload.map((entry) => (
-        <span key={entry.name}>
+      {payload.map((entry, index) => (
+        <span key={entry.name ?? index}>
           <i style={{ backgroundColor: entry.color }} />
           {entry.name}: {(entry.value ?? 0).toLocaleString("en-AU")}
         </span>

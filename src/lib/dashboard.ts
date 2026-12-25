@@ -167,7 +167,7 @@ export async function getPaperBoyDashboard(input: {
   // multiple of 15 minutes) and JS maps slots to local dates; work scales with
   // slots in the range, not events.
   const slot = sql<number>`cast(${events.createdAt} / ${DASHBOARD_SLOT_MS} as integer)`;
-  const [slotRows, recentRows] = await Promise.all([
+  const [slotRows, recentRows] = await db.batch([
     db
       .select({
         count: count(),

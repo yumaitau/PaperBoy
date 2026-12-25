@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import { safeAuthCallbackPath } from "@/lib/organization-invite-access";
 
@@ -15,13 +15,25 @@ export function TwoFactorForm({
   const [error, setError] = useState<string | null>(null);
   const [isPending, setIsPending] = useState(false);
   const [method, setMethod] = useState<VerificationMethod>("totp");
+  const mountedRef = useRef(true);
+  const pendingRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pendingRef.current) return;
+    pendingRef.current = true;
     setError(null);
     setIsPending(true);
     const form = new FormData(event.currentTarget);
-    const code = String(form.get("code")).trim();
+    const rawCode = form.get("code");
+    const code = typeof rawCode === "string" ? rawCode.trim() : "";
     const trustDevice = form.get("trustDevice") === "on";
     try {
       const result =
@@ -33,6 +45,8 @@ export function TwoFactorForm({
               trustDevice,
             });
 
+      if (!mountedRef.current) return;
+
       if (result.error) {
         setError(
           result.error.code === "ACCOUNT_TEMPORARILY_LOCKED"
@@ -41,16 +55,20 @@ export function TwoFactorForm({
               ? "That authenticator code is invalid or expired."
               : "That backup code is invalid or has already been used.",
         );
+        pendingRef.current = false;
         setIsPending(false);
         return;
       }
 
       window.location.replace(callbackURL);
     } catch {
-      setError(
-        "Verification could not be completed. Check your connection and try again.",
-      );
-      setIsPending(false);
+      pendingRef.current = false;
+      if (mountedRef.current) {
+        setError(
+          "Verification could not be completed. Check your connection and try again.",
+        );
+        setIsPending(false);
+      }
     }
   }
 
@@ -66,6 +84,7 @@ export function TwoFactorForm({
         <button
           aria-pressed={method === "totp"}
           className="btn"
+          disabled={isPending}
           onClick={() => {
             setError(null);
             setMethod("totp");
@@ -77,6 +96,7 @@ export function TwoFactorForm({
         <button
           aria-pressed={method === "backup"}
           className="btn"
+          disabled={isPending}
           onClick={() => {
             setError(null);
             setMethod("backup");

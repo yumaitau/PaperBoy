@@ -95,6 +95,13 @@ export function WorkspaceWindow({
   function stop(event: PointerEvent<HTMLElement>) {
     if (drag.current?.pointerId !== event.pointerId) return;
     drag.current = null;
+    try {
+      if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+    } catch {
+      // Synthetic events or detached nodes may not support pointer capture.
+    }
   }
 
   function resizeFromKeyboard(
@@ -152,6 +159,7 @@ export function WorkspaceWindow({
           }
           start("move", event);
         }}
+        onLostPointerCapture={stop}
         onPointerMove={move}
         onPointerUp={stop}
         onPointerCancel={stop}
@@ -167,6 +175,7 @@ export function WorkspaceWindow({
         aria-label={`Resize ${label} from the right edge`}
         className="broadcast-window-resize broadcast-window-resize-e"
         onKeyDown={(event) => resizeFromKeyboard("e", event)}
+        onLostPointerCapture={stop}
         onPointerCancel={stop}
         onPointerDown={(event) => start("e", event)}
         onPointerMove={move}
@@ -177,6 +186,7 @@ export function WorkspaceWindow({
         aria-label={`Resize ${label} from the bottom edge`}
         className="broadcast-window-resize broadcast-window-resize-s"
         onKeyDown={(event) => resizeFromKeyboard("s", event)}
+        onLostPointerCapture={stop}
         onPointerCancel={stop}
         onPointerDown={(event) => start("s", event)}
         onPointerMove={move}
@@ -187,6 +197,7 @@ export function WorkspaceWindow({
         aria-label={`Resize ${label} from the corner`}
         className="broadcast-window-resize broadcast-window-resize-se"
         onKeyDown={(event) => resizeFromKeyboard("se", event)}
+        onLostPointerCapture={stop}
         onPointerCancel={stop}
         onPointerDown={(event) => start("se", event)}
         onPointerMove={move}

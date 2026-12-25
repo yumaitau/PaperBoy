@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { API_KEY_TTL_OPTIONS } from "@/lib/api-key-ttl";
 import {
   createApiKeyAction,
@@ -15,13 +15,23 @@ const initialState: CreateApiKeyState = {
 
 function SecretReveal({ rawKey }: { rawKey: string }) {
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   async function copyKey() {
     try {
       await navigator.clipboard.writeText(rawKey);
-      setCopyStatus("Copied.");
+      if (mountedRef.current) setCopyStatus("Copied.");
     } catch {
-      setCopyStatus("Select the key and copy it manually.");
+      if (mountedRef.current) {
+        setCopyStatus("Select the key and copy it manually.");
+      }
     }
   }
 

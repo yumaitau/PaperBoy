@@ -108,3 +108,14 @@ test("preset range label includes both years when spanning New Year", () => {
     "28 Dec 2026 – 3 Jan 2027",
   );
 });
+
+test("all-time plan clamps future firstDateKey to today instead of returning an empty series", () => {
+  assert.deepEqual(
+    dashboardSeriesPlan({
+      firstDateKey: "2026-08-27",
+      range: "all",
+      today: "2026-08-25",
+    }),
+    { bucket: "day", keys: ["2026-08-25"] },
+  );
+});

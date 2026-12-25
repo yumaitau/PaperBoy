@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   DnsCheckStatus,
   DomainDnsRecord,
@@ -46,18 +46,32 @@ export function DnsRecordTable({
   records: DisplayDnsRecord[];
 }) {
   const [copyState, setCopyState] = useState<CopyState>(null);
+  const mountedRef = useRef(true);
+  const copyRequestRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   async function copyValue(record: DisplayDnsRecord) {
     if (record.value === null) return;
     const id = recordId(record);
+    const requestId = ++copyRequestRef.current;
 
     try {
       await copyExactDnsTxtValue(record, (value) =>
         navigator.clipboard.writeText(value),
       );
-      setCopyState({ recordId: id, status: "copied" });
+      if (mountedRef.current && copyRequestRef.current === requestId) {
+        setCopyState({ recordId: id, status: "copied" });
+      }
     } catch {
-      setCopyState({ recordId: id, status: "failed" });
+      if (mountedRef.current && copyRequestRef.current === requestId) {
+        setCopyState({ recordId: id, status: "failed" });
+      }
     }
   }
 

@@ -360,7 +360,19 @@ export function BroadcastPreviewWorkspace({
                     </div>
                   </form>
                   {canCancel ? (
-                    <form action={cancelBroadcastAction} className="broadcast-preview-cancel">
+                    <form
+                      action={cancelBroadcastAction}
+                      className="broadcast-preview-cancel"
+                      onSubmit={(event) => {
+                        if (
+                          !window.confirm(
+                            `Permanently cancel "${name}"? Pending recipients will never be queued.`,
+                          )
+                        ) {
+                          event.preventDefault();
+                        }
+                      }}
+                    >
                       <input name="broadcastId" type="hidden" value={broadcastId} />
                       <button className="btn btn-danger btn-compact" type="submit">
                         Cancel broadcast
@@ -378,7 +390,19 @@ export function BroadcastPreviewWorkspace({
                     <div><dt>Subject</dt><dd>{subject}</dd></div>
                   </dl>
                   {canCancel ? (
-                    <form action={cancelBroadcastAction} className="broadcast-preview-cancel">
+                    <form
+                      action={cancelBroadcastAction}
+                      className="broadcast-preview-cancel"
+                      onSubmit={(event) => {
+                        if (
+                          !window.confirm(
+                            `Permanently cancel "${name}"? Pending recipients will never be queued.`,
+                          )
+                        ) {
+                          event.preventDefault();
+                        }
+                      }}
+                    >
                       <input name="broadcastId" type="hidden" value={broadcastId} />
                       <button className="btn btn-danger btn-compact" type="submit">
                         Cancel broadcast
@@ -417,7 +441,7 @@ export function BroadcastPreviewWorkspace({
             ) : (
               <pre aria-label="Broadcast HTML source" className="broadcast-source-code">
                 {sourceLines.map((line, index) => (
-                  <span className="broadcast-source-line" key={`${index}-${line.slice(0, 24)}`}>
+                  <span className="broadcast-source-line" key={index}>
                     <span aria-hidden="true" className="broadcast-source-number">{index + 1}</span>
                     <code>{line || " "}</code>
                   </span>

@@ -23,7 +23,11 @@ export function DeleteApiKeyForm({
       }}
     >
       <input name="apiKeyId" type="hidden" value={apiKeyId} />
-      <button className="btn btn-compact" type="submit">
+      <button
+        aria-label={`Delete API key ${keyName}`}
+        className="btn btn-compact"
+        type="submit"
+      >
         Delete
       </button>
     </form>
