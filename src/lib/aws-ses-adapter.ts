@@ -248,6 +248,13 @@ function bulkCompatibility(messages: OutboundDeliveryMessage[]): string[] {
     });
   }
   const first = messages[0];
+  if (!normalizeEmailAddress(first.from)) {
+    throw new OutboundDeliveryError({
+      code: "invalid_envelope",
+      reason: "The queued Amazon SES envelope is invalid.",
+      retryable: false,
+    });
+  }
   const firstReplyTo = normalizedOptionalRecipients(first.replyTo);
   const attachmentKey = attachmentFingerprint(first);
   for (const message of messages) {
@@ -436,6 +443,12 @@ export function mapAwsSesEvent(input: {
   payload: unknown;
   receivedAt: Date;
 }): OutboundProviderEvent[] {
+  if (
+    !(input.receivedAt instanceof Date) ||
+    !Number.isFinite(input.receivedAt.getTime())
+  ) {
+    throw new TypeError("Amazon SES provider event receipt time is invalid.");
+  }
   const envelope = eventEnvelope(input.payload);
   const event = envelope.event;
   const mail = event.mail;
@@ -623,8 +636,12 @@ export function createAwsSesAdapter(
         }),
       )) as ListEmailIdentitiesCommandOutput;
 
-      for (const identity of output.EmailIdentities ?? []) {
+      const identities = Array.isArray(output?.EmailIdentities)
+        ? output.EmailIdentities
+        : [];
+      for (const identity of identities) {
         if (
+          !identity ||
           identity.IdentityType !== "DOMAIN" ||
           identity.SendingEnabled !== true ||
           identity.VerificationStatus !== "SUCCESS"
@@ -635,16 +652,20 @@ export function createAwsSesAdapter(
         if (domain) domains.add(domain);
       }
 
-      if (!output.NextToken) return [...domains].sort();
-      if (seenTokens.has(output.NextToken)) {
+      const token =
+        typeof output?.NextToken === "string" && output.NextToken.length > 0
+          ? output.NextToken
+          : null;
+      if (!token) return [...domains].sort();
+      if (seenTokens.has(token)) {
         throw new OutboundDeliveryError({
           code: "aws_ses_identity_pagination_invalid",
           reason: "Amazon SES repeated an email-identity pagination token.",
           retryable: true,
         });
       }
-      seenTokens.add(output.NextToken);
-      nextToken = output.NextToken;
+      seenTokens.add(token);
+      nextToken = token;
     }
 
     throw new OutboundDeliveryError({
@@ -915,9 +936,9 @@ export function createAwsSesAdapter(
         ]);
         return {
           accountMode:
-            output.ProductionAccessEnabled === true ? "production" : "sandbox",
+            output?.ProductionAccessEnabled === true ? "production" : "sandbox",
           region: input.configuration.region,
-          sendingEnabled: output.SendingEnabled === true,
+          sendingEnabled: output?.SendingEnabled === true,
           verifiedDomains: domains,
         };
       } catch (error) {

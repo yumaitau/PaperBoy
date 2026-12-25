@@ -158,6 +158,11 @@ export const postgresAwsSesQuotaGuard: AwsSesQuotaGuard = {
         scheduledAt.getTime() +
           Math.ceil((recipientCount * 1_000) / recipientsPerSecond),
       );
+      if (!Number.isFinite(nextAvailableAt.getTime())) {
+        throw new RangeError(
+          "Amazon SES quota slot overflowed the supported date range.",
+        );
+      }
 
       const unchanged = sql`exists (select 1 from ${awsSesRateLimitStates} where ${and(
         eq(awsSesRateLimitStates.scopeHash, input.scopeHash),

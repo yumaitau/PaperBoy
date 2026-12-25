@@ -486,5 +486,26 @@ describe("Amazon SES quota guard", () => {
     } finally {
       (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
     }
+
+    // Overflowing the next_available_at Date fails closed before mutating D1 state.
+    await expect(
+      postgresAwsSesQuotaGuard.reserve({
+        now: fixedNow,
+        recipientCount: Number.MAX_SAFE_INTEGER,
+        reservationKey: keyOf("date-overflow"),
+        scopeHash: "d".repeat(64),
+        snapshot: {
+          max24HourSend: -1,
+          maxSendRate: 1e-6,
+          observedAt: fixedNow,
+          sentLast24Hours: 0,
+        },
+      }),
+    ).rejects.toBeInstanceOf(RangeError);
+    const overflowReservations = await local.db
+      .select()
+      .from(awsSesSendReservations)
+      .where(eq(awsSesSendReservations.scopeHash, "d".repeat(64)));
+    expect(overflowReservations).toHaveLength(0);
   });
 });

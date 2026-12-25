@@ -357,3 +357,41 @@ test("ingestOutboundProviderEvent rejects oversized or deeply nested payloads be
     expect(error).toMatchObject({ code: "INVALID_EVENT" });
   }
 });
+
+test("ingestOutboundProviderEvent falls back to current time when now is an invalid Date", async () => {
+  const { db } = local;
+  const orgId = await seedOrg(db, "SES invalid now");
+  const userId = await seedMember(db, [orgId]);
+  const messageId = crypto.randomUUID();
+  const sentAt = new Date("2026-08-24T01:00:00.000Z");
+  await db.insert(messages).values({
+    deliveryMode: "live",
+    environment: "live",
+    from: "news@example.com",
+    id: messageId,
+    orgId,
+    outboundProvider: "aws-ses",
+    providerMessageId: "010001-ses-invalid-now",
+    sentAt,
+    status: "sent",
+    subject: "Invalid now",
+    textBody: "Body",
+    to: ["reader@example.net"],
+  });
+
+  const payload = await fixture("aws-ses-sns-delivery", messageId);
+  const inner = JSON.parse(payload.Message);
+  inner.mail.messageId = "010001-ses-invalid-now";
+  payload.Message = JSON.stringify(inner);
+  payload.MessageId = `invalid-now-${crypto.randomUUID()}`;
+
+  const result = await ingestOutboundProviderEvent({
+    actorUserId: userId,
+    now: new Date("not-a-date"),
+    orgId,
+    payload,
+    provider: "aws-ses",
+  });
+  expect(result).toHaveLength(1);
+  expect(Number.isFinite(result[0].createdAt.getTime())).toBe(true);
+});

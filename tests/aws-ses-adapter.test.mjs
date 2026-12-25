@@ -819,3 +819,57 @@ test("SES retries transport errors without HTTP status, rejects empty-vs-null bu
       error.retryable === false,
   );
 });
+
+test("SES sendBatch validates sender address before quota, mapAwsSesEvent rejects invalid receivedAt, and testConnection tolerates null responses", async () => {
+  let reserved = false;
+  let called = false;
+  const invalidFromBatchAdapter = createAwsSesAdapter({
+    client: {
+      async send() {
+        called = true;
+        return {};
+      },
+    },
+    configuration,
+    quotaGuard: {
+      async reserve() {
+        reserved = true;
+        return { delayMs: 0, scheduledAt: new Date() };
+      },
+    },
+  });
+  await assert.rejects(
+    invalidFromBatchAdapter.sendBatch([message({ from: "not-an-email" })]),
+    (error) =>
+      error instanceof OutboundDeliveryError &&
+      error.code === "invalid_envelope" &&
+      error.retryable === false,
+  );
+  assert.equal(reserved, false);
+  assert.equal(called, false);
+
+  const deliveryFixture = await fixture("aws-ses-sns-delivery");
+  assert.throws(
+    () =>
+      mapAwsSesEvent({
+        payload: deliveryFixture,
+        receivedAt: new Date("not-a-date"),
+      }),
+    TypeError,
+  );
+
+  const sparseAdapter = createAwsSesAdapter({
+    client: {
+      async send() {
+        return null;
+      },
+    },
+    configuration,
+  });
+  assert.deepEqual(await sparseAdapter.testConnection(), {
+    accountMode: "sandbox",
+    region: "us-east-1",
+    sendingEnabled: false,
+    verifiedDomains: [],
+  });
+});

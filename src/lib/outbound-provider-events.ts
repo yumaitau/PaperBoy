@@ -145,7 +145,10 @@ function safeOccurredAt(occurredAt: Date, receivedAt: Date): Date {
 }
 
 async function ingest(input: IngestInput & { actorUserId?: string | null }) {
-  const receivedAt = input.now ?? new Date();
+  const receivedAt =
+    input.now instanceof Date && Number.isFinite(input.now.getTime())
+      ? input.now
+      : new Date();
   const { payloadSha256 } = serializedPayload(input.payload);
   const mapped = mappedEvents(input, receivedAt);
 
