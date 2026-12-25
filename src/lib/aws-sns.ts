@@ -34,6 +34,12 @@ export class AwsSnsVerificationError extends Error {
 
 type Fetch = typeof fetch;
 const AWS_SNS_MAX_CERTIFICATE_BYTES = 64 * 1024;
+const AWS_SNS_CERTIFICATE_CACHE_MAX = 32;
+const AWS_SNS_CERTIFICATE_CACHE_TTL_MS = 60 * 60 * 1000;
+const certificateCache = new Map<
+  string,
+  { cert: X509Certificate; expiresAt: number }
+>();
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -219,6 +225,7 @@ export function awsSnsStringToSign(envelope: AwsSnsEnvelope): string {
 async function certificate(
   envelope: AwsSnsEnvelope,
   fetcher: Fetch,
+  useCache: boolean,
 ): Promise<X509Certificate> {
   const url = amazonSnsUrl(envelope.SigningCertURL, envelope.TopicArn);
   if (
@@ -226,6 +233,16 @@ async function certificate(
     !/^\/SimpleNotificationService-[A-Za-z0-9]+\.pem$/.test(url.pathname)
   ) {
     throw new AwsSnsVerificationError("INVALID_MESSAGE");
+  }
+  const cacheKey = url.toString();
+  if (useCache) {
+    const cached = certificateCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.cert;
+    }
+    if (cached) {
+      certificateCache.delete(cacheKey);
+    }
   }
   let response: Response;
   try {
@@ -247,11 +264,23 @@ async function certificate(
   } catch {
     throw new AwsSnsVerificationError("CERTIFICATE_UNAVAILABLE");
   }
+  let parsed: X509Certificate;
   try {
-    return new X509Certificate(pem);
+    parsed = new X509Certificate(pem);
   } catch {
     throw new AwsSnsVerificationError("CERTIFICATE_UNAVAILABLE");
   }
+  if (useCache) {
+    if (certificateCache.size >= AWS_SNS_CERTIFICATE_CACHE_MAX) {
+      const oldest = certificateCache.keys().next().value;
+      if (oldest) certificateCache.delete(oldest);
+    }
+    certificateCache.set(cacheKey, {
+      cert: parsed,
+      expiresAt: Date.now() + AWS_SNS_CERTIFICATE_CACHE_TTL_MS,
+    });
+  }
+  return parsed;
 }
 
 export async function verifyAwsSnsEnvelope(input: {
@@ -263,13 +292,22 @@ export async function verifyAwsSnsEnvelope(input: {
   if (envelope.TopicArn !== input.expectedTopicArn) {
     throw new AwsSnsVerificationError("TOPIC_MISMATCH");
   }
-  const cert = await certificate(envelope, input.fetcher ?? fetch);
-  const valid = verify(
-    envelope.SignatureVersion === "2" ? "RSA-SHA256" : "RSA-SHA1",
-    Buffer.from(awsSnsStringToSign(envelope), "utf8"),
-    cert.publicKey,
-    Buffer.from(envelope.Signature, "base64"),
+  const cert = await certificate(
+    envelope,
+    input.fetcher ?? fetch,
+    !input.fetcher,
   );
+  let valid: boolean;
+  try {
+    valid = verify(
+      envelope.SignatureVersion === "2" ? "RSA-SHA256" : "RSA-SHA1",
+      Buffer.from(awsSnsStringToSign(envelope), "utf8"),
+      cert.publicKey,
+      Buffer.from(envelope.Signature, "base64"),
+    );
+  } catch {
+    valid = false;
+  }
   if (!valid) {
     throw new AwsSnsVerificationError("INVALID_SIGNATURE");
   }

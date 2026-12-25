@@ -81,6 +81,7 @@ export async function getWebhookEndpoint(input: {
     .select()
     .from(webhookEndpoints)
     .where(eq(webhookEndpoints.orgId, input.orgId))
+    .orderBy(asc(webhookEndpoints.createdAt), asc(webhookEndpoints.id))
     .limit(1);
   return endpoint ? endpointFromRow(endpoint) : null;
 }
@@ -135,6 +136,7 @@ export async function configureWebhookEndpoint(input: {
     .select({ id: webhookEndpoints.id })
     .from(webhookEndpoints)
     .where(eq(webhookEndpoints.orgId, input.orgId))
+    .orderBy(asc(webhookEndpoints.createdAt), asc(webhookEndpoints.id))
     .limit(1);
 
   if (existing) {
@@ -151,7 +153,7 @@ export async function configureWebhookEndpoint(input: {
   });
   // Insert only while the organisation still has no endpoint, so concurrent
   // configure calls cannot create two (the Postgres version locked the org row).
-  const inserted = await db.all<{ id: string }>(sql`
+  const inserted = await db.values<[string]>(sql`
     insert into ${webhookEndpoints}
       (id, org_id, created_by_user_id, url, enabled, encrypted_secret, created_at, updated_at)
     select ${id}, ${input.orgId}, ${actorUserId}, ${url}, 1, ${encryptedSecret},
@@ -167,6 +169,7 @@ export async function configureWebhookEndpoint(input: {
       .select({ id: webhookEndpoints.id })
       .from(webhookEndpoints)
       .where(eq(webhookEndpoints.orgId, input.orgId))
+      .orderBy(asc(webhookEndpoints.createdAt), asc(webhookEndpoints.id))
       .limit(1);
     if (!raced) {
       throw new Error("Webhook endpoint insert returned no row.");
@@ -174,17 +177,16 @@ export async function configureWebhookEndpoint(input: {
     return updateExisting(raced.id);
   }
 
-  const [created] = await db
-    .select()
-    .from(webhookEndpoints)
-    .where(eq(webhookEndpoints.id, id))
-    .limit(1);
-
-  if (!created) {
-    throw new Error("Webhook endpoint insert returned no row.");
-  }
-
-  return { endpoint: endpointFromRow(created), signingSecret };
+  return {
+    endpoint: {
+      createdAt: now,
+      enabled: true,
+      id,
+      updatedAt: now,
+      url,
+    },
+    signingSecret,
+  };
 }
 
 export type WebhookEventRecord = {
@@ -310,7 +312,7 @@ export async function listWebhooks(input: {
     .select()
     .from(webhookEndpoints)
     .where(eq(webhookEndpoints.orgId, input.orgId))
-    .orderBy(asc(webhookEndpoints.createdAt));
+    .orderBy(asc(webhookEndpoints.createdAt), asc(webhookEndpoints.id));
 
   return rows.map(endpointFromRow);
 }
@@ -664,7 +666,11 @@ export async function replayWebhookEvent(input: {
       workerId: null,
     })
     .where(and(scoped, ne(webhookDeliveries.status, "sending")))
-    .returning(deliverySelection);
+    .returning({
+      ...deliverySelection,
+      eventId: webhookDeliveries.eventId,
+      receivedEmailId: webhookDeliveries.receivedEmailId,
+    });
 
   if (!requeued) {
     const [existing] = await db
@@ -681,19 +687,35 @@ export async function replayWebhookEvent(input: {
     runAt: now,
   });
 
-  const [eventRow] = await db
-    .select({
-      receivedEmailId: webhookDeliveries.receivedEmailId,
-      type: events.type,
-    })
-    .from(webhookDeliveries)
-    .leftJoin(events, eq(events.id, webhookDeliveries.eventId))
-    .where(eq(webhookDeliveries.id, requeued.id))
-    .limit(1);
+  let eventType: string | null = null;
+  if (requeued.eventId) {
+    const [eventRow] = await db
+      .select({ type: events.type })
+      .from(events)
+      .where(eq(events.id, requeued.eventId))
+      .limit(1);
+    eventType = eventRow?.type ?? null;
+  } else if (requeued.receivedEmailId) {
+    eventType = "received";
+  }
 
   return toEventRecord(
-    requeued,
-    eventRow?.type ?? (eventRow?.receivedEmailId ? "received" : null),
+    {
+      attemptCount: requeued.attemptCount,
+      createdAt: requeued.createdAt,
+      deliveredAt: requeued.deliveredAt,
+      endpointId: requeued.endpointId,
+      failedAt: requeued.failedAt,
+      failureReason: requeued.failureReason,
+      id: requeued.id,
+      lastAttemptAt: requeued.lastAttemptAt,
+      lastErrorCode: requeued.lastErrorCode,
+      responseStatus: requeued.responseStatus,
+      status: requeued.status,
+      updatedAt: requeued.updatedAt,
+      url: requeued.url,
+    },
+    eventType,
   );
 }
 

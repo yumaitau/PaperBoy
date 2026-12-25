@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { installTestDatabase, type LocalDatabase } from "../src/db/local";
 import {
   messages,
+  receivedEmails,
   webhookDeliveries,
   webhookEndpoints,
 } from "../src/db/schema";
@@ -15,6 +16,7 @@ import {
   configureWebhookEndpoint,
   createWebhook,
   getWebhookEndpoint,
+  replayWebhookEvent,
   updateWebhook,
 } from "../src/lib/webhooks";
 import { seedMember, seedOrg, startHookServer } from "./helpers/d1-seed";
@@ -223,4 +225,99 @@ test("createWebhook and updateWebhook reject unsupported fields", async () => {
       webhookId: endpoint.id,
     }),
   ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+});
+
+test("replayWebhookEvent returns event types for both outbound and inbound webhook deliveries", async () => {
+  const { db } = local;
+  const orgId = await seedOrg(db, "Webhook replay");
+  const userId = await seedMember(db, [orgId]);
+  const encryptionKey = Buffer.alloc(32, 13);
+
+  const { endpoint } = await createWebhook({
+    actorUserId: userId,
+    encryptionKey,
+    orgId,
+    payload: { url: "https://hooks.example.com/replay" },
+  });
+  const [stored] = await db
+    .select({ encryptedSecret: webhookEndpoints.encryptedSecret })
+    .from(webhookEndpoints)
+    .where(eq(webhookEndpoints.id, endpoint.id));
+
+  const createdAt = new Date("2026-08-24T01:00:00.000Z");
+  const [messageRow] = await db
+    .insert(messages)
+    .values({
+      createdAt,
+      from: "news@example.com",
+      orgId,
+      subject: "Replay",
+      textBody: "Body",
+      to: ["reader@example.net"],
+    })
+    .returning({ id: messages.id });
+  await insertMessageEvent({
+    createdAt,
+    messageId: messageRow.id,
+    type: "queued",
+  });
+  const [outboundDelivery] = await db
+    .select({ id: webhookDeliveries.id })
+    .from(webhookDeliveries)
+    .where(eq(webhookDeliveries.endpointId, endpoint.id));
+
+  const [inboundEmail] = await db
+    .insert(receivedEmails)
+    .values({
+      contentSha256: "a".repeat(64),
+      createdAt,
+      from: "sender@example.org",
+      orgId,
+      subject: "Hello",
+      textBody: "Inbound body",
+      to: ["inbox@example.com"],
+      updatedAt: createdAt,
+    })
+    .returning({ id: receivedEmails.id });
+  const [inboundDelivery] = await db
+    .insert(webhookDeliveries)
+    .values({
+      attemptCount: 1,
+      body: JSON.stringify({ type: "email.received" }),
+      createdAt,
+      encryptedSecret: stored.encryptedSecret,
+      endpointId: endpoint.id,
+      failedAt: createdAt,
+      failureReason: "Remote endpoint returned HTTP 500.",
+      lastAttemptAt: createdAt,
+      lastErrorCode: "webhook_http_500",
+      nextAttemptAt: createdAt,
+      orgId,
+      receivedEmailId: inboundEmail.id,
+      responseStatus: 500,
+      status: "failed",
+      updatedAt: createdAt,
+      url: endpoint.url,
+    })
+    .returning({ id: webhookDeliveries.id });
+
+  const replayedOutbound = await replayWebhookEvent({
+    actorUserId: userId,
+    eventId: outboundDelivery.id,
+    now: new Date("2026-08-24T01:05:00.000Z"),
+    orgId,
+    webhookId: endpoint.id,
+  });
+  expect(replayedOutbound.status).toBe("queued");
+  expect(replayedOutbound.eventType).toBe("queued");
+
+  const replayedInbound = await replayWebhookEvent({
+    actorUserId: userId,
+    eventId: inboundDelivery.id,
+    now: new Date("2026-08-24T01:06:00.000Z"),
+    orgId,
+    webhookId: endpoint.id,
+  });
+  expect(replayedInbound.status).toBe("queued");
+  expect(replayedInbound.eventType).toBe("received");
 });

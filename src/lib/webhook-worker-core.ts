@@ -133,14 +133,13 @@ type DohResponse = { Answer?: DohAnswer[]; Status?: unknown };
 export function createDohResolver(
   options: { endpoint?: string; fetch?: typeof fetch; timeoutMs?: number } = {},
 ): HostResolver {
-  const request = options.fetch ?? fetch;
   const endpoint = options.endpoint ?? DOH_ENDPOINT;
 
   async function query(name: string, type: "A" | "AAAA"): Promise<string[]> {
     const url = new URL(endpoint);
     url.searchParams.set("name", name);
     url.searchParams.set("type", type);
-    const response = await request(url.toString(), {
+    const response = await (options.fetch ?? fetch)(url.toString(), {
       headers: { accept: "application/dns-json" },
       signal: AbortSignal.timeout(options.timeoutMs ?? DOH_TIMEOUT_MS),
     });
@@ -148,15 +147,26 @@ export function createDohResolver(
       await response.body?.cancel().catch(() => undefined);
       throw new Error(`DNS-over-HTTPS lookup failed with HTTP ${response.status}.`);
     }
-    const body = (await response.json()) as DohResponse;
+    const rawBody: unknown = await response.json();
+    const body =
+      rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+        ? (rawBody as DohResponse)
+        : null;
     // 0 = NOERROR, 3 = NXDOMAIN (no records); anything else is a resolver failure.
-    if (body.Status !== 0 && body.Status !== 3) {
+    if (!body || (body.Status !== 0 && body.Status !== 3)) {
       throw new Error("DNS-over-HTTPS lookup failed.");
     }
     const wanted = type === "A" ? DNS_TYPE_A : DNS_TYPE_AAAA;
     return (Array.isArray(body.Answer) ? body.Answer : [])
-      .filter((answer) => answer.type === wanted && typeof answer.data === "string")
-      .map((answer) => answer.data as string);
+      .filter(
+        (answer): answer is { data: string; type: number } =>
+          Boolean(answer) &&
+          typeof answer === "object" &&
+          !Array.isArray(answer) &&
+          answer.type === wanted &&
+          typeof answer.data === "string",
+      )
+      .map((answer) => answer.data);
   }
 
   return async (hostname) => {
@@ -171,7 +181,7 @@ export function createDohResolver(
   };
 }
 
-const resolveHost: HostResolver = (hostname) => createDohResolver()(hostname);
+const resolveHost: HostResolver = createDohResolver();
 
 /**
  * Re-check the destination right before each delivery: the stored URL may

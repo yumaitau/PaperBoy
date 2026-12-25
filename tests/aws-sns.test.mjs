@@ -93,3 +93,27 @@ test("SNS verification bounds the AWS certificate response before parsing", asyn
       error.code === "CERTIFICATE_UNAVAILABLE",
   );
 });
+
+test("SNS verification maps non-RSA certificate crypto errors to INVALID_SIGNATURE", async () => {
+  // Self-signed Ed25519 test certificate (private key discarded).
+  const ed25519Cert =
+    "-----BEGIN CERTIFICATE-----\n" +
+    "MIIBETCBxKADAgECAhQ166zLbF90RCdw+84jsGnJVTNtZzAFBgMrZXAwDzENMAsG\n" +
+    "A1UEAwwEdGVzdDAeFw0yNjEyMjUwNzU4NDhaFw0zNjEyMjIwNzU4NDhaMA8xDTAL\n" +
+    "BgNVBAMMBHRlc3QwKjAFBgMrZXADIQAaEPfH1a9nRyII3glNzKMId246EZJ+d/aJ\n" +
+    "pUh+40EkkKMyMDAwHQYDVR0OBBYEFLpfJi1v4Cnd8sd3PdT+Lw/kjCdsMA8GA1Ud\n" +
+    "EwEB/wQFMAMBAf8wBQYDK2VwA0EAGmS99LMQddClTTObBE9/4a8WV92vT5Yir88h\n" +
+    "zQzNefeHE9GYR74xktHrXCoy2uLNt+Hb4Q6dulKn+PgtMAXZCA==\n" +
+    "-----END CERTIFICATE-----\n";
+  await assert.rejects(
+    () =>
+      verifyAwsSnsEnvelope({
+        expectedTopicArn: payload.TopicArn,
+        fetcher: async () => new Response(ed25519Cert),
+        payload,
+      }),
+    (error) =>
+      error instanceof AwsSnsVerificationError &&
+      error.code === "INVALID_SIGNATURE",
+  );
+});

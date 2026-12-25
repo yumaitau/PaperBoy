@@ -170,14 +170,19 @@ export function revokeMemberApiKeysStatements(input: {
   return [audit, revoke];
 }
 
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 /** SQL predicate: the key row still holds the name and scopes read earlier. */
 function keyUnchanged(
   apiKeyId: string,
-  snapshot: { name: string; scopes: string[] | null },
+  snapshot: { name: string; orgId: string; scopes: string[] | null },
 ): SQL {
   const scopes = snapshot.scopes === null ? null : JSON.stringify(snapshot.scopes);
   return sql`exists (select 1 from ${apiKeys}
     where ${apiKeys.id} = ${apiKeyId}
+      and ${apiKeys.orgId} = ${snapshot.orgId}
+      and ${apiKeys.deletedAt} is null
       and ${apiKeys.name} = ${snapshot.name}
       and json(${apiKeys.scopes}) is json(${scopes}))`;
 }
@@ -469,7 +474,7 @@ export async function listApiKeys(input: {
     })
     .from(apiKeys)
     .where(and(eq(apiKeys.orgId, input.orgId), isNull(apiKeys.deletedAt)))
-    .orderBy(desc(apiKeys.createdAt));
+    .orderBy(desc(apiKeys.createdAt), desc(apiKeys.id));
 }
 
 export async function getApiKey(input: {
@@ -493,6 +498,10 @@ export async function getApiKey(input: {
   }
 
   requirePermission(membership.role, "apiKeys.read");
+
+  if (!UUID_PATTERN.test(input.apiKeyId)) {
+    throw new ApiKeyError("KEY_NOT_FOUND");
+  }
 
   const [key] = await db
     .select({
@@ -587,6 +596,10 @@ async function tryUpdateApiKey(input: Parameters<typeof updateApiKey>[0]) {
     permission: "apiKeys.update",
   });
 
+  if (!UUID_PATTERN.test(input.apiKeyId)) {
+    throw new ApiKeyError("KEY_NOT_FOUND");
+  }
+
   const [key] = await db
     .select({
       createdByUserId: apiKeys.createdByUserId,
@@ -680,7 +693,14 @@ async function tryUpdateApiKey(input: Parameters<typeof updateApiKey>[0]) {
   const update = db
     .update(apiKeys)
     .set(patch)
-    .where(and(eq(apiKeys.id, input.apiKeyId), unchanged))
+    .where(
+      and(
+        eq(apiKeys.id, input.apiKeyId),
+        eq(apiKeys.orgId, input.orgId),
+        isNull(apiKeys.deletedAt),
+        unchanged,
+      ),
+    )
     .returning({
       createdAt: apiKeys.createdAt,
       environment: apiKeys.environment,
@@ -734,6 +754,10 @@ export async function revokeApiKey(input: {
       orgId: input.orgId,
       permission: "apiKeys.revoke",
     });
+  }
+
+  if (!UUID_PATTERN.test(input.apiKeyId)) {
+    throw new ApiKeyError("KEY_NOT_FOUND");
   }
 
   const [key] = await db
@@ -796,6 +820,7 @@ export async function revokeApiKey(input: {
   // row and the update are both guarded on the key still being live.
   const live = sql`exists (select 1 from ${apiKeys}
     where ${apiKeys.id} = ${input.apiKeyId}
+      and ${apiKeys.orgId} = ${key.orgId}
       and ${apiKeys.revokedAt} is null
       and ${apiKeys.deletedAt} is null)`;
   await db.batch([
@@ -815,6 +840,7 @@ export async function revokeApiKey(input: {
       .where(
         and(
           eq(apiKeys.id, input.apiKeyId),
+          eq(apiKeys.orgId, key.orgId),
           isNull(apiKeys.revokedAt),
           isNull(apiKeys.deletedAt),
         ),
@@ -850,6 +876,10 @@ async function tryDeleteApiKey(input: Parameters<typeof deleteApiKey>[0]) {
   }
 
   requirePermission(membership.role, "apiKeys.revoke");
+
+  if (!UUID_PATTERN.test(input.apiKeyId)) {
+    throw new ApiKeyError("KEY_NOT_FOUND");
+  }
 
   const [key] = await db
     .select({
@@ -924,6 +954,7 @@ async function tryDeleteApiKey(input: Parameters<typeof deleteApiKey>[0]) {
   const deletable = sql`exists (select 1 from ${apiKeys}
       where ${apiKeys.id} = ${input.apiKeyId}
         and ${apiKeys.orgId} = ${input.orgId}
+        and ${apiKeys.deletedAt} is null
         and ${apiKeys.revokedAt} is not null)
     and not exists (select 1 from ${broadcasts}
       where ${broadcasts.apiKeyId} = ${input.apiKeyId}
@@ -943,7 +974,7 @@ async function tryDeleteApiKey(input: Parameters<typeof deleteApiKey>[0]) {
     ),
     db
       .delete(apiKeys)
-      .where(and(eq(apiKeys.id, input.apiKeyId), deletable))
+      .where(and(eq(apiKeys.id, input.apiKeyId), eq(apiKeys.orgId, input.orgId), deletable))
       .returning({ id: apiKeys.id }),
   ]);
 

@@ -6,7 +6,6 @@ import {
   events,
   messages,
   orgMembers,
-  orgs,
   providerEventIngestions,
 } from "@/db/schema";
 import { isOrgRole, requirePermission } from "@/lib/authorization";
@@ -135,15 +134,6 @@ async function ingestMapped(
   mapped: ReturnType<typeof mappedEvents>,
 ): Promise<OutboundProviderEventIngestionResult[]> {
   const statements: BatchStatement[] = [];
-  const [organization] = await db
-    .select({ id: orgs.id })
-    .from(orgs)
-    .where(eq(orgs.id, input.orgId))
-    .limit(1);
-  if (!organization) {
-    throw new OutboundProviderEventError("NO_MATCHING_MESSAGE");
-  }
-
   const results: OutboundProviderEventIngestionResult[] = [];
   const newEventIds: string[] = [];
   const seenProviderEventIds = new Map<string, OutboundProviderEventIngestionResult>();
@@ -246,11 +236,18 @@ async function ingestMapped(
         (recipient) => normalizeEmailAddress(recipient) ?? [],
       ),
     );
+    const seenSuppressions = new Set<string>();
     const suppressions = (providerEvent.suppressions ?? []).filter(
-      (suppression, suppressionIndex, all) =>
-        recipientSet.has(suppression.email) &&
-        all.findIndex((candidate) => candidate.email === suppression.email) ===
-          suppressionIndex,
+      (suppression) => {
+        if (
+          !recipientSet.has(suppression.email) ||
+          seenSuppressions.has(suppression.email)
+        ) {
+          return false;
+        }
+        seenSuppressions.add(suppression.email);
+        return true;
+      },
     );
     const occurredAt = safeOccurredAt(providerEvent.occurredAt, receivedAt);
     const event = messageEventStatements({

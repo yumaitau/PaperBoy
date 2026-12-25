@@ -40,6 +40,7 @@ test("reconcilePendingJobs and enqueuePendingWebhook skip disabled and deleted w
   const disabledEndpointId = crypto.randomUUID();
   const deletedEndpointId = crypto.randomUUID();
   const enabledEndpointId = crypto.randomUUID();
+  const dummyEncryptedSecret = "x".repeat(32);
   const past = new Date(Date.now() - 60_000);
   const older = new Date(Date.now() - 120_000);
 
@@ -63,14 +64,14 @@ test("reconcilePendingJobs and enqueuePendingWebhook skip disabled and deleted w
   await db.insert(webhookEndpoints).values([
     {
       enabled: false,
-      encryptedSecret: "encrypted-placeholder-secret-32chars",
+      encryptedSecret: dummyEncryptedSecret,
       id: disabledEndpointId,
       orgId,
       url: "https://hooks.example.com/disabled",
     },
     {
       enabled: true,
-      encryptedSecret: "encrypted-placeholder-secret-32chars",
+      encryptedSecret: dummyEncryptedSecret,
       id: enabledEndpointId,
       orgId,
       url: "https://hooks.example.com/enabled",
@@ -85,7 +86,7 @@ test("reconcilePendingJobs and enqueuePendingWebhook skip disabled and deleted w
     {
       body: '{"type":"email.delivered"}',
       createdAt: older,
-      encryptedSecret: "encrypted-placeholder-secret-32chars",
+      encryptedSecret: dummyEncryptedSecret,
       endpointId: disabledEndpointId,
       eventId,
       id: disabledDeliveryId,
@@ -97,7 +98,7 @@ test("reconcilePendingJobs and enqueuePendingWebhook skip disabled and deleted w
     {
       body: '{"type":"email.delivered"}',
       createdAt: older,
-      encryptedSecret: "encrypted-placeholder-secret-32chars",
+      encryptedSecret: dummyEncryptedSecret,
       endpointId: deletedEndpointId,
       eventId,
       id: deletedDeliveryId,
@@ -109,7 +110,7 @@ test("reconcilePendingJobs and enqueuePendingWebhook skip disabled and deleted w
     {
       body: '{"type":"email.delivered"}',
       createdAt: past,
-      encryptedSecret: "encrypted-placeholder-secret-32chars",
+      encryptedSecret: dummyEncryptedSecret,
       endpointId: enabledEndpointId,
       eventId,
       id: enabledDeliveryId,

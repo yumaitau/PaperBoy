@@ -218,4 +218,19 @@ test("API key operations enforce membership and permissions before validation or
     orgId,
   });
   expect(auditEvents).toEqual([]);
+
+  // Invalid non-UUID key IDs return KEY_NOT_FOUND after permission checks.
+  const { getApiKey } = await import("../src/lib/api-keys");
+  await expect(
+    getApiKey({ actorUserId: adminId, apiKeyId: "not-a-uuid", orgId }),
+  ).rejects.toMatchObject({ code: "KEY_NOT_FOUND" });
+  await expect(
+    updateApiKey({ actorUserId: adminId, apiKeyId: "not-a-uuid", name: "Valid", orgId }),
+  ).rejects.toMatchObject({ code: "KEY_NOT_FOUND" });
+  await expect(
+    revokeApiKey({ actorUserId: adminId, apiKeyId: "not-a-uuid", orgId }),
+  ).rejects.toMatchObject({ code: "KEY_NOT_FOUND" });
+  await expect(
+    deleteApiKey({ actorUserId: adminId, apiKeyId: "not-a-uuid", orgId }),
+  ).rejects.toMatchObject({ code: "KEY_NOT_FOUND" });
 });

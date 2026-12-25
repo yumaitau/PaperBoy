@@ -7,7 +7,10 @@ import {
   verifyWebhookSignature,
   webhookEventBody,
 } from "../src/lib/webhook-core.ts";
-import { processNextWebhook } from "../src/lib/webhook-worker-core.ts";
+import {
+  createDohResolver,
+  processNextWebhook,
+} from "../src/lib/webhook-worker-core.ts";
 
 const firstAttemptAt = new Date("2026-08-24T01:02:03.000Z");
 const secondAttemptAt = new Date("2026-08-24T01:03:03.000Z");
@@ -273,4 +276,35 @@ test("malformed, non-HTTPS, and credential-bearing stored webhook URLs fail imme
     assert.equal(failed.code, "webhook_destination_blocked");
     assert.equal(calls.some(([operation]) => operation === "markRetry"), false);
   }
+});
+
+test("createDohResolver handles null/non-object DoH responses and malformed Answer entries", async () => {
+  for (const raw of ["null", "[]", "\"bad\""]) {
+    const resolver = createDohResolver({
+      fetch: async () => new Response(raw, { status: 200 }),
+    });
+    await assert.rejects(
+      () => resolver("hooks.example.com"),
+      /DNS-over-HTTPS lookup failed/,
+    );
+  }
+
+  const mixedResolver = createDohResolver({
+    fetch: async (input) => {
+      const url = new URL(String(input));
+      if (url.searchParams.get("type") === "A") {
+        return new Response(
+          JSON.stringify({
+            Status: 0,
+            Answer: [null, "bad", { type: 1, data: "93.184.216.34" }],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ Status: 0, Answer: [null] }), {
+        status: 200,
+      });
+    },
+  });
+  assert.deepEqual(await mixedResolver("hooks.example.com"), ["93.184.216.34"]);
 });

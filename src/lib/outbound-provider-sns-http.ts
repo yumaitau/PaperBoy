@@ -43,8 +43,7 @@ async function payload(request: Request): Promise<unknown> {
     throw new OutboundProviderEventError("INVALID_EVENT");
   }
   const reader = request.body.getReader();
-  // A fixed buffer bounds both bytes and allocation overhead for tiny chunks.
-  const bytes = Buffer.alloc(AWS_SES_MAX_EVENT_BYTES);
+  const chunks: Buffer[] = [];
   let size = 0;
   try {
     while (true) {
@@ -54,10 +53,10 @@ async function payload(request: Request): Promise<unknown> {
         await reader.cancel().catch(() => undefined);
         throw new OutboundProviderEventError("INVALID_EVENT");
       }
-      bytes.set(value, size);
+      chunks.push(Buffer.from(value));
       size += value.byteLength;
     }
-    return JSON.parse(bytes.subarray(0, size).toString("utf8"));
+    return JSON.parse(Buffer.concat(chunks, size).toString("utf8"));
   } catch {
     throw new OutboundProviderEventError("INVALID_EVENT");
   } finally {

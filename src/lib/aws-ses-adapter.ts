@@ -219,11 +219,12 @@ function attachmentFingerprint(message: OutboundDeliveryMessage): string {
 
 /**
  * Require 1-50 live SES messages with exactly one primary recipient each and no
- * CC/BCC, custom headers, or CID attachments. Entries must share the
- * exact sender, body-format presence, and ordered attachment names/types/bytes.
- * Violations throw permanent OutboundDeliveryError instances before submission.
+ * CC/BCC, custom headers, or CID attachments. Entries must share the exact
+ * sender, reply-to addresses, body-format presence, and ordered attachment
+ * names/types/bytes. Violations throw permanent OutboundDeliveryError instances
+ * before submission.
  */
-function bulkCompatibility(messages: OutboundDeliveryMessage[]): void {
+function bulkCompatibility(messages: OutboundDeliveryMessage[]): string[] {
   if (messages.length < 1 || messages.length > AWS_SES_MAX_BULK_ENTRIES) {
     throw new OutboundDeliveryError({
       code: "aws_ses_invalid_batch",
@@ -232,6 +233,7 @@ function bulkCompatibility(messages: OutboundDeliveryMessage[]): void {
     });
   }
   const first = messages[0];
+  const firstReplyTo = normalizedOptionalRecipients(first.replyTo);
   const attachmentKey = attachmentFingerprint(first);
   for (const message of messages) {
     requireSesMessage(message);
@@ -256,8 +258,13 @@ function bulkCompatibility(messages: OutboundDeliveryMessage[]): void {
         retryable: false,
       });
     }
+    const replyTo = normalizedOptionalRecipients(message.replyTo);
+    const sameReplyTo =
+      replyTo.length === firstReplyTo.length &&
+      replyTo.every((address, index) => address === firstReplyTo[index]);
     if (
       message.from !== first.from ||
+      !sameReplyTo ||
       Boolean(message.html) !== Boolean(first.html) ||
       Boolean(message.text) !== Boolean(first.text) ||
       attachmentFingerprint(message) !== attachmentKey
@@ -265,11 +272,12 @@ function bulkCompatibility(messages: OutboundDeliveryMessage[]): void {
       throw new OutboundDeliveryError({
         code: "aws_ses_incompatible_batch",
         reason:
-          "Amazon SES bulk entries must share one sender, body format, and attachment set.",
+          "Amazon SES bulk entries must share one sender, reply-to list, body format, and attachment set.",
         retryable: false,
       });
     }
   }
+  return firstReplyTo;
 }
 
 function clientFor(configuration: ProviderAwsSesConfiguration): AwsSesClient {
@@ -693,7 +701,10 @@ export function createAwsSesAdapter(
       ...(message.text === null ? {} : { pb_text: message.text }),
     });
 
-  async function sendBulkChunk(messages: OutboundDeliveryMessage[]) {
+  async function sendBulkChunk(
+    messages: OutboundDeliveryMessage[],
+    replyTo: string[],
+  ) {
     const first = messages[0];
     const output = (await client.send(
       new SendBulkEmailCommand({
@@ -732,6 +743,7 @@ export function createAwsSesAdapter(
           },
         },
         FromEmailAddress: first.from,
+        ...(replyTo.length > 0 ? { ReplyToAddresses: replyTo } : {}),
       }),
     )) as SendBulkEmailCommandOutput;
     const results = output.BulkEmailEntryResults ?? [];
@@ -783,6 +795,7 @@ export function createAwsSesAdapter(
       }
       const cc = normalizedOptionalRecipients(message.cc);
       const bcc = normalizedOptionalRecipients(message.bcc);
+      normalizedOptionalRecipients(message.replyTo);
       const envelopeFrom = normalizeEmailAddress(message.from);
       if (!envelopeFrom) {
         throw new OutboundDeliveryError({
@@ -833,7 +846,8 @@ export function createAwsSesAdapter(
       }
     },
     async sendBatch(messages) {
-      bulkCompatibility(messages);
+      const replyTo = bulkCompatibility(messages);
+      const results = [];
       try {
         const snapshot = input.quotaGuard ? await quotaSnapshot() : null;
         const chunkSize = snapshot
@@ -845,14 +859,21 @@ export function createAwsSesAdapter(
               ),
             )
           : AWS_SES_MAX_BULK_ENTRIES;
-        const results = [];
         for (let index = 0; index < messages.length; index += chunkSize) {
           const chunk = messages.slice(index, index + chunkSize);
           if (snapshot) await reserve(chunk, snapshot);
-          results.push(...(await sendBulkChunk(chunk)));
+          results.push(...(await sendBulkChunk(chunk, replyTo)));
         }
         return results;
       } catch (error) {
+        if (results.length > 0) {
+          throw new OutboundDeliveryError({
+            code: "aws_ses_partial_bulk_failure",
+            reason:
+              "Amazon SES accepted only part of the bulk request; PaperBoy will not replay successful entries.",
+            retryable: false,
+          });
+        }
         throw sesError(error, now());
       }
     },

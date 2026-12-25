@@ -656,3 +656,94 @@ test("SES send validates CC and BCC addresses even without a quota guard and dis
       error.retryAt?.getTime() === retryAt.getTime(),
   );
 });
+
+test("SES sendBatch forwards shared ReplyToAddresses, rejects mismatched replyTo, and marks mid-batch failures non-retryable", async () => {
+  const commands = [];
+  const adapter = createAwsSesAdapter({
+    client: {
+      async send(command) {
+        commands.push(command);
+        return {
+          BulkEmailEntryResults: command.input.BulkEmailEntries.map((_, i) => ({
+            MessageId: `ses-reply-${i}`,
+            Status: "SUCCESS",
+          })),
+        };
+      },
+    },
+    configuration,
+  });
+
+  await adapter.sendBatch([
+    message({ replyTo: ["Support <Support@Example.COM>"] }),
+    message({
+      id: "33333333-3333-4333-8333-333333333333",
+      replyTo: ["support@example.com"],
+      to: ["second@example.net"],
+    }),
+  ]);
+  assert.deepEqual(commands[0].input.ReplyToAddresses, ["support@example.com"]);
+
+  await assert.rejects(
+    adapter.sendBatch([
+      message({ replyTo: ["a@example.com"] }),
+      message({
+        id: "33333333-3333-4333-8333-333333333333",
+        replyTo: ["b@example.com"],
+        to: ["second@example.net"],
+      }),
+    ]),
+    (error) =>
+      error instanceof OutboundDeliveryError &&
+      error.code === "aws_ses_incompatible_batch" &&
+      error.retryable === false,
+  );
+
+  let bulkCalls = 0;
+  const partialAdapter = createAwsSesAdapter({
+    client: {
+      async send(command) {
+        if (command instanceof GetAccountCommand) {
+          return {
+            ProductionAccessEnabled: true,
+            SendQuota: { Max24HourSend: 1_000, MaxSendRate: 2.5, SentLast24Hours: 0 },
+            SendingEnabled: true,
+          };
+        }
+        bulkCalls += 1;
+        if (bulkCalls === 1) {
+          return {
+            BulkEmailEntryResults: command.input.BulkEmailEntries.map((_, i) => ({
+              MessageId: `ses-chunk1-${i}`,
+              Status: "SUCCESS",
+            })),
+          };
+        }
+        const err = new Error("throttled on chunk 2");
+        err.$metadata = { httpStatusCode: 429 };
+        throw err;
+      },
+    },
+    configuration,
+    quotaGuard: {
+      async reserve(input) {
+        return { delayMs: 0, scheduledAt: input.now };
+      },
+    },
+  });
+
+  await assert.rejects(
+    partialAdapter.sendBatch(
+      Array.from({ length: 4 }, (_, index) =>
+        message({
+          id: `11111111-1111-4111-8111-11111111111${index}`,
+          to: [`reader-${index}@example.net`],
+        }),
+      ),
+    ),
+    (error) =>
+      error instanceof OutboundDeliveryError &&
+      error.code === "aws_ses_partial_bulk_failure" &&
+      error.retryable === false,
+  );
+});

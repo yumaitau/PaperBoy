@@ -123,7 +123,7 @@ async function requestPayload(request: Request): Promise<unknown | Response> {
     return invalidJson();
   }
   const reader = request.body.getReader();
-  const bytes = Buffer.alloc(AWS_SES_MAX_EVENT_BYTES);
+  const chunks: Buffer[] = [];
   let size = 0;
   try {
     while (true) {
@@ -133,7 +133,7 @@ async function requestPayload(request: Request): Promise<unknown | Response> {
         await reader.cancel().catch(() => undefined);
         return tooLarge();
       }
-      bytes.set(value, size);
+      chunks.push(Buffer.from(value));
       size += value.byteLength;
     }
   } catch {
@@ -145,7 +145,7 @@ async function requestPayload(request: Request): Promise<unknown | Response> {
     return invalidJson();
   }
   try {
-    return JSON.parse(bytes.subarray(0, size).toString("utf8"));
+    return JSON.parse(Buffer.concat(chunks, size).toString("utf8"));
   } catch {
     return invalidJson();
   }
