@@ -14,7 +14,7 @@ PaperBoy supports permission-based lists. The console and documentation do not o
 
 Cross-organization IDs remain hidden as 404. Audience names are case-insensitively unique per organization. Contact addresses are unique inside an audience. Deleting an audience cascades to its contacts and requires explicit console/MCP confirmation. Console bulk deletion can remove every unsubscribed contact from one audience while retaining organization suppression records, so deleted addresses remain opted out.
 
-The signed-in console at `/app/audiences` searches both lists. `audienceQuery` filters the audience picker by name; `contactQuery` filters the selected audience's contacts by email or name. Both are case-insensitive substring matches evaluated by tenant-scoped PostgreSQL queries, not in the browser, and `%`, `_`, and `\` match literally. A contact search never rescopes the unsubscribed count beside it, which continues to describe the whole audience. Because that bulk deletion always removes every unsubscribed contact in the audience rather than only the rows on screen, it is refused while a contact search is active: the console disables the control, and the server action independently rejects any submission carrying an active search term, redirecting back with an error and the search intact. Clear the search to delete. Selecting an audience keeps it selected even when a picker search excludes it. Search is console-only; the REST contact and audience list endpoints take no query parameter.
+The signed-in console at `/app/audiences` searches both lists. `audienceQuery` filters the audience picker by name; `contactQuery` filters the selected audience's contacts by email or name. Both are case-insensitive substring matches evaluated by tenant-scoped D1 queries, not in the browser, and `%`, `_`, and `\` match literally. A contact search never rescopes the unsubscribed count beside it, which continues to describe the whole audience. Because that bulk deletion always removes every unsubscribed contact in the audience rather than only the rows on screen, it is refused while a contact search is active: the console disables the control, and the server action independently rejects any submission carrying an active search term, redirecting back with an error and the search intact. Clear the search to delete. Selecting an audience keeps it selected even when a picker search excludes it. Search is console-only; the REST contact and audience list endpoints take no query parameter.
 
 CSV must be valid UTF-8 and at most 1 MiB per import. The first column is `email`; an optional second column is `name`. Repeated imports can grow an audience without a PaperBoy contact-count cap.
 
@@ -44,7 +44,7 @@ Set a stable externally reachable `PAPERBOY_PUBLIC_URL` and a dedicated Base64-e
 
 Tokens contain a version and contact UUID protected by HMAC-SHA256. They intentionally have no expiry so recipients can opt out from old email. Rotating the signing key invalidates every outstanding link, so rotate only as a deliberate security response or with an overlap/migration plan.
 
-Opening `/unsubscribe?token=...` verifies enough to show a confirmation page but performs no mutation. This prevents link scanners from silently opting recipients out. Confirmation verifies the token again, locks the contact, sets `unsubscribed_at` for the same address across all audiences in that organization, and upserts an organization-wide `unsubscribed` suppression in one PostgreSQL transaction. Replays are safe. A modified payload or signature does not touch the database.
+Opening `/unsubscribe?token=...` verifies enough to show a confirmation page but performs no mutation. This prevents link scanners from silently opting recipients out. Confirmation verifies the token again, sets `unsubscribed_at` for the same address across all audiences in that organization, and upserts an organization-wide `unsubscribed` suppression in one atomic D1 batch. Replays are safe. A modified payload or signature does not touch the database.
 
 The suppression gate stops future transactional, batch, broadcast, REST, MCP, SMTP, and Cloudflare-bound queue insertion. A stronger permanent-bounce or complaint reason is not downgraded by unsubscribe.
 
@@ -58,7 +58,7 @@ The first-class MCP tools are:
 
 No tool accepts an organization ID. Reads require current membership; mutations re-check that the API key creator is an owner or admin. Destructive tools require `confirm: true`. The authenticated `paperboy://docs/audiences` resource carries this operating contract.
 
-PostgreSQL stores every instant as `timestamptz`. REST and MCP return RFC 3339 UTC and MCP identifies `protocolTimeZone: UTC`. The console formats contact, audience, and unsubscribe instants in the signed-in user's timezone. Unauthenticated confirmation copy does not invent another local timezone.
+D1 stores every instant as UTC epoch milliseconds. REST and MCP return RFC 3339 UTC and MCP identifies `protocolTimeZone: UTC`. The console formats contact, audience, and unsubscribe instants in the signed-in user's timezone. Unauthenticated confirmation copy does not invent another local timezone.
 
 ## Cloudflare Email Service
 

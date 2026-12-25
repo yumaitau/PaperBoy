@@ -20,7 +20,7 @@ Amazon SES is a live SES v2 delivery and event adapter. Azure remains a selectab
 
 ## Secrets and readiness
 
-Provider selection is stored in PostgreSQL. Credentials are not. The web, MCP, and job processes resolve credentials only from operator-injected environment secrets or the AWS workload role. REST, console, MCP, delivery status, and logs expose readiness and credential scope (`organization` or `operator-default`), never a value or secret reference.
+Provider selection is stored in D1. Credentials are not. The web, MCP, and job invocations resolve credentials only from operator-injected environment secrets, Worker bindings, or the AWS workload role. REST, console, MCP, delivery status, and logs expose readiness and credential scope (`organization` or `operator-default`), never a value or secret reference.
 
 `SMTP_URL` remains the operator-default SMTP credential. A per-organisation SMTP secret overrides it with:
 
@@ -39,7 +39,7 @@ Missing or malformed credentials fail before queue insertion with a clear 422. T
 
 ## Cloudflare Email Service
 
-Cloudflare Email Service is a first-class selectable provider over the hardened SMTP transport. Set its operator-default secret separately:
+Cloudflare Email Service is a first-class selectable provider. On Cloudflare Workers it uses the `EMAIL` `send_email` binding with structured payloads for sender domains listed in `PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS`; outside Workers it uses the hardened SMTP transport. Set its operator-default SMTP secret separately:
 
 ```text
 CLOUDFLARE_EMAIL_SMTP_URL=smtps://api_token:<URL-encoded-token>@smtp.mx.cloudflare.net:465
@@ -61,7 +61,7 @@ Amazon SES uses the regional SES v2 API. `SendEmail` receives a complete raw MIM
 
 The provider adapter exposes the real `SendBulkEmail` operation for compatible groups of 1–50 messages. Entries may have different recipients, subjects, and body values, but must share one sender, body-part shape, and attachment set because SES bulk content has one common template and attachment collection. Each entry keeps its own PaperBoy ID in replacement headers and tags. A partial SES bulk result fails closed and is not automatically replayed, avoiding duplicate submissions for entries SES already accepted. Current message jobs claim one row at a time and therefore use recipient-specific `SendEmail`; callers that batch at the provider-contract layer receive each bulk entry's SES message ID in input order.
 
-Every SES request passes through a PostgreSQL quota guard shared by all PaperBoy job processes using the same database and credential scope. The adapter refreshes the regional `GetAccount` quota for at most 60 seconds, reserves recipients rather than API calls, schedules at 80% of `MaxSendRate`, and caps rolling 24-hour reservations at 90% of `Max24HourSend`. Capacity deferrals preserve the queue row and do not consume a delivery attempt. SES throttling is treated as a non-consuming transient deferral because SES can accept below its advertised maximum. This guard complements—not bypasses—SES account, identity, reputation, suppression, and recipient-level controls.
+Every SES request passes through a D1 compare-and-set quota guard shared by all PaperBoy job invocations using the same database and credential scope. The adapter refreshes the regional `GetAccount` quota for at most 60 seconds, reserves recipients rather than API calls, schedules at 80% of `MaxSendRate`, and caps rolling 24-hour reservations at 90% of `Max24HourSend`. Capacity deferrals preserve the queue row and do not consume a delivery attempt. SES throttling is treated as a non-consuming transient deferral because SES can accept below its advertised maximum. This guard complements—not bypasses—SES account, identity, reputation, suppression, and recipient-level controls.
 
 Set the operator defaults in the deployment secret store:
 

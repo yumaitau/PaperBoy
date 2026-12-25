@@ -318,7 +318,7 @@ const resourceDefinitions = [
 const configurationDocument = `# PaperBoy MCP configuration
 
 - Remote agents use Streamable HTTP at \`/api/mcp\` with \`Authorization: Bearer <PaperBoy API key>\`.
-- Local agents launch \`bun run mcp:stdio\` with \`DATABASE_URL\`, \`PAPERBOY_API_KEY\`, \`PAPERBOY_PUBLIC_URL\`, \`PAPERBOY_UNSUBSCRIBE_SIGNING_KEY\`, \`PAPERBOY_OPEN_TRACKING_SIGNING_KEY\`, and other feature secrets injected through the process environment.
+- Local agents launch \`bun run mcp:stdio\` with \`PAPERBOY_LOCAL_DATABASE_PATH\`, \`PAPERBOY_API_KEY\`, \`PAPERBOY_PUBLIC_URL\`, \`PAPERBOY_UNSUBSCRIBE_SIGNING_KEY\`, \`PAPERBOY_OPEN_TRACKING_SIGNING_KEY\`, and other feature secrets injected through the process environment.
 - Never put an API key in a tool argument, URL, command-line argument, source file, or diagnostic log.
 - A key is bound to one organization and one environment (\`live\` or \`test\`).
 - Audience and contact tools derive organization context from that key and never accept an organization ID.
@@ -327,7 +327,7 @@ const configurationDocument = `# PaperBoy MCP configuration
 - Template preview renders sample JSON and reports missing required variables without queueing or sending a message.
 - Broadcast tools create or update one template-to-audience snapshot without a PaperBoy recipient-count cap, add signed unsubscribe links, check organization suppressions before every enqueue, and expose progress without returning recipient data.
 - DKIM tools return public DNS material only. PaperBoy private keys remain encrypted at rest and never enter tool output.
-- paperboy_send_email and paperboy_send_email_batch use the same validation, domain authorization, and queue services as their HTTP peers. Optional reply_to is persisted onto the MIME Reply-To header so support-desk plus-addresses can receive answers without replacing From. Single-send idempotencyKey values are scoped to the authenticated API key for 24 hours using PostgreSQL UTC instants; identical replays return the original message without another SMTP or Cloudflare submission. Single sends can persist private attachments outside PostgreSQL; batch sends reject them. Tool output never includes attachment content. Test keys always select the test sink; batch results preserve input order and report failures per item.
+- paperboy_send_email and paperboy_send_email_batch use the same validation, domain authorization, and queue services as their HTTP peers. Optional reply_to is persisted onto the MIME Reply-To header so support-desk plus-addresses can receive answers without replacing From. Single-send idempotencyKey values are scoped to the authenticated API key for 24 hours using D1 UTC instants; identical replays return the original message without another SMTP or Cloudflare submission. Single sends can persist private attachments in R2 (or private local storage) outside D1; batch sends reject them. Tool output never includes attachment content. Test keys always select the test sink; batch results preserve input order and report failures per item.
 - paperboy_list_delivery_statuses accepts optional status, domainId, createdAtFrom, createdAtBefore, and limit filters. Date bounds are RFC 3339 UTC instants; tenant and environment always come from the key.
 - paperboy_list_message_events returns the same tenant- and environment-scoped ordered timeline as GET /api/v1/emails/:id/events. Delivery status and event tools omit recipients, content, event data, provider payloads, and raw MIME. Owner-only reconstructed MIME remains an explicit console download.
 - paperboy_get_webhook and paperboy_configure_webhook manage one organization webhook without accepting an organization ID. A new signing secret is returned only on first creation and is never returned by reads.
@@ -335,7 +335,7 @@ const configurationDocument = `# PaperBoy MCP configuration
 - paperboy_ingest_feedback accepts a bounded Base64 DSN or ARF, correlates only within the authenticated organization, and never sends a test message.
 - Suppression CRUD and CSV import use the same organization blocklist checked before HTTP, MCP, batch, broadcast, SMTP, or Cloudflare delivery can be queued.
 - Broadcast creation accepts an audience ID, snapshots active contacts, and adds a PaperBoy-signed unsubscribe URL before the provider-neutral queue.
-- Live and test API keys share separate organization-wide PostgreSQL rate-limit windows. Read or update overrides with the rate-limit tools; send tools report rate_limit_exceeded with an exact retry delay.
+- Live and test API keys share separate organization-wide D1 rate-limit windows. Read or update overrides with the rate-limit tools; send tools report rate_limit_exceeded with an exact retry delay.
 - Outbound-provider tools read and change the organization default or tenant-owned domain overrides, and test one provider without accepting secrets. Every live queue row snapshots the resolved provider; missing credentials fail before insertion and no adapter silently falls back to SMTP.
 - Send tools accept either inline subject/body fields or \`template_id\` plus a JSON \`data\` object. Template rendering finishes before provider delivery, so SMTP and Cloudflare Email Sending receive the same rendered subject, HTML, and text.
 - Cloudflare Email Routing keeps its own selectors and shares one merged root SPF record. Cloudflare Email Sending owns its DKIM signature; do not pass it a PaperBoy-signed message.
@@ -454,13 +454,13 @@ const audienceDocument = `# PaperBoy audiences and contacts
 
 const rateLimitDocument = `# PaperBoy organization send-rate limits
 
-- Every accepted message consumes one PostgreSQL counter slot for the organization and API-key environment, regardless of which API key, web process, REST route, MCP transport, batch, or broadcast created it.
+- Every accepted message consumes one D1 counter slot for the organization and API-key environment, regardless of which API key, web handler, REST route, MCP transport, batch, or broadcast created it.
 - The default caps are PAPERBOY_LIVE_RATE_LIMIT_PER_MINUTE=60 and PAPERBOY_TEST_RATE_LIMIT_PER_MINUTE=600. Both must be whole numbers and the test cap must be higher.
 - Current members can read effective settings. Owners, admins, and agencies can set an organization override or pass null to restore an operator default. Tools never accept an organization ID.
 - Windows are fixed UTC minutes. A rejected single send returns rate_limit_exceeded with environment, limit, and retryAfterSeconds. HTTP peers return 429 and the same delay in Retry-After.
 - Validation failures, suppressions, attachment-storage rollbacks, and idempotent replays do not consume a slot. Parallel inserts serialize on one organization-and-environment counter row.
 - A broadcast pauses with its unprocessed recipient still pending when the cap is reached. Resume it after the reported window has reset.
-- Rate limiting happens before the provider queue, so SMTP, Cloudflare Email Sending, and SES have identical organization acceptance behavior. SES additionally enforces regional recipient-per-second and rolling 24-hour quotas at delivery time through shared PostgreSQL reservations.
+- Rate limiting happens before the provider queue, so SMTP, Cloudflare Email Sending, and SES have identical organization acceptance behavior. SES additionally enforces regional recipient-per-second and rolling 24-hour quotas at delivery time through shared D1 reservations.
 `;
 
 const openTrackingDocument = `# PaperBoy open tracking
@@ -484,7 +484,7 @@ const outboundProviderDocument = `# PaperBoy outbound providers
 - Missing or invalid credentials fail closed before a live message enters the queue. Test API keys continue to use the isolated test sink.
 - SMTP_URL remains the operator-default SMTP secret. Cloudflare Email Service may use CLOUDFLARE_EMAIL_SMTP_URL or a Cloudflare SMTP_URL. Amazon SES supports AWS_SES_REGION with an IAM role, access-key pair, or explicitly enabled workload credential chain; every setting has a documented per-organization UUID-suffixed form.
 - Amazon SES is a live v2 delivery and event adapter. Azure remains selectable but unavailable until its adapter lands. Neither path silently falls back to SMTP.
-- SES SendEmail stores the returned SES message ID. SendBulkEmail supports up to 50 compatible entries. Both reserve recipient capacity through a shared PostgreSQL guard using 80% rate and 90% rolling-day headroom; capacity waits do not consume delivery attempts. Configuration-set tags preserve each PaperBoy UUID, while signed SNS or API-key-authenticated EventBridge ingestion verifies both the tenant message and SES message ID before mutation.
+- SES SendEmail stores the returned SES message ID. SendBulkEmail supports up to 50 compatible entries. Both reserve recipient capacity through a shared D1 guard using 80% rate and 90% rolling-day headroom; capacity waits do not consume delivery attempts. Configuration-set tags preserve each PaperBoy UUID, while signed SNS or API-key-authenticated EventBridge ingestion verifies both the tenant message and SES message ID before mutation.
 - Provider event adapters map into the stable PaperBoy delivered, deferred, bounced, and complained event names. Permanent SES bounces and complaints update the shared organization suppression list; transient bounces and delays do not.
 - Settings and test timestamps are RFC 3339 UTC. Console presentation uses the signed-in user's IANA timezone.
 `;

@@ -20,9 +20,9 @@ PaperBoy writes that address to the MIME `Reply-To` header on SMTP, Amazon SES, 
 
 ## Receive
 
-The jobs process can poll a private S3 prefix the same way Autmin does: list objects, parse each raw RFC 822 message, store it for the unique live organization that owns a recipient domain, then delete the object. Leave `PAPERBOY_INBOUND_S3_BUCKET` and `PAPERBOY_INBOUND_S3_REGION` unset to disable polling. SES setup notifications stay in the bucket. Unmatched or unreadable objects stay for the next poll.
+On Cloudflare Workers, PaperBoy receives inbound mail directly through Cloudflare Email Routing (`worker/inbound-email.ts`): the Worker's `email` handler parses the raw RFC 822 message, stores it for the unique live organization that owns the envelope recipient domain, and rejects unknown recipients.
 
-Point MX or an SES receipt rule at that bucket. A forwarder that posts to PaperBoy with an API key still works:
+A forwarder or external integration can also post to PaperBoy with an API key:
 
 ```sh
 curl https://paperboy.example/api/v1/received-emails \
@@ -44,7 +44,7 @@ Parsed fields also work:
 
 A live key is accepted only when at least one `to` domain is a verified organization sending domain. Plus-addresses are valid. Test keys store into the test environment without live DNS checks. Identical content returns the original ID.
 
-Returned mail is a sinkhole. Out-of-office auto-replies, vacation notices, DSN bounces, and similar delivery reports are accepted (`202` on HTTP, deleted from the S3 prefix) and never stored. They do not fire `email.received`. Correlate real bounce and complaint reports through the feedback ingest path instead.
+Returned mail is a sinkhole. Out-of-office auto-replies, vacation notices, DSN bounces, and similar delivery reports are accepted (`202` on HTTP, silently discarded by the Cloudflare Email Routing handler) and never stored. They do not fire `email.received`. Correlate real bounce and complaint reports through the feedback ingest path instead.
 
 ## Webhook and fetch
 

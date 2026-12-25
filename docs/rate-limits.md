@@ -1,6 +1,6 @@
 # Organization send-rate limits
 
-PaperBoy limits accepted messages per organization, not per API key or process. Live and test keys use separate counters so sandbox traffic cannot consume production capacity. Every HTTP server, stdio or Streamable HTTP MCP server, batch, and broadcast shares the same PostgreSQL state.
+PaperBoy limits accepted messages per organization, not per API key or process. Live and test keys use separate counters so sandbox traffic cannot consume production capacity. Every HTTP handler, stdio or Streamable HTTP MCP server, batch, and broadcast shares the same D1 state.
 
 ## Defaults and organization overrides
 
@@ -30,9 +30,9 @@ MCP peers are `paperboy_get_rate_limits` and `paperboy_update_rate_limits`; neit
 
 ## Atomic fixed windows
 
-Windows are fixed UTC minutes. PostgreSQL stores at most one live and one test row per organization. Queue creation performs a conditional `INSERT ... ON CONFLICT DO UPDATE` on that row in the same transaction that inserts the message and its queued event. PostgreSQL serializes conflicting updates, so parallel requests across processes cannot read the same remaining slot and both exceed the cap. No in-process memory, paid Redis, or provider counter is involved.
+Windows are fixed UTC minutes. D1 stores at most one live and one test row per organization. Queue creation performs a conditional `INSERT ... ON CONFLICT DO UPDATE` on that row in the same atomic D1 batch that inserts the message and its queued event. D1 serializes conflicting updates, so parallel requests across invocations cannot read the same remaining slot and both exceed the cap. No in-process memory, external cache, or provider counter is involved.
 
-Only a committed new message consumes capacity. Input or domain validation failures occur before the transaction. Suppression failures, attachment-storage failures, and message/event insert failures roll the transaction back. An `Idempotency-Key` replay returns the original message before the limiter; two concurrent copies that race to insert roll back the losing counter update before returning the winner.
+Only a committed new message consumes capacity. Input or domain validation failures occur before the batch. Suppression failures, attachment-storage failures, and message/event insert failures leave the batch uncommitted. An `Idempotency-Key` replay returns the original message before the limiter; two concurrent copies that race to insert roll back the losing counter update before returning the winner.
 
 ## Retry contract
 
@@ -60,4 +60,4 @@ Rate limiting is part of PaperBoy's provider-neutral queue transaction. Rejected
 
 ## Amazon SES provider quotas
 
-Organization limits govern queue acceptance. SES quotas govern actual regional recipients sent and are enforced later by a separate PostgreSQL-backed guard shared across BullMQ job processes. It refreshes `GetAccount`, schedules at 80% of the observed recipient-per-second rate, and reserves no more than 90% of the rolling 24-hour allowance. A quota wait returns the row to `queued` at the calculated time without exhausting its five delivery attempts. Each ordinary SES message job has exactly one recipient so bounces, complaints, suppression, and retry state remain recipient-specific; batch and broadcast creation still queue independent messages.
+Organization limits govern queue acceptance. SES quotas govern actual regional recipients sent and are enforced later by a separate D1-backed compare-and-set guard shared across Worker job invocations. It refreshes `GetAccount`, schedules at 80% of the observed recipient-per-second rate, and reserves no more than 90% of the rolling 24-hour allowance. A quota wait returns the row to `queued` at the calculated time without exhausting its five delivery attempts. Each ordinary SES message job has exactly one recipient so bounces, complaints, suppression, and retry state remain recipient-specific; batch and broadcast creation still queue independent messages.
