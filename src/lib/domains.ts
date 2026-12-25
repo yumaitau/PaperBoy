@@ -718,7 +718,9 @@ export async function authorizeSendingDomain(
       .limit(1),
     db
       .select({
-        dkimKeyId: domainDkimKeys.id,
+        // Aliased: D1 batch rows are keyed by column name, so two "id" columns
+        // would collapse and shift every field after them.
+        dkimKeyId: sql<string | null>`${domainDkimKeys.id}`.as("dkim_key_id"),
         id: domains.id,
         overrideProvider: domains.outboundProvider,
         status: domains.status,

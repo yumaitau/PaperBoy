@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-test("the stdio service graph loads outside the Next.js compiler", async () => {
+// The graph includes the AWS and MCP SDKs, so a cold module cache can take
+// longer than the default 5s to load.
+test("the stdio service graph loads outside the Next.js compiler", { timeout: 60_000 }, async () => {
   process.env.DATABASE_URL ??= "postgres://paperboy@127.0.0.1:5433/paperboy";
 
   const [

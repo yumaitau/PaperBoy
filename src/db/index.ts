@@ -5,8 +5,8 @@ import * as schema from "./schema";
 
 /**
  * PaperBoy's database handle. Production runs on Cloudflare D1 (binding `DB`).
- * Local scripts and tests may install a libsql/SQLite handle with `setDatabase`.
- * Both speak the SQLite dialect, so queries are written once.
+ * Local scripts and tests install a bun:sqlite-backed D1 binding with
+ * `setDatabase`; it uses this same driver, so queries are written once.
  */
 export type Database = BaseSQLiteDatabase<"async", unknown, typeof schema> & {
   /**
@@ -39,6 +39,14 @@ export function bindWorkerEnv(env: { DB?: D1Database }): void {
   (globalThis as { __PAPERBOY_ENV__?: unknown }).__PAPERBOY_ENV__ = env;
 }
 
+/** Build the application database handle for a D1 binding. */
+export function createDatabase(binding: D1Database): Database {
+  return withRawStatementBatching(
+    drizzleD1(binding, { schema }) as unknown as Database,
+    binding,
+  );
+}
+
 export function getDatabase(): Database {
   if (installed) return installed;
   const binding = workerEnvBinding();
@@ -49,10 +57,7 @@ export function getDatabase(): Database {
   }
   let database = perBinding.get(binding);
   if (!database) {
-    database = withRawStatementBatching(
-      drizzleD1(binding, { schema }) as unknown as Database,
-      binding,
-    );
+    database = createDatabase(binding);
     perBinding.set(binding, database);
   }
   return database;
@@ -83,12 +88,7 @@ function withRawStatementBatching(database: Database, binding: D1Database): Data
       (prepared[index] as unknown as BatchableQuery).mapResult(result, true),
     );
   };
-  return new Proxy(database, {
-    get(target, property, receiver) {
-      if (property === "batch") return batch;
-      return Reflect.get(target, property, receiver);
-    },
-  });
+  return Object.assign(database, { batch }) as unknown as Database;
 }
 
 /**
