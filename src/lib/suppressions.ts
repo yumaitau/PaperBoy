@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { contacts, emailSuppressions, orgMembers } from "@/db/schema";
 import {
@@ -89,6 +89,7 @@ function markContactsUnsubscribedStatements(
   orgId: string,
   emails: string[],
   now: Date,
+  onlyIf?: SQL,
 ): BatchStatement[] {
   if (emails.length === 0) return [];
   const unique = [...new Set(emails)];
@@ -103,6 +104,7 @@ function markContactsUnsubscribedStatements(
         and(
           eq(contacts.orgId, orgId),
           inArray(contacts.email, jsonValues(unique)),
+          ...(onlyIf ? [onlyIf] : []),
         ),
       ),
   ];
@@ -228,46 +230,59 @@ export async function getSuppression(input: {
   return row;
 }
 
-async function requireMembershipRole(input: {
-  actorUserId: string;
-  orgId: string;
-}) {
-  const [membership] = await suppressionMembershipQuery(input);
-
-  if (!membership || !isOrgRole(membership.role)) {
-    throw new SuppressionError("MEMBERSHIP_REQUIRED");
-  }
-
-  return membership.role;
-}
-
 export async function createSuppression(input: {
   actorUserId: string;
   now?: Date;
   orgId: string;
   payload: unknown;
 }): Promise<SuppressionRecord> {
-  const role = await requireMembershipRole(input);
-  requirePermission(role, "suppressions.manage");
-  const definition = parseCreateSuppressionInput(input.payload);
+  let definition: ReturnType<typeof parseCreateSuppressionInput>;
+  try {
+    definition = parseCreateSuppressionInput(input.payload);
+  } catch (error) {
+    await requireOrganizationPermission({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "suppressions.manage",
+    });
+    throw error;
+  }
   const now = input.now ?? new Date();
+  const actorCanManage = actorHasSuppressionPermission(
+    input,
+    "suppressions.manage",
+  );
 
   try {
-    // The suppression and the contact unsubscribe state commit together.
-    const [inserted] = await db.batch([
+    // Membership check, suppression insert, and contact unsubscribe state commit together.
+    const [[membership], inserted] = await db.batch([
+      suppressionMembershipQuery(input),
       db
         .insert(emailSuppressions)
-        .values({
-          ...definition,
-          createdAt: now,
-          orgId: input.orgId,
-          updatedAt: now,
-        })
+        .select(
+          db
+            .select({
+              id: sql`${crypto.randomUUID()}`.as("id"),
+              orgId: sql`${input.orgId}`.as("org_id"),
+              email: sql`${definition.email}`.as("email"),
+              reason: sql`${definition.reason}`.as("reason"),
+              createdAt: sql`${now.getTime()}`.as("created_at"),
+              updatedAt: sql`${now.getTime()}`.as("updated_at"),
+            })
+            .from(sql`(select 1)`)
+            .where(actorCanManage),
+        )
         .returning(suppressionSelection),
       ...(definition.reason === "unsubscribed"
-        ? markContactsUnsubscribedStatements(input.orgId, [definition.email], now)
+        ? markContactsUnsubscribedStatements(
+            input.orgId,
+            [definition.email],
+            now,
+            actorCanManage,
+          )
         : []),
     ]);
+    assertSuppressionPermission(membership, "suppressions.manage");
     const [created] = inserted;
 
     if (!created) throw new SuppressionError("SUPPRESSION_NOT_FOUND");
@@ -339,19 +354,42 @@ export async function updateSuppression(input: {
 
   try {
     for (let attempt = 0; attempt < SUPPRESSION_UPDATE_ATTEMPTS; attempt += 1) {
-      const current = attempt === 0 ? initial : (await currentQuery())[0];
+      let activeRole = role;
+      let current = initial;
+      if (attempt > 0) {
+        const [[retryMembership], [retryRow]] = await db.batch([
+          suppressionMembershipQuery(input),
+          currentQuery(),
+        ]);
+        if (!retryMembership || !isOrgRole(retryMembership.role)) {
+          throw new SuppressionError("MEMBERSHIP_REQUIRED");
+        }
+        requirePermission(retryMembership.role, "suppressions.manage");
+        activeRole = retryMembership.role;
+        current = retryRow;
+      }
       if (!current) throw new SuppressionError("SUPPRESSION_NOT_FOUND");
       const currentEmail = current.email;
+      const changesEmail =
+        changes.email !== undefined && current.email !== changes.email;
       // Moving a suppression to another address lifts it for the original
       // one, so it carries the same authority as deleting it.
-      if (changes.email !== undefined && current.email !== changes.email) {
-        requirePermission(role, "suppressions.delete");
+      if (changesEmail) {
+        requirePermission(activeRole, "suppressions.delete");
         requireKeyScope(input.keyScopes, "suppressions.delete");
       }
+      const requiredPermission: OrgPermission = changesEmail
+        ? "suppressions.delete"
+        : "suppressions.manage";
+      const actorCanUpdate = actorHasSuppressionPermission(
+        input,
+        requiredPermission,
+      );
       const nextEmail = changes.email ?? current.email;
       const nextReason = changes.reason ?? current.reason;
       const shouldMarkUnsubscribed = nextReason === "unsubscribed";
-      const [updatedRows] = await db.batch([
+      const [[writeMembership], updatedRows] = await db.batch([
+        suppressionMembershipQuery(input),
         db
           .update(emailSuppressions)
           .set({ ...changes, updatedAt: now })
@@ -359,6 +397,7 @@ export async function updateSuppression(input: {
             and(
               eq(emailSuppressions.id, input.suppressionId),
               eq(emailSuppressions.orgId, input.orgId),
+              actorCanUpdate,
               // The permission and unsubscribe decisions above hold only for the row we saw.
               eq(emailSuppressions.email, currentEmail),
               eq(emailSuppressions.reason, current.reason),
@@ -377,12 +416,14 @@ export async function updateSuppression(input: {
                   and(
                     eq(contacts.orgId, input.orgId),
                     eq(contacts.email, nextEmail),
+                    actorCanUpdate,
                     sql`exists (select 1 from ${emailSuppressions} where ${emailSuppressions.id} = ${input.suppressionId} and ${emailSuppressions.orgId} = ${input.orgId} and ${emailSuppressions.email} = ${nextEmail} and ${emailSuppressions.reason} = 'unsubscribed')`,
                   ),
                 ),
             ]
           : []),
       ]);
+      assertSuppressionPermission(writeMembership, requiredPermission);
       const [updated] = updatedRows;
 
       if (updated) return updated;

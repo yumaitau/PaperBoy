@@ -1031,17 +1031,22 @@ export async function updateContactProperty(input: {
     input.payload,
     existing.type as "string" | "number",
   );
-  const [updated] = await db
-    .update(contactProperties)
-    .set({ fallbackValue: definition.fallbackValue, updatedAt: new Date() })
-    .where(
-      and(
-        eq(contactProperties.id, input.propertyId),
-        eq(contactProperties.orgId, input.orgId),
-        eq(contactProperties.type, existing.type),
-      ),
-    )
-    .returning(propertySelection);
+  const [[writeMembership], [updated]] = await db.batch([
+    segmentMembershipQuery(input),
+    db
+      .update(contactProperties)
+      .set({ fallbackValue: definition.fallbackValue, updatedAt: new Date() })
+      .where(
+        and(
+          eq(contactProperties.id, input.propertyId),
+          eq(contactProperties.orgId, input.orgId),
+          eq(contactProperties.type, existing.type),
+          actorHasSegmentPermission(input, "contactProperties.manage"),
+        ),
+      )
+      .returning(propertySelection),
+  ]);
+  assertSegmentPermission(writeMembership, "contactProperties.manage");
 
   if (!updated) {
     throw new SegmentError("CONTACT_PROPERTY_NOT_FOUND");
@@ -1323,6 +1328,8 @@ export async function updateTopLevelContact(input: {
   const id = await resolveContactId(input.orgId, input.contactId);
   const now = input.now ?? new Date();
 
+  const actorCanManage = actorHasSegmentPermission(input, "audiences.manage");
+
   try {
     const updateValues = {
       ...(definition.email !== undefined ? { email: definition.email } : {}),
@@ -1345,46 +1352,106 @@ export async function updateTopLevelContact(input: {
       updatedAt: now,
     };
 
-    if (definition.email !== undefined || definition.unsubscribed === false) {
-      const [updatedRows] = await db.batch([
-        db
-          .update(contacts)
-          .set(updateValues)
-          .where(and(eq(contacts.id, id), eq(contacts.orgId, input.orgId)))
-          .returning({ id: contacts.id }),
-        db
-          .update(contacts)
-          .set({
-            unsubscribedAt: sql`coalesce(${contacts.unsubscribedAt}, ${now.getTime()})`,
-            updatedAt: now,
-          })
-          .where(
-            and(
-              eq(contacts.id, id),
-              eq(contacts.orgId, input.orgId),
-              sql`exists (select 1 from ${emailSuppressions} where ${emailSuppressions.orgId} = ${input.orgId} and ${emailSuppressions.email} = ${contacts.email} and ${emailSuppressions.reason} = 'unsubscribed')`,
-            ),
-          ),
-      ]);
+    const contactSegmentsQuery = db
+      .select({ id: segments.id, name: segments.name })
+      .from(contactSegments)
+      .innerJoin(segments, eq(segments.id, contactSegments.segmentId))
+      .where(
+        and(eq(contactSegments.contactId, id), eq(segments.orgId, input.orgId)),
+      )
+      .orderBy(asc(segments.name), asc(segments.id));
+    const contactTopicsQuery = db
+      .select({
+        id: topics.id,
+        name: topics.name,
+        subscription: contactTopics.subscription,
+      })
+      .from(contactTopics)
+      .innerJoin(topics, eq(topics.id, contactTopics.topicId))
+      .where(and(eq(contactTopics.contactId, id), eq(topics.orgId, input.orgId)))
+      .orderBy(asc(topics.name), asc(topics.id));
 
-      if (!updatedRows[0]) {
+    if (definition.email !== undefined || definition.unsubscribed === false) {
+      const [[writeMembership], updatedRows, suppressedRows, segmentRows, topicRows] =
+        await db.batch([
+          segmentMembershipQuery(input),
+          db
+            .update(contacts)
+            .set(updateValues)
+            .where(
+              and(
+                eq(contacts.id, id),
+                eq(contacts.orgId, input.orgId),
+                actorCanManage,
+              ),
+            )
+            .returning(contactSelection),
+          db
+            .update(contacts)
+            .set({
+              unsubscribedAt: sql`coalesce(${contacts.unsubscribedAt}, ${now.getTime()})`,
+              updatedAt: now,
+            })
+            .where(
+              and(
+                eq(contacts.id, id),
+                eq(contacts.orgId, input.orgId),
+                actorCanManage,
+                sql`exists (select 1 from ${emailSuppressions} where ${emailSuppressions.orgId} = ${input.orgId} and ${emailSuppressions.email} = ${contacts.email} and ${emailSuppressions.reason} = 'unsubscribed')`,
+              ),
+            )
+            .returning(contactSelection),
+          contactSegmentsQuery,
+          contactTopicsQuery,
+        ]);
+      assertSegmentPermission(writeMembership, "audiences.manage");
+      const updated = suppressedRows[0] ?? updatedRows[0];
+      if (!updated) {
         throw new SegmentError("CONTACT_NOT_FOUND");
       }
 
-      return segmentContactRecord(updatedRows[0].id, input.orgId);
+      return {
+        ...updated,
+        segments: segmentRows.map((entry) => ({ id: entry.id, name: entry.name })),
+        topics: topicRows.map((entry) => ({
+          id: entry.id,
+          name: entry.name,
+          subscription: entry.subscription as "opt_in" | "opt_out",
+        })),
+      };
     }
 
-    const [updated] = await db
-      .update(contacts)
-      .set(updateValues)
-      .where(and(eq(contacts.id, id), eq(contacts.orgId, input.orgId)))
-      .returning({ id: contacts.id });
+    const [[writeMembership], [updated], segmentRows, topicRows] = await db.batch([
+      segmentMembershipQuery(input),
+      db
+        .update(contacts)
+        .set(updateValues)
+        .where(
+          and(
+            eq(contacts.id, id),
+            eq(contacts.orgId, input.orgId),
+            actorCanManage,
+          ),
+        )
+        .returning(contactSelection),
+      contactSegmentsQuery,
+      contactTopicsQuery,
+    ]);
+    assertSegmentPermission(writeMembership, "audiences.manage");
 
     if (!updated) {
       throw new SegmentError("CONTACT_NOT_FOUND");
     }
 
-    return segmentContactRecord(updated.id, input.orgId);
+    return {
+      ...updated,
+      segments: segmentRows.map((entry) => ({ id: entry.id, name: entry.name })),
+      topics: topicRows.map((entry) => ({
+        id: entry.id,
+        name: entry.name,
+        subscription: entry.subscription as "opt_in" | "opt_out",
+      })),
+    };
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw new SegmentError("CONTACT_EXISTS");
@@ -1426,10 +1493,20 @@ export async function deleteTopLevelContact(input: {
   });
   const id = await resolveContactId(input.orgId, input.contactId);
 
-  const deleted = await db
-    .delete(contacts)
-    .where(and(eq(contacts.id, id), eq(contacts.orgId, input.orgId)))
-    .returning({ id: contacts.id });
+  const [[writeMembership], deleted] = await db.batch([
+    segmentMembershipQuery(input),
+    db
+      .delete(contacts)
+      .where(
+        and(
+          eq(contacts.id, id),
+          eq(contacts.orgId, input.orgId),
+          actorHasSegmentPermission(input, "audiences.delete"),
+        ),
+      )
+      .returning({ id: contacts.id }),
+  ]);
+  assertSegmentPermission(writeMembership, "audiences.delete");
 
   if (deleted.length !== 1) {
     throw new SegmentError("CONTACT_NOT_FOUND");
@@ -1467,16 +1544,55 @@ export async function removeContactFromSegment(input: {
   const id = await resolveContactId(input.orgId, input.contactId);
   requireId(input.segmentId);
 
-  await db
-    .delete(contactSegments)
-    .where(
-      and(
-        eq(contactSegments.contactId, id),
-        eq(contactSegments.segmentId, input.segmentId),
+  const [[writeMembership], , [row], segmentRows, topicRows] = await db.batch([
+    segmentMembershipQuery(input),
+    db
+      .delete(contactSegments)
+      .where(
+        and(
+          eq(contactSegments.contactId, id),
+          eq(contactSegments.segmentId, input.segmentId),
+          actorHasSegmentPermission(input, "audiences.manage"),
+        ),
       ),
-    );
+    db
+      .select(contactSelection)
+      .from(contacts)
+      .where(and(eq(contacts.id, id), eq(contacts.orgId, input.orgId)))
+      .limit(1),
+    db
+      .select({ id: segments.id, name: segments.name })
+      .from(contactSegments)
+      .innerJoin(segments, eq(segments.id, contactSegments.segmentId))
+      .where(
+        and(eq(contactSegments.contactId, id), eq(segments.orgId, input.orgId)),
+      )
+      .orderBy(asc(segments.name), asc(segments.id)),
+    db
+      .select({
+        id: topics.id,
+        name: topics.name,
+        subscription: contactTopics.subscription,
+      })
+      .from(contactTopics)
+      .innerJoin(topics, eq(topics.id, contactTopics.topicId))
+      .where(and(eq(contactTopics.contactId, id), eq(topics.orgId, input.orgId)))
+      .orderBy(asc(topics.name), asc(topics.id)),
+  ]);
+  assertSegmentPermission(writeMembership, "audiences.manage");
+  if (!row) {
+    throw new SegmentError("CONTACT_NOT_FOUND");
+  }
 
-  return segmentContactRecord(id, input.orgId);
+  return {
+    ...row,
+    segments: segmentRows.map((entry) => ({ id: entry.id, name: entry.name })),
+    topics: topicRows.map((entry) => ({
+      id: entry.id,
+      name: entry.name,
+      subscription: entry.subscription as "opt_in" | "opt_out",
+    })),
+  };
 }
 
 export async function setContactTopic(input: {
@@ -1630,6 +1746,7 @@ function truncateName(value: string): string | null {
   if (/[\ud800-\udbff]$/.test(bounded)) {
     bounded = bounded.slice(0, -1);
   }
+  bounded = bounded.trimEnd();
   return bounded || null;
 }
 
@@ -1649,16 +1766,55 @@ export async function removeContactTopic(input: {
     throw new SegmentError("TOPIC_NOT_FOUND");
   }
 
-  await db
-    .delete(contactTopics)
-    .where(
-      and(
-        eq(contactTopics.contactId, id),
-        eq(contactTopics.topicId, input.topicId),
+  const [[writeMembership], , [row], segmentRows, topicRows] = await db.batch([
+    segmentMembershipQuery(input),
+    db
+      .delete(contactTopics)
+      .where(
+        and(
+          eq(contactTopics.contactId, id),
+          eq(contactTopics.topicId, input.topicId),
+          actorHasSegmentPermission(input, "audiences.manage"),
+        ),
       ),
-    );
+    db
+      .select(contactSelection)
+      .from(contacts)
+      .where(and(eq(contacts.id, id), eq(contacts.orgId, input.orgId)))
+      .limit(1),
+    db
+      .select({ id: segments.id, name: segments.name })
+      .from(contactSegments)
+      .innerJoin(segments, eq(segments.id, contactSegments.segmentId))
+      .where(
+        and(eq(contactSegments.contactId, id), eq(segments.orgId, input.orgId)),
+      )
+      .orderBy(asc(segments.name), asc(segments.id)),
+    db
+      .select({
+        id: topics.id,
+        name: topics.name,
+        subscription: contactTopics.subscription,
+      })
+      .from(contactTopics)
+      .innerJoin(topics, eq(topics.id, contactTopics.topicId))
+      .where(and(eq(contactTopics.contactId, id), eq(topics.orgId, input.orgId)))
+      .orderBy(asc(topics.name), asc(topics.id)),
+  ]);
+  assertSegmentPermission(writeMembership, "audiences.manage");
+  if (!row) {
+    throw new SegmentError("CONTACT_NOT_FOUND");
+  }
 
-  return segmentContactRecord(id, input.orgId);
+  return {
+    ...row,
+    segments: segmentRows.map((entry) => ({ id: entry.id, name: entry.name })),
+    topics: topicRows.map((entry) => ({
+      id: entry.id,
+      name: entry.name,
+      subscription: entry.subscription as "opt_in" | "opt_out",
+    })),
+  };
 }
 
 type ImportRow = {

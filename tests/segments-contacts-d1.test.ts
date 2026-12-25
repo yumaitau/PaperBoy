@@ -1,11 +1,20 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { and, eq } from "drizzle-orm";
 import type { LocalDatabase } from "../src/db/local";
-import { audiences, contactImports, contacts, emailSuppressions } from "../src/db/schema";
+import {
+  audiences,
+  contactImports,
+  contactProperties,
+  contacts,
+  emailSuppressions,
+  orgMembers,
+} from "../src/db/schema";
 import { AuthorizationError } from "../src/lib/authorization";
 import { SegmentError } from "../src/lib/segment-core";
 import {
   addContactToSegment,
   createContactImport,
+  createContactProperty,
   createSegment,
   createTopLevelContact,
   createTopic,
@@ -19,6 +28,7 @@ import {
   removeContactFromSegment,
   removeContactTopic,
   setContactTopic,
+  updateContactProperty,
   updateSegment,
   updateTopLevelContact,
   updateTopic,
@@ -30,6 +40,7 @@ import {
 } from "../src/lib/segment-http";
 import {
   installD1TestDatabase,
+  interleaveBeforeNextBatch,
   rejection,
   seedOrgUsers,
 } from "./d1-test-helpers";
@@ -418,4 +429,118 @@ test("duplicate CSV rows preserve opt-out and updateTopLevelContact honors suppr
     payload: { unsubscribed: false },
   });
   expect(guarded.unsubscribedAt?.toISOString()).toBe(updateAt.toISOString());
+});
+
+test("contact property, top-level contact, and membership removals fail closed on concurrent actor demotion", async () => {
+  const seg = await createSegment({ actorUserId: adminId, orgId, payload: { name: "Guarded Seg" } });
+  const topic = await createTopic({
+    actorUserId: adminId,
+    orgId,
+    payload: { default_subscription: "opt_in", name: "Guarded Topic" },
+  });
+  const prop = await createContactProperty({
+    actorUserId: adminId,
+    orgId,
+    payload: { fallback_value: "free", key: "plan_tier", type: "string" },
+  });
+  const contact = await createTopLevelContact({
+    actorUserId: adminId,
+    orgId,
+    payload: {
+      email: "guarded@example.net",
+      first_name: "Original",
+      segments: [{ id: seg.id }],
+      topics: [{ id: topic.id, subscription: "opt_in" }],
+    },
+  });
+
+  // Imported 200-char truncated names trim trailing spaces cleanly.
+  await createContactImport({
+    actorUserId: adminId,
+    orgId,
+    payload: {
+      csv: `email,first_name\ntrimmed@example.net,${"a".repeat(199)} bbb\n`,
+    },
+  });
+  const trimmedContact = await getTopLevelContact({
+    actorUserId: adminId,
+    contactId: "trimmed@example.net",
+    orgId,
+  });
+  expect(trimmedContact.firstName).toBe("a".repeat(199));
+
+  const restoreAdmin = async () => {
+    await local.db
+      .update(orgMembers)
+      .set({ role: "admin" })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+  };
+  const demoteAdmin = async () => {
+    await local.db
+      .update(orgMembers)
+      .set({ role: "member" })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+  };
+
+  for (const run of [
+    () =>
+      updateContactProperty({
+        actorUserId: adminId,
+        orgId,
+        payload: { fallback_value: "hacked" },
+        propertyId: prop.id,
+      }),
+    () =>
+      updateTopLevelContact({
+        actorUserId: adminId,
+        contactId: contact.id,
+        orgId,
+        payload: { first_name: "Mutated" },
+      }),
+    () =>
+      removeContactFromSegment({
+        actorUserId: adminId,
+        contactId: contact.id,
+        orgId,
+        segmentId: seg.id,
+      }),
+    () =>
+      removeContactTopic({
+        actorUserId: adminId,
+        contactId: contact.id,
+        orgId,
+        topicId: topic.id,
+      }),
+    () =>
+      deleteTopLevelContact({
+        actorUserId: adminId,
+        contactId: contact.email,
+        orgId,
+      }),
+  ]) {
+    await restoreAdmin();
+    const race = interleaveBeforeNextBatch(local, demoteAdmin);
+    try {
+      await expect(run()).rejects.toBeInstanceOf(AuthorizationError);
+      expect(race.fired()).toBe(true);
+    } finally {
+      race.restore();
+    }
+  }
+
+  await restoreAdmin();
+  const [unchangedProp] = await local.db
+    .select({ fallbackValue: contactProperties.fallbackValue })
+    .from(contactProperties)
+    .where(eq(contactProperties.id, prop.id));
+  expect(unchangedProp?.fallbackValue).toBe("free");
+
+  const unchangedContact = await getTopLevelContact({
+    actorUserId: adminId,
+    contactId: contact.id,
+    orgId,
+  });
+  expect(unchangedContact.firstName).toBe("Original");
+  expect(unchangedContact.segments.map((s) => s.id)).toEqual([seg.id]);
+  expect(unchangedContact.topics.map((t) => t.id)).toEqual([topic.id]);
 });

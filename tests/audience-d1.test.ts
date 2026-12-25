@@ -21,6 +21,7 @@ import {
   importContacts,
   listAudiences,
   listContacts,
+  updateContact,
 } from "../src/lib/audiences";
 import { AuthorizationError } from "../src/lib/authorization";
 import {
@@ -535,4 +536,80 @@ test("audience and contact search filters in the database without rescoping audi
   const removed = await deleteUnsubscribedContacts({ actorUserId: adminId, audienceId: weekly.id, orgId });
   expect(removed.deleted).toBe(2);
   expect(await listContacts(principal)).toHaveLength(4);
+});
+
+test("createContact and updateContact commit in a single guarded D1 batch", async () => {
+  const orgId = crypto.randomUUID();
+  const adminId = crypto.randomUUID();
+  const memberId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [
+      { orgId, role: "admin", userId: adminId },
+      { orgId, role: "member", userId: memberId },
+    ],
+    orgs: [orgId],
+  });
+  const audience = await createAudience({
+    actorUserId: adminId,
+    orgId,
+    payload: { name: "Single batch contacts" },
+  });
+
+  // Member cannot create or update contacts and writes nothing.
+  await expect(
+    createContact({
+      actorUserId: memberId,
+      audienceId: audience.id,
+      orgId,
+      payload: { email: "nope@example.net" },
+    }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  expect(await listContacts({ actorUserId: adminId, audienceId: audience.id, orgId })).toHaveLength(0);
+
+  let batchCalls = 0;
+  let standaloneStatements = 0;
+  let insideBatch = false;
+  const originalBatch = local.db.batch.bind(local.db);
+  const originalQuery = local.sqlite.query.bind(local.sqlite);
+  (local.db as unknown as { batch: typeof local.db.batch }).batch = (async (
+    statements: Parameters<typeof local.db.batch>[0],
+  ) => {
+    batchCalls += 1;
+    insideBatch = true;
+    try {
+      return await originalBatch(statements);
+    } finally {
+      insideBatch = false;
+    }
+  }) as unknown as typeof local.db.batch;
+  local.sqlite.query = ((...args: Parameters<typeof local.sqlite.query>) => {
+    if (!insideBatch) standaloneStatements += 1;
+    return originalQuery(...args);
+  }) as typeof local.sqlite.query;
+  try {
+    const created = await createContact({
+      actorUserId: adminId,
+      audienceId: audience.id,
+      orgId,
+      payload: { email: "batched@example.net", name: "Ada" },
+    });
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+
+    batchCalls = 0;
+    standaloneStatements = 0;
+    const updated = await updateContact({
+      actorUserId: adminId,
+      audienceId: audience.id,
+      contactId: created.id,
+      orgId,
+      payload: { name: "Ada Lovelace" },
+    });
+    expect(updated.name).toBe("Ada Lovelace");
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+  } finally {
+    (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
+    local.sqlite.query = originalQuery;
+  }
 });

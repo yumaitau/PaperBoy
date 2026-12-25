@@ -113,20 +113,46 @@ export async function createAutomation(input: {
   orgId: string;
   payload: unknown;
 }): Promise<AutomationRecord> {
-  await requireAutomationsPermission({ ...input, permission: "automations.manage" });
-  const definition = parseCreateAutomationInput(input.payload);
+  if (!input.actorUserId) {
+    throw new AutomationError("MEMBERSHIP_REQUIRED");
+  }
+  let definition: ReturnType<typeof parseCreateAutomationInput>;
+  try {
+    definition = parseCreateAutomationInput(input.payload);
+  } catch (error) {
+    await requireAutomationsPermission({ ...input, permission: "automations.manage" });
+    throw error;
+  }
 
-  const [created] = await db
-    .insert(automations)
-    .values({
-      connections: definition.connections,
-      name: definition.name,
-      orgId: input.orgId,
-      status: definition.status,
-      steps: definition.steps,
-      triggerEvent: definition.triggerEvent,
-    })
-    .returning(automationSelection);
+  const nowMs = Date.now();
+  const [[membership], [created]] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    db
+      .insert(automations)
+      .select(
+        db
+          .select({
+            id: sql`${crypto.randomUUID()}`.as("id"),
+            orgId: sql`${input.orgId}`.as("org_id"),
+            name: sql`${definition.name}`.as("name"),
+            status: sql`${definition.status}`.as("status"),
+            triggerEvent: sql`${definition.triggerEvent}`.as("trigger_event"),
+            steps: sql`${JSON.stringify(definition.steps)}`.as("steps"),
+            connections: sql`${JSON.stringify(definition.connections)}`.as("connections"),
+            createdAt: sql`${nowMs}`.as("created_at"),
+            updatedAt: sql`${nowMs}`.as("updated_at"),
+          })
+          .from(sql`(select 1)`)
+          .where(
+            actorHasAutomationPermission(
+              { actorUserId: input.actorUserId, orgId: input.orgId },
+              "automations.manage",
+            ),
+          ),
+      )
+      .returning(automationSelection),
+  ]);
+  assertAutomationsPermission(membership, "automations.manage");
 
   if (!created) {
     throw new AutomationError("AUTOMATION_NOT_FOUND");
@@ -344,17 +370,36 @@ export async function duplicateAutomation(input: {
   if (/[\ud800-\udbff]$/.test(copyName)) {
     copyName = copyName.slice(0, -1);
   }
-  const [created] = await db
-    .insert(automations)
-    .values({
-      connections: source.connections,
-      name: copyName,
-      orgId: input.orgId,
-      status: "disabled",
-      steps: source.steps,
-      triggerEvent: source.triggerEvent,
-    })
-    .returning(automationSelection);
+  copyName = copyName.trimEnd();
+  const nowMs = Date.now();
+  const [[writeMembership], [created]] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    db
+      .insert(automations)
+      .select(
+        db
+          .select({
+            id: sql`${crypto.randomUUID()}`.as("id"),
+            orgId: sql`${input.orgId}`.as("org_id"),
+            name: sql`${copyName}`.as("name"),
+            status: sql`'disabled'`.as("status"),
+            triggerEvent: sql`${source.triggerEvent}`.as("trigger_event"),
+            steps: sql`${JSON.stringify(source.steps)}`.as("steps"),
+            connections: sql`${JSON.stringify(source.connections)}`.as("connections"),
+            createdAt: sql`${nowMs}`.as("created_at"),
+            updatedAt: sql`${nowMs}`.as("updated_at"),
+          })
+          .from(sql`(select 1)`)
+          .where(
+            actorHasAutomationPermission(
+              { actorUserId: input.actorUserId, orgId: input.orgId },
+              "automations.manage",
+            ),
+          ),
+      )
+      .returning(automationSelection),
+  ]);
+  assertAutomationsPermission(writeMembership, "automations.manage");
 
   if (!created) {
     throw new AutomationError("AUTOMATION_NOT_FOUND");

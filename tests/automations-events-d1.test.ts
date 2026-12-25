@@ -1,9 +1,15 @@
 import "./support/d1-test-env";
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { and, eq } from "drizzle-orm";
 import type { LocalDatabase } from "../src/db/local";
 import {
+  automationRuns,
+  automations,
+  customEventOccurrences,
+  customEvents,
   messageAttachments,
   messages,
+  orgMembers,
   receivedEmailAttachments,
   receivedEmails,
 } from "../src/db/schema";
@@ -35,6 +41,7 @@ import { handleListMessageAttachmentsRequest } from "../src/lib/message-http";
 import { verifyShareToken } from "../src/lib/share-links";
 import {
   installD1TestDatabase,
+  interleaveBeforeNextBatch,
   rejection,
   seedOrgUsers,
 } from "./d1-test-helpers";
@@ -551,8 +558,97 @@ test("automation and custom-event mutations commit in a single D1 batch and enfo
     });
     expect(batchCalls).toBe(1);
     expect(standaloneStatements).toBe(0);
+
+    reset();
+    const singleBatchEvent = await createEvent({
+      actorUserId: adminId,
+      orgId,
+      payload: { name: "Single.Batch" },
+    });
+    expect(singleBatchEvent.name).toBe("Single.Batch");
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+
+    reset();
+    const singleBatchAuto = await createAutomation({
+      actorUserId: adminId,
+      orgId,
+      payload: {
+        name: `${"a".repeat(110)} trailing`,
+        status: "enabled",
+        steps: [{ event: "Single.Batch", type: "trigger" }],
+      },
+    });
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+
+    // duplicateAutomation trims trailing spaces after 120-char truncation.
+    const dup = await duplicateAutomation({
+      actorUserId: adminId,
+      automationId: singleBatchAuto.id,
+      orgId,
+    });
+    expect(dup.name.endsWith(" ")).toBe(false);
+    expect(dup.name.length).toBeLessThanOrEqual(120);
   } finally {
     (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
     local.sqlite.query = originalQuery;
+  }
+
+  // Concurrent demotion prevents sendCustomEvent and duplicateAutomation writes.
+  const [liveAuto] = await local.db
+    .select({ id: automations.id })
+    .from(automations)
+    .where(and(eq(automations.orgId, orgId), eq(automations.status, "enabled")));
+  const restoreAdmin = async () => {
+    await local.db
+      .update(orgMembers)
+      .set({ role: "admin" })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+  };
+  const demoteAdmin = async () => {
+    await local.db
+      .update(orgMembers)
+      .set({ role: "member" })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+  };
+
+  for (const run of [
+    () => duplicateAutomation({ actorUserId: adminId, automationId: liveAuto!.id, orgId }),
+    () =>
+      sendCustomEvent({
+        actorUserId: adminId,
+        orgId,
+        payload: { email: "reader@example.net", event: "Single.Batch" },
+      }),
+  ]) {
+    await restoreAdmin();
+    const race = interleaveBeforeNextBatch(local, demoteAdmin);
+    try {
+      await expect(run()).rejects.toBeInstanceOf(AuthorizationError);
+      expect(race.fired()).toBe(true);
+    } finally {
+      race.restore();
+    }
+  }
+  expect(await local.db.select().from(customEventOccurrences)).toHaveLength(0);
+  expect(await local.db.select().from(automationRuns)).toHaveLength(0);
+
+  // If the event definition is deleted concurrently before sendCustomEvent writes,
+  // eventId degrades cleanly to null instead of tripping a FK constraint error.
+  await restoreAdmin();
+  const deleteEventRace = interleaveBeforeNextBatch(local, async () => {
+    await local.db.delete(customEvents).where(eq(customEvents.orgId, orgId));
+  });
+  try {
+    const occurrence = await sendCustomEvent({
+      actorUserId: adminId,
+      orgId,
+      payload: { email: "reader@example.net", event: "Single.Batch" },
+    });
+    expect(deleteEventRace.fired()).toBe(true);
+    expect(occurrence.eventId).toBeNull();
+  } finally {
+    deleteEventRace.restore();
   }
 });

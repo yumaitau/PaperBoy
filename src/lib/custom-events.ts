@@ -65,6 +65,16 @@ function assertEventPermission(
   requirePermission(membership.role, permission);
 }
 
+function actorHasEventPermission(
+  input: { actorUserId: string; orgId: string },
+  permission: OrgPermission,
+) {
+  return sql`exists (select 1 from ${orgMembers}
+    where ${orgMembers.orgId} = ${input.orgId}
+      and ${orgMembers.userId} = ${input.actorUserId}
+      and ${inArray(orgMembers.role, rolesWithPermission(permission))})`;
+}
+
 async function requireEventsPermission(input: {
   actorUserId: string | null;
   orgId: string;
@@ -127,14 +137,44 @@ export async function createEvent(input: {
   orgId: string;
   payload: unknown;
 }): Promise<EventDefinitionRecord> {
-  await requireEventsPermission({ ...input, permission: "events.manage" });
-  const definition = parseCreateEventInput(input.payload);
+  if (!input.actorUserId) {
+    throw new CustomEventError("MEMBERSHIP_REQUIRED");
+  }
+  let definition: ReturnType<typeof parseCreateEventInput>;
+  try {
+    definition = parseCreateEventInput(input.payload);
+  } catch (error) {
+    await requireEventsPermission({ ...input, permission: "events.manage" });
+    throw error;
+  }
 
   try {
-    const [created] = await db
-      .insert(customEvents)
-      .values({ name: definition.name, orgId: input.orgId, schema: definition.schema })
-      .returning(definitionSelection);
+    const nowMs = Date.now();
+    const [[membership], [created]] = await db.batch([
+      eventMembershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+      db
+        .insert(customEvents)
+        .select(
+          db
+            .select({
+              id: sql`${crypto.randomUUID()}`.as("id"),
+              orgId: sql`${input.orgId}`.as("org_id"),
+              name: sql`${definition.name}`.as("name"),
+              schema: sql`${definition.schema === null ? null : JSON.stringify(definition.schema)}`.as("schema"),
+              createdAt: sql`${nowMs}`.as("created_at"),
+              updatedAt: sql`${nowMs}`.as("updated_at"),
+            })
+            .from(sql`(select 1)`)
+            .where(
+              actorHasEventPermission(
+                { actorUserId: input.actorUserId, orgId: input.orgId },
+                "events.manage",
+              ),
+            ),
+        )
+        .returning(definitionSelection),
+    ]);
+    assertEventPermission(membership, "events.manage");
 
     if (!created) {
       throw new CustomEventError("EVENT_NOT_FOUND");
@@ -243,10 +283,10 @@ export async function updateEvent(input: {
             isUuid
               ? eq(customEvents.id, input.identifier)
               : sql`lower(${customEvents.name}) = lower(${name})`,
-            sql`exists (select 1 from ${orgMembers}
-              where ${orgMembers.orgId} = ${input.orgId}
-                and ${orgMembers.userId} = ${input.actorUserId}
-                and ${inArray(orgMembers.role, rolesWithPermission("events.manage"))})`,
+            actorHasEventPermission(
+              { actorUserId: input.actorUserId, orgId: input.orgId },
+              "events.manage",
+            ),
           ),
         )
         .returning(definitionSelection),
@@ -292,10 +332,10 @@ export async function deleteEvent(input: {
           isUuid
             ? eq(customEvents.id, input.identifier)
             : sql`lower(${customEvents.name}) = lower(${name})`,
-          sql`exists (select 1 from ${orgMembers}
-            where ${orgMembers.orgId} = ${input.orgId}
-              and ${orgMembers.userId} = ${input.actorUserId}
-              and ${inArray(orgMembers.role, rolesWithPermission("events.delete"))})`,
+          actorHasEventPermission(
+            { actorUserId: input.actorUserId, orgId: input.orgId },
+            "events.delete",
+          ),
         ),
       )
       .returning({ id: customEvents.id }),
@@ -395,20 +435,35 @@ export async function sendCustomEvent(input: {
 
   const occurrenceId = crypto.randomUUID();
   const name = existing?.name ?? definition.event;
+  const actorCanManage = actorHasEventPermission(
+    { actorUserId: input.actorUserId, orgId: input.orgId },
+    "events.manage",
+  );
   // The occurrence and the runs of every enabled automation it triggers commit
-  // together; the trigger set is read inside the same atomic batch.
-  const [inserted] = await db.batch([
+  // together; actor permission and the trigger set are evaluated inside the
+  // same atomic batch. If the event definition was concurrently deleted,
+  // event_id resolves cleanly to NULL instead of tripping a FK failure.
+  const [[writeMembership], inserted] = await db.batch([
+    eventMembershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
     db
       .insert(customEventOccurrences)
-      .values({
-        contactEmail,
-        createdAt: now,
-        eventId: existing?.id ?? null,
-        id: occurrenceId,
-        name,
-        orgId: input.orgId,
-        payload: definition.payload,
-      })
+      .select(
+        db
+          .select({
+            id: sql`${occurrenceId}`.as("id"),
+            orgId: sql`${input.orgId}`.as("org_id"),
+            eventId: (existing
+              ? sql`(select ${customEvents.id} from ${customEvents} where ${customEvents.id} = ${existing.id} and ${customEvents.orgId} = ${input.orgId} limit 1)`
+              : sql`null`
+            ).as("event_id"),
+            name: sql`${name}`.as("name"),
+            contactEmail: sql`${contactEmail}`.as("contact_email"),
+            payload: sql`${JSON.stringify(definition.payload)}`.as("payload"),
+            createdAt: sql`${now.getTime()}`.as("created_at"),
+          })
+          .from(sql`(select 1)`)
+          .where(actorCanManage),
+      )
       .returning({
         contactEmail: customEventOccurrences.contactEmail,
         createdAt: customEventOccurrences.createdAt,
@@ -430,8 +485,11 @@ export async function sendCustomEvent(input: {
       where ${automations.orgId} = ${input.orgId}
         and ${automations.status} = 'enabled'
         and lower(${automations.triggerEvent}) = lower(${name})
+        and ${actorCanManage}
+        and exists (select 1 from ${customEventOccurrences} where ${customEventOccurrences.id} = ${occurrenceId})
     `),
   ]);
+  assertEventPermission(writeMembership, "events.manage");
   const [occurrence] = inserted;
 
   if (!occurrence) {

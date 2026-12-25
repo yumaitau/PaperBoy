@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { count, eq } from "drizzle-orm";
+import { and, count, eq } from "drizzle-orm";
 import type { LocalDatabase } from "../src/db/local";
-import { audiences, contacts, emailSuppressions, messages, apiKeys } from "../src/db/schema";
+import { audiences, contacts, emailSuppressions, messages, apiKeys, orgMembers } from "../src/db/schema";
 import { createAudience, createContact, updateContact } from "../src/lib/audiences";
 import { generateApiKey } from "../src/lib/api-key-crypto";
 import { AuthorizationError } from "../src/lib/authorization";
@@ -17,6 +17,7 @@ import {
 } from "../src/lib/suppressions";
 import {
   installD1TestDatabase,
+  interleaveBeforeNextBatch,
   rejection,
   seedOrgUsers,
 } from "./d1-test-helpers";
@@ -333,4 +334,74 @@ test("getSuppression rejects non-members before lookup and updateContact honors 
   });
   expect(moved.email).toBe("opted-out@example.net");
   expect(moved.unsubscribedAt?.toISOString()).toBe(movedAt.toISOString());
+});
+
+test("createSuppression runs in one batch and updateSuppression blocks concurrent demotion before moving an address", async () => {
+  const orgId = crypto.randomUUID();
+  const adminId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [{ orgId, role: "admin", userId: adminId }],
+    orgs: [orgId],
+  });
+
+  let batchCalls = 0;
+  let standaloneStatements = 0;
+  let insideBatch = false;
+  const originalBatch = local.db.batch.bind(local.db);
+  const originalQuery = local.sqlite.query.bind(local.sqlite);
+  (local.db as unknown as { batch: typeof local.db.batch }).batch = (async (
+    statements: Parameters<typeof local.db.batch>[0],
+  ) => {
+    batchCalls += 1;
+    insideBatch = true;
+    try {
+      return await originalBatch(statements);
+    } finally {
+      insideBatch = false;
+    }
+  }) as unknown as typeof local.db.batch;
+  local.sqlite.query = ((...args: Parameters<typeof local.sqlite.query>) => {
+    if (!insideBatch) standaloneStatements += 1;
+    return originalQuery(...args);
+  }) as typeof local.sqlite.query;
+  let created: Awaited<ReturnType<typeof createSuppression>>;
+  try {
+    created = await createSuppression({
+      actorUserId: adminId,
+      orgId,
+      payload: { email: "protected@example.net", reason: "manual" },
+    });
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+  } finally {
+    (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
+    local.sqlite.query = originalQuery;
+  }
+
+  // Demoting admin -> agency (which lacks suppressions.delete) before the write
+  // batch must prevent moving the suppression to a different email address.
+  const race = interleaveBeforeNextBatch(local, async () => {
+    await local.db
+      .update(orgMembers)
+      .set({ role: "agency" })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+  });
+  try {
+    await expect(
+      updateSuppression({
+        actorUserId: adminId,
+        orgId,
+        payload: { email: "bypassed@example.net" },
+        suppressionId: created.id,
+      }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+    expect(race.fired()).toBe(true);
+  } finally {
+    race.restore();
+  }
+  const [stillProtected] = await local.db
+    .select({ email: emailSuppressions.email })
+    .from(emailSuppressions)
+    .where(eq(emailSuppressions.id, created.id));
+  expect(stillProtected?.email).toBe("protected@example.net");
 });

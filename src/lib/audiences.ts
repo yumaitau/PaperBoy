@@ -385,22 +385,35 @@ export async function createContact(input: {
   orgId: string;
   payload: unknown;
 }): Promise<ContactRecord> {
-  await requireOrganizationPermission({ ...input, permission: "audiences.manage" });
-  requireId(input.audienceId, "AUDIENCE_NOT_FOUND");
-  const definition = parseCreateContactInput(input.payload);
+  if (!UUID_PATTERN.test(input.audienceId)) {
+    await requireOrganizationPermission({ ...input, permission: "audiences.manage" });
+    throw new AudienceError("AUDIENCE_NOT_FOUND");
+  }
+  let definition: ReturnType<typeof parseCreateContactInput>;
+  try {
+    definition = parseCreateContactInput(input.payload);
+  } catch (error) {
+    await requireOrganizationPermission({ ...input, permission: "audiences.manage" });
+    throw error;
+  }
   const now = input.now ?? new Date();
+  const actorCanManage = actorHasAudiencePermission(input, "audiences.manage");
   try {
     const contactId = crypto.randomUUID();
-    // Insert only while the audience still belongs to the organisation, then
-    // apply an existing unsubscribe suppression and read back the contact in one atomic batch.
-    const [, , [created]] = await db.batch([
+    // Check membership, insert only while the actor has permission and the
+    // audience belongs to the org, apply any existing unsubscribe suppression,
+    // and read back the contact in one atomic batch.
+    const [[membership], , , [created]] = await db.batch([
+      audienceMembershipQuery(input),
       db.run(sql`
         insert into ${contacts}
           (id, org_id, audience_id, email, name, created_at, updated_at)
         select ${contactId}, ${input.orgId}, ${audiences.id}, ${definition.email},
                ${definition.name}, ${now.getTime()}, ${now.getTime()}
         from ${audiences}
-        where ${audiences.id} = ${input.audienceId} and ${audiences.orgId} = ${input.orgId}
+        where ${audiences.id} = ${input.audienceId}
+          and ${audiences.orgId} = ${input.orgId}
+          and ${actorCanManage}
       `),
       db
         .update(contacts)
@@ -408,6 +421,7 @@ export async function createContact(input: {
         .where(
           and(
             eq(contacts.id, contactId),
+            actorCanManage,
             sql`exists (select 1 from ${emailSuppressions} where ${emailSuppressions.orgId} = ${input.orgId} and ${emailSuppressions.email} = ${definition.email} and ${emailSuppressions.reason} = 'unsubscribed')`,
           ),
         ),
@@ -417,6 +431,7 @@ export async function createContact(input: {
         .where(eq(contacts.id, contactId))
         .limit(1),
     ]);
+    assertAudiencePermission(membership, "audiences.manage");
     if (!created) throw new AudienceError("AUDIENCE_NOT_FOUND");
     return created;
   } catch (error) {
@@ -441,17 +456,25 @@ export async function updateContact(input: {
     await requireOrganizationPermission({ ...input, permission: "audiences.manage" });
     throw new AudienceError("AUDIENCE_NOT_FOUND");
   }
-  const [[membership], [audience]] = await db.batch([
-    audienceMembershipQuery(input),
-    audienceExistsQuery(input),
-  ]);
-  assertAudiencePermission(membership, "audiences.manage");
-  if (!audience) throw new AudienceError("AUDIENCE_NOT_FOUND");
-  const changes = parseUpdateContactInput(input.payload);
+  let changes: ReturnType<typeof parseUpdateContactInput>;
+  try {
+    changes = parseUpdateContactInput(input.payload);
+  } catch (error) {
+    const [[membership], [audience]] = await db.batch([
+      audienceMembershipQuery(input),
+      audienceExistsQuery(input),
+    ]);
+    assertAudiencePermission(membership, "audiences.manage");
+    if (!audience) throw new AudienceError("AUDIENCE_NOT_FOUND");
+    throw error;
+  }
   const now = input.now ?? new Date();
+  const actorCanManage = actorHasAudiencePermission(input, "audiences.manage");
   try {
     if (changes.email !== undefined) {
-      const [updatedRows, suppressedRows] = await db.batch([
+      const [[membership], [audience], updatedRows, suppressedRows] = await db.batch([
+        audienceMembershipQuery(input),
+        audienceExistsQuery(input),
         db
           .update(contacts)
           .set({ ...changes, updatedAt: now })
@@ -460,6 +483,7 @@ export async function updateContact(input: {
               eq(contacts.id, input.contactId),
               eq(contacts.audienceId, input.audienceId),
               eq(contacts.orgId, input.orgId),
+              actorCanManage,
             ),
           )
           .returning(contactSelection),
@@ -474,27 +498,37 @@ export async function updateContact(input: {
               eq(contacts.id, input.contactId),
               eq(contacts.audienceId, input.audienceId),
               eq(contacts.orgId, input.orgId),
+              actorCanManage,
               sql`exists (select 1 from ${emailSuppressions} where ${emailSuppressions.orgId} = ${input.orgId} and ${emailSuppressions.email} = ${changes.email} and ${emailSuppressions.reason} = 'unsubscribed')`,
             ),
           )
           .returning(contactSelection),
       ]);
+      assertAudiencePermission(membership, "audiences.manage");
+      if (!audience) throw new AudienceError("AUDIENCE_NOT_FOUND");
       const updated = suppressedRows[0] ?? updatedRows[0];
       if (!updated) throw new AudienceError("CONTACT_NOT_FOUND");
       return updated;
     }
 
-    const [updated] = await db
-      .update(contacts)
-      .set({ ...changes, updatedAt: now })
-      .where(
-        and(
-          eq(contacts.id, input.contactId),
-          eq(contacts.audienceId, input.audienceId),
-          eq(contacts.orgId, input.orgId),
-        ),
-      )
-      .returning(contactSelection);
+    const [[membership], [audience], [updated]] = await db.batch([
+      audienceMembershipQuery(input),
+      audienceExistsQuery(input),
+      db
+        .update(contacts)
+        .set({ ...changes, updatedAt: now })
+        .where(
+          and(
+            eq(contacts.id, input.contactId),
+            eq(contacts.audienceId, input.audienceId),
+            eq(contacts.orgId, input.orgId),
+            actorCanManage,
+          ),
+        )
+        .returning(contactSelection),
+    ]);
+    assertAudiencePermission(membership, "audiences.manage");
+    if (!audience) throw new AudienceError("AUDIENCE_NOT_FOUND");
     if (!updated) throw new AudienceError("CONTACT_NOT_FOUND");
     return updated;
   } catch (error) {
