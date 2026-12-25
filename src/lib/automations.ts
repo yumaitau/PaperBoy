@@ -156,7 +156,7 @@ export async function listAutomations(input: {
         ...(input.status ? [eq(automations.status, input.status)] : []),
       ),
     )
-    .orderBy(asc(automations.createdAt));
+    .orderBy(asc(automations.createdAt), asc(automations.id));
 
   return rows.map(toAutomation);
 }
@@ -196,7 +196,9 @@ export async function updateAutomation(input: {
   payload: unknown;
 }): Promise<AutomationRecord> {
   await requireAutomationsPermission({ ...input, permission: "automations.manage" });
-  const { id } = await readAutomation(input.orgId, input.automationId);
+  if (!UUID_PATTERN.test(input.automationId)) {
+    throw new AutomationError("AUTOMATION_NOT_FOUND");
+  }
   const definition = parseUpdateAutomationInput(input.payload);
 
   const [updated] = await db
@@ -213,7 +215,12 @@ export async function updateAutomation(input: {
         : {}),
       updatedAt: new Date(),
     })
-    .where(eq(automations.id, id))
+    .where(
+      and(
+        eq(automations.id, input.automationId),
+        eq(automations.orgId, input.orgId),
+      ),
+    )
     .returning(automationSelection);
 
   if (!updated) {
@@ -229,11 +236,18 @@ export async function deleteAutomation(input: {
   orgId: string;
 }): Promise<void> {
   await requireAutomationsPermission({ ...input, permission: "automations.delete" });
-  const { id } = await readAutomation(input.orgId, input.automationId);
+  if (!UUID_PATTERN.test(input.automationId)) {
+    throw new AutomationError("AUTOMATION_NOT_FOUND");
+  }
 
   const deleted = await db
     .delete(automations)
-    .where(eq(automations.id, id))
+    .where(
+      and(
+        eq(automations.id, input.automationId),
+        eq(automations.orgId, input.orgId),
+      ),
+    )
     .returning({ id: automations.id });
 
   if (deleted.length !== 1) {
@@ -295,12 +309,19 @@ export async function stopAutomation(input: {
   orgId: string;
 }): Promise<AutomationRecord> {
   await requireAutomationsPermission({ ...input, permission: "automations.manage" });
-  const { id } = await readAutomation(input.orgId, input.automationId);
+  if (!UUID_PATTERN.test(input.automationId)) {
+    throw new AutomationError("AUTOMATION_NOT_FOUND");
+  }
 
   const [updated] = await db
     .update(automations)
     .set({ status: "disabled", updatedAt: new Date() })
-    .where(eq(automations.id, id))
+    .where(
+      and(
+        eq(automations.id, input.automationId),
+        eq(automations.orgId, input.orgId),
+      ),
+    )
     .returning(automationSelection);
 
   if (!updated) {

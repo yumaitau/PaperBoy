@@ -129,12 +129,16 @@ export async function createBroadcastAction(formData: FormData) {
 async function control(
   broadcastId: string,
   operation: "cancel" | "delete" | "pause" | "resume",
+  actor?: { actorUserId: string; orgId: string },
 ): Promise<never> {
-  const { organization, session } = await requireOrganization();
+  const context = actor ?? (await (async () => {
+    const { organization, session } = await requireOrganization();
+    return { actorUserId: session.user.id, orgId: organization.id };
+  })());
   const input = {
-    actorUserId: session.user.id,
+    actorUserId: context.actorUserId,
     broadcastId,
-    orgId: organization.id,
+    orgId: context.orgId,
   };
 
   try {
@@ -168,14 +172,17 @@ export async function cancelBroadcastAction(formData: FormData) {
 }
 
 export async function deleteBroadcastAction(formData: FormData) {
-  const { organization } = await requireOrganization();
+  const { organization, session } = await requireOrganization();
   if (!can(organization.role, "broadcasts.delete")) {
     redirect("/app/broadcasts?error=forbidden");
   }
   if (formData.get("confirm") !== "yes") {
     redirect("/app/broadcasts?error=confirm-delete");
   }
-  return control(formString(formData, "broadcastId"), "delete");
+  return control(formString(formData, "broadcastId"), "delete", {
+    actorUserId: session.user.id,
+    orgId: organization.id,
+  });
 }
 
 export async function updateBroadcastAction(formData: FormData) {

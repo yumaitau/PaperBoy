@@ -43,22 +43,29 @@ export async function getOpenTrackingSettings(input: {
   actorUserId: string;
   orgId: string;
 }): Promise<OpenTrackingSettings> {
-  await requireOrganizationPermission({
-    ...input,
-    permission: "openTracking.read",
-  });
-  const [organization] = await db
+  const [row] = await db
     .select({
       enabled: orgs.openTrackingEnabled,
+      role: orgMembers.role,
       updatedAt: orgs.updatedAt,
     })
-    .from(orgs)
-    .where(eq(orgs.id, input.orgId))
+    .from(orgMembers)
+    .innerJoin(orgs, eq(orgs.id, orgMembers.orgId))
+    .where(
+      and(
+        eq(orgMembers.orgId, input.orgId),
+        eq(orgMembers.userId, input.actorUserId),
+      ),
+    )
     .limit(1);
-  if (!organization) {
+  if (!row || !isOrgRole(row.role)) {
     throw new OpenTrackingSettingsError("MEMBERSHIP_REQUIRED");
   }
-  return organization;
+  requirePermission(row.role, "openTracking.read");
+  return {
+    enabled: row.enabled,
+    updatedAt: row.updatedAt,
+  };
 }
 
 export async function updateOpenTrackingSettings(input: {

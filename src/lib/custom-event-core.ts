@@ -63,6 +63,7 @@ function eventName(value: unknown): string | null {
 }
 
 const SCHEMA_TYPES = ["string", "number", "boolean", "date"] as const;
+const RESERVED_SCHEMA_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 function eventSchema(
   value: unknown,
@@ -77,6 +78,7 @@ function eventSchema(
   for (const [key, type] of entries) {
     if (
       !/^[A-Za-z0-9_]{1,50}$/.test(key) ||
+      RESERVED_SCHEMA_KEYS.has(key) ||
       typeof type !== "string" ||
       !(SCHEMA_TYPES as readonly string[]).includes(type)
     ) {
@@ -176,7 +178,7 @@ export function parseUpdateEventInput(value: unknown): {
     }
   }
 
-  if (result.name === undefined && result.schema === undefined) {
+  if (issues.length === 0 && result.name === undefined && result.schema === undefined) {
     issues.push(invalid("body", "Provide name or schema to update."));
   }
   if (issues.length > 0) throw new CustomEventError("VALIDATION_ERROR", issues);

@@ -71,6 +71,31 @@ test("tampered bodies, stale timestamps, and wrong secrets fail verification", (
     }),
     false,
   );
+  // Non-base64 junk characters and excessive signature lists are rejected.
+  assert.equal(
+    verifyWebhookSignature({
+      body: fixture.body,
+      headers: {
+        ...headers,
+        "webhook-signature": `${fixture.signature}!@#`,
+      },
+      now: new Date(fixture.timestamp * 1000),
+      secret: fixture.secret,
+    }),
+    false,
+  );
+  assert.equal(
+    verifyWebhookSignature({
+      body: fixture.body,
+      headers: {
+        ...headers,
+        "webhook-signature": `${Array.from({ length: 16 }, () => "v1,AAAA").join(" ")} ${fixture.signature}`,
+      },
+      now: new Date(fixture.timestamp * 1000),
+      secret: fixture.secret,
+    }),
+    false,
+  );
 });
 
 test("signing secrets are context-bound encrypted and shown raw only at creation", () => {

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { installTestDatabase, type LocalDatabase } from "../src/db/local";
 import { domainDkimKeys, domains, orgMembers, orgs, users } from "../src/db/schema";
+import { AuthorizationError } from "../src/lib/authorization";
 import {
   getOutboundProviderSettings,
   testOutboundProviderConnection,
@@ -263,4 +264,38 @@ test("updating >100 domain provider overrides works on D1 and explicit undefined
     orgId,
   });
   expect(sesConfig?.region).toBe("ap-southeast-2");
+});
+
+test("outbound provider mutations enforce membership and role before payload validation", async () => {
+  const { memberId, orgId } = await seed();
+  await expect(
+    updateOutboundProviderSettings({
+      actorUserId: memberId,
+      orgId,
+      payload: {},
+    }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  await expect(
+    updateOutboundProviderSettings({
+      actorUserId: crypto.randomUUID(),
+      orgId,
+      payload: {},
+    }),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+  await expect(
+    testOutboundProviderConnection({
+      actorUserId: memberId,
+      orgId,
+      payload: {},
+      testConnection: async () => null,
+    }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  await expect(
+    testOutboundProviderConnection({
+      actorUserId: crypto.randomUUID(),
+      orgId,
+      payload: {},
+      testConnection: async () => null,
+    }),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
 });

@@ -11,6 +11,7 @@ import {
   rewriteHtmlLinksForMessage,
   verifyClickTrackingSignature,
 } from "../src/lib/click-tracking-core.ts";
+import { handleClickTrackingRedirectRequest } from "../src/lib/click-tracking-http.ts";
 
 const key = Buffer.alloc(32, 9);
 const messageId = "11111111-1111-4111-8111-111111111111";
@@ -224,5 +225,30 @@ test("HTML entities in anchor hrefs are decoded before signing and link tags are
       targetUrl: expectedTarget,
     }),
     true,
+  );
+});
+
+test("click-tracking redirects ASCII-encode non-ASCII Unicode target URLs in Location", async () => {
+  const unicodeTarget = "https://example.com/hello—world/café?q=über";
+  const sig = createClickTrackingSignature({
+    key,
+    messageId,
+    targetUrl: unicodeTarget,
+  });
+  let recordedTarget = null;
+  const response = await handleClickTrackingRedirectRequest(
+    { messageId, signature: sig, targetUrl: unicodeTarget },
+    {
+      record: async (input) => {
+        recordedTarget = input.targetUrl;
+        return verifyClickTrackingSignature({ key, ...input });
+      },
+    },
+  );
+  assert.equal(response.status, 302);
+  assert.equal(recordedTarget, unicodeTarget);
+  assert.equal(
+    response.headers.get("location"),
+    "https://example.com/hello%E2%80%94world/caf%C3%A9?q=%C3%BCber",
   );
 });

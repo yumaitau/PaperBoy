@@ -342,14 +342,30 @@ export async function recordMessageEvent(input: {
   messageId: string;
   type: MessageEventType;
 }): Promise<MessageEventRecord> {
-  const [message] = await db
-    .select({
-      clickTrackingEnabled: messages.clickTrackingEnabled,
-      openTrackingEnabled: messages.openTrackingEnabled,
-    })
-    .from(messages)
-    .where(eq(messages.id, input.messageId))
-    .limit(1);
+  const isTrackingEvent =
+    input.type === "opened" || input.type === "clicked";
+  const findExistingTrackingEvent = async () => {
+    const [row] = await db
+      .select()
+      .from(events)
+      .where(
+        and(eq(events.messageId, input.messageId), eq(events.type, input.type)),
+      )
+      .limit(1);
+    return row ? eventFromRow(row) : null;
+  };
+
+  const [[message], existingTrackingEvent] = await Promise.all([
+    db
+      .select({
+        clickTrackingEnabled: messages.clickTrackingEnabled,
+        openTrackingEnabled: messages.openTrackingEnabled,
+      })
+      .from(messages)
+      .where(eq(messages.id, input.messageId))
+      .limit(1),
+    isTrackingEvent ? findExistingTrackingEvent() : Promise.resolve(null),
+  ]);
 
   if (!message) {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
@@ -361,23 +377,14 @@ export async function recordMessageEvent(input: {
     type: input.type,
   });
 
-  if (input.type === "opened" || input.type === "clicked") {
+  if (isTrackingEvent) {
     // The partial unique index events_message_id_{opened,clicked}_unique makes
     // the insert idempotent under concurrency; a losing writer reads the winner.
-    const existing = async () => {
-      const [row] = await db
-        .select()
-        .from(events)
-        .where(and(eq(events.messageId, input.messageId), eq(events.type, input.type)))
-        .limit(1);
-      return row ? eventFromRow(row) : null;
-    };
-    const found = await existing();
-    if (found) return found;
+    if (existingTrackingEvent) return existingTrackingEvent;
     try {
       return await insertMessageEvent(input);
     } catch (error) {
-      const raced = await existing();
+      const raced = await findExistingTrackingEvent();
       if (raced) return raced;
       throw error;
     }

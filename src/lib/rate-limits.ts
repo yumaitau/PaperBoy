@@ -49,12 +49,14 @@ async function requireOrganizationPermission(input: {
   requirePermission(membership.role, input.permission);
 }
 
-function settingsFromRow(row: {
-  liveRateLimitPerMinute: number | null;
-  testRateLimitPerMinute: number | null;
-  updatedAt: Date;
-}): RateLimitSettings {
-  const defaults = configuredRateLimitDefaults();
+function settingsFromRow(
+  row: {
+    liveRateLimitPerMinute: number | null;
+    testRateLimitPerMinute: number | null;
+    updatedAt: Date;
+  },
+  defaults = configuredRateLimitDefaults(),
+): RateLimitSettings {
   const effective = effectiveRateLimits({
     defaults,
     liveOverride: row.liveRateLimitPerMinute,
@@ -75,21 +77,27 @@ export async function getRateLimitSettings(input: {
   actorUserId: string;
   orgId: string;
 }): Promise<RateLimitSettings> {
-  await requireOrganizationPermission({
-    ...input,
-    permission: "rateLimits.read",
-  });
-  const [organization] = await db
+  const [row] = await db
     .select({
       liveRateLimitPerMinute: orgs.liveRateLimitPerMinute,
+      role: orgMembers.role,
       testRateLimitPerMinute: orgs.testRateLimitPerMinute,
       updatedAt: orgs.updatedAt,
     })
-    .from(orgs)
-    .where(eq(orgs.id, input.orgId))
+    .from(orgMembers)
+    .innerJoin(orgs, eq(orgs.id, orgMembers.orgId))
+    .where(
+      and(
+        eq(orgMembers.orgId, input.orgId),
+        eq(orgMembers.userId, input.actorUserId),
+      ),
+    )
     .limit(1);
-  if (!organization) throw new RateLimitSettingsError("MEMBERSHIP_REQUIRED");
-  return settingsFromRow(organization);
+  if (!row || !isOrgRole(row.role)) {
+    throw new RateLimitSettingsError("MEMBERSHIP_REQUIRED");
+  }
+  requirePermission(row.role, "rateLimits.read");
+  return settingsFromRow(row);
 }
 
 export async function updateRateLimitSettings(input: {
@@ -160,7 +168,7 @@ export async function updateRateLimitSettings(input: {
         testRateLimitPerMinute: orgs.testRateLimitPerMinute,
         updatedAt: orgs.updatedAt,
       });
-    if (updated) return settingsFromRow(updated);
+    if (updated) return settingsFromRow(updated, defaults);
   }
   throw new Error("Rate-limit settings changed concurrently; retry the update.");
 }

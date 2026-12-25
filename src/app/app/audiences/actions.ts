@@ -136,6 +136,7 @@ export async function createContactAction(formData: FormData) {
     });
   } catch (error) { errorRedirect(error, audienceId); }
   revalidatePath("/app/audiences");
+  revalidatePath("/app/broadcasts");
   redirect(destination(audienceId, { saved: "contact-created" }));
 }
 
@@ -151,6 +152,7 @@ export async function updateContactAction(formData: FormData) {
     });
   } catch (error) { errorRedirect(error, audienceId); }
   revalidatePath("/app/audiences");
+  revalidatePath("/app/broadcasts");
   redirect(destination(audienceId, { saved: "contact-updated" }));
 }
 
@@ -171,6 +173,7 @@ export async function deleteContactAction(formData: FormData) {
     });
   } catch (error) { errorRedirect(error, audienceId); }
   revalidatePath("/app/audiences");
+  revalidatePath("/app/broadcasts");
   redirect(destination(audienceId, { saved: "contact-deleted" }));
 }
 
@@ -201,6 +204,7 @@ export async function deleteUnsubscribedContactsAction(formData: FormData) {
     result = await deleteUnsubscribedContacts({ ...actor, audienceId });
   } catch (error) { errorRedirect(error, audienceId); }
   revalidatePath("/app/audiences");
+  revalidatePath("/app/broadcasts");
   redirect(
     destination(audienceId, {
       deleted: String(result.deleted),
@@ -235,6 +239,7 @@ export async function importContactsAction(formData: FormData) {
     result = await importContacts({ ...actor, audienceId, csv });
   } catch (error) { errorRedirect(error, audienceId); }
   revalidatePath("/app/audiences");
+  revalidatePath("/app/broadcasts");
   redirect(
     destination(audienceId, {
       created: String(result.created),

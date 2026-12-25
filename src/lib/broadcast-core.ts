@@ -329,7 +329,7 @@ export function parseUpdateBroadcastInput(value: unknown): UpdateBroadcastInput 
     }
   }
 
-  if (Object.keys(result).length === 0 && unsupported.length === 0) {
+  if (issues.length === 0 && Object.keys(result).length === 0) {
     issues.push({ field: "body", message: "Provide at least one broadcast field to update." });
   }
 

@@ -92,6 +92,7 @@ export async function updateTemplateAction(formData: FormData) {
   }
 
   revalidatePath("/app/templates");
+  revalidatePath("/app/broadcasts");
   redirect("/app/templates?saved=updated");
 }
 
@@ -119,6 +120,7 @@ export async function deleteTemplateAction(formData: FormData) {
   }
 
   revalidatePath("/app/templates");
+  revalidatePath("/app/broadcasts");
   redirect("/app/templates?saved=deleted");
 }
 

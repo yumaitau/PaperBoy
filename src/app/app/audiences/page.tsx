@@ -184,8 +184,8 @@ export default async function AudiencesPage({ searchParams }: Props) {
                   type="search"
                 />
               </div>
-              {status.audience ? (
-                <input name="audience" type="hidden" value={status.audience} />
+              {requestedAudience ? (
+                <input name="audience" type="hidden" value={requestedAudience} />
               ) : null}
               {contactQuery ? (
                 <input name="contactQuery" type="hidden" value={contactQuery} />
@@ -195,7 +195,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
                 {audienceQuery ? (
                   <Link
                     className="btn btn-compact"
-                    href={audiencesHref({ audience: status.audience, contactQuery })}
+                    href={audiencesHref({ audience: requestedAudience, contactQuery })}
                   >
                     Clear
                   </Link>

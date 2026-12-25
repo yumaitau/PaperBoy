@@ -248,7 +248,7 @@ export function parseUpdateAutomationInput(value: unknown): {
     }
   }
 
-  if (Object.keys(result).length === 0) {
+  if (issues.length === 0 && Object.keys(result).length === 0) {
     issues.push(invalid("body", "Provide name, status, steps, or connections to update."));
   }
   if (issues.length > 0) throw new AutomationError("VALIDATION_ERROR", issues);

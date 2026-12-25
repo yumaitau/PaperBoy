@@ -19,6 +19,12 @@ export async function handleClickTrackingRedirectRequest(
     status: 404,
   });
   if (!input.targetUrl || !isTrackableUrl(input.targetUrl)) return fallback;
+  let location: string;
+  try {
+    location = new URL(input.targetUrl).toString();
+  } catch {
+    return fallback;
+  }
   let recorded = false;
   try {
     recorded = await dependencies.record({
@@ -34,7 +40,7 @@ export async function handleClickTrackingRedirectRequest(
   return new Response(null, {
     headers: {
       "Cache-Control": "no-store",
-      Location: input.targetUrl,
+      Location: location,
       "Referrer-Policy": "no-referrer",
     },
     status: 302,

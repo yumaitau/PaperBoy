@@ -160,6 +160,7 @@ export async function importSuppressionsAction(formData: FormData) {
   }
 
   revalidatePath("/app/suppressions");
+  revalidatePath("/app/audiences");
   redirect(
     `/app/suppressions?saved=imported&created=${result.created}&updated=${result.updated}&unchanged=${result.unchanged}`,
   );

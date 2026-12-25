@@ -446,30 +446,34 @@ export async function getEmailMetrics(input: {
     Object.fromEntries(columnNames.map((name, index) => [name, values[index] ?? null])),
   );
 
-  const rows = mergeMetricGroups(rawRows, groupColumns, query);
+  const allRows = mergeMetricGroups(rawRows, groupColumns, query);
 
   const totals: Record<string, number> = {};
   for (const metric of query.metrics) {
     totals[metric] = 0;
   }
 
-  const data: MetricsRow[] = rows.map((row) => {
-    const values = query.metrics.map((metric) => {
-      const value = row.counts[metric];
-      totals[metric] += value;
-      return { metric, value };
-    });
+  for (const row of allRows) {
+    for (const metric of query.metrics) {
+      totals[metric] += row.counts[metric];
+    }
+  }
 
-    return {
-      data: values,
-      dimensions: Object.fromEntries(
-        groupColumns.map((column) => [column, row.dimensions[column]]),
-      ),
-    };
-  });
+  const data: MetricsRow[] =
+    query.dimensions.length > 0
+      ? allRows.slice(0, METRICS_ROW_LIMIT).map((row) => ({
+          data: query.metrics.map((metric) => ({
+            metric,
+            value: row.counts[metric],
+          })),
+          dimensions: Object.fromEntries(
+            groupColumns.map((column) => [column, row.dimensions[column]]),
+          ),
+        }))
+      : [];
 
   return {
-    data: query.dimensions.length > 0 ? data : [],
+    data,
     endDate: query.endDate,
     granularity: query.granularity,
     startDate: query.startDate,
@@ -561,7 +565,7 @@ function localPeriodStart(
  * ">" (PostgreSQL `lower(substring(from from '@([^@>]+)>?$'))`), else null.
  */
 export function senderDomain(from: string): string | null {
-  const match = /@([^@>]+)>?$/.exec(from);
+  const match = /@([^@>]+)>?$/.exec(from.trim());
   return match ? match[1].toLowerCase() : null;
 }
 
@@ -629,13 +633,11 @@ function mergeMetricGroups(
     }
   }
 
-  return [...groups.values()]
-    .sort((a, b) => {
-      for (let index = 0; index < a.sortKeys.length; index += 1) {
-        const order = compareNullsLast(a.sortKeys[index], b.sortKeys[index]);
-        if (order !== 0) return order;
-      }
-      return 0;
-    })
-    .slice(0, METRICS_ROW_LIMIT);
+  return [...groups.values()].sort((a, b) => {
+    for (let index = 0; index < a.sortKeys.length; index += 1) {
+      const order = compareNullsLast(a.sortKeys[index], b.sortKeys[index]);
+      if (order !== 0) return order;
+    }
+    return 0;
+  });
 }

@@ -30,12 +30,29 @@ test("event definitions reject reserved prefixes", () => {
     () => parseCreateEventInput({ name: "signup", schema: { plan: "uuid" } }),
     (error) => error instanceof CustomEventError,
   );
+  for (const key of ["__proto__", "constructor", "prototype"]) {
+    assert.throws(
+      () =>
+        parseCreateEventInput({
+          name: "signup",
+          schema: JSON.parse(`{"${key}":"string"}`),
+        }),
+      (error) => error instanceof CustomEventError,
+    );
+  }
 
   const updated = parseUpdateEventInput({ name: "trial" });
   assert.equal(updated.name, "trial");
   assert.throws(
     () => parseUpdateEventInput({}),
     (error) => error instanceof CustomEventError,
+  );
+  assert.throws(
+    () => parseUpdateEventInput({ name: "" }),
+    (error) =>
+      error instanceof CustomEventError &&
+      error.issues.length === 1 &&
+      error.issues[0].field === "name",
   );
 });
 
@@ -150,6 +167,9 @@ test("automations require a trigger step with an event", () => {
       parseUpdateAutomationInput({
         connections: [{ note: "y".repeat(270_000) }],
       }),
-    (error) => error instanceof AutomationError,
+    (error) =>
+      error instanceof AutomationError &&
+      error.issues.length === 1 &&
+      error.issues[0].field === "connections",
   );
 });

@@ -488,10 +488,20 @@ export function verifyWebhookSignature(input: {
       "base64",
     );
 
-    return signatures.split(/\s+/).some((candidate) => {
+    const candidates = signatures.trim().split(/\s+/);
+    if (candidates.length > 16) {
+      return false;
+    }
+
+    return candidates.some((candidate) => {
       const [version, encoded, extra] = candidate.split(",");
 
-      if (version !== "v1" || !encoded || extra !== undefined) {
+      if (
+        version !== "v1" ||
+        !encoded ||
+        extra !== undefined ||
+        !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)
+      ) {
         return false;
       }
 

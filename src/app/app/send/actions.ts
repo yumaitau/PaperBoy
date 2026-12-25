@@ -89,6 +89,7 @@ export async function sendTestEmailAction(formData: FormData) {
     errorRedirect(error);
   }
 
+  revalidatePath("/app");
   revalidatePath("/app/logs");
   revalidatePath("/app/send");
   redirect(`/app/send?queued=${messageId}`);

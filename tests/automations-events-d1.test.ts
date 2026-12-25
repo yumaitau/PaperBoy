@@ -175,7 +175,16 @@ test("custom events trigger enabled automations atomically on D1 with tenant iso
     payload: { name: "User.Onboarded" },
   });
   expect(updatedEvent.name).toBe("User.Onboarded");
+  await expect(
+    deleteEvent({ actorUserId: otherAdminId, identifier: event.id, orgId: otherOrgId }),
+  ).rejects.toMatchObject({ code: "EVENT_NOT_FOUND" });
+  await expect(
+    getEvent({ actorUserId: adminId, identifier: "   ", orgId }),
+  ).rejects.toMatchObject({ code: "EVENT_NOT_FOUND" });
   await deleteEvent({ actorUserId: adminId, identifier: event.id, orgId });
+  await expect(
+    deleteEvent({ actorUserId: adminId, identifier: event.id, orgId }),
+  ).rejects.toMatchObject({ code: "EVENT_NOT_FOUND" });
 });
 
 test("organization invite, rename, and remove enforce authorization before validation or target lookup", async () => {

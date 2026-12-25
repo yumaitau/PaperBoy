@@ -104,6 +104,9 @@ async function resolveDefinition(
   }
 
   const name = identifier.trim();
+  if (!name) {
+    throw new CustomEventError("EVENT_NOT_FOUND");
+  }
   const [row] = await db
     .select(definitionSelection)
     .from(customEvents)
@@ -162,7 +165,7 @@ export async function listEvents(input: {
     .select(definitionSelection)
     .from(customEvents)
     .where(eq(customEvents.orgId, input.orgId))
-    .orderBy(asc(customEvents.name))
+    .orderBy(asc(customEvents.name), asc(customEvents.id))
     .limit(limit);
 
   return rows.map(toDefinition);
@@ -219,19 +222,25 @@ export async function deleteEvent(input: {
   orgId: string;
 }): Promise<void> {
   await requireEventsPermission({ ...input, permission: "events.delete" });
-  const resolved = await resolveDefinition(input.orgId, input.identifier);
+  const isUuid = UUID_PATTERN.test(input.identifier);
+  const name = input.identifier.trim();
+  if (!isUuid && !name) {
+    throw new CustomEventError("EVENT_NOT_FOUND");
+  }
 
   const deleted = await db
     .delete(customEvents)
     .where(
       and(
-        eq(customEvents.id, resolved.id as string),
         eq(customEvents.orgId, input.orgId),
+        isUuid
+          ? eq(customEvents.id, input.identifier)
+          : sql`lower(${customEvents.name}) = lower(${name})`,
       ),
     )
     .returning({ id: customEvents.id });
 
-  if (deleted.length !== 1) {
+  if (deleted.length === 0) {
     throw new CustomEventError("EVENT_NOT_FOUND");
   }
 }
@@ -248,27 +257,7 @@ export async function sendCustomEvent(input: {
 
   let contactEmail: string | null = null;
 
-  if (definition.contactId) {
-    const [contact] = await db
-      .select({ email: contacts.email })
-      .from(contacts)
-      .where(
-        and(eq(contacts.id, definition.contactId), eq(contacts.orgId, input.orgId)),
-      )
-      .limit(1);
-
-    if (!contact) {
-      throw new CustomEventError("VALIDATION_ERROR", [
-        { field: "contact_id", message: "No contact with that ID exists in this organization." },
-      ]);
-    }
-
-    contactEmail = contact.email;
-  } else if (definition.email) {
-    contactEmail = definition.email;
-  }
-
-  const [existing] = await db
+  const existingQuery = db
     .select({ id: customEvents.id, name: customEvents.name, schema: customEvents.schema })
     .from(customEvents)
     .where(
@@ -278,6 +267,41 @@ export async function sendCustomEvent(input: {
       ),
     )
     .limit(1);
+
+  let existing:
+    | {
+        id: string;
+        name: string;
+        schema: Record<string, "string" | "number" | "boolean" | "date"> | null;
+      }
+    | undefined;
+
+  if (definition.contactId) {
+    const [[contact], [foundEvent]] = await Promise.all([
+      db
+        .select({ email: contacts.email })
+        .from(contacts)
+        .where(
+          and(eq(contacts.id, definition.contactId), eq(contacts.orgId, input.orgId)),
+        )
+        .limit(1),
+      existingQuery,
+    ]);
+
+    if (!contact) {
+      throw new CustomEventError("VALIDATION_ERROR", [
+        { field: "contact_id", message: "No contact with that ID exists in this organization." },
+      ]);
+    }
+
+    contactEmail = contact.email;
+    existing = foundEvent;
+  } else {
+    if (definition.email) {
+      contactEmail = definition.email;
+    }
+    [existing] = await existingQuery;
+  }
 
   if (existing) {
     const issues = validateEventPayload(existing.schema, definition.payload);
