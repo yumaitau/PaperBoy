@@ -33,16 +33,8 @@ export type WebhookConfigurationResult = {
   signingSecret: string | null;
 };
 
-async function requireWebhookPermission(input: {
-  actorUserId: string | null;
-  orgId: string;
-  permission: OrgPermission;
-}): Promise<void> {
-  if (!input.actorUserId) {
-    throw new WebhookError("MEMBERSHIP_REQUIRED");
-  }
-
-  const [membership] = await db
+function membershipQuery(input: { actorUserId: string; orgId: string }) {
+  return db
     .select({ role: orgMembers.role })
     .from(orgMembers)
     .where(
@@ -52,12 +44,33 @@ async function requireWebhookPermission(input: {
       ),
     )
     .limit(1);
+}
 
+function assertWebhookPermission(
+  membership: { role: string } | undefined,
+  permission: OrgPermission,
+): void {
   if (!membership || !isOrgRole(membership.role)) {
     throw new WebhookError("MEMBERSHIP_REQUIRED");
   }
 
-  requirePermission(membership.role, input.permission);
+  requirePermission(membership.role, permission);
+}
+
+async function requireWebhookPermission(input: {
+  actorUserId: string | null;
+  orgId: string;
+  permission: OrgPermission;
+}): Promise<void> {
+  if (!input.actorUserId) {
+    throw new WebhookError("MEMBERSHIP_REQUIRED");
+  }
+
+  const [membership] = await membershipQuery({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+  });
+  assertWebhookPermission(membership, input.permission);
 }
 
 function endpointFromRow(
@@ -76,13 +89,19 @@ export async function getWebhookEndpoint(input: {
   actorUserId: string | null;
   orgId: string;
 }): Promise<WebhookEndpointRecord | null> {
-  await requireWebhookPermission({ ...input, permission: "webhooks.read" });
-  const [endpoint] = await db
-    .select()
-    .from(webhookEndpoints)
-    .where(eq(webhookEndpoints.orgId, input.orgId))
-    .orderBy(asc(webhookEndpoints.createdAt), asc(webhookEndpoints.id))
-    .limit(1);
+  if (!input.actorUserId) {
+    throw new WebhookError("MEMBERSHIP_REQUIRED");
+  }
+  const [[membership], [endpoint]] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    db
+      .select()
+      .from(webhookEndpoints)
+      .where(eq(webhookEndpoints.orgId, input.orgId))
+      .orderBy(asc(webhookEndpoints.createdAt), asc(webhookEndpoints.id))
+      .limit(1),
+  ]);
+  assertWebhookPermission(membership, "webhooks.read");
   return endpoint ? endpointFromRow(endpoint) : null;
 }
 
@@ -306,13 +325,18 @@ export async function listWebhooks(input: {
   actorUserId: string | null;
   orgId: string;
 }): Promise<WebhookEndpointRecord[]> {
-  await requireWebhookPermission({ ...input, permission: "webhooks.read" });
-
-  const rows = await db
-    .select()
-    .from(webhookEndpoints)
-    .where(eq(webhookEndpoints.orgId, input.orgId))
-    .orderBy(asc(webhookEndpoints.createdAt), asc(webhookEndpoints.id));
+  if (!input.actorUserId) {
+    throw new WebhookError("MEMBERSHIP_REQUIRED");
+  }
+  const [[membership], rows] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    db
+      .select()
+      .from(webhookEndpoints)
+      .where(eq(webhookEndpoints.orgId, input.orgId))
+      .orderBy(asc(webhookEndpoints.createdAt), asc(webhookEndpoints.id)),
+  ]);
+  assertWebhookPermission(membership, "webhooks.read");
 
   return rows.map(endpointFromRow);
 }
@@ -322,19 +346,28 @@ export async function getWebhook(input: {
   orgId: string;
   webhookId: string;
 }): Promise<WebhookEndpointRecord> {
-  await requireWebhookPermission({ ...input, permission: "webhooks.read" });
-  requireWebhookId(input.webhookId);
+  if (!input.actorUserId) {
+    throw new WebhookError("MEMBERSHIP_REQUIRED");
+  }
+  if (!UUID_PATTERN.test(input.webhookId)) {
+    await requireWebhookPermission({ ...input, permission: "webhooks.read" });
+    throw new WebhookError("WEBHOOK_NOT_FOUND");
+  }
 
-  const [row] = await db
-    .select()
-    .from(webhookEndpoints)
-    .where(
-      and(
-        eq(webhookEndpoints.id, input.webhookId),
-        eq(webhookEndpoints.orgId, input.orgId),
-      ),
-    )
-    .limit(1);
+  const [[membership], [row]] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    db
+      .select()
+      .from(webhookEndpoints)
+      .where(
+        and(
+          eq(webhookEndpoints.id, input.webhookId),
+          eq(webhookEndpoints.orgId, input.orgId),
+        ),
+      )
+      .limit(1),
+  ]);
+  assertWebhookPermission(membership, "webhooks.read");
 
   if (!row) {
     throw new WebhookError("WEBHOOK_NOT_FOUND");
@@ -477,13 +510,8 @@ function toEventRecord(row: DeliveryRow, eventType: string | null): WebhookEvent
   return { ...row, eventType };
 }
 
-async function requireEndpoint(
-  orgId: string,
-  webhookId: string,
-): Promise<typeof webhookEndpoints.$inferSelect> {
-  requireWebhookId(webhookId);
-
-  const [row] = await db
+function endpointByIdQuery(orgId: string, webhookId: string) {
+  return db
     .select()
     .from(webhookEndpoints)
     .where(
@@ -493,12 +521,6 @@ async function requireEndpoint(
       ),
     )
     .limit(1);
-
-  if (!row) {
-    throw new WebhookError("WEBHOOK_NOT_FOUND");
-  }
-
-  return row;
 }
 
 export async function listWebhookEvents(input: {
@@ -507,28 +529,41 @@ export async function listWebhookEvents(input: {
   orgId: string;
   webhookId: string;
 }): Promise<WebhookEventRecord[]> {
-  await requireWebhookPermission({ ...input, permission: "webhooks.read" });
-  await requireEndpoint(input.orgId, input.webhookId);
+  if (!input.actorUserId) {
+    throw new WebhookError("MEMBERSHIP_REQUIRED");
+  }
+  if (!UUID_PATTERN.test(input.webhookId)) {
+    await requireWebhookPermission({ ...input, permission: "webhooks.read" });
+    throw new WebhookError("WEBHOOK_NOT_FOUND");
+  }
   const limit = Number.isSafeInteger(input.limit)
     ? Math.max(1, Math.min(input.limit as number, 100))
     : 100;
 
-  const rows = await db
-    .select({
-      ...deliverySelection,
-      eventType: events.type,
-      receivedEmailId: webhookDeliveries.receivedEmailId,
-    })
-    .from(webhookDeliveries)
-    .leftJoin(events, eq(events.id, webhookDeliveries.eventId))
-    .where(
-      and(
-        eq(webhookDeliveries.orgId, input.orgId),
-        eq(webhookDeliveries.endpointId, input.webhookId),
-      ),
-    )
-    .orderBy(desc(webhookDeliveries.createdAt), desc(webhookDeliveries.id))
-    .limit(limit);
+  const [[membership], [endpoint], rows] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    endpointByIdQuery(input.orgId, input.webhookId),
+    db
+      .select({
+        ...deliverySelection,
+        eventType: events.type,
+        receivedEmailId: webhookDeliveries.receivedEmailId,
+      })
+      .from(webhookDeliveries)
+      .leftJoin(events, eq(events.id, webhookDeliveries.eventId))
+      .where(
+        and(
+          eq(webhookDeliveries.orgId, input.orgId),
+          eq(webhookDeliveries.endpointId, input.webhookId),
+        ),
+      )
+      .orderBy(desc(webhookDeliveries.createdAt), desc(webhookDeliveries.id))
+      .limit(limit),
+  ]);
+  assertWebhookPermission(membership, "webhooks.read");
+  if (!endpoint) {
+    throw new WebhookError("WEBHOOK_NOT_FOUND");
+  }
 
   return rows.map((row) =>
     toEventRecord(
@@ -558,29 +593,49 @@ export async function getWebhookEvent(input: {
   orgId: string;
   webhookId: string;
 }): Promise<WebhookEventRecord> {
-  await requireWebhookPermission({ ...input, permission: "webhooks.read" });
-  await requireEndpoint(input.orgId, input.webhookId);
-
+  if (!input.actorUserId) {
+    throw new WebhookError("MEMBERSHIP_REQUIRED");
+  }
+  if (!UUID_PATTERN.test(input.webhookId)) {
+    await requireWebhookPermission({ ...input, permission: "webhooks.read" });
+    throw new WebhookError("WEBHOOK_NOT_FOUND");
+  }
   if (!UUID_PATTERN.test(input.eventId)) {
+    const [[membership], [endpoint]] = await db.batch([
+      membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+      endpointByIdQuery(input.orgId, input.webhookId),
+    ]);
+    assertWebhookPermission(membership, "webhooks.read");
+    if (!endpoint) {
+      throw new WebhookError("WEBHOOK_NOT_FOUND");
+    }
     throw new WebhookError("EVENT_NOT_FOUND");
   }
 
-  const [row] = await db
-    .select({
-      ...deliverySelection,
-      eventType: events.type,
-      receivedEmailId: webhookDeliveries.receivedEmailId,
-    })
-    .from(webhookDeliveries)
-    .leftJoin(events, eq(events.id, webhookDeliveries.eventId))
-    .where(
-      and(
-        eq(webhookDeliveries.id, input.eventId),
-        eq(webhookDeliveries.orgId, input.orgId),
-        eq(webhookDeliveries.endpointId, input.webhookId),
-      ),
-    )
-    .limit(1);
+  const [[membership], [endpoint], [row]] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    endpointByIdQuery(input.orgId, input.webhookId),
+    db
+      .select({
+        ...deliverySelection,
+        eventType: events.type,
+        receivedEmailId: webhookDeliveries.receivedEmailId,
+      })
+      .from(webhookDeliveries)
+      .leftJoin(events, eq(events.id, webhookDeliveries.eventId))
+      .where(
+        and(
+          eq(webhookDeliveries.id, input.eventId),
+          eq(webhookDeliveries.orgId, input.orgId),
+          eq(webhookDeliveries.endpointId, input.webhookId),
+        ),
+      )
+      .limit(1),
+  ]);
+  assertWebhookPermission(membership, "webhooks.read");
+  if (!endpoint) {
+    throw new WebhookError("WEBHOOK_NOT_FOUND");
+  }
 
   if (!row) {
     throw new WebhookError("EVENT_NOT_FOUND");
@@ -613,25 +668,22 @@ export async function replayWebhookEvent(input: {
   orgId: string;
   webhookId: string;
 }): Promise<WebhookEventRecord> {
-  await requireWebhookPermission({ ...input, permission: "webhooks.manage" });
-  requireWebhookId(input.webhookId);
-
-  if (!UUID_PATTERN.test(input.eventId)) {
+  if (!input.actorUserId) {
+    throw new WebhookError("MEMBERSHIP_REQUIRED");
+  }
+  if (!UUID_PATTERN.test(input.webhookId) || !UUID_PATTERN.test(input.eventId)) {
+    await requireWebhookPermission({ ...input, permission: "webhooks.manage" });
+    requireWebhookId(input.webhookId);
     throw new WebhookError("EVENT_NOT_FOUND");
   }
 
   const now = input.now ?? new Date();
 
-  const [endpoint] = await db
-    .select()
-    .from(webhookEndpoints)
-    .where(
-      and(
-        eq(webhookEndpoints.id, input.webhookId),
-        eq(webhookEndpoints.orgId, input.orgId),
-      ),
-    )
-    .limit(1);
+  const [[membership], [endpoint]] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    endpointByIdQuery(input.orgId, input.webhookId),
+  ]);
+  assertWebhookPermission(membership, "webhooks.manage");
 
   if (!endpoint) {
     throw new WebhookError("WEBHOOK_NOT_FOUND");

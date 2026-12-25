@@ -320,4 +320,33 @@ test("replayWebhookEvent returns event types for both outbound and inbound webho
   });
   expect(replayedInbound.status).toBe("queued");
   expect(replayedInbound.eventType).toBe("received");
+
+  // Disabling the endpoint blocks replay cleanly without altering failed deliveries.
+  await db
+    .update(webhookDeliveries)
+    .set({
+      failedAt: createdAt,
+      failureReason: "Remote endpoint returned HTTP 500.",
+      lastAttemptAt: createdAt,
+      status: "failed",
+    })
+    .where(eq(webhookDeliveries.id, inboundDelivery.id));
+  await db
+    .update(webhookEndpoints)
+    .set({ enabled: false })
+    .where(eq(webhookEndpoints.id, endpoint.id));
+  await expect(
+    replayWebhookEvent({
+      actorUserId: userId,
+      eventId: inboundDelivery.id,
+      now: new Date("2026-08-24T01:07:00.000Z"),
+      orgId,
+      webhookId: endpoint.id,
+    }),
+  ).rejects.toMatchObject({ code: "ENDPOINT_DISABLED" });
+  const [stillFailed] = await db
+    .select({ status: webhookDeliveries.status })
+    .from(webhookDeliveries)
+    .where(eq(webhookDeliveries.id, inboundDelivery.id));
+  expect(stillFailed?.status).toBe("failed");
 });

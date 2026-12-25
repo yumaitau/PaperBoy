@@ -328,12 +328,8 @@ function sameScopes(
   );
 }
 
-async function requireApiKeyRole(input: {
-  actorUserId: string;
-  orgId: string;
-  permission: OrgPermission;
-}): Promise<OrgRole> {
-  const [membership] = await db
+function membershipQuery(input: { actorUserId: string; orgId: string }) {
+  return db
     .select({ role: orgMembers.role })
     .from(orgMembers)
     .where(
@@ -343,13 +339,27 @@ async function requireApiKeyRole(input: {
       ),
     )
     .limit(1);
+}
 
+function assertApiKeyRole(
+  membership: { role: string } | undefined,
+  permission: OrgPermission,
+): OrgRole {
   if (!membership || !isOrgRole(membership.role)) {
     throw new ApiKeyError("MEMBERSHIP_REQUIRED");
   }
 
-  requirePermission(membership.role, input.permission);
+  requirePermission(membership.role, permission);
   return membership.role;
+}
+
+async function requireApiKeyRole(input: {
+  actorUserId: string;
+  orgId: string;
+  permission: OrgPermission;
+}): Promise<OrgRole> {
+  const [membership] = await membershipQuery(input);
+  return assertApiKeyRole(membership, input.permission);
 }
 
 export async function createApiKey(input: {
@@ -448,27 +458,26 @@ export async function listApiKeys(input: {
   actorUserId: string;
   orgId: string;
 }) {
-  await requireApiKeyRole({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "apiKeys.read",
-  });
-
-  return db
-    .select({
-      createdAt: apiKeys.createdAt,
-      environment: apiKeys.environment,
-      expiresAt: apiKeys.expiresAt,
-      id: apiKeys.id,
-      keyId: apiKeys.keyId,
-      lastUsedAt: apiKeys.lastUsedAt,
-      name: apiKeys.name,
-      revokedAt: apiKeys.revokedAt,
-      scopes: apiKeys.scopes,
-    })
-    .from(apiKeys)
-    .where(and(eq(apiKeys.orgId, input.orgId), isNull(apiKeys.deletedAt)))
-    .orderBy(desc(apiKeys.createdAt), desc(apiKeys.id));
+  const [[membership], rows] = await db.batch([
+    membershipQuery(input),
+    db
+      .select({
+        createdAt: apiKeys.createdAt,
+        environment: apiKeys.environment,
+        expiresAt: apiKeys.expiresAt,
+        id: apiKeys.id,
+        keyId: apiKeys.keyId,
+        lastUsedAt: apiKeys.lastUsedAt,
+        name: apiKeys.name,
+        revokedAt: apiKeys.revokedAt,
+        scopes: apiKeys.scopes,
+      })
+      .from(apiKeys)
+      .where(and(eq(apiKeys.orgId, input.orgId), isNull(apiKeys.deletedAt)))
+      .orderBy(desc(apiKeys.createdAt), desc(apiKeys.id)),
+  ]);
+  assertApiKeyRole(membership, "apiKeys.read");
+  return rows;
 }
 
 export async function getApiKey(input: {
@@ -476,37 +485,40 @@ export async function getApiKey(input: {
   apiKeyId: string;
   orgId: string;
 }) {
-  await requireApiKeyRole({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "apiKeys.read",
-  });
-
   if (!UUID_PATTERN.test(input.apiKeyId)) {
+    await requireApiKeyRole({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "apiKeys.read",
+    });
     throw new ApiKeyError("KEY_NOT_FOUND");
   }
 
-  const [key] = await db
-    .select({
-      createdAt: apiKeys.createdAt,
-      environment: apiKeys.environment,
-      expiresAt: apiKeys.expiresAt,
-      id: apiKeys.id,
-      keyId: apiKeys.keyId,
-      lastUsedAt: apiKeys.lastUsedAt,
-      name: apiKeys.name,
-      revokedAt: apiKeys.revokedAt,
-      scopes: apiKeys.scopes,
-    })
-    .from(apiKeys)
-    .where(
-      and(
-        eq(apiKeys.id, input.apiKeyId),
-        eq(apiKeys.orgId, input.orgId),
-        isNull(apiKeys.deletedAt),
-      ),
-    )
-    .limit(1);
+  const [[membership], [key]] = await db.batch([
+    membershipQuery(input),
+    db
+      .select({
+        createdAt: apiKeys.createdAt,
+        environment: apiKeys.environment,
+        expiresAt: apiKeys.expiresAt,
+        id: apiKeys.id,
+        keyId: apiKeys.keyId,
+        lastUsedAt: apiKeys.lastUsedAt,
+        name: apiKeys.name,
+        revokedAt: apiKeys.revokedAt,
+        scopes: apiKeys.scopes,
+      })
+      .from(apiKeys)
+      .where(
+        and(
+          eq(apiKeys.id, input.apiKeyId),
+          eq(apiKeys.orgId, input.orgId),
+          isNull(apiKeys.deletedAt),
+        ),
+      )
+      .limit(1),
+  ]);
+  assertApiKeyRole(membership, "apiKeys.read");
 
   if (!key) {
     throw new ApiKeyError("KEY_NOT_FOUND");
@@ -520,40 +532,39 @@ export async function listApiKeyAuditEvents(input: {
   limit?: number;
   orgId: string;
 }) {
-  await requireApiKeyRole({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "apiKeys.read",
-  });
-
   const limit =
     typeof input.limit === "number" && Number.isSafeInteger(input.limit)
       ? Math.min(Math.max(input.limit, 1), 200)
       : 100;
 
-  return db
-    .select({
-      action: apiKeyAuditEvents.action,
-      actorEmail: users.email,
-      actorName: users.name,
-      apiKeyId: apiKeyAuditEvents.apiKeyId,
-      createdAt: apiKeyAuditEvents.createdAt,
-      details: apiKeyAuditEvents.details,
-      environment: apiKeyAuditEvents.environment,
-      expiresAt: apiKeyAuditEvents.expiresAt,
-      id: apiKeyAuditEvents.id,
-      keyName: apiKeyAuditEvents.keyName,
-      keyPublicId: apiKeyAuditEvents.keyPublicId,
-      scopes: apiKeyAuditEvents.scopes,
-      viaApiKeyId: apiKeyAuditEvents.viaApiKeyId,
-    })
-    .from(apiKeyAuditEvents)
-    .leftJoin(users, eq(users.id, apiKeyAuditEvents.actorUserId))
-    .where(eq(apiKeyAuditEvents.orgId, input.orgId))
-    // Timestamps are millisecond epochs on D1, so same-millisecond events tie;
-    // rowid keeps them in insertion order.
-    .orderBy(desc(apiKeyAuditEvents.createdAt), desc(sql`${apiKeyAuditEvents}.rowid`))
-    .limit(limit);
+  const [[membership], rows] = await db.batch([
+    membershipQuery(input),
+    db
+      .select({
+        action: apiKeyAuditEvents.action,
+        actorEmail: users.email,
+        actorName: users.name,
+        apiKeyId: apiKeyAuditEvents.apiKeyId,
+        createdAt: apiKeyAuditEvents.createdAt,
+        details: apiKeyAuditEvents.details,
+        environment: apiKeyAuditEvents.environment,
+        expiresAt: apiKeyAuditEvents.expiresAt,
+        id: apiKeyAuditEvents.id,
+        keyName: apiKeyAuditEvents.keyName,
+        keyPublicId: apiKeyAuditEvents.keyPublicId,
+        scopes: apiKeyAuditEvents.scopes,
+        viaApiKeyId: apiKeyAuditEvents.viaApiKeyId,
+      })
+      .from(apiKeyAuditEvents)
+      .leftJoin(users, eq(users.id, apiKeyAuditEvents.actorUserId))
+      .where(eq(apiKeyAuditEvents.orgId, input.orgId))
+      // Timestamps are millisecond epochs on D1, so same-millisecond events tie;
+      // rowid keeps them in insertion order.
+      .orderBy(desc(apiKeyAuditEvents.createdAt), desc(sql`${apiKeyAuditEvents}.rowid`))
+      .limit(limit),
+  ]);
+  assertApiKeyRole(membership, "apiKeys.read");
+  return rows;
 }
 
 export async function updateApiKey(input: {
@@ -848,47 +859,53 @@ export async function deleteApiKey(input: {
 }
 
 async function tryDeleteApiKey(input: Parameters<typeof deleteApiKey>[0]) {
-  const [membership] = await db
-    .select({ role: orgMembers.role })
-    .from(orgMembers)
-    .where(
-      and(
-        eq(orgMembers.orgId, input.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
-    .limit(1);
-
-  if (!membership || !isOrgRole(membership.role)) {
-    throw new ApiKeyError("MEMBERSHIP_REQUIRED");
-  }
-
-  requirePermission(membership.role, "apiKeys.revoke");
-
   if (!UUID_PATTERN.test(input.apiKeyId)) {
+    await requireApiKeyRole({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "apiKeys.revoke",
+    });
     throw new ApiKeyError("KEY_NOT_FOUND");
   }
 
-  const [key] = await db
-    .select({
-      createdByUserId: apiKeys.createdByUserId,
-      environment: apiKeys.environment,
-      expiresAt: apiKeys.expiresAt,
-      keyId: apiKeys.keyId,
-      name: apiKeys.name,
-      orgId: apiKeys.orgId,
-      revokedAt: apiKeys.revokedAt,
-      scopes: apiKeys.scopes,
-    })
-    .from(apiKeys)
-    .where(
-      and(
-        eq(apiKeys.id, input.apiKeyId),
-        eq(apiKeys.orgId, input.orgId),
-        isNull(apiKeys.deletedAt),
-      ),
-    )
-    .limit(1);
+  // A broadcast that is still scheduled, running or paused depends on this key's
+  // check. Once the reference clears it would fall back to its creator's
+  // membership, so cancel those broadcasts before the key can be deleted.
+  const pendingStatuses = ["scheduled", "running", "paused"] as const;
+  const [[membership], [key], pending] = await db.batch([
+    membershipQuery(input),
+    db
+      .select({
+        createdByUserId: apiKeys.createdByUserId,
+        environment: apiKeys.environment,
+        expiresAt: apiKeys.expiresAt,
+        keyId: apiKeys.keyId,
+        name: apiKeys.name,
+        orgId: apiKeys.orgId,
+        revokedAt: apiKeys.revokedAt,
+        scopes: apiKeys.scopes,
+      })
+      .from(apiKeys)
+      .where(
+        and(
+          eq(apiKeys.id, input.apiKeyId),
+          eq(apiKeys.orgId, input.orgId),
+          isNull(apiKeys.deletedAt),
+        ),
+      )
+      .limit(1),
+    db
+      .select({ id: broadcasts.id })
+      .from(broadcasts)
+      .where(
+        and(
+          eq(broadcasts.apiKeyId, input.apiKeyId),
+          inArray(broadcasts.status, [...pendingStatuses]),
+        ),
+      )
+      .limit(1),
+  ]);
+  const actorRole = assertApiKeyRole(membership, "apiKeys.revoke");
 
   if (!key) {
     throw new ApiKeyError("KEY_NOT_FOUND");
@@ -908,7 +925,7 @@ async function tryDeleteApiKey(input: Parameters<typeof deleteApiKey>[0]) {
     if (
       creator &&
       isOrgRole(creator.role) &&
-      !canManageKeysOf(membership.role, creator.role)
+      !canManageKeysOf(actorRole, creator.role)
     ) {
       throw new AuthorizationError("apiKeys.revoke");
     }
@@ -917,21 +934,6 @@ async function tryDeleteApiKey(input: Parameters<typeof deleteApiKey>[0]) {
   if (!key.revokedAt) {
     throw new ApiKeyError("KEY_NOT_REVOKED");
   }
-
-  // A broadcast that is still scheduled, running or paused depends on this key's
-  // check. Once the reference clears it would fall back to its creator's
-  // membership, so cancel those broadcasts before the key can be deleted.
-  const pendingStatuses = ["scheduled", "running", "paused"] as const;
-  const pending = await db
-    .select({ id: broadcasts.id })
-    .from(broadcasts)
-    .where(
-      and(
-        eq(broadcasts.apiKeyId, input.apiKeyId),
-        inArray(broadcasts.status, [...pendingStatuses]),
-      ),
-    )
-    .limit(1);
 
   if (pending.length > 0) {
     throw new ApiKeyError("KEY_IN_USE");

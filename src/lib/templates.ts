@@ -51,12 +51,8 @@ function requireTemplateId(templateId: string): void {
   }
 }
 
-async function requireOrganizationPermission(input: {
-  actorUserId: string;
-  orgId: string;
-  permission: OrgPermission;
-}): Promise<void> {
-  const [membership] = await db
+function membershipQuery(input: { actorUserId: string; orgId: string }) {
+  return db
     .select({ role: orgMembers.role })
     .from(orgMembers)
     .where(
@@ -66,12 +62,26 @@ async function requireOrganizationPermission(input: {
       ),
     )
     .limit(1);
+}
 
+function assertOrganizationPermission(
+  membership: { role: string } | undefined,
+  permission: OrgPermission,
+): void {
   if (!membership || !isOrgRole(membership.role)) {
     throw new TemplateError("MEMBERSHIP_REQUIRED");
   }
 
-  requirePermission(membership.role, input.permission);
+  requirePermission(membership.role, permission);
+}
+
+async function requireOrganizationPermission(input: {
+  actorUserId: string;
+  orgId: string;
+  permission: OrgPermission;
+}): Promise<void> {
+  const [membership] = await membershipQuery(input);
+  assertOrganizationPermission(membership, input.permission);
 }
 
 export async function createTemplate(input: {
@@ -119,23 +129,20 @@ export async function listTemplates(input: {
   actorUserId: string;
   orgId: string;
 }): Promise<TemplateRecord[]> {
-  await requireOrganizationPermission({
-    ...input,
-    permission: "templates.read",
-  });
-
-  return db
-    .select(templateSelection)
-    .from(emailTemplates)
-    .where(eq(emailTemplates.orgId, input.orgId))
-    .orderBy(asc(emailTemplates.name), asc(emailTemplates.id));
+  const [[membership], rows] = await db.batch([
+    membershipQuery(input),
+    db
+      .select(templateSelection)
+      .from(emailTemplates)
+      .where(eq(emailTemplates.orgId, input.orgId))
+      .orderBy(asc(emailTemplates.name), asc(emailTemplates.id)),
+  ]);
+  assertOrganizationPermission(membership, "templates.read");
+  return rows;
 }
 
-async function readTemplateRow(input: {
-  orgId: string;
-  templateId: string;
-}): Promise<TemplateRecord> {
-  const [row] = await db
+function templateRowQuery(input: { orgId: string; templateId: string }) {
+  return db
     .select(templateSelection)
     .from(emailTemplates)
     .where(
@@ -145,6 +152,13 @@ async function readTemplateRow(input: {
       ),
     )
     .limit(1);
+}
+
+async function readTemplateRow(input: {
+  orgId: string;
+  templateId: string;
+}): Promise<TemplateRecord> {
+  const [row] = await templateRowQuery(input);
 
   if (!row) {
     throw new TemplateError("TEMPLATE_NOT_FOUND");
@@ -158,13 +172,23 @@ export async function getTemplate(input: {
   orgId: string;
   templateId: string;
 }): Promise<TemplateRecord> {
-  await requireOrganizationPermission({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "templates.read",
-  });
-  requireTemplateId(input.templateId);
-  return readTemplateRow(input);
+  if (!TEMPLATE_ID_PATTERN.test(input.templateId)) {
+    await requireOrganizationPermission({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "templates.read",
+    });
+    throw new TemplateError("TEMPLATE_NOT_FOUND");
+  }
+  const [[membership], [row]] = await db.batch([
+    membershipQuery(input),
+    templateRowQuery(input),
+  ]);
+  assertOrganizationPermission(membership, "templates.read");
+  if (!row) {
+    throw new TemplateError("TEMPLATE_NOT_FOUND");
+  }
+  return row;
 }
 
 // D1 has no row locks: version-guarded writes retry when a concurrent edit wins.
@@ -274,13 +298,22 @@ export async function duplicateTemplate(input: {
   orgId: string;
   templateId: string;
 }): Promise<TemplateRecord> {
-  await requireOrganizationPermission({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "templates.create",
-  });
-  requireTemplateId(input.templateId);
-  const source = await readTemplateRow(input);
+  if (!TEMPLATE_ID_PATTERN.test(input.templateId)) {
+    await requireOrganizationPermission({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "templates.create",
+    });
+    throw new TemplateError("TEMPLATE_NOT_FOUND");
+  }
+  const [[membership], [source]] = await db.batch([
+    membershipQuery(input),
+    templateRowQuery(input),
+  ]);
+  assertOrganizationPermission(membership, "templates.create");
+  if (!source) {
+    throw new TemplateError("TEMPLATE_NOT_FOUND");
+  }
 
   try {
     for (let attempt = 0; attempt < 10; attempt += 1) {

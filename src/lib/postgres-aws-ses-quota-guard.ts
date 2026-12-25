@@ -25,7 +25,7 @@ const MAX_RESERVE_ATTEMPTS = 8;
 export const postgresAwsSesQuotaGuard: AwsSesQuotaGuard = {
   async reserve(input) {
     if (!Number.isFinite(input.recipientCount) || input.recipientCount <= 0) {
-      return { delayMs: 0, scheduledAt: new Date() };
+      return { delayMs: 0, scheduledAt: input.now };
     }
     await db.batch([
       db
@@ -41,7 +41,7 @@ export const postgresAwsSesQuotaGuard: AwsSesQuotaGuard = {
           eq(awsSesSendReservations.scopeHash, input.scopeHash),
           lt(
             awsSesSendReservations.scheduledAt,
-            new Date(Date.now() - RESERVATION_RETENTION_MS),
+            new Date(input.now.getTime() - RESERVATION_RETENTION_MS),
           ),
         ),
       ),

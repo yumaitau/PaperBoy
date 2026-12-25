@@ -96,15 +96,8 @@ function sanitizedLogPath(rawUrl: string): string {
   return boundedText(`${url.pathname}${url.search}`, 2048) || "/";
 }
 
-async function requireLogsRead(input: {
-  actorUserId: string | null;
-  orgId: string;
-}): Promise<void> {
-  if (!input.actorUserId) {
-    throw new RequestLogError("MEMBERSHIP_REQUIRED");
-  }
-
-  const [membership] = await db
+function membershipQuery(input: { actorUserId: string; orgId: string }) {
+  return db
     .select({ role: orgMembers.role })
     .from(orgMembers)
     .where(
@@ -114,12 +107,29 @@ async function requireLogsRead(input: {
       ),
     )
     .limit(1);
+}
 
+function assertLogsRead(membership: { role: string } | undefined): void {
   if (!membership || !isOrgRole(membership.role)) {
     throw new RequestLogError("MEMBERSHIP_REQUIRED");
   }
 
   requirePermission(membership.role, "logs.read");
+}
+
+async function requireLogsRead(input: {
+  actorUserId: string | null;
+  orgId: string;
+}): Promise<void> {
+  if (!input.actorUserId) {
+    throw new RequestLogError("MEMBERSHIP_REQUIRED");
+  }
+
+  const [membership] = await membershipQuery({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+  });
+  assertLogsRead(membership);
 }
 
 export async function recordApiLog(input: {
@@ -209,46 +219,61 @@ export async function listRequestLogs(input: {
   limit?: number;
   orgId: string;
 }): Promise<RequestLogRecord[]> {
-  await requireLogsRead(input);
+  if (!input.actorUserId) {
+    throw new RequestLogError("MEMBERSHIP_REQUIRED");
+  }
   const limit = Number.isSafeInteger(input.limit)
     ? Math.max(1, Math.min(input.limit as number, 100))
     : 25;
 
   if (input.after && input.before) {
+    await requireLogsRead(input);
     throw new RequestLogError("VALIDATION_ERROR", [
       { field: "before", message: "Use either after or before, not both." },
     ]);
   }
 
-  let cursor: { createdAt: Date; id: string } | null = null;
   const cursorId = input.after ?? input.before ?? null;
-  if (cursorId) {
-    if (!UUID_PATTERN.test(cursorId)) {
-      throw new RequestLogError("VALIDATION_ERROR", [
-        { field: input.after ? "after" : "before", message: "Provide a valid log UUID." },
-      ]);
-    }
+  if (!cursorId) {
+    const [[membership], rows] = await db.batch([
+      membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+      db
+        .select(logSelection)
+        .from(requestLogs)
+        .where(eq(requestLogs.orgId, input.orgId))
+        .orderBy(desc(requestLogs.createdAt), desc(requestLogs.id))
+        .limit(limit),
+    ]);
+    assertLogsRead(membership);
+    return rows;
+  }
 
-    const [row] = await db
+  if (!UUID_PATTERN.test(cursorId)) {
+    await requireLogsRead(input);
+    throw new RequestLogError("VALIDATION_ERROR", [
+      { field: input.after ? "after" : "before", message: "Provide a valid log UUID." },
+    ]);
+  }
+
+  const [[membership], [cursor]] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    db
       .select({ createdAt: requestLogs.createdAt, id: requestLogs.id })
       .from(requestLogs)
       .where(
         and(eq(requestLogs.id, cursorId), eq(requestLogs.orgId, input.orgId)),
       )
-      .limit(1);
+      .limit(1),
+  ]);
+  assertLogsRead(membership);
 
-    if (!row) {
-      throw new RequestLogError("LOG_NOT_FOUND");
-    }
-
-    cursor = row;
+  if (!cursor) {
+    throw new RequestLogError("LOG_NOT_FOUND");
   }
 
-  const cursorCondition = cursor
-    ? input.after
-      ? sql`(${requestLogs.createdAt}, ${requestLogs.id}) < (${cursor.createdAt.getTime()}, ${cursor.id})`
-      : sql`(${requestLogs.createdAt}, ${requestLogs.id}) > (${cursor.createdAt.getTime()}, ${cursor.id})`
-    : null;
+  const cursorCondition = input.after
+    ? sql`(${requestLogs.createdAt}, ${requestLogs.id}) < (${cursor.createdAt.getTime()}, ${cursor.id})`
+    : sql`(${requestLogs.createdAt}, ${requestLogs.id}) > (${cursor.createdAt.getTime()}, ${cursor.id})`;
 
   const orderBy = input.before
     ? [asc(requestLogs.createdAt), asc(requestLogs.id)]
@@ -257,12 +282,7 @@ export async function listRequestLogs(input: {
   const rows = await db
     .select(logSelection)
     .from(requestLogs)
-    .where(
-      and(
-        eq(requestLogs.orgId, input.orgId),
-        ...(cursorCondition ? [cursorCondition] : []),
-      ),
-    )
+    .where(and(eq(requestLogs.orgId, input.orgId), cursorCondition))
     .orderBy(...orderBy)
     .limit(limit);
 
@@ -274,19 +294,25 @@ export async function getRequestLog(input: {
   logId: string;
   orgId: string;
 }): Promise<RequestLogRecord> {
-  await requireLogsRead(input);
-
+  if (!input.actorUserId) {
+    throw new RequestLogError("MEMBERSHIP_REQUIRED");
+  }
   if (!UUID_PATTERN.test(input.logId)) {
+    await requireLogsRead(input);
     throw new RequestLogError("LOG_NOT_FOUND");
   }
 
-  const [row] = await db
-    .select(logSelection)
-    .from(requestLogs)
-    .where(
-      and(eq(requestLogs.id, input.logId), eq(requestLogs.orgId, input.orgId)),
-    )
-    .limit(1);
+  const [[membership], [row]] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    db
+      .select(logSelection)
+      .from(requestLogs)
+      .where(
+        and(eq(requestLogs.id, input.logId), eq(requestLogs.orgId, input.orgId)),
+      )
+      .limit(1),
+  ]);
+  assertLogsRead(membership);
 
   if (!row) {
     throw new RequestLogError("LOG_NOT_FOUND");

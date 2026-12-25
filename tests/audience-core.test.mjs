@@ -13,6 +13,7 @@ import {
   createUnsubscribeToken,
   createUnsubscribeUrl,
   parseUnsubscribeSigningKey,
+  UnsubscribeConfigurationError,
   verifyUnsubscribeToken,
   withUnsubscribeFooter,
 } from "../src/lib/unsubscribe-core.ts";
@@ -114,6 +115,24 @@ test("unsubscribe URLs and fallback footers are provider-neutral", () => {
     withUnsubscribeFooter({ html: "{{unsubscribe_url}}", text: null }).html,
     "{{unsubscribe_url}}",
   );
+  // Reject non-HTTPS non-loopback URLs, query strings, fragments, and credentials.
+  for (const badBase of [
+    "http://paperboy.example",
+    "https://paperboy.example/?query=1",
+    "https://paperboy.example/#fragment",
+    "https://user:pass@paperboy.example",
+  ]) {
+    assert.throws(
+      () => createUnsubscribeUrl({ baseUrl: badBase, contactId, key }),
+      UnsubscribeConfigurationError,
+      badBase,
+    );
+  }
+  const loopbackUrl = new URL(
+    createUnsubscribeUrl({ baseUrl: "http://127.0.0.1:3000", contactId, key }),
+  );
+  assert.equal(loopbackUrl.origin, "http://127.0.0.1:3000");
+  assert.equal(loopbackUrl.pathname, "/unsubscribe");
 });
 
 test("audience search terms are trimmed, bounded, and case-preserving", () => {

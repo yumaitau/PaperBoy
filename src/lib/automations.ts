@@ -43,16 +43,8 @@ const runSelection = {
   updatedAt: automationRuns.updatedAt,
 };
 
-async function requireAutomationsPermission(input: {
-  actorUserId: string | null;
-  orgId: string;
-  permission: OrgPermission;
-}): Promise<void> {
-  if (!input.actorUserId) {
-    throw new AutomationError("MEMBERSHIP_REQUIRED");
-  }
-
-  const [membership] = await db
+function membershipQuery(input: { actorUserId: string; orgId: string }) {
+  return db
     .select({ role: orgMembers.role })
     .from(orgMembers)
     .where(
@@ -62,12 +54,33 @@ async function requireAutomationsPermission(input: {
       ),
     )
     .limit(1);
+}
 
+function assertAutomationsPermission(
+  membership: { role: string } | undefined,
+  permission: OrgPermission,
+): void {
   if (!membership || !isOrgRole(membership.role)) {
     throw new AutomationError("MEMBERSHIP_REQUIRED");
   }
 
-  requirePermission(membership.role, input.permission);
+  requirePermission(membership.role, permission);
+}
+
+async function requireAutomationsPermission(input: {
+  actorUserId: string | null;
+  orgId: string;
+  permission: OrgPermission;
+}): Promise<void> {
+  if (!input.actorUserId) {
+    throw new AutomationError("MEMBERSHIP_REQUIRED");
+  }
+
+  const [membership] = await membershipQuery({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+  });
+  assertAutomationsPermission(membership, input.permission);
 }
 
 function toAutomation(row: {
@@ -86,25 +99,12 @@ function toAutomation(row: {
   };
 }
 
-async function readAutomation(
-  orgId: string,
-  automationId: string,
-): Promise<{ id: string }> {
-  if (!UUID_PATTERN.test(automationId)) {
-    throw new AutomationError("AUTOMATION_NOT_FOUND");
-  }
-
-  const [row] = await db
+function automationIdQuery(orgId: string, automationId: string) {
+  return db
     .select({ id: automations.id })
     .from(automations)
     .where(and(eq(automations.id, automationId), eq(automations.orgId, orgId)))
     .limit(1);
-
-  if (!row) {
-    throw new AutomationError("AUTOMATION_NOT_FOUND");
-  }
-
-  return row;
 }
 
 export async function createAutomation(input: {
@@ -139,24 +139,30 @@ export async function listAutomations(input: {
   orgId: string;
   status?: string | null;
 }): Promise<AutomationRecord[]> {
-  await requireAutomationsPermission({ ...input, permission: "automations.read" });
-
+  if (!input.actorUserId) {
+    throw new AutomationError("MEMBERSHIP_REQUIRED");
+  }
   if (input.status && input.status !== "enabled" && input.status !== "disabled") {
+    await requireAutomationsPermission({ ...input, permission: "automations.read" });
     throw new AutomationError("VALIDATION_ERROR", [
       { field: "status", message: "Must be enabled or disabled." },
     ]);
   }
 
-  const rows = await db
-    .select(automationSelection)
-    .from(automations)
-    .where(
-      and(
-        eq(automations.orgId, input.orgId),
-        ...(input.status ? [eq(automations.status, input.status)] : []),
-      ),
-    )
-    .orderBy(asc(automations.createdAt), asc(automations.id));
+  const [[membership], rows] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    db
+      .select(automationSelection)
+      .from(automations)
+      .where(
+        and(
+          eq(automations.orgId, input.orgId),
+          ...(input.status ? [eq(automations.status, input.status)] : []),
+        ),
+      )
+      .orderBy(asc(automations.createdAt), asc(automations.id)),
+  ]);
+  assertAutomationsPermission(membership, "automations.read");
 
   return rows.map(toAutomation);
 }
@@ -166,21 +172,28 @@ export async function getAutomation(input: {
   automationId: string;
   orgId: string;
 }): Promise<AutomationRecord> {
-  await requireAutomationsPermission({ ...input, permission: "automations.read" });
+  if (!input.actorUserId) {
+    throw new AutomationError("MEMBERSHIP_REQUIRED");
+  }
   if (!UUID_PATTERN.test(input.automationId)) {
+    await requireAutomationsPermission({ ...input, permission: "automations.read" });
     throw new AutomationError("AUTOMATION_NOT_FOUND");
   }
 
-  const [row] = await db
-    .select(automationSelection)
-    .from(automations)
-    .where(
-      and(
-        eq(automations.id, input.automationId),
-        eq(automations.orgId, input.orgId),
-      ),
-    )
-    .limit(1);
+  const [[membership], [row]] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    db
+      .select(automationSelection)
+      .from(automations)
+      .where(
+        and(
+          eq(automations.id, input.automationId),
+          eq(automations.orgId, input.orgId),
+        ),
+      )
+      .limit(1),
+  ]);
+  assertAutomationsPermission(membership, "automations.read");
 
   if (!row) {
     throw new AutomationError("AUTOMATION_NOT_FOUND");
@@ -260,21 +273,28 @@ export async function duplicateAutomation(input: {
   automationId: string;
   orgId: string;
 }): Promise<AutomationRecord> {
-  await requireAutomationsPermission({ ...input, permission: "automations.manage" });
+  if (!input.actorUserId) {
+    throw new AutomationError("MEMBERSHIP_REQUIRED");
+  }
   if (!UUID_PATTERN.test(input.automationId)) {
+    await requireAutomationsPermission({ ...input, permission: "automations.manage" });
     throw new AutomationError("AUTOMATION_NOT_FOUND");
   }
 
-  const [source] = await db
-    .select(automationSelection)
-    .from(automations)
-    .where(
-      and(
-        eq(automations.id, input.automationId),
-        eq(automations.orgId, input.orgId),
-      ),
-    )
-    .limit(1);
+  const [[membership], [source]] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    db
+      .select(automationSelection)
+      .from(automations)
+      .where(
+        and(
+          eq(automations.id, input.automationId),
+          eq(automations.orgId, input.orgId),
+        ),
+      )
+      .limit(1),
+  ]);
+  assertAutomationsPermission(membership, "automations.manage");
 
   if (!source) {
     throw new AutomationError("AUTOMATION_NOT_FOUND");
@@ -348,24 +368,37 @@ export async function listAutomationRuns(input: {
   limit?: number;
   orgId: string;
 }): Promise<AutomationRunRecord[]> {
-  await requireAutomationsPermission({ ...input, permission: "automations.read" });
-  const { id } = await readAutomation(input.orgId, input.automationId);
+  if (!input.actorUserId) {
+    throw new AutomationError("MEMBERSHIP_REQUIRED");
+  }
+  if (!UUID_PATTERN.test(input.automationId)) {
+    await requireAutomationsPermission({ ...input, permission: "automations.read" });
+    throw new AutomationError("AUTOMATION_NOT_FOUND");
+  }
   const limit =
     typeof input.limit === "number" && Number.isFinite(input.limit)
       ? Math.max(1, Math.min(Math.trunc(input.limit), 100))
       : 100;
 
-  const rows = await db
-    .select(runSelection)
-    .from(automationRuns)
-    .where(
-      and(
-        eq(automationRuns.automationId, id),
-        eq(automationRuns.orgId, input.orgId),
-      ),
-    )
-    .orderBy(desc(automationRuns.createdAt), desc(automationRuns.id))
-    .limit(limit);
+  const [[membership], [automation], rows] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    automationIdQuery(input.orgId, input.automationId),
+    db
+      .select(runSelection)
+      .from(automationRuns)
+      .where(
+        and(
+          eq(automationRuns.automationId, input.automationId),
+          eq(automationRuns.orgId, input.orgId),
+        ),
+      )
+      .orderBy(desc(automationRuns.createdAt), desc(automationRuns.id))
+      .limit(limit),
+  ]);
+  assertAutomationsPermission(membership, "automations.read");
+  if (!automation) {
+    throw new AutomationError("AUTOMATION_NOT_FOUND");
+  }
 
   return rows.map(toRun);
 }
@@ -376,24 +409,44 @@ export async function getAutomationRun(input: {
   orgId: string;
   runId: string;
 }): Promise<AutomationRunRecord> {
-  await requireAutomationsPermission({ ...input, permission: "automations.read" });
-  const { id } = await readAutomation(input.orgId, input.automationId);
-
+  if (!input.actorUserId) {
+    throw new AutomationError("MEMBERSHIP_REQUIRED");
+  }
+  if (!UUID_PATTERN.test(input.automationId)) {
+    await requireAutomationsPermission({ ...input, permission: "automations.read" });
+    throw new AutomationError("AUTOMATION_NOT_FOUND");
+  }
   if (!UUID_PATTERN.test(input.runId)) {
+    const [[membership], [automation]] = await db.batch([
+      membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+      automationIdQuery(input.orgId, input.automationId),
+    ]);
+    assertAutomationsPermission(membership, "automations.read");
+    if (!automation) {
+      throw new AutomationError("AUTOMATION_NOT_FOUND");
+    }
     throw new AutomationError("RUN_NOT_FOUND");
   }
 
-  const [row] = await db
-    .select(runSelection)
-    .from(automationRuns)
-    .where(
-      and(
-        eq(automationRuns.id, input.runId),
-        eq(automationRuns.automationId, id),
-        eq(automationRuns.orgId, input.orgId),
-      ),
-    )
-    .limit(1);
+  const [[membership], [automation], [row]] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    automationIdQuery(input.orgId, input.automationId),
+    db
+      .select(runSelection)
+      .from(automationRuns)
+      .where(
+        and(
+          eq(automationRuns.id, input.runId),
+          eq(automationRuns.automationId, input.automationId),
+          eq(automationRuns.orgId, input.orgId),
+        ),
+      )
+      .limit(1),
+  ]);
+  assertAutomationsPermission(membership, "automations.read");
+  if (!automation) {
+    throw new AutomationError("AUTOMATION_NOT_FOUND");
+  }
 
   if (!row) {
     throw new AutomationError("RUN_NOT_FOUND");

@@ -98,16 +98,27 @@ export function createUnsubscribeUrl(input: {
   const baseUrl =
     input.baseUrl ?? process.env.PAPERBOY_PUBLIC_URL ?? process.env.BETTER_AUTH_URL;
   if (!baseUrl) throw new UnsubscribeConfigurationError();
+  let parsedBase: URL;
   let url: URL;
   try {
-    url = new URL("/unsubscribe", baseUrl);
+    parsedBase = new URL(baseUrl);
+    url = new URL("/unsubscribe", parsedBase);
   } catch {
     throw new UnsubscribeConfigurationError();
   }
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(
+    parsedBase.hostname.toLowerCase(),
+  );
+  const insecureLoopback =
+    parsedBase.protocol === "http:" &&
+    loopback &&
+    process.env.NODE_ENV !== "production";
   if (
-    (url.protocol !== "https:" && url.protocol !== "http:") ||
-    url.username ||
-    url.password
+    (parsedBase.protocol !== "https:" && !insecureLoopback) ||
+    parsedBase.username ||
+    parsedBase.password ||
+    parsedBase.search ||
+    parsedBase.hash
   ) {
     throw new UnsubscribeConfigurationError();
   }

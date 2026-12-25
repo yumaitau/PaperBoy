@@ -62,9 +62,13 @@ async function requireDkimRole(input: {
   domainId: string;
   orgId: string;
 }): Promise<OrgRole> {
-  const [membership] = await db
-    .select({ role: orgMembers.role })
+  const [row] = await db
+    .select({ domainId: domains.id, role: orgMembers.role })
     .from(orgMembers)
+    .leftJoin(
+      domains,
+      and(eq(domains.id, input.domainId), eq(domains.orgId, orgMembers.orgId)),
+    )
     .where(
       and(
         eq(orgMembers.orgId, input.orgId),
@@ -73,27 +77,17 @@ async function requireDkimRole(input: {
     )
     .limit(1);
 
-  if (!membership || !isOrgRole(membership.role)) {
+  if (!row || !isOrgRole(row.role)) {
     throw new DomainError("MEMBERSHIP_REQUIRED");
   }
 
-  requirePermission(membership.role, "domains.manageDkim");
+  requirePermission(row.role, "domains.manageDkim");
 
-  if (!UUID_PATTERN.test(input.domainId)) {
+  if (!UUID_PATTERN.test(input.domainId) || !row.domainId) {
     throw new DomainError("DOMAIN_NOT_FOUND");
   }
 
-  const [domain] = await db
-    .select({ id: domains.id })
-    .from(domains)
-    .where(and(eq(domains.id, input.domainId), eq(domains.orgId, input.orgId)))
-    .limit(1);
-
-  if (!domain) {
-    throw new DomainError("DOMAIN_NOT_FOUND");
-  }
-
-  return membership.role;
+  return row.role;
 }
 
 /** SQL predicate: the domain still exists in this org. */
