@@ -58,7 +58,7 @@ export function TemplateHtmlEditor({
   }
 
   return (
-    <section className="template-html-workbench" aria-label={`${label} editor and live preview`}>
+    <div className="template-html-workbench">
       <div className="field template-html-source">
         <div className="template-html-mode">
           <label htmlFor={mode === "html" ? id : undefined}>{label}</label>
@@ -130,6 +130,6 @@ export function TemplateHtmlEditor({
           title={`${label} browser preview`}
         />
       </div>
-    </section>
+    </div>
   );
 }

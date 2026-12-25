@@ -1,3 +1,4 @@
+import { TableScroll } from "@/components/ui/table-scroll";
 import { revokeApiKeyAction } from "./actions";
 import { ApiKeyForm } from "./api-key-form";
 import { DeleteApiKeyForm } from "./api-key-delete-button";
@@ -39,7 +40,7 @@ function auditDetailText(
   }
 
   if (action === "revoked" && details?.reason === "member_removed") {
-    return "Creator left the organization";
+    return "Creator left the organisation";
   }
 
   if (action === "updated" && details?.changes) {
@@ -127,7 +128,7 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
       {canRead ? (
         <div className="card">
           <h2>Keys</h2>
-          <div className="table-scroll">
+          <TableScroll label="API keys">
             <table className="table api-key-table">
               <thead>
                 <tr>
@@ -227,7 +228,7 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
                 )}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         </div>
       ) : (
         <div className="card">
@@ -241,9 +242,9 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
           <h2>Audit log</h2>
           <p>
             Key creation, changes, revocation and deletion for this
-            organization. Events are kept after a key is deleted.
+            organisation. Events are kept after a key is deleted.
           </p>
-          <div className="table-scroll">
+          <TableScroll label="API key audit log">
             <table className="table api-key-table">
               <thead>
                 <tr>
@@ -308,7 +309,7 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
                 )}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         </div>
       ) : null}
     </section>

@@ -9,7 +9,7 @@ export default async function ApiDocsPage() {
     <section className="dashboard-wide">
       <h1 className="page-title">API reference</h1>
       <p className="page-sub">
-        {document.title} {document.version}. Bearer keys select one organization
+        {document.title} {document.version}. Bearer keys select one organisation
         and one live or test environment. Protocol timestamps stay UTC.
       </p>
       <div className="card">

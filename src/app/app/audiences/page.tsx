@@ -1,3 +1,4 @@
+import { TableScroll } from "@/components/ui/table-scroll";
 import Link from "next/link";
 import {
   createAudienceAction,
@@ -336,7 +337,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
 
                   {canDelete && unsubscribedCount > 0 ? (
                     <p className="audience-bulk-delete-note" id="audience-bulk-delete-note">
-                      Removes every unsubscribed contact row in this audience, never only the rows shown. Organization suppression records remain, so those addresses stay opted out.
+                      Removes every unsubscribed contact row in this audience, never only the rows shown. Organisation suppression records remain, so those addresses stay opted out.
                       {contactQuery
                         ? " Unavailable while a contact search is active; clear the search to delete."
                         : null}
@@ -371,7 +372,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
                       ) : null}
                     </div>
                   </form>
-                  <div className="table-scroll">
+                  <TableScroll label="Contacts">
                     <table className="table contact-table">
                       <thead><tr><th scope="col">Email</th><th scope="col">Name</th><th scope="col">Status</th><th scope="col">Updated</th>{canMutate ? <th scope="col">Manage</th> : null}</tr></thead>
                       <tbody>
@@ -398,12 +399,15 @@ export default async function AudiencesPage({ searchParams }: Props) {
                                     </form>
                                   ) : null}
                                   {canDelete ? (
-                                    <form action={deleteContactAction} className="contact-delete-form">
-                                      <input name="audienceId" type="hidden" value={selected.id} />
-                                      <input name="contactId" type="hidden" value={contact.id} />
-                                      <label className="confirmation-control"><input name="confirm" required type="checkbox" value="yes" /> Confirm removal</label>
-                                      <button className="btn btn-danger btn-compact" type="submit">Remove</button>
-                                    </form>
+                                    <details className="contact-delete">
+                                      <summary>Remove</summary>
+                                      <form action={deleteContactAction} className="contact-delete-form">
+                                        <input name="audienceId" type="hidden" value={selected.id} />
+                                        <input name="contactId" type="hidden" value={contact.id} />
+                                        <label className="confirmation-control"><input name="confirm" required type="checkbox" value="yes" /> Remove {contact.email}</label>
+                                        <button className="btn btn-danger btn-compact" type="submit">Remove contact</button>
+                                      </form>
+                                    </details>
                                   ) : null}
                                 </div>
                               </td>
@@ -412,7 +416,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
                         ))}
                       </tbody>
                     </table>
-                  </div>
+                  </TableScroll>
                 </div>
               </>
             ) : (
@@ -445,7 +449,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
           {segments.length === 0 ? (
             <p className="empty-state">No segments yet.</p>
           ) : (
-            <div className="table-scroll">
+            <TableScroll label="Segments">
               <table className="table">
                 <thead>
                   <tr>
@@ -482,7 +486,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableScroll>
           )}
         </div>
       ) : null}

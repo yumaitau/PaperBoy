@@ -1,3 +1,4 @@
+import { TableScroll } from "@/components/ui/table-scroll";
 import Link from "next/link";
 import {
   createSuppressionAction,
@@ -84,7 +85,7 @@ export default async function SuppressionsPage({
     <section className="dashboard-wide">
       <h1 className="page-title">Suppressions</h1>
       <p className="page-sub">
-        Organization blocklist for {organization.name}. The gate runs before
+        Organisation blocklist for {organization.name}. The gate runs before
         SMTP or Cloudflare delivery. Times use <code>{session.user.timezone}</code>.
       </p>
 
@@ -209,7 +210,7 @@ export default async function SuppressionsPage({
         {!canRead ? (
           <p>Your role cannot read suppressions.</p>
         ) : (
-          <div className="table-scroll">
+          <TableScroll label="Suppressed addresses">
             <table className="table suppression-table">
               <thead>
                 <tr>
@@ -332,7 +333,7 @@ export default async function SuppressionsPage({
                 )}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         )}
         {suppressions.length === 500 ? (
           <p className="field-help">

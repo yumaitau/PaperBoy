@@ -190,10 +190,10 @@ export default async function BroadcastsPage({
                 list="broadcast-sender-identities"
                 maxLength={320}
                 name="from"
-                placeholder={`news@${readyDomains[0] ?? "example.com"}`}
+                placeholder={`Daily News <news@${readyDomains[0] ?? "example.com"}>`}
                 required
                 spellCheck={false}
-                type="email"
+                type="text"
               />
               <datalist id="broadcast-sender-identities">
                 {readyDomains.map((domain) => (
@@ -201,7 +201,9 @@ export default async function BroadcastsPage({
                 ))}
               </datalist>
               <p className="field-help">
-                Domain must be a verified sender identity in the active provider.
+                An address, or a name and address such as{" "}
+                <code>Daily News &lt;news@example.com&gt;</code>. The domain must
+                be a verified sender identity in the active provider.
               </p>
             </div>
             <fieldset className="field">

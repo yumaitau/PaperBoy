@@ -38,7 +38,7 @@ export default async function UnsubscribePage({ searchParams }: Props) {
         {status === "done" ? (
           <>
             <p className="form-success" role="status">
-              You have been unsubscribed. PaperBoy blocked future organization
+              You have been unsubscribed. PaperBoy blocked future organisation
               sends before SMTP or Cloudflare delivery.
             </p>
             <p>No sign-in is required and no further action is needed.</p>
@@ -57,7 +57,7 @@ export default async function UnsubscribePage({ searchParams }: Props) {
           <>
             <p>
               Confirm that you no longer want messages sent to this contact by
-              the organization that emailed you.
+              the organisation that emailed you.
             </p>
             <form action={unsubscribeAction}>
               <input name="token" type="hidden" value={token} />

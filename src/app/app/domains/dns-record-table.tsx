@@ -1,5 +1,6 @@
 "use client";
 
+import { TableScroll } from "@/components/ui/table-scroll";
 import { useEffect, useRef, useState } from "react";
 import type {
   DnsCheckStatus,
@@ -76,7 +77,7 @@ export function DnsRecordTable({
   }
 
   return (
-    <div className="table-scroll">
+    <TableScroll label={`DNS records for ${domainName}`}>
       <table className="table dns-record-table">
         <caption>Records to publish for {domainName}</caption>
         <thead>
@@ -148,6 +149,6 @@ export function DnsRecordTable({
           })}
         </tbody>
       </table>
-    </div>
+    </TableScroll>
   );
 }

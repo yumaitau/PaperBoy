@@ -1,3 +1,4 @@
+import { TableScroll } from "@/components/ui/table-scroll";
 import {
   acceptInvitationAction,
   inviteMemberAction,
@@ -49,11 +50,11 @@ type OrganizationPageProps = {
 
 const errorMessages: Record<string, string> = {
   already_member: "That person is already a member.",
-  cannot_remove_owner: "The organization owner cannot be removed.",
+  cannot_remove_owner: "The organisation owner cannot be removed.",
   cannot_remove_self: "You cannot remove your own membership.",
   forbidden: "Your role does not allow that action.",
   invalid_email: "Enter a valid email address.",
-  invalid_name: "Enter an organization name of at most 120 characters.",
+  invalid_name: "Enter an organisation name of at most 120 characters.",
   invalid_role: "Choose the admin, agency, or member role.",
   invitation_requires_link:
     "Open the invitation link from your email to confirm your address before joining.",
@@ -70,7 +71,7 @@ const errorMessages: Record<string, string> = {
     "The invitation was saved, but the invite email could not be queued. Check Delivery.",
   sender_unavailable:
     "The invitation was saved, but no verified sending domain is ready for the invite email.",
-  membership_required: "That organization membership is no longer available.",
+  membership_required: "That organisation membership is no longer available.",
   open_tracking_configuration:
     "The operator must configure the public URL and dedicated open-tracking signing key before tracking can be enabled.",
   provider_adapter_unavailable:
@@ -89,12 +90,12 @@ const errorMessages: Record<string, string> = {
 };
 
 const successMessages: Record<string, string> = {
-  accepted: "Invitation accepted. The new organization is active.",
+  accepted: "Invitation accepted. The new organisation is active.",
   invitation: "Invitation emailed. It appears on Delivery and Overview.",
   removed: "Member removed.",
-  renamed: "Organization renamed.",
-  "rate-limits": "Organization rate limits saved.",
-  "open-tracking": "Organization open-tracking setting saved.",
+  renamed: "Organisation renamed.",
+  "rate-limits": "Organisation rate limits saved.",
+  "open-tracking": "Organisation open-tracking setting saved.",
   "click-tracking": "Domain click-tracking setting saved.",
   "outbound-provider": "Organisation default outbound provider saved.",
   "domain-provider": "Domain outbound-provider override saved.",
@@ -164,7 +165,7 @@ export default async function OrganizationPage({
   const queued = firstSearchParam(status.queued);
   const errorMessage = errorKey
     ? (lookupFlashMessage(errorMessages, errorKey) ??
-      "We could not complete that organization action. Try again.")
+      "We could not complete that organisation action. Try again.")
     : null;
   const testedSesMode =
     savedKey === "provider-tested" &&
@@ -217,7 +218,7 @@ export default async function OrganizationPage({
 
   return (
     <section className="dashboard-wide">
-      <h1 className="page-title">Organization</h1>
+      <h1 className="page-title">Organisation</h1>
       <p className="page-sub">
         Membership and permissions for {organization.name}.
       </p>
@@ -266,7 +267,7 @@ export default async function OrganizationPage({
       ) : null}
 
       <div className="card organization-summary">
-        <h2>Active organization</h2>
+        <h2>Active organisation</h2>
         <div className="organization-heading">
           <div>
             <p className="organization-name">{organization.name}</p>
@@ -274,7 +275,7 @@ export default async function OrganizationPage({
           </div>
           {organizations.length > 1 ? (
             <form action={switchOrganizationAction} className="organization-switcher">
-              <label htmlFor="orgId">Switch organization</label>
+              <label htmlFor="orgId">Switch organisation</label>
               <div className="inline-form">
                 <select defaultValue={organization.id} id="orgId" name="orgId">
                   {organizations.map((item) => (
@@ -293,7 +294,7 @@ export default async function OrganizationPage({
         {canRename ? (
           <form action={renameOrganizationAction} className="rate-limit-form">
             <div className="field">
-              <label htmlFor="organization-name">Organization name</label>
+              <label htmlFor="organization-name">Organisation name</label>
               <input
                 defaultValue={organization.name}
                 id="organization-name"
@@ -303,7 +304,7 @@ export default async function OrganizationPage({
               />
             </div>
             <button className="btn btn-primary" type="submit">
-              Save organization name
+              Save organisation name
             </button>
           </form>
         ) : null}
@@ -312,7 +313,7 @@ export default async function OrganizationPage({
       <div className="card">
         <h2>Send rate limits</h2>
         <p>
-          All API keys in this organization share one fixed UTC-minute window
+          All API keys in this organisation share one fixed UTC-minute window
           per environment. Test keys use the higher test cap. Updated {formatDateTime(
             rateLimits.updatedAt,
             session.user.timezone,
@@ -382,7 +383,8 @@ export default async function OrganizationPage({
         <p>
           Credentials stay in the operator secret store. PaperBoy never accepts
           or returns them through the console, REST API, or MCP. Cloudflare Email
-          Service is selectable directly and uses its authenticated SMTP endpoint.
+          Service sends through its Workers binding, or its authenticated SMTP
+          endpoint outside Workers.
           Amazon SES supports per-organisation IAM roles or access keys and reports
           its regional sandbox or production mode when tested.
         </p>
@@ -416,7 +418,7 @@ export default async function OrganizationPage({
           <p>Owners and admins manage outbound providers.</p>
         )}
 
-        <div className="table-scroll">
+        <TableScroll label="Outbound providers">
           <table className="table">
             <thead>
               <tr>
@@ -470,7 +472,7 @@ export default async function OrganizationPage({
               ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
 
         <p className="field-help">
           Sender-domain onboarding, DNS, SPF, and DKIM stay in the selected
@@ -542,7 +544,7 @@ export default async function OrganizationPage({
         {sendingDomains.length === 0 ? (
           <p>No sending domains yet. Add one before enabling click tracking.</p>
         ) : (
-          <div className="table-scroll">
+          <TableScroll label="Click tracking by domain">
             <table className="table">
               <thead>
                 <tr>
@@ -610,7 +612,7 @@ export default async function OrganizationPage({
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         )}
         {!openTrackingOrigin ? (
           <p className="field-help">
@@ -626,7 +628,7 @@ export default async function OrganizationPage({
         <>
           <div className="card">
             <h2>Members</h2>
-            <div className="table-scroll">
+            <TableScroll label="Members">
               <table className="table">
                 <thead>
                   <tr>
@@ -678,7 +680,7 @@ export default async function OrganizationPage({
                   })}
                 </tbody>
               </table>
-            </div>
+            </TableScroll>
           </div>
 
           <div className="card">

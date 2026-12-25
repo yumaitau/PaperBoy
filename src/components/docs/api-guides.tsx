@@ -20,11 +20,12 @@ export function ApiGuides() {
                 <code>{example.path}</code>{" "}
                 <code>{example.operationId}</code>
               </p>
-              <pre>
+              {/* Long lines scroll, so keyboard users need to be able to focus them. */}
+              <pre tabIndex={0}>
                 <code>{guideCurl(example)}</code>
               </pre>
               {example.response ? (
-                <pre>
+                <pre tabIndex={0}>
                   <code>{example.response}</code>
                 </pre>
               ) : null}

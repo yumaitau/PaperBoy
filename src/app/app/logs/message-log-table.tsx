@@ -1,5 +1,6 @@
 "use client";
 
+import { TableScroll } from "@/components/ui/table-scroll";
 import {
   useCallback,
   useEffect,
@@ -65,6 +66,13 @@ function SortHeader({
  * uses the sandboxed preview; recipient/header/CID metadata renders as text.
  * Sorting uses supplied links, and download visibility follows the server result.
  */
+/** The delivery mode only adds information when it differs from the environment. */
+function deliveryLabel(message: { deliveryMode: string; environment: string }): string {
+  return message.deliveryMode === message.environment
+    ? message.environment
+    : `${message.environment} · ${message.deliveryMode}`;
+}
+
 export function MessageLogTable({
   order,
   rows,
@@ -159,7 +167,7 @@ export function MessageLogTable({
 
   return (
     <>
-      <div className="table-scroll">
+      <TableScroll label="Matching messages">
         <table className="table delivery-table message-log-table">
           <caption>
             Matching messages. Select a row to read the subject, body, and event
@@ -218,7 +226,7 @@ export function MessageLogTable({
                     {row.to.length > 0 ? `to ${row.to.join(", ")}` : "No recipients"}
                   </span>
                   <span className="delivery-meta">
-                    {row.environment} · {row.deliveryMode}
+                    {deliveryLabel(row)}
                   </span>
                   <span className="row-open-hint">View email</span>
                 </td>
@@ -256,7 +264,7 @@ export function MessageLogTable({
             ))}
           </tbody>
         </table>
-      </div>
+      </TableScroll>
 
       {selected ? (
         <div className="message-drawer-backdrop" onMouseDown={close}>
@@ -305,7 +313,7 @@ export function MessageLogTable({
                     {result.message.status}
                   </span>
                   <span>
-                    {result.message.environment} · {result.message.deliveryMode}
+                    {deliveryLabel(result.message)}
                   </span>
                   <span>Times use {result.timeZone}</span>
                 </div>

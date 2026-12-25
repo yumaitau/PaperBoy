@@ -232,6 +232,16 @@ h3 {
   margin-top: 16px;
 }
 
+.card > p + p,
+.card > p + form,
+.card > p + .table-scroll,
+.card > form + .table-scroll,
+.card > .organization-heading + form,
+.card + .empty-state,
+.card + p {
+  margin-top: 12px;
+}
+
 .card h2 {
   border-bottom: 1px solid var(--rule);
   font-size: 17px;
@@ -657,6 +667,16 @@ select:focus-visible {
 
 .rate-limit-form .field {
   margin-bottom: 0;
+}
+
+/* Grid items stretch by default, which turned these buttons into wide bars. */
+.rate-limit-form > .btn,
+.invite-form > .btn,
+.audience-create-form > .btn,
+.audience-update-form > .btn,
+.contact-create-form > .btn,
+.contact-import-form > .btn {
+  justify-self: start;
 }
 
 .send-compose-form {
@@ -1695,7 +1715,7 @@ body:has(.broadcast-workspace) {
 
 .broadcast-window-resize-e {
   cursor: ew-resize;
-  height: calc(100% - 18px);
+  height: calc(100% - 26px);
   right: 0;
   top: 0;
   width: 8px;
@@ -1706,15 +1726,15 @@ body:has(.broadcast-workspace) {
   cursor: ns-resize;
   height: 8px;
   left: 0;
-  width: calc(100% - 18px);
+  width: calc(100% - 26px);
 }
 
 .broadcast-window-resize-se {
   bottom: 0;
   cursor: nwse-resize;
-  height: 16px;
+  height: 24px;
   right: 0;
-  width: 16px;
+  width: 24px;
 }
 
 .broadcast-window-resize-se::after {
@@ -2214,6 +2234,16 @@ body:has(.broadcast-workspace) {
   margin-bottom: 16px;
 }
 
+.card + .audience-layout {
+  margin-top: 16px;
+}
+
+.audience-create-form .field,
+.audience-update-form .field,
+.contact-create-form .field {
+  margin-bottom: 0;
+}
+
 .audience-layout {
   display: grid;
   gap: 20px;
@@ -2346,9 +2376,10 @@ body:has(.broadcast-workspace) {
 }
 
 .contact-delete-form {
-  align-items: center;
-  display: flex;
+  display: grid;
   gap: 8px;
+  justify-items: start;
+  white-space: normal;
 }
 
 .contact-import-form {
@@ -2356,13 +2387,23 @@ body:has(.broadcast-workspace) {
   gap: 12px;
 }
 
-.contact-table {
-  min-width: 900px;
+.table input[type='email'] {
+  min-width: 14rem;
 }
 
-.contact-table th:last-child,
-.contact-table td:last-child {
-  min-width: 310px;
+.table input:not([type]),
+.table select {
+  min-width: 8rem;
+}
+
+.contact-delete summary {
+  cursor: pointer;
+  font-size: 13px;
+  text-decoration: underline;
+}
+
+.contact-delete[open] .contact-delete-form {
+  margin-top: 8px;
 }
 
 /* ---- Delivery worker ------------------------------------------------- */
@@ -2774,6 +2815,12 @@ body:has(.broadcast-workspace) {
   min-width: 0;
   max-width: 100%;
   overflow-x: auto;
+}
+
+.table-scroll:focus-visible,
+.api-guide-example pre:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 2px;
 }
 
 .table caption {
