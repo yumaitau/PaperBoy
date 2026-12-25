@@ -55,13 +55,14 @@ export class OrganizationError extends Error {
 
 function defaultOrganizationName(name: string): string {
   let ownerName = name
+    .toWellFormed()
     .replace(/[\u0000-\u001f\u007f]+/g, " ")
     .trim()
-    .slice(0, 80)
-    .trimEnd();
+    .slice(0, 80);
   if (/[\ud800-\udbff]$/.test(ownerName)) {
     ownerName = ownerName.slice(0, -1);
   }
+  ownerName = ownerName.trimEnd();
   return `${ownerName || "My"}'s workspace`;
 }
 

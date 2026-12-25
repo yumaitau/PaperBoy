@@ -107,6 +107,17 @@ function inboundFailure(error: unknown): Response {
   }
 
   if (error instanceof DomainError) {
+    if (error.code === "MEMBERSHIP_REQUIRED") {
+      return emailJson(
+        {
+          error: {
+            code: "membership_required",
+            message: "Create a new API key from a current organization member.",
+          },
+        },
+        403,
+      );
+    }
     const invalid = error.code === "INVALID_DOMAIN";
     return emailJson(
       {

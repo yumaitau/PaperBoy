@@ -43,6 +43,7 @@ export async function handleClickTrackingRedirectRequest(
       "Cache-Control": "no-store",
       Location: location,
       "Referrer-Policy": "no-referrer",
+      "X-Content-Type-Options": "nosniff",
     },
     status: 302,
   });

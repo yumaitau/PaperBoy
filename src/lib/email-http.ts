@@ -130,6 +130,18 @@ export function describeEmailFailure(error: unknown): EmailFailure {
   }
 
   if (error instanceof TemplateError) {
+    if (error.code === "MEMBERSHIP_REQUIRED") {
+      return {
+        body: {
+          error: {
+            code: "membership_required",
+            message: "Create a new API key from a current organization member.",
+          },
+        },
+        status: 403,
+      };
+    }
+
     if (error.code === "TEMPLATE_NOT_FOUND") {
       return {
         body: {
@@ -239,6 +251,18 @@ export function describeEmailFailure(error: unknown): EmailFailure {
   }
 
   if (error instanceof DomainError) {
+    if (error.code === "MEMBERSHIP_REQUIRED") {
+      return {
+        body: {
+          error: {
+            code: "membership_required",
+            message: "Create a new API key from a current organization member.",
+          },
+        },
+        status: 403,
+      };
+    }
+
     const invalid = error.code === "INVALID_DOMAIN";
 
     return {

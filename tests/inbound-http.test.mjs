@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { generateApiKey } from "../src/lib/api-key-crypto.ts";
+import { DomainError } from "../src/lib/domain-core.ts";
 import {
   handleGetReceivedEmailRequest,
   handleReceiveInboundEmailRequest,
@@ -140,4 +141,30 @@ test("inbound receive discards returned auto-replies without storing them", asyn
     reason: "auto_reply",
   });
   assert.equal(received.length, 0);
+});
+
+test("inbound receive maps DomainError MEMBERSHIP_REQUIRED to 403 membership_required", async () => {
+  const { services } = dependencies();
+  services.receive = async () => {
+    throw new DomainError("MEMBERSHIP_REQUIRED");
+  };
+  const response = await handleReceiveInboundEmailRequest(
+    new Request("http://paperboy.test/api/v1/received-emails", {
+      body: JSON.stringify({
+        from: "jane@example.com",
+        subject: "Re: My ticket",
+        text: "Still broken",
+        to: "reply+abc123@mail.snagspot.test",
+      }),
+      headers: {
+        Authorization: `Bearer ${generated.rawKey}`,
+        "Content-Type": "application/json",
+      },
+      method: "POST",
+    }),
+    services,
+  );
+
+  assert.equal(response.status, 403);
+  assert.equal((await response.json()).error.code, "membership_required");
 });

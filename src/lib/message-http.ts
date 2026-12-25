@@ -682,11 +682,13 @@ function metricsQueryParams(url: string): Record<string, string> {
       continue;
     }
     if (METRICS_LIST_PARAMS.has(key)) {
-      const values = searchParams
-        .getAll(key)
-        .map((entry) => entry.trim())
-        .filter(Boolean);
-      query[key] = values.join(",");
+      const rawValues = searchParams.getAll(key);
+      if (rawValues.some((entry) => /[\u0000-\u001f\u007f]/.test(entry))) {
+        query[key] = rawValues.join(",");
+      } else {
+        const values = rawValues.filter((entry) => entry.length > 0);
+        query[key] = values.join(",");
+      }
     } else {
       const value = searchParams.get(key);
       if (value !== null) {
@@ -727,6 +729,10 @@ export async function handleGetEmailMetricsRequest(
   }
 }
 
+const SHARED_EMAIL_HEADERS = {
+  "Referrer-Policy": "no-referrer",
+} as const;
+
 export async function handleGetSharedEmailRequest(
   token: string,
   lookup: (token: string) => Promise<SharedEmailRecord>,
@@ -744,6 +750,7 @@ export async function handleGetSharedEmailRequest(
         to: shared.to,
       },
       200,
+      SHARED_EMAIL_HEADERS,
     );
   } catch (error) {
     if (error instanceof ShareConfigurationError) {
@@ -756,6 +763,7 @@ export async function handleGetSharedEmailRequest(
           },
         },
         503,
+        SHARED_EMAIL_HEADERS,
       );
     }
 
@@ -768,6 +776,7 @@ export async function handleGetSharedEmailRequest(
           },
         },
         404,
+        SHARED_EMAIL_HEADERS,
       );
     }
 
@@ -780,6 +789,7 @@ export async function handleGetSharedEmailRequest(
         },
       },
       500,
+      SHARED_EMAIL_HEADERS,
     );
   }
 }

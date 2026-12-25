@@ -360,3 +360,48 @@ test("scoped keys without matching template permissions fail with 403 before bod
   assert.equal(updateForbidden.status, 403);
   assert.equal((await updateForbidden.json()).error.code, "forbidden");
 });
+
+test("preview rejects >1 MiB payloads with 413 while template creation still accepts >1 MiB bodies", async () => {
+  let previewCalled = false;
+  let createCalled = false;
+  const deps = dependencies({
+    services: services({
+      create: async () => {
+        createCalled = true;
+        return template;
+      },
+      preview: async () => {
+        previewCalled = true;
+        return {
+          html: null,
+          missingVariables: [],
+          subject: "",
+          text: null,
+        };
+      },
+    }),
+  });
+
+  const oversizedPreview = await handlePreviewTemplateRequest(
+    request("POST", JSON.stringify({ data: { blob: "x".repeat(1_100_000) } })),
+    template.id,
+    deps,
+  );
+  assert.equal(oversizedPreview.status, 413);
+  assert.equal((await oversizedPreview.json()).error.code, "payload_too_large");
+  assert.equal(previewCalled, false);
+
+  const largeCreate = await handleCreateTemplateRequest(
+    request(
+      "POST",
+      JSON.stringify({
+        html: `<p>${"x".repeat(1_100_000)}</p>`,
+        name: "Large Newsletter",
+        subject: "Big Issue",
+      }),
+    ),
+    deps,
+  );
+  assert.equal(largeCreate.status, 201);
+  assert.equal(createCalled, true);
+});

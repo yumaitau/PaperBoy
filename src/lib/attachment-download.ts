@@ -19,8 +19,14 @@ export function attachmentDownloadResponse(attachment: {
   const cleaned = attachment.filename
     .toWellFormed()
     .replace(/[\u0000-\u001f\u007f]/g, "");
+  let bounded = cleaned.slice(0, 255);
+  if (/[\ud800-\udbff]$/.test(bounded)) {
+    bounded = bounded.slice(0, -1);
+  }
   const filename =
-    cleaned && cleaned !== "." && cleaned !== ".." ? cleaned : "attachment";
+    bounded.trim().length > 0 && bounded !== "." && bounded !== ".."
+      ? bounded
+      : "attachment";
   const fallback = filename.replace(/[^\x20-\x7e]|["\\/]/g, "_");
   const encoded = encodeURIComponent(filename).replace(
     /['()*]/g,

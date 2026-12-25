@@ -4,7 +4,10 @@ import { authenticateApiKey } from "@/lib/api-keys";
 
 export async function authenticateApiRequest(request: Request) {
   const authorization = request.headers.get("authorization");
-  const match = authorization?.match(/^Bearer\s+([^\s]+)$/i);
+  if (!authorization || authorization.length > 256) {
+    return null;
+  }
+  const match = authorization.match(/^Bearer\s+([^\s]+)$/i);
 
   return authenticateApiKey(match?.[1]);
 }

@@ -61,3 +61,29 @@ test("attachment download suppresses referer and sanitizes control-char or overs
     assert.equal(res.headers.get("Referrer-Policy"), "no-referrer");
   }
 });
+
+test("attachment download bounds overly long filenames without splitting surrogates and replaces whitespace-only names", () => {
+  const splitSurrogate = `${"a".repeat(254)}📄.pdf`;
+  const longRes = attachmentDownloadResponse({
+    bytes: new Uint8Array(),
+    contentType: "application/pdf",
+    filename: splitSurrogate,
+  });
+  const longDisposition = longRes.headers.get("Content-Disposition");
+  assert.equal(
+    decodeURIComponent(longDisposition.split("filename*=UTF-8''")[1]),
+    "a".repeat(254),
+  );
+
+  for (const blank of ["   ", "\t  \r\n "]) {
+    const blankRes = attachmentDownloadResponse({
+      bytes: new Uint8Array(),
+      contentType: "text/plain",
+      filename: blank,
+    });
+    assert.equal(
+      blankRes.headers.get("Content-Disposition"),
+      "attachment; filename=\"attachment\"; filename*=UTF-8''attachment",
+    );
+  }
+});

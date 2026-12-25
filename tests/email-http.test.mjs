@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { generateApiKey } from "../src/lib/api-key-crypto.ts";
 import { AttachmentStorageError } from "../src/lib/attachment-storage.ts";
+import { DomainError } from "../src/lib/domain-core.ts";
 import {
   EmailError,
   emailRequestHash,
@@ -388,4 +389,21 @@ test("missing required template variables return field-level 422 details", async
       message: "This required template variable is missing.",
     },
   ]);
+});
+
+test("template and domain membership failures return 403 membership_required", async () => {
+  for (const error of [
+    new TemplateError("MEMBERSHIP_REQUIRED"),
+    new DomainError("MEMBERSHIP_REQUIRED"),
+  ]) {
+    const { dependencies } = testDependencies();
+    dependencies.queue = async () => {
+      throw error;
+    };
+    const response = await handleSendEmailRequest(request(validBody), dependencies);
+    const body = await response.json();
+
+    assert.equal(response.status, 403);
+    assert.equal(body.error.code, "membership_required");
+  }
 });

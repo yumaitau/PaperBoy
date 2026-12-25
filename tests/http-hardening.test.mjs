@@ -283,6 +283,7 @@ test("click-tracking redirects set Cache-Control: no-store and Referrer-Policy: 
   assert.equal(response.headers.get("location"), "https://example.com/article");
   assert.equal(response.headers.get("cache-control"), "no-store");
   assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
 
   const fallback = await handleClickTrackingRedirectRequest(
     {
@@ -367,22 +368,38 @@ test("email share validates request shape, accepts whitespace body, and distingu
   );
   assert.equal(nonObject.status, 422);
 
+  const found = await handleGetSharedEmailRequest("tok", async () => ({
+    createdAt: new Date("2026-10-01T00:00:00.000Z"),
+    expiresAt: new Date("2026-10-02T00:00:00.000Z"),
+    from: "sender@example.com",
+    html: "<p>Hello</p>",
+    id: messageId,
+    subject: "Shared",
+    text: "Hello",
+    to: ["reader@example.net"],
+  }));
+  assert.equal(found.status, 200);
+  assert.equal(found.headers.get("referrer-policy"), "no-referrer");
+
   const unavailable = await handleGetSharedEmailRequest("tok", async () => {
     throw new ShareConfigurationError();
   });
   assert.equal(unavailable.status, 503);
+  assert.equal(unavailable.headers.get("referrer-policy"), "no-referrer");
   assert.equal((await unavailable.json()).error.code, "share_unavailable");
 
   const missing = await handleGetSharedEmailRequest("tok", async () => {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   });
   assert.equal(missing.status, 404);
+  assert.equal(missing.headers.get("referrer-policy"), "no-referrer");
   assert.equal((await missing.json()).error.code, "not_found");
 
   const unexpected = await handleGetSharedEmailRequest("tok", async () => {
     throw new Error("database unavailable");
   });
   assert.equal(unexpected.status, 500);
+  assert.equal(unexpected.headers.get("referrer-policy"), "no-referrer");
   assert.equal((await unexpected.json()).error.code, "internal_error");
 });
 
@@ -414,6 +431,34 @@ test("email metrics endpoint aggregates repeated list query parameters", async (
     email_id:
       "11111111-1111-4111-8111-111111111111,22222222-2222-4222-8222-222222222222",
     metrics: "sent,bounced",
+  });
+
+  // Control characters and whitespace-only values must survive to parseMetricsQuery rather than being stripped by .trim().
+  let rawSeen = null;
+  await handleGetEmailMetricsRequest(
+    new Request(
+      "https://paperboy.test/api/v1/emails/metrics?email_id=11111111-1111-4111-8111-111111111111%0A&metrics=%20",
+    ),
+    {
+      authenticate: async () => principal,
+      services: {
+        metrics: async (_principal, query) => {
+          rawSeen = query;
+          return {
+            data: [],
+            endDate: new Date("2026-10-02T00:00:00.000Z"),
+            granularity: "daily",
+            startDate: new Date("2026-10-01T00:00:00.000Z"),
+            timezone: "UTC",
+            totals: {},
+          };
+        },
+      },
+    },
+  );
+  assert.deepEqual(rawSeen, {
+    email_id: "11111111-1111-4111-8111-111111111111\n",
+    metrics: " ",
   });
 });
 

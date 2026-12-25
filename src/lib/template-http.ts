@@ -2,6 +2,7 @@ import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
 import {
   MAX_TEMPLATE_JSON_BYTES,
+  MAX_WORKFLOW_JSON_BYTES,
   readBoundedJson,
   requestJsonErrorResponse,
 } from "@/lib/request-json";
@@ -199,8 +200,11 @@ function previewData(payload: unknown): unknown {
   return Object.hasOwn(input, "data") ? input.data : {};
 }
 
-async function requestBody(request: Request): Promise<unknown> {
-  return readBoundedJson(request, { maxBytes: MAX_TEMPLATE_JSON_BYTES });
+async function requestBody(
+  request: Request,
+  maxBytes = MAX_TEMPLATE_JSON_BYTES,
+): Promise<unknown> {
+  return readBoundedJson(request, { maxBytes });
 }
 
 function invalidJson(error?: unknown): Response {
@@ -355,7 +359,7 @@ export async function handlePreviewTemplateRequest(
   let payload: unknown;
 
   try {
-    payload = await requestBody(request);
+    payload = await requestBody(request, MAX_WORKFLOW_JSON_BYTES);
   } catch (error) {
     return invalidJson(error);
   }
