@@ -175,10 +175,15 @@ export async function removeMemberAction(formData: FormData) {
   redirect("/app/organization?saved=removed");
 }
 
+const UNSIGNED_INT_PATTERN = /^\d+$/;
+
 function formLimit(value: FormDataEntryValue | null): number | null {
-  return typeof value === "string" && value.trim() !== ""
-    ? Number(value)
-    : null;
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (trimmed === "") return null;
+  if (!UNSIGNED_INT_PATTERN.test(trimmed)) return Number.NaN;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) ? parsed : Number.NaN;
 }
 
 export async function updateRateLimitsAction(formData: FormData) {

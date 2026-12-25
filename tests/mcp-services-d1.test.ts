@@ -2,6 +2,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import type { LocalDatabase } from "../src/db/local";
+import { messageAttachments, messages } from "../src/db/schema";
+import { AuthorizationError } from "../src/lib/authorization";
 import { findOrganizationById } from "../src/lib/organization-reader";
 import { paperBoyMcpApiKeyServices } from "../src/mcp/api-key-services";
 import { paperBoyMcpAudienceServices } from "../src/mcp/audience-services";
@@ -22,7 +24,7 @@ import { createPaperBoyMcpServer } from "../src/mcp/server";
 import { paperBoyMcpSuppressionServices } from "../src/mcp/suppression-services";
 import { paperBoyMcpTemplateServices } from "../src/mcp/template-services";
 import { paperBoyMcpWebhookServices } from "../src/mcp/webhook-services";
-import { installD1TestDatabase, seedOrgUsers } from "./d1-test-helpers";
+import { installD1TestDatabase, rejection, seedOrgUsers } from "./d1-test-helpers";
 
 let local: LocalDatabase;
 
@@ -238,4 +240,167 @@ test("MCP segment, topic, contact, property, template, and API key tools work en
   } finally {
     await Promise.all([client.close(), server.close()]);
   }
+});
+
+test("MCP attachment listing and detail sign download URLs in constant D1 SELECTs without N+1", async () => {
+  const previousShareKey = process.env.PAPERBOY_SHARE_SIGNING_KEY;
+  const previousPublicUrl = process.env.PAPERBOY_PUBLIC_URL;
+  process.env.PAPERBOY_SHARE_SIGNING_KEY = Buffer.alloc(32, 9).toString("base64url");
+  process.env.PAPERBOY_PUBLIC_URL = "https://paperboy.example.com";
+
+  const orgId = crypto.randomUUID();
+  const adminId = crypto.randomUUID();
+  const messageId = crypto.randomUUID();
+  const attachmentIds = [
+    crypto.randomUUID(),
+    crypto.randomUUID(),
+    crypto.randomUUID(),
+    crypto.randomUUID(),
+  ];
+
+  await seedOrgUsers(local, {
+    members: [{ orgId, role: "owner", userId: adminId }],
+    orgs: [orgId],
+  });
+
+  const now = new Date("2026-12-25T05:00:00.000Z");
+  await local.db.insert(messages).values({
+    createdAt: now,
+    deliveryMode: "test-sink",
+    environment: "test",
+    from: "sender@example.com",
+    id: messageId,
+    nextAttemptAt: now,
+    orgId,
+    outboundProvider: "test-sink",
+    status: "queued",
+    subject: "Attachment test",
+    textBody: "Hello",
+    to: ["reader@example.net"],
+    updatedAt: now,
+  });
+
+  await local.db.insert(messageAttachments).values(
+    attachmentIds.map((id, position) => ({
+      byteSize: 128 + position,
+      contentSha256: "a".repeat(64),
+      contentType: "application/pdf",
+      createdAt: now,
+      filename: `report-${position + 1}.pdf`,
+      id,
+      messageId,
+      position,
+      storageKey: `orgs/${orgId}/messages/${messageId}/${id}.pdf`,
+    })),
+  );
+
+  let selectCount = 0;
+  const origQuery = local.sqlite.query.bind(local.sqlite);
+  local.sqlite.query = ((source: string) => {
+    if (/^\s*select\b/i.test(source)) {
+      selectCount += 1;
+    }
+    return origQuery(source);
+  }) as typeof local.sqlite.query;
+
+  const principal = {
+    actorUserId: adminId,
+    apiKeyId: crypto.randomUUID(),
+    environment: "test" as const,
+    orgId,
+    scopes: null,
+  };
+
+  const server = createPaperBoyMcpServer({
+    apiKeys: paperBoyMcpApiKeyServices,
+    audiences: paperBoyMcpAudienceServices,
+    authorize: async () => principal,
+    automations: paperBoyMcpAutomationServices,
+    broadcasts: paperBoyMcpBroadcastServices,
+    deliveries: paperBoyMcpDeliveryServices,
+    domains: paperBoyMcpDomainServices,
+    emails: paperBoyMcpEmailServices,
+    events: paperBoyMcpEventServices,
+    feedback: paperBoyMcpFeedbackServices,
+    findOrganization: findOrganizationById,
+    invitations: paperBoyMcpInvitationServices,
+    logs: paperBoyMcpLogServices,
+    now: () => now,
+    openTracking: paperBoyMcpOpenTrackingServices,
+    outboundProviders: paperBoyMcpOutboundProviderServices,
+    rateLimits: paperBoyMcpRateLimitServices,
+    segments: paperBoyMcpSegmentServices,
+    suppressions: paperBoyMcpSuppressionServices,
+    templates: paperBoyMcpTemplateServices,
+    webhooks: paperBoyMcpWebhookServices,
+  });
+
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "paperboy-d1-attachments", version: "0.0.1" });
+  await Promise.all([
+    server.connect(serverTransport),
+    client.connect(clientTransport),
+  ]);
+
+  try {
+    selectCount = 0;
+    const listed = await client.callTool({
+      arguments: { messageId },
+      name: "paperboy_list_email_attachments",
+    });
+    expect(listed.isError).toBeUndefined();
+    const listBody = listed.structuredContent as {
+      attachments: { downloadUrl: string; filename: string; id: string }[];
+    };
+    expect(listBody.attachments).toHaveLength(4);
+    for (const item of listBody.attachments) {
+      expect(item.downloadUrl).toStartWith(
+        "https://paperboy.example.com/api/v1/attachments/download?token=",
+      );
+    }
+    // 3 SELECTs: orgMembers -> messages -> messageAttachments (no 3*N re-checks per attachment).
+    expect(selectCount).toBe(3);
+
+    selectCount = 0;
+    const detail = await client.callTool({
+      arguments: { attachmentId: attachmentIds[0]!, messageId },
+      name: "paperboy_get_email_attachment",
+    });
+    expect(detail.isError).toBeUndefined();
+    const detailBody = detail.structuredContent as {
+      attachment: { downloadUrl: string; filename: string; id: string };
+    };
+    expect(detailBody.attachment.id).toBe(attachmentIds[0]);
+    expect(detailBody.attachment.downloadUrl).toStartWith(
+      "https://paperboy.example.com/api/v1/attachments/download?token=",
+    );
+    expect(selectCount).toBe(3);
+  } finally {
+    await Promise.all([client.close(), server.close()]);
+    if (previousShareKey === undefined) {
+      delete process.env.PAPERBOY_SHARE_SIGNING_KEY;
+    } else {
+      process.env.PAPERBOY_SHARE_SIGNING_KEY = previousShareKey;
+    }
+    if (previousPublicUrl === undefined) {
+      delete process.env.PAPERBOY_PUBLIC_URL;
+    } else {
+      process.env.PAPERBOY_PUBLIC_URL = previousPublicUrl;
+    }
+  }
+});
+
+test("MCP domain services enforce API key scopes before membership lookup", async () => {
+  const error = await rejection(
+    Promise.resolve().then(() =>
+      paperBoyMcpDomainServices.list({
+        actorUserId: null,
+        apiKeyId: crypto.randomUUID(),
+        environment: "test",
+        orgId: crypto.randomUUID(),
+        scopes: ["messages.read"],
+      }),
+    ),
+  );
+  expect(error).toBeInstanceOf(AuthorizationError);
 });

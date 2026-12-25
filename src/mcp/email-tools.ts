@@ -117,6 +117,11 @@ export type PaperBoyMcpEmailServices = {
     attachmentId: string,
     origin: string,
   ) => Promise<{ expiresAt: Date; url: string }>;
+  signAttachmentDownloadUrl?: (
+    messageId: string,
+    attachmentId: string,
+    origin: string,
+  ) => { expiresAt: Date; url: string };
   metrics: (
     principal: ApiKeyPrincipal,
     query: Record<string, string>,
@@ -774,13 +779,20 @@ export function registerPaperBoyEmailTools(input: {
     principal: ApiKeyPrincipal,
     messageId: string,
     attachment: McpAttachmentRecord,
+    origin = publicOrigin(),
   ) {
-    const download = await input.services.attachmentDownloadUrl(
-      principal,
-      messageId,
-      attachment.id,
-      publicOrigin(),
-    );
+    const download = input.services.signAttachmentDownloadUrl
+      ? input.services.signAttachmentDownloadUrl(
+          messageId,
+          attachment.id,
+          origin,
+        )
+      : await input.services.attachmentDownloadUrl(
+          principal,
+          messageId,
+          attachment.id,
+          origin,
+        );
     return {
       contentId: attachment.contentId,
       contentType: attachment.contentType,
@@ -855,11 +867,12 @@ export function registerPaperBoyEmailTools(input: {
           principal,
           messageId,
         );
+        const origin = publicOrigin();
         return successResult({
           ...metadata(),
           attachments: await Promise.all(
             attachments.map((attachment) =>
-              attachmentOutput(principal, messageId, attachment),
+              attachmentOutput(principal, messageId, attachment, origin),
             ),
           ),
         });
@@ -960,7 +973,9 @@ export function registerPaperBoyEmailTools(input: {
         };
         const query: Record<string, string> = {};
         for (const [key, value] of Object.entries(args ?? {})) {
-          const mappedKey = keyMap[key];
+          const mappedKey = Object.hasOwn(keyMap, key)
+            ? keyMap[key]
+            : undefined;
           if (mappedKey && typeof value === "string") {
             query[mappedKey] = value;
           }

@@ -36,14 +36,14 @@ const UUID_PATTERN =
 
 type OrganizationPageProps = {
   searchParams: Promise<{
-    error?: string;
-    providerDomainCount?: string;
-    providerDomains?: string;
-    providerMode?: string;
-    providerRegion?: string;
-    providerSending?: string;
-    queued?: string;
-    saved?: string;
+    error?: string | string[];
+    providerDomainCount?: string | string[];
+    providerDomains?: string | string[];
+    providerMode?: string | string[];
+    providerRegion?: string | string[];
+    providerSending?: string | string[];
+    queued?: string | string[];
+    saved?: string | string[];
   }>;
 };
 
@@ -154,26 +154,33 @@ export default async function OrganizationPage({
     "outboundProviders.manage",
   );
   const errorKey = firstSearchParam(status.error);
+  const savedKey = firstSearchParam(status.saved);
+  const providerMode = firstSearchParam(status.providerMode);
+  const providerRegion = firstSearchParam(status.providerRegion);
+  const providerSending = firstSearchParam(status.providerSending);
+  const providerDomainCount = firstSearchParam(status.providerDomainCount);
+  const providerDomains = firstSearchParam(status.providerDomains);
+  const queued = firstSearchParam(status.queued);
   const errorMessage = errorKey
     ? (lookupFlashMessage(errorMessages, errorKey) ??
       "We could not complete that organization action. Try again.")
     : null;
   const testedSesMode =
-    status.saved === "provider-tested" &&
-    (status.providerMode === "sandbox" || status.providerMode === "production") &&
-    typeof status.providerRegion === "string" &&
-    /^[a-z]{2}(?:-[a-z0-9]+)+-[0-9]$/.test(status.providerRegion)
-      ? status.providerMode
+    savedKey === "provider-tested" &&
+    (providerMode === "sandbox" || providerMode === "production") &&
+    typeof providerRegion === "string" &&
+    /^[a-z]{2}(?:-[a-z0-9]+)+-[0-9]$/.test(providerRegion)
+      ? providerMode
       : null;
   const testedSesDomainCount =
     testedSesMode &&
-    typeof status.providerDomainCount === "string" &&
-    /^\d{1,6}$/.test(status.providerDomainCount)
-      ? Number(status.providerDomainCount)
+    typeof providerDomainCount === "string" &&
+    /^\d{1,6}$/.test(providerDomainCount)
+      ? Number(providerDomainCount)
       : null;
   const testedSesDomains =
-    testedSesDomainCount !== null && typeof status.providerDomains === "string"
-      ? status.providerDomains
+    testedSesDomainCount !== null && typeof providerDomains === "string"
+      ? providerDomains
           .split(",")
           .slice(0, 20)
           .map(normalizeSendingDomain)
@@ -188,10 +195,10 @@ export default async function OrganizationPage({
             testedSesDomainCount > testedSesDomains.length ? ", …" : ""
           }.`;
   const successMessage = testedSesMode
-    ? `Amazon SES connection passed in ${status.providerRegion}: ${testedSesMode} access, sending ${
-        status.providerSending === "true" ? "enabled" : "disabled"
+    ? `Amazon SES connection passed in ${providerRegion}: ${testedSesMode} access, sending ${
+        providerSending === "true" ? "enabled" : "disabled"
       }.${testedSesDomainSummary}`
-    : lookupFlashMessage(successMessages, status.saved);
+    : lookupFlashMessage(successMessages, savedKey);
   let openTrackingOrigin: string | null = null;
   try {
     parseOpenTrackingSigningKey();
@@ -200,9 +207,7 @@ export default async function OrganizationPage({
     openTrackingOrigin = null;
   }
   const queuedInviteId =
-    typeof status.queued === "string" && UUID_PATTERN.test(status.queued)
-      ? status.queued
-      : null;
+    typeof queued === "string" && UUID_PATTERN.test(queued) ? queued : null;
 
   return (
     <section className="dashboard-wide">

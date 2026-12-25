@@ -25,5 +25,6 @@ export const paperBoyMcpEmailServices: PaperBoyMcpEmailServices = {
   listAttachments: messageApiServices.listAttachments,
   getAttachment: messageApiServices.getAttachment,
   attachmentDownloadUrl: messageApiServices.attachmentDownloadUrl,
+  signAttachmentDownloadUrl: messageApiServices.signAttachmentDownloadUrl,
   metrics: messageApiServices.metrics,
 };

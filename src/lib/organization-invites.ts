@@ -1,5 +1,3 @@
-import "server-only";
-
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { orgMembers } from "@/db/schema";
