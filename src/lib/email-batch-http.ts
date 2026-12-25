@@ -102,10 +102,16 @@ export async function handleSendEmailBatchRequest(
     return invalidBatch(`Provide at most ${MAX_BATCH_EMAILS} emails.`);
   }
 
-  const queued = await dependencies.queueBatch({
-    payloads: payload,
-    principal,
-  });
+  let queued: QueuedMessageBatchItem[];
+  try {
+    queued = await dependencies.queueBatch({
+      payloads: payload,
+      principal,
+    });
+  } catch (error) {
+    const failure = describeEmailFailure(error);
+    return emailJson(failure.body, failure.status, failure.headers);
+  }
   let hasFailures = false;
   let rateLimitFailures = 0;
   let retryAfterSeconds = 0;

@@ -516,7 +516,7 @@ export async function handleShareEmailRequest(
   let payload: unknown = {};
 
   try {
-    const text = await request.text();
+    const text = (await request.text()).trim();
     payload = text ? JSON.parse(text) : {};
   } catch {
     return json(
@@ -531,11 +531,28 @@ export async function handleShareEmailRequest(
   }
 
   try {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      throw new EmailError("VALIDATION_ERROR", [
+        { field: "body", message: "Must be a JSON object." },
+      ]);
+    }
+    const input = payload as Record<string, unknown>;
+    const unsupported = Object.keys(input).filter(
+      (field) => field !== "expires_in",
+    );
+    if (unsupported.length > 0) {
+      throw new EmailError(
+        "VALIDATION_ERROR",
+        unsupported.map((field) => ({
+          field,
+          message: "This field is not supported.",
+        })),
+      );
+    }
     const origin = new URL(request.url).origin;
-    const expiresIn =
-      payload && typeof payload === "object" && !Array.isArray(payload)
-        ? (payload as Record<string, unknown>)["expires_in"]
-        : undefined;
+    const expiresIn = Object.hasOwn(input, "expires_in")
+      ? input["expires_in"]
+      : undefined;
     const shared = await dependencies.services.share(authenticated, messageId, {
       expiresIn,
       origin,
@@ -618,6 +635,34 @@ export async function handleGetMessageAttachmentRequest(
   }
 }
 
+const METRICS_LIST_PARAMS = new Set([
+  "broadcast_id",
+  "dimensions",
+  "domain_id",
+  "email_id",
+  "metrics",
+]);
+
+function metricsQueryParams(url: string): Record<string, string> {
+  const searchParams = new URL(url).searchParams;
+  const query: Record<string, string> = {};
+  for (const key of new Set(searchParams.keys())) {
+    if (METRICS_LIST_PARAMS.has(key)) {
+      const values = searchParams
+        .getAll(key)
+        .map((entry) => entry.trim())
+        .filter(Boolean);
+      query[key] = values.join(",");
+    } else {
+      const value = searchParams.get(key);
+      if (value !== null) {
+        query[key] = value;
+      }
+    }
+  }
+  return query;
+}
+
 export async function handleGetEmailMetricsRequest(
   request: Request,
   dependencies: MessageHttpDependencies,
@@ -629,7 +674,7 @@ export async function handleGetEmailMetricsRequest(
   }
 
   try {
-    const query = Object.fromEntries(new URL(request.url).searchParams.entries());
+    const query = metricsQueryParams(request.url);
     const result = await dependencies.services.metrics(authenticated, query);
     return json(
       {
@@ -665,15 +710,41 @@ export async function handleGetSharedEmailRequest(
       },
       200,
     );
-  } catch {
+  } catch (error) {
+    if (error instanceof ShareConfigurationError) {
+      return json(
+        {
+          error: {
+            code: "share_unavailable",
+            message:
+              "The operator must configure PAPERBOY_SHARE_SIGNING_KEY to enable share links.",
+          },
+        },
+        503,
+      );
+    }
+
+    if (error instanceof MessageStatusError) {
+      return json(
+        {
+          error: {
+            code: "not_found",
+            message: "This share link is invalid or expired.",
+          },
+        },
+        404,
+      );
+    }
+
+    console.error("PaperBoy shared email read failed.");
     return json(
       {
         error: {
-          code: "not_found",
-          message: "This share link is invalid or expired.",
+          code: "internal_error",
+          message: "The shared email could not be loaded.",
         },
       },
-      404,
+      500,
     );
   }
 }

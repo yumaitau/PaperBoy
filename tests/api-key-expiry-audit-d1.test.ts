@@ -60,6 +60,15 @@ test("API key expiry defaults to none, is enforced at request time, and every ch
   await expect(
     createApiKey({ ...actor, environment: "live", expiresAt: 123, name: "Number" }),
   ).rejects.toMatchObject({ code: "INVALID_EXPIRY" });
+  await expect(
+    createApiKey({ ...actor, environment: "live", expiresAt: "2028-02-31T00:00:00Z", name: "Rollover" }),
+  ).rejects.toMatchObject({ code: "INVALID_EXPIRY" });
+  await expect(
+    createApiKey({ ...actor, environment: "live", expiresAt: "2028-06-01T12:00:00", name: "NoZone" }),
+  ).rejects.toMatchObject({ code: "INVALID_EXPIRY" });
+  await expect(
+    createApiKey({ ...actor, environment: "live", name: "Bad\r\nKey" }),
+  ).rejects.toMatchObject({ code: "INVALID_NAME" });
 
   // The console passes a Date computed from its TTL preset.
   const presetExpiry = new Date(Date.now() + 7 * oneDay);

@@ -29,10 +29,8 @@ export async function PATCH(
   context: ContactPropertyRouteContext,
 ) {
   const { propertyId } = await context.params;
-  return handleUpdateContactPropertyRequest(
-    request,
-    propertyId,
-    dependencies,
+  return withApiLog(request, dependencies, async (scoped) =>
+    handleUpdateContactPropertyRequest(request, propertyId, scoped),
   );
 }
 
@@ -41,9 +39,7 @@ export async function DELETE(
   context: ContactPropertyRouteContext,
 ) {
   const { propertyId } = await context.params;
-  return handleDeleteContactPropertyRequest(
-    request,
-    propertyId,
-    dependencies,
+  return withApiLog(request, dependencies, async (scoped) =>
+    handleDeleteContactPropertyRequest(request, propertyId, scoped),
   );
 }

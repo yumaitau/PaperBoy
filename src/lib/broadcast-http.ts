@@ -151,7 +151,11 @@ function failure(error: unknown): Response {
       status = 422;
     }
   } else if (error instanceof AudienceError) {
-    if (error.code === "AUDIENCE_NOT_FOUND") {
+    if (error.code === "MEMBERSHIP_REQUIRED") {
+      code = "forbidden";
+      message = "Create a new API key from a current organization owner or admin.";
+      status = 403;
+    } else if (error.code === "AUDIENCE_NOT_FOUND") {
       code = "audience_not_found";
       message = "No audience with that ID exists in this organization.";
       status = 404;
@@ -403,7 +407,7 @@ export async function handleSendBroadcastRequest(
   let payload: unknown = {};
 
   try {
-    const text = await request.text();
+    const text = (await request.text()).trim();
     payload = text ? JSON.parse(text) : {};
   } catch {
     return invalidJson();

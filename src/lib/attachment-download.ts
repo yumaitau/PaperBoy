@@ -1,3 +1,11 @@
+const SAFE_MEDIA_TYPE =
+  /^[!#$%&'*+.^_`|~0-9A-Za-z-]+\/[!#$%&'*+.^_`|~0-9A-Za-z-]+(?:\s*;\s*[!#$%&'*+.^_`|~0-9A-Za-z-]+=(?:[!#$%&'*+.^_`|~0-9A-Za-z-]+|"[\x20\x21\x23-\x5b\x5d-\x7e]*"))*$/;
+
+function safeContentType(value: string): string {
+  const trimmed = value.trim();
+  return SAFE_MEDIA_TYPE.test(trimmed) ? trimmed : "application/octet-stream";
+}
+
 /** Build a download response with an ASCII header and an RFC 8187 UTF-8 name. */
 export function attachmentDownloadResponse(attachment: {
   bytes: Uint8Array;
@@ -14,7 +22,7 @@ export function attachmentDownloadResponse(attachment: {
     headers: {
       "Cache-Control": "private, max-age=3600",
       "Content-Disposition": `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`,
-      "Content-Type": attachment.contentType,
+      "Content-Type": safeContentType(attachment.contentType),
       "X-Content-Type-Options": "nosniff",
     },
     status: 200,

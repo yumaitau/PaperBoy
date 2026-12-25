@@ -27,13 +27,19 @@ function context(principal: ApiKeyPrincipal, messageId: string) {
   };
 }
 
+const MAX_LIST_PAGE = 1_000_000;
+
 function boundedPage(value: unknown): number {
-  const page = typeof value === "string" ? Number(value) : NaN;
-  return Number.isInteger(page) && page >= 1 ? page : 1;
+  if (typeof value !== "string" || value.trim() === "") return 1;
+  const page = Number(value);
+  return Number.isInteger(page) && page >= 1
+    ? Math.min(page, MAX_LIST_PAGE)
+    : 1;
 }
 
 function boundedLimit(value: unknown): number {
-  const limit = typeof value === "string" ? Number(value) : NaN;
+  if (typeof value !== "string" || value.trim() === "") return 20;
+  const limit = Number(value);
   if (!Number.isInteger(limit)) return 20;
   return Math.max(1, Math.min(limit, 100));
 }

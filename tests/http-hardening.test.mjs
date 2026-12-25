@@ -1,9 +1,30 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { apiKeyApiServices } from "../src/lib/api-key-http.ts";
+import { attachmentDownloadResponse } from "../src/lib/attachment-download.ts";
+import { AudienceError } from "../src/lib/audience-core.ts";
 import { handleImportContactsRequest } from "../src/lib/audience-http.ts";
+import { AuthorizationError } from "../src/lib/authorization.ts";
+import {
+  handleCreateBroadcastRequest,
+  handleSendBroadcastRequest,
+} from "../src/lib/broadcast-http.ts";
 import { handleClickTrackingRedirectRequest } from "../src/lib/click-tracking-http.ts";
+import { handleSendEmailBatchRequest } from "../src/lib/email-batch-http.ts";
+import {
+  handleGetReceivedEmailRequest,
+  handleListReceivedEmailAttachmentsRequest,
+} from "../src/lib/inbound-http.ts";
+import {
+  handleGetEmailMetricsRequest,
+  handleGetSharedEmailRequest,
+  handleShareEmailRequest,
+} from "../src/lib/message-http.ts";
+import { MessageStatusError } from "../src/lib/message-status-core.ts";
 import { MAX_CONTACT_CSV_BYTES, SegmentError } from "../src/lib/segment-core.ts";
 import { handleCreateContactImportRequest } from "../src/lib/segment-http.ts";
+import { ShareConfigurationError } from "../src/lib/share-links.ts";
 import { handleImportSuppressionsRequest } from "../src/lib/suppression-http.ts";
 
 const principal = {
@@ -132,4 +153,229 @@ test("click-tracking redirects set Cache-Control: no-store", async () => {
   assert.equal(response.status, 302);
   assert.equal(response.headers.get("location"), "https://example.com/article");
   assert.equal(response.headers.get("cache-control"), "no-store");
+});
+
+test("email batch catches top-level queueBatch errors into structured HTTP responses", async () => {
+  const response = await handleSendEmailBatchRequest(
+    new Request("https://paperboy.test/api/v1/emails/batch", {
+      body: JSON.stringify([{ from: "a@example.com", subject: "Hi", text: "Body", to: ["b@example.net"] }]),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    }),
+    {
+      authenticate: async () => principal,
+      queueBatch: async () => {
+        throw new AuthorizationError("messages.send");
+      },
+    },
+  );
+  assert.equal(response.status, 403);
+  assert.equal((await response.json()).error.code, "forbidden");
+});
+
+test("email share validates request shape, accepts whitespace body, and distinguishes share errors", async () => {
+  const messageId = "33333333-3333-4333-8333-333333333333";
+  const shareCalls = [];
+  const deps = {
+    authenticate: async () => principal,
+    services: {
+      share: async (_principal, _id, input) => {
+        shareCalls.push(input);
+        return {
+          expiresAt: new Date("2026-10-02T00:00:00.000Z"),
+          id: messageId,
+          url: "https://paperboy.test/share/token",
+        };
+      },
+    },
+  };
+
+  const whitespace = await handleShareEmailRequest(
+    new Request(`https://paperboy.test/api/v1/emails/${messageId}/share`, {
+      body: "   \n  ",
+      method: "POST",
+    }),
+    messageId,
+    deps,
+  );
+  assert.equal(whitespace.status, 200);
+  assert.equal(shareCalls.length, 1);
+
+  const typoField = await handleShareEmailRequest(
+    new Request(`https://paperboy.test/api/v1/emails/${messageId}/share`, {
+      body: JSON.stringify({ expires: "1h" }),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    }),
+    messageId,
+    deps,
+  );
+  assert.equal(typoField.status, 422);
+  assert.equal((await typoField.json()).error.code, "validation_error");
+
+  const nonObject = await handleShareEmailRequest(
+    new Request(`https://paperboy.test/api/v1/emails/${messageId}/share`, {
+      body: JSON.stringify(["1h"]),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    }),
+    messageId,
+    deps,
+  );
+  assert.equal(nonObject.status, 422);
+
+  const unavailable = await handleGetSharedEmailRequest("tok", async () => {
+    throw new ShareConfigurationError();
+  });
+  assert.equal(unavailable.status, 503);
+  assert.equal((await unavailable.json()).error.code, "share_unavailable");
+
+  const missing = await handleGetSharedEmailRequest("tok", async () => {
+    throw new MessageStatusError("MESSAGE_NOT_FOUND");
+  });
+  assert.equal(missing.status, 404);
+  assert.equal((await missing.json()).error.code, "not_found");
+
+  const unexpected = await handleGetSharedEmailRequest("tok", async () => {
+    throw new Error("database unavailable");
+  });
+  assert.equal(unexpected.status, 500);
+  assert.equal((await unexpected.json()).error.code, "internal_error");
+});
+
+test("email metrics endpoint aggregates repeated list query parameters", async () => {
+  let seenQuery = null;
+  const response = await handleGetEmailMetricsRequest(
+    new Request(
+      "https://paperboy.test/api/v1/emails/metrics?email_id=11111111-1111-4111-8111-111111111111&email_id=22222222-2222-4222-8222-222222222222&metrics=sent&metrics=bounced",
+    ),
+    {
+      authenticate: async () => principal,
+      services: {
+        metrics: async (_principal, query) => {
+          seenQuery = query;
+          return {
+            data: [],
+            endDate: new Date("2026-10-02T00:00:00.000Z"),
+            granularity: "daily",
+            startDate: new Date("2026-10-01T00:00:00.000Z"),
+            timezone: "UTC",
+            totals: {},
+          };
+        },
+      },
+    },
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(seenQuery, {
+    email_id:
+      "11111111-1111-4111-8111-111111111111,22222222-2222-4222-8222-222222222222",
+    metrics: "sent,bounced",
+  });
+});
+
+test("inbound, broadcast, api-key, and attachment download edge cases fail safely", async () => {
+  const noMemberInbound = await handleGetReceivedEmailRequest(
+    new Request("https://paperboy.test/api/v1/received-emails/33333333-3333-4333-8333-333333333333"),
+    "33333333-3333-4333-8333-333333333333",
+    {
+      authenticate: async () => principal,
+      get: async () => {
+        throw new MessageStatusError("MEMBERSHIP_REQUIRED");
+      },
+    },
+  );
+  assert.equal(noMemberInbound.status, 403);
+  assert.equal((await noMemberInbound.json()).error.code, "membership_required");
+
+  const shareUnavailableInbound = await handleListReceivedEmailAttachmentsRequest(
+    new Request("https://paperboy.test/api/v1/received-emails/33333333-3333-4333-8333-333333333333/attachments"),
+    "33333333-3333-4333-8333-333333333333",
+    {
+      authenticate: async () => principal,
+      listAttachments: async () => {
+        throw new ShareConfigurationError();
+      },
+    },
+  );
+  assert.equal(shareUnavailableInbound.status, 503);
+  assert.equal((await shareUnavailableInbound.json()).error.code, "share_unavailable");
+
+  const audienceMemberBroadcast = await handleCreateBroadcastRequest(
+    new Request("https://paperboy.test/api/v1/broadcasts", {
+      body: JSON.stringify({}),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    }),
+    {
+      authenticate: async () => principal,
+      services: {
+        create: async () => {
+          throw new AudienceError("MEMBERSHIP_REQUIRED");
+        },
+      },
+    },
+  );
+  assert.equal(audienceMemberBroadcast.status, 403);
+
+  let sendPayload = null;
+  const whitespaceSend = await handleSendBroadcastRequest(
+    new Request("https://paperboy.test/api/v1/broadcasts/33333333-3333-4333-8333-333333333333/send", {
+      body: "  \t\n ",
+      method: "POST",
+    }),
+    "33333333-3333-4333-8333-333333333333",
+    {
+      authenticate: async () => principal,
+      services: {
+        send: async (_p, _id, payload) => {
+          sendPayload = payload;
+          throw new AudienceError("AUDIENCE_EMPTY");
+        },
+      },
+    },
+  );
+  assert.equal(whitespaceSend.status, 409);
+  assert.deepEqual(sendPayload, {});
+
+  assert.throws(
+    () =>
+      apiKeyApiServices.create(principal, {
+        name: "CI",
+        scope: ["messages.send"],
+      }),
+    (error) => error?.code === "INVALID_INPUT",
+  );
+  assert.throws(
+    () =>
+      apiKeyApiServices.update(
+        principal,
+        "33333333-3333-4333-8333-333333333333",
+        { name: "CI", expires_at: "2028-01-01T00:00:00Z" },
+      ),
+    (error) => error?.code === "INVALID_INPUT",
+  );
+
+  const sanitizedDownload = attachmentDownloadResponse({
+    bytes: new Uint8Array([1, 2, 3]),
+    contentType: "text/plain\r\nX-Injected: yes",
+    filename: "note.txt",
+  });
+  assert.equal(
+    sanitizedDownload.headers.get("Content-Type"),
+    "application/octet-stream",
+  );
+
+  const [emailsRoute, propertyRoute] = await Promise.all([
+    readFile(new URL("../src/app/api/v1/emails/route.ts", import.meta.url), "utf8"),
+    readFile(
+      new URL(
+        "../src/app/api/v1/contact-properties/[propertyId]/route.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  ]);
+  assert.equal((emailsRoute.match(/withApiLog\(/g) ?? []).length, 2);
+  assert.equal((propertyRoute.match(/withApiLog\(/g) ?? []).length, 3);
 });

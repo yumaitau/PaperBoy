@@ -147,12 +147,30 @@ function serialize(record: Record<string, unknown>) {
   };
 }
 
-function payloadRecord(payload: unknown): Record<string, unknown> {
+const CREATE_API_KEY_FIELDS = new Set([
+  "environment",
+  "expires_at",
+  "name",
+  "scopes",
+]);
+const UPDATE_API_KEY_FIELDS = new Set(["name", "scopes"]);
+
+function payloadRecord(
+  payload: unknown,
+  allowedFields: ReadonlySet<string>,
+): Record<string, unknown> {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-    throw new ApiKeyError("INVALID_NAME");
+    throw new ApiKeyError("INVALID_INPUT");
   }
 
-  return payload as Record<string, unknown>;
+  const record = payload as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (!allowedFields.has(key)) {
+      throw new ApiKeyError("INVALID_INPUT");
+    }
+  }
+
+  return record;
 }
 
 export async function handleListApiKeysRequest(
@@ -309,7 +327,7 @@ export const apiKeyApiServices: ApiKeyHttpServices = {
       throw new ApiKeyError("MEMBERSHIP_REQUIRED");
     }
 
-    const input = payloadRecord(payload);
+    const input = payloadRecord(payload, CREATE_API_KEY_FIELDS);
 
     return createApiKey({
       actorUserId: principal.actorUserId,
@@ -380,7 +398,7 @@ export const apiKeyApiServices: ApiKeyHttpServices = {
     }
 
     developerKeyId(apiKeyId);
-    const input = payloadRecord(payload);
+    const input = payloadRecord(payload, UPDATE_API_KEY_FIELDS);
 
     return updateApiKey({
       actorUserId: principal.actorUserId,

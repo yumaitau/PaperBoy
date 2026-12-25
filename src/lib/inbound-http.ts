@@ -15,6 +15,7 @@ import type {
   ReceivedEmailRecord,
 } from "@/lib/inbound";
 import { MessageStatusError } from "@/lib/message-status-core";
+import { ShareConfigurationError } from "@/lib/share-links";
 
 export type InboundHttpDependencies = {
   authenticate: (request: Request) => Promise<ApiKeyPrincipal | null>;
@@ -64,15 +65,40 @@ function unauthorized(): Response {
 }
 
 function inboundFailure(error: unknown): Response {
-  if (error instanceof MessageStatusError && error.code === "MESSAGE_NOT_FOUND") {
+  if (error instanceof MessageStatusError) {
+    if (error.code === "MESSAGE_NOT_FOUND") {
+      return emailJson(
+        {
+          error: {
+            code: "email_not_found",
+            message: "No received email with that ID exists in this environment.",
+          },
+        },
+        404,
+      );
+    }
+
     return emailJson(
       {
         error: {
-          code: "email_not_found",
-          message: "No received email with that ID exists in this environment.",
+          code: "membership_required",
+          message: "Create a new API key from a current organization member.",
         },
       },
-      404,
+      403,
+    );
+  }
+
+  if (error instanceof ShareConfigurationError) {
+    return emailJson(
+      {
+        error: {
+          code: "share_unavailable",
+          message:
+            "The operator must configure PAPERBOY_SHARE_SIGNING_KEY to enable attachment download links.",
+        },
+      },
+      503,
     );
   }
 

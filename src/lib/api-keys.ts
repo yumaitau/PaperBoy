@@ -30,6 +30,7 @@ export type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 export type ApiKeyErrorCode =
   | "INVALID_ENVIRONMENT"
   | "INVALID_EXPIRY"
+  | "INVALID_INPUT"
   | "INVALID_NAME"
   | "INVALID_SCOPES"
   | "KEY_IN_USE"
@@ -212,7 +213,7 @@ function canManageKeysOf(actor: OrgRole, creator: OrgRole): boolean {
 }
 
 function normalizeKeyName(value: unknown): string | null {
-  if (typeof value !== "string") {
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
     return null;
   }
 
@@ -220,10 +221,48 @@ function normalizeKeyName(value: unknown): string | null {
   return name.length > 0 && name.length <= 80 ? name : null;
 }
 
-const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T/;
+const RFC3339_TIMESTAMP =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|([+-])(\d{2}):(\d{2}))$/i;
+
+function parseStrictExpiryTimestamp(value: string): Date | null {
+  const match = RFC3339_TIMESTAMP.exec(value);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  if (
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31 ||
+    hour > 23 ||
+    minute > 59 ||
+    second > 59
+  ) {
+    return null;
+  }
+  const calendar = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calendar.getUTCFullYear() !== year ||
+    calendar.getUTCMonth() !== month - 1 ||
+    calendar.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  if (match[9]) {
+    const tzHour = Number(match[10]);
+    const tzMinute = Number(match[11]);
+    if (tzHour > 23 || tzMinute > 59) return null;
+  }
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
 
 // Absent means no expiry. A supplied expiry must be a future instant, given as
-// a Date or an ISO 8601 string.
+// a Date or an RFC 3339 timestamp with explicit timezone offset.
 function normalizeExpiresAt(value: unknown, now: Date): Date | null {
   if (value === undefined || value === null) {
     return null;
@@ -232,8 +271,8 @@ function normalizeExpiresAt(value: unknown, now: Date): Date | null {
   const expiresAt =
     value instanceof Date
       ? value
-      : typeof value === "string" && ISO_DATE_TIME.test(value)
-        ? new Date(value)
+      : typeof value === "string"
+        ? parseStrictExpiryTimestamp(value.trim())
         : null;
 
   if (!expiresAt || Number.isNaN(expiresAt.getTime()) || expiresAt.getTime() <= now.getTime()) {
