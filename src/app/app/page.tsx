@@ -4,6 +4,7 @@ import { EmailActivityPanel } from "@/components/dashboard/email-activity-panel"
 import { MetricsGrid } from "@/components/dashboard/metrics-grid";
 import { RecentEmails } from "@/components/dashboard/recent-emails";
 import { WelcomeNote } from "@/components/dashboard/welcome-note";
+import { firstSearchParam } from "@/lib/console-flash";
 import {
   dashboardRangeLabel,
   dashboardRangeParam,
@@ -13,7 +14,7 @@ import {
 import { requireOrganization } from "@/lib/session";
 
 type OverviewProps = {
-  searchParams: Promise<{ range?: string }>;
+  searchParams: Promise<{ range?: string | string[] }>;
 };
 
 /**
@@ -29,7 +30,7 @@ export default async function Overview({ searchParams }: OverviewProps) {
     requireOrganization(),
     searchParams,
   ]);
-  const range = parseDashboardRange(query.range);
+  const range = parseDashboardRange(firstSearchParam(query.range));
   const now = new Date();
   const dashboard = await getPaperBoyDashboard({
     actorUserId: session.user.id,

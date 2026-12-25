@@ -58,7 +58,8 @@ export async function createApiKeyAction(
       rawKey: null,
     };
   }
-  const ttl = formData.get("ttl") ?? "never";
+  const rawTtl = formData.get("ttl");
+  const ttl = rawTtl === null || rawTtl === "" ? "never" : rawTtl;
 
   if (!isApiKeyTtl(ttl)) {
     return { display: null, error: "Choose an expiry from the list.", rawKey: null };

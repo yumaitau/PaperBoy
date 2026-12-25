@@ -172,6 +172,7 @@ export async function removeMemberAction(formData: FormData) {
   }
 
   revalidatePath("/app/organization");
+  revalidatePath("/app/api-keys");
   redirect("/app/organization?saved=removed");
 }
 

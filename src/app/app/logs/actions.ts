@@ -154,6 +154,7 @@ export async function sendQueuedMessagesAction(): Promise<void> {
     redirect("/app/logs?status=queued&error=send");
   }
 
+  revalidatePath("/app");
   revalidatePath("/app/logs");
   const query = new URLSearchParams({
     dispatched: String(result.dispatched),

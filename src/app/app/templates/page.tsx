@@ -7,15 +7,19 @@ import {
 import Link from "next/link";
 import { TemplateHtmlEditor } from "@/components/templates/template-html-editor";
 import { can } from "@/lib/authorization";
-import { lookupFlashMessage, safeConsoleErrorMessage } from "@/lib/console-flash";
+import {
+  firstSearchParam,
+  lookupFlashMessage,
+  safeConsoleErrorMessage,
+} from "@/lib/console-flash";
 import { requireOrganization } from "@/lib/session";
 import { formatDateTime } from "@/lib/time";
 import { listTemplates } from "@/lib/templates";
 
 type TemplatesPageProps = {
   searchParams: Promise<{
-    error?: string;
-    saved?: string;
+    error?: string | string[];
+    saved?: string | string[];
   }>;
 };
 
@@ -43,8 +47,11 @@ export default async function TemplatesPage({
         orgId: organization.id,
       })
     : [];
-  const errorMessage = safeConsoleErrorMessage(status.error);
-  const savedMessage = lookupFlashMessage(savedMessages, status.saved);
+  const errorMessage = safeConsoleErrorMessage(firstSearchParam(status.error));
+  const savedMessage = lookupFlashMessage(
+    savedMessages,
+    firstSearchParam(status.saved),
+  );
 
   return (
     <section className="dashboard-wide">

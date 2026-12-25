@@ -72,6 +72,7 @@ export async function createSuppressionAction(formData: FormData) {
   }
 
   revalidatePath("/app/suppressions");
+  revalidatePath("/app/audiences");
   redirect("/app/suppressions?saved=created");
 }
 
@@ -90,6 +91,7 @@ export async function updateSuppressionAction(formData: FormData) {
   }
 
   revalidatePath("/app/suppressions");
+  revalidatePath("/app/audiences");
   redirect("/app/suppressions?saved=updated");
 }
 

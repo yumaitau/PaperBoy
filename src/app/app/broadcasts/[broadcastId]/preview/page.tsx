@@ -11,7 +11,10 @@ import { formatDateTime } from "@/lib/time";
 
 type BroadcastPreviewPageProps = {
   params: Promise<{ broadcastId: string }>;
-  searchParams: Promise<{ error?: string; success?: string }>;
+  searchParams: Promise<{
+    error?: string | string[];
+    success?: string | string[];
+  }>;
 };
 
 export default async function BroadcastPreviewPage({

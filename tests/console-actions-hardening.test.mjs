@@ -85,16 +85,27 @@ test("console server actions and pages enforce auth, size caps, revalidation, an
         suppressionImportSection.indexOf("upload.arrayBuffer()"),
   );
 
-  // Broadcast update rejects missing or slash-bearing IDs before building preview redirect paths
+  // Broadcast update rejects missing, dot-segment, or slash-bearing IDs before building preview redirect paths
   const updateBroadcastSection = broadcastActions.slice(
     broadcastActions.indexOf("export async function updateBroadcastAction"),
     broadcastActions.indexOf("function testSendErrorMessage"),
   );
-  assert.ok(
-    updateBroadcastSection.indexOf("if (!broadcastId || /[/\\\\]/.test(broadcastId))") > 0 &&
-      updateBroadcastSection.indexOf("if (!broadcastId || /[/\\\\]/.test(broadcastId))") <
-        updateBroadcastSection.indexOf("parseNaturalLanguageSchedule"),
-  );
+  const dotGuardIdx = updateBroadcastSection.indexOf('broadcastId === ".."');
+  const slashGuardIdx = updateBroadcastSection.indexOf("/[/\\\\]/.test(broadcastId)");
+  const scheduleParseIdx = updateBroadcastSection.indexOf("parseNaturalLanguageSchedule");
+  assert.ok(dotGuardIdx > 0 && slashGuardIdx > dotGuardIdx && scheduleParseIdx > slashGuardIdx);
+
+  // Cross-page cache revalidation for related console views
+  const [domainActions, apiKeyActions, logsPage] = await Promise.all([
+    readFile(new URL("../src/app/app/domains/actions.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/app/app/api-keys/actions.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/app/app/logs/page.tsx", import.meta.url), "utf8"),
+  ]);
+  assert.match(domainActions, /revalidatePath\("\/app\/broadcasts"\)/);
+  assert.match(orgActions, /removeMemberAction[\s\S]*revalidatePath\("\/app\/api-keys"\)/);
+  assert.match(suppressionActions, /revalidatePath\("\/app\/audiences"\)/);
+  assert.match(apiKeyActions, /rawTtl === null \|\| rawTtl === "" \? "never" : rawTtl/);
+  assert.match(logsPage, /includeCounts:\s*false/);
 
   // Broadcasts and console send surface specific domain errors
   assert.match(broadcastActions, /TEMPLATE_NOT_PUBLISHED/);

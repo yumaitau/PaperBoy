@@ -13,7 +13,10 @@ export const metadata: Metadata = {
 };
 
 type Props = {
-  searchParams: Promise<{ status?: string; token?: string }>;
+  searchParams: Promise<{
+    status?: string | string[];
+    token?: string | string[];
+  }>;
 };
 
 export default async function UnsubscribePage({ searchParams }: Props) {

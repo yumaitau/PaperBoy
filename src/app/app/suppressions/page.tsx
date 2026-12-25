@@ -22,13 +22,13 @@ import { formatDateTime } from "@/lib/time";
 
 type SuppressionsPageProps = {
   searchParams: Promise<{
-    created?: string;
-    error?: string;
-    query?: string;
-    reason?: string;
-    saved?: string;
-    unchanged?: string;
-    updated?: string;
+    created?: string | string[];
+    error?: string | string[];
+    query?: string | string[];
+    reason?: string | string[];
+    saved?: string | string[];
+    unchanged?: string | string[];
+    updated?: string | string[];
   }>;
 };
 
@@ -39,8 +39,8 @@ const reasonLabels: Record<SuppressionReason, string> = {
   unsubscribed: "Unsubscribed",
 };
 
-function safeCount(value: string | undefined): number {
-  return safeNonNegativeIntParam(value) ?? 0;
+function safeCount(value: unknown): number {
+  return safeNonNegativeIntParam(firstSearchParam(value)) ?? 0;
 }
 
 export default async function SuppressionsPage({
@@ -54,7 +54,8 @@ export default async function SuppressionsPage({
   const canDelete = can(organization.role, "suppressions.delete");
   const canMutate = canManage || canDelete;
   const canRead = can(organization.role, "suppressions.read");
-  const reason = isSuppressionReason(status.reason) ? status.reason : null;
+  const rawReason = firstSearchParam(status.reason);
+  const reason = isSuppressionReason(rawReason) ? rawReason : null;
   const query = firstSearchParam(status.query)?.trim() ?? "";
   const suppressions = canRead
     ? await listSuppressions({
@@ -63,15 +64,16 @@ export default async function SuppressionsPage({
         orgId: organization.id,
       })
     : [];
-  const errorMessage = safeConsoleErrorMessage(status.error);
+  const errorMessage = safeConsoleErrorMessage(firstSearchParam(status.error));
+  const savedKey = firstSearchParam(status.saved);
   const savedMessage =
-    status.saved === "created"
+    savedKey === "created"
       ? "Address suppressed. New sends will stop before provider delivery."
-      : status.saved === "updated"
+      : savedKey === "updated"
         ? "Suppression updated."
-        : status.saved === "deleted"
+        : savedKey === "deleted"
           ? "Suppression removed. The address may receive future mail."
-          : status.saved === "imported"
+          : savedKey === "imported"
             ? `CSV imported: ${safeCount(status.created)} created, ${safeCount(
                 status.updated,
               )} strengthened, ${safeCount(status.unchanged)} unchanged.`

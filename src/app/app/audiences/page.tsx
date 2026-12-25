@@ -29,20 +29,20 @@ import { formatDateTime } from "@/lib/time";
 
 type Props = {
   searchParams: Promise<{
-    audience?: string;
-    audienceQuery?: string;
-    contactQuery?: string;
-    created?: string;
-    deleted?: string;
-    error?: string;
-    saved?: string;
-    unchanged?: string;
-    updated?: string;
+    audience?: string | string[];
+    audienceQuery?: string | string[];
+    contactQuery?: string | string[];
+    created?: string | string[];
+    deleted?: string | string[];
+    error?: string | string[];
+    saved?: string | string[];
+    unchanged?: string | string[];
+    updated?: string | string[];
   }>;
 };
 
-function count(value: string | undefined) {
-  return safeNonNegativeIntParam(value) ?? 0;
+function count(value: unknown) {
+  return safeNonNegativeIntParam(firstSearchParam(value)) ?? 0;
 }
 
 function audiencesHref(params: {
@@ -88,8 +88,8 @@ export default async function AudiencesPage({ searchParams }: Props) {
   const canReadSegments = can(organization.role, "segments.read");
   const canManageSegments = can(organization.role, "segments.manage");
   const canDeleteSegments = can(organization.role, "segments.delete");
-  const audienceQuery = parseAudienceSearch(status.audienceQuery);
-  const contactQuery = parseAudienceSearch(status.contactQuery);
+  const audienceQuery = parseAudienceSearch(firstSearchParam(status.audienceQuery));
+  const contactQuery = parseAudienceSearch(firstSearchParam(status.contactQuery));
   const [segments, records] = await Promise.all([
     canReadSegments
       ? listSegments({ actorUserId: session.user.id, orgId: organization.id })
@@ -102,7 +102,8 @@ export default async function AudiencesPage({ searchParams }: Props) {
         })
       : Promise.resolve([]),
   ]);
-  const errorMessage = safeConsoleErrorMessage(status.error);
+  const errorMessage = safeConsoleErrorMessage(firstSearchParam(status.error));
+  const savedKey = firstSearchParam(status.saved);
   const requestedAudience = firstSearchParam(status.audience);
   const matched = records.find((record) => record.id === requestedAudience) ?? null;
   const selected =
@@ -131,17 +132,17 @@ export default async function AudiencesPage({ searchParams }: Props) {
     ? selected.contactCount - selected.activeContactCount
     : 0;
   const saved =
-    status.saved === "segment-created" ? "Segment created."
-      : status.saved === "segment-deleted" ? "Segment deleted. Its contacts remain."
-      : status.saved === "audience-created" ? "Audience created."
-      : status.saved === "audience-updated" ? "Audience updated."
-        : status.saved === "audience-deleted" ? "Audience and its contacts deleted."
-          : status.saved === "contact-created" ? "Contact added."
-            : status.saved === "contact-updated" ? "Contact updated."
-              : status.saved === "contact-deleted" ? "Contact deleted."
-                : status.saved === "unsubscribed-deleted"
+    savedKey === "segment-created" ? "Segment created."
+      : savedKey === "segment-deleted" ? "Segment deleted. Its contacts remain."
+      : savedKey === "audience-created" ? "Audience created."
+      : savedKey === "audience-updated" ? "Audience updated."
+        : savedKey === "audience-deleted" ? "Audience and its contacts deleted."
+          : savedKey === "contact-created" ? "Contact added."
+            : savedKey === "contact-updated" ? "Contact updated."
+              : savedKey === "contact-deleted" ? "Contact deleted."
+                : savedKey === "unsubscribed-deleted"
                   ? `${count(status.deleted)} unsubscribed contact${count(status.deleted) === 1 ? "" : "s"} deleted.`
-                  : status.saved === "contacts-imported"
+                  : savedKey === "contacts-imported"
                     ? `CSV imported: ${count(status.created)} created, ${count(status.updated)} updated, ${count(status.unchanged)} unchanged.`
                     : null;
 

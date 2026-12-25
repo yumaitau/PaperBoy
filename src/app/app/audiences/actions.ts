@@ -258,6 +258,7 @@ export async function createSegmentAction(formData: FormData) {
     errorRedirect(error, null);
   }
   revalidatePath("/app/audiences");
+  revalidatePath("/app/broadcasts");
   redirect(destination(null, { saved: "segment-created" }));
 }
 
@@ -278,5 +279,6 @@ export async function deleteSegmentAction(formData: FormData) {
     errorRedirect(error, null);
   }
   revalidatePath("/app/audiences");
+  revalidatePath("/app/broadcasts");
   redirect(destination(null, { saved: "segment-deleted" }));
 }

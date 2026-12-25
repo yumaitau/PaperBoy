@@ -18,8 +18,8 @@ export const metadata: Metadata = {
 
 type SendPageProps = {
   searchParams: Promise<{
-    error?: string;
-    queued?: string;
+    error?: string | string[];
+    queued?: string | string[];
   }>;
 };
 
@@ -81,7 +81,7 @@ export default async function Send({ searchParams }: SendPageProps) {
     }
   }
 
-  const errorMessage = safeConsoleErrorMessage(status.error);
+  const errorMessage = safeConsoleErrorMessage(firstSearchParam(status.error));
 
   return (
     <section>

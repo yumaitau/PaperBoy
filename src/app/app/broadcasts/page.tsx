@@ -19,7 +19,11 @@ import { formatDateTime } from "@/lib/time";
 import { BROADCAST_STATUSES, type BroadcastStatus } from "@/lib/broadcast-core";
 
 type BroadcastsPageProps = {
-  searchParams: Promise<{ error?: string; status?: string; success?: string }>;
+  searchParams: Promise<{
+    error?: string | string[];
+    status?: string | string[];
+    success?: string | string[];
+  }>;
 };
 
 const errorMessages: Record<string, string> = {
@@ -104,8 +108,9 @@ export default async function BroadcastsPage({
       readyDomains = [];
     }
   }
-  const selectedStatus = BROADCAST_STATUSES.includes(status.status as BroadcastStatus)
-    ? (status.status as BroadcastStatus)
+  const rawStatus = firstSearchParam(status.status);
+  const selectedStatus = BROADCAST_STATUSES.includes(rawStatus as BroadcastStatus)
+    ? (rawStatus as BroadcastStatus)
     : "all";
   const visibleRecords = selectedStatus === "all"
     ? records

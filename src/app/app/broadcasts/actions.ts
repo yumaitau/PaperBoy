@@ -122,6 +122,7 @@ export async function createBroadcastAction(formData: FormData) {
     redirect(`/app/broadcasts?error=${errorCode(error)}`);
   }
 
+  revalidatePath("/app");
   revalidatePath("/app/broadcasts");
   redirect(`/app/broadcasts?success=${scheduledFor ? "scheduled" : "created"}`);
 }
@@ -155,6 +156,7 @@ async function control(
     redirect(`/app/broadcasts?error=${errorCode(error)}`);
   }
 
+  revalidatePath("/app");
   revalidatePath("/app/broadcasts");
   redirect(`/app/broadcasts?success=${operation}`);
 }
@@ -189,7 +191,12 @@ export async function updateBroadcastAction(formData: FormData) {
   const { organization, session } = await requireOrganization();
   const rawBroadcastId = formData.get("broadcastId");
   const broadcastId = typeof rawBroadcastId === "string" ? rawBroadcastId : "";
-  if (!broadcastId || /[/\\]/.test(broadcastId)) {
+  if (
+    !broadcastId ||
+    broadcastId === "." ||
+    broadcastId === ".." ||
+    /[/\\]/.test(broadcastId)
+  ) {
     redirect("/app/broadcasts?error=not-found");
   }
   const audienceId = formData.get("audienceId");
@@ -314,6 +321,7 @@ export async function sendBroadcastTestEmailAction(
         queue: queueEmail,
       },
     );
+    revalidatePath("/app");
     revalidatePath("/app/logs");
     return { error: null, queuedId: message.id };
   } catch (error) {

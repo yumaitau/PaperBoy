@@ -60,4 +60,29 @@ test("broadcast edits omit an unselected audience but preserve explicit replacem
     assert.equal(Object.hasOwn(payload, "audience_id"), Boolean(selected));
     if (selected) assert.equal(payload.audience_id, selected);
   }
+
+  // Dot-segment broadcast IDs are rejected instead of forming traversal redirects.
+  const redirectTargets = [];
+  const { updateBroadcastAction: guardedAction } = load(action.getText(source), {
+    requireOrganization: async () => ({ organization: { id: "org" }, session: { user: { id: "user", timezone: "UTC" } } }),
+    parseNaturalLanguageSchedule: () => ({ date: new Date("2030-01-01T00:00:00Z") }),
+    updateScheduledBroadcast: async () => { throw new Error("should not update"); },
+    revalidatePath() {},
+    redirect(target) {
+      redirectTargets.push(target);
+      throw new Redirect();
+    },
+    errorCode(error) { throw error; },
+  });
+  for (const badId of [".", "..", "../other", "a\\b"]) {
+    const form = new FormData();
+    form.set("broadcastId", badId);
+    await assert.rejects(guardedAction(form), Redirect);
+  }
+  assert.deepEqual(redirectTargets, [
+    "/app/broadcasts?error=not-found",
+    "/app/broadcasts?error=not-found",
+    "/app/broadcasts?error=not-found",
+    "/app/broadcasts?error=not-found",
+  ]);
 });

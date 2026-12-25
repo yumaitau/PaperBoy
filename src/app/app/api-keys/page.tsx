@@ -8,14 +8,14 @@ import {
   isApiKeyEnvironment,
 } from "@/lib/api-key-crypto";
 import { can } from "@/lib/authorization";
-import { safeConsoleErrorMessage } from "@/lib/console-flash";
+import { firstSearchParam, safeConsoleErrorMessage } from "@/lib/console-flash";
 import { requireOrganization } from "@/lib/session";
 import { formatDateTime } from "@/lib/time";
 
 type ApiKeysPageProps = {
   searchParams: Promise<{
-    error?: string;
-    saved?: string;
+    error?: string | string[];
+    saved?: string | string[];
   }>;
 };
 
@@ -81,7 +81,8 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
     : [[], []];
   const now = new Date();
   const columnCount = canRevoke ? 7 : 6;
-  const errorMessage = safeConsoleErrorMessage(status.error);
+  const errorMessage = safeConsoleErrorMessage(firstSearchParam(status.error));
+  const saved = firstSearchParam(status.saved);
 
   return (
     <section className="dashboard-wide">
@@ -90,7 +91,7 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
         Bearer credentials for {organization.name}.
       </p>
 
-      {status.saved === "revoked" ? (
+      {saved === "revoked" ? (
         <p className="form-success" role="status">
           API key revoked. Requests using it now receive 401.
         </p>
@@ -101,7 +102,7 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
         </p>
       ) : null}
 
-      {status.saved === "deleted" ? (
+      {saved === "deleted" ? (
         <p className="form-success" role="status">
           API key permanently deleted.
         </p>

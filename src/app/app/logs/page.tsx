@@ -31,21 +31,21 @@ const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 type LogsQuery = {
-  dispatched?: string;
-  domain?: string;
-  error?: string;
-  from?: string;
-  order?: string;
-  page?: string;
-  q?: string;
-  remaining?: string;
-  sort?: string;
-  status?: string;
-  to?: string;
+  dispatched?: string | string[];
+  domain?: string | string[];
+  error?: string | string[];
+  from?: string | string[];
+  order?: string | string[];
+  page?: string | string[];
+  q?: string | string[];
+  remaining?: string | string[];
+  sort?: string | string[];
+  status?: string | string[];
+  to?: string | string[];
 };
 
-function integerParam(value: string | undefined): number | null {
-  return safeNonNegativeIntParam(value);
+function integerParam(value: unknown): number | null {
+  return safeNonNegativeIntParam(firstSearchParam(value));
 }
 
 type LogsPageProps = {
@@ -138,6 +138,7 @@ export default async function Logs({ searchParams }: LogsPageProps) {
     );
   }
 
+  const errorQuery = firstSearchParam(query.error);
   const fromQuery = firstSearchParam(query.from);
   const toQuery = firstSearchParam(query.to);
   const statusQuery = firstSearchParam(query.status);
@@ -147,10 +148,10 @@ export default async function Logs({ searchParams }: LogsPageProps) {
     domainQuery && UUID_PATTERN.test(domainQuery)
       ? domainQuery
       : undefined;
-  const search = parseMessageLogQuery(query.q);
-  const sort = parseMessageLogSort(query.sort);
-  const order = parseMessageLogOrder(query.order);
-  const requestedPage = parseMessageLogPage(query.page);
+  const search = parseMessageLogQuery(firstSearchParam(query.q));
+  const sort = parseMessageLogSort(firstSearchParam(query.sort));
+  const order = parseMessageLogOrder(firstSearchParam(query.order));
+  const requestedPage = parseMessageLogPage(firstSearchParam(query.page));
   let createdAtFrom = fromQuery
     ? startOfCalendarDate(fromQuery, session.user.timezone)
     : null;
@@ -214,10 +215,14 @@ export default async function Logs({ searchParams }: LogsPageProps) {
   const overview =
     page === requestedPage
       ? firstPage
-      : await getMessageDeliveryOverview({
-          ...overviewInput,
-          offset: (page - 1) * MESSAGE_LOG_PAGE_SIZE,
-        });
+      : {
+          ...(await getMessageDeliveryOverview({
+            ...overviewInput,
+            includeCounts: false,
+            offset: (page - 1) * MESSAGE_LOG_PAGE_SIZE,
+          })),
+          counts: firstPage.counts,
+        };
   const domainNames = new Map(domains.map((domain) => [domain.id, domain.name]));
   const selectedDomain = domainId && domainNames.has(domainId) ? domainId : "";
   if (domainId && !selectedDomain) {
@@ -248,7 +253,7 @@ export default async function Logs({ searchParams }: LogsPageProps) {
     };
   });
   const hasFilters = Boolean(
-    search || query.status || query.domain || query.from || query.to,
+    search || statusQuery || domainQuery || fromQuery || toQuery,
   );
   const rangeStart =
     overview.total === 0 ? 0 : (page - 1) * MESSAGE_LOG_PAGE_SIZE + 1;
@@ -310,12 +315,12 @@ export default async function Logs({ searchParams }: LogsPageProps) {
         </div>
       ) : null}
 
-      {query.error === "forbidden" ? (
+      {errorQuery === "forbidden" ? (
         <p className="form-error" role="alert">
           Your role cannot send queued mail.
         </p>
       ) : null}
-      {query.error === "send" ? (
+      {errorQuery === "send" ? (
         <p className="form-error" role="alert">
           Queued mail could not be dispatched to the jobs queue. Check the
           Worker&apos;s <code>JOBS</code> queue binding and try again.

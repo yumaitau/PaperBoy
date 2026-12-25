@@ -97,6 +97,7 @@ export async function createDomainAction(formData: FormData) {
   revalidatePath("/app/domains");
   revalidatePath("/app/organization");
   revalidatePath("/app/send");
+  revalidatePath("/app/broadcasts");
   redirect("/app/domains?saved=created");
 }
 
@@ -118,6 +119,7 @@ export async function verifyDomainAction(formData: FormData) {
   revalidatePath("/app/domains");
   revalidatePath("/app/organization");
   revalidatePath("/app/send");
+  revalidatePath("/app/broadcasts");
   redirect(`/app/domains?saved=${verified ? "verified" : "checked"}`);
 }
 
@@ -137,6 +139,7 @@ export async function deleteDomainAction(formData: FormData) {
   revalidatePath("/app/domains");
   revalidatePath("/app/organization");
   revalidatePath("/app/send");
+  revalidatePath("/app/broadcasts");
   redirect("/app/domains?saved=deleted");
 }
 
@@ -156,6 +159,7 @@ export async function setupDkimAction(formData: FormData) {
   revalidatePath("/app/domains");
   revalidatePath("/app/organization");
   revalidatePath("/app/send");
+  revalidatePath("/app/broadcasts");
   redirect("/app/domains?saved=dkim-ready");
 }
 
@@ -175,6 +179,7 @@ export async function rotateDkimAction(formData: FormData) {
   revalidatePath("/app/domains");
   revalidatePath("/app/organization");
   revalidatePath("/app/send");
+  revalidatePath("/app/broadcasts");
   redirect("/app/domains?saved=rotation-started");
 }
 
@@ -194,6 +199,7 @@ export async function finalizeDkimRotationAction(formData: FormData) {
   revalidatePath("/app/domains");
   revalidatePath("/app/organization");
   revalidatePath("/app/send");
+  revalidatePath("/app/broadcasts");
   redirect("/app/domains?saved=rotation-finalised");
 }
 
@@ -242,5 +248,6 @@ export async function updateDomainClickTrackingAction(formData: FormData) {
 
   revalidatePath("/app/domains");
   revalidatePath("/app/organization");
+  revalidatePath("/app/broadcasts");
   redirect("/app/organization?saved=click-tracking");
 }
