@@ -174,3 +174,54 @@ test("inbound attachment parsing skips empty parts and sanitizes filename and co
   assert.equal(parsed.attachments[0].contentType, "application/pdf");
   assert.equal(parsed.attachments[0].size, 9);
 });
+
+test("inbound attachment filenames strip path traversal and preserve valid UTF-16 pairs", async () => {
+  const emoji = "😀"; // surrogate pair (2 UTF-16 code units)
+  const boundaryName = `${"a".repeat(254)}${emoji}.txt`;
+  const mime = [
+    "From: Jane <jane@example.com>",
+    "To: reply@mail.snagspot.test",
+    "Subject: Traversal",
+    "MIME-Version: 1.0",
+    'Content-Type: multipart/mixed; boundary="b2"',
+    "",
+    "--b2",
+    "Content-Type: text/plain; charset=utf-8",
+    "",
+    "Body",
+    "--b2",
+    "Content-Type: application/pdf",
+    'Content-Disposition: attachment; filename="../../etc/passwd"',
+    "Content-Transfer-Encoding: base64",
+    "",
+    Buffer.from("one").toString("base64"),
+    "--b2",
+    "Content-Type: application/pdf",
+    'Content-Disposition: attachment; filename="..\\\\..\\\\secret\\\\report.pdf"',
+    "Content-Transfer-Encoding: base64",
+    "",
+    Buffer.from("two").toString("base64"),
+    "--b2",
+    "Content-Type: application/pdf",
+    'Content-Disposition: attachment; filename=".."',
+    "Content-Transfer-Encoding: base64",
+    "",
+    Buffer.from("three").toString("base64"),
+    "--b2",
+    "Content-Type: text/plain",
+    `Content-Disposition: attachment; filename="${boundaryName}"`,
+    "Content-Transfer-Encoding: base64",
+    "",
+    Buffer.from("four").toString("base64"),
+    "--b2--",
+    "",
+  ].join("\r\n");
+
+  const parsed = await parseInboundMime(mime);
+  assert.equal(parsed.attachments.length, 4);
+  assert.equal(parsed.attachments[0].filename, "passwd");
+  assert.equal(parsed.attachments[1].filename, "report.pdf");
+  assert.equal(parsed.attachments[2].filename, "attachment");
+  assert.equal(parsed.attachments[3].filename.length, 254);
+  assert.equal(parsed.attachments[3].filename.isWellFormed(), true);
+});

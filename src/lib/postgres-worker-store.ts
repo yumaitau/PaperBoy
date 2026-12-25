@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { messages } from "@/db/schema";
 import type { MessageDeliveryMode } from "@/lib/email-core";
+import { requestEventWebhookJobs } from "@/lib/job-queue";
 import { messageEventStatements } from "@/lib/message-events";
 import { isOutboundProvider } from "@/lib/outbound-provider-core";
 import { loadMessageAttachments } from "@/lib/stored-message-attachments";
@@ -205,6 +206,10 @@ export const postgresWorkerStore: WorkerStore = {
         .returning({ id: messages.id }),
       ...event.statements,
     ]);
-    return updated.length === 1;
+    if (updated.length === 1) {
+      requestEventWebhookJobs([event.eventId]);
+      return true;
+    }
+    return false;
   },
 };

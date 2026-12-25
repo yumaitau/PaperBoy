@@ -138,3 +138,78 @@ test("a routed message is stored as live mail and its webhook is dispatched", as
   expect(delivery.receivedEmailId).toBe(rows[0].id);
   expect(sent).toEqual([{ deliveryId: delivery.id, kind: "webhook" }]);
 });
+
+test("stream exceeding the size limit is rejected and cancelled even if rawSize is understated", async () => {
+  const orgId = await seedOrg(local.db);
+  const domain = `${orgId}.example.net`;
+  await seedVerifiedDomain(local.db, orgId, domain);
+  let cancelled = false;
+  let chunksPulled = 0;
+  const chunk = new Uint8Array(256 * 1024);
+  const rejections: string[] = [];
+  const message: InboundEmailMessage = {
+    raw: new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunksPulled += 1;
+        controller.enqueue(chunk);
+      },
+      cancel() {
+        cancelled = true;
+      },
+    }),
+    rawSize: 100, // understated metadata
+    setReject: (reason) => rejections.push(reason),
+    to: `in@${domain}`,
+  };
+
+  await handleInboundEmail(message);
+  expect(rejections).toEqual([
+    "Message exceeds the PaperBoy inbound size limit.",
+  ]);
+  expect(cancelled).toBe(true);
+  expect(chunksPulled).toBeLessThanOrEqual(10);
+  expect(await local.db.select().from(receivedEmails)).toHaveLength(0);
+});
+
+test("permanently malformed mail is rejected instead of throwing a 4xx retry", async () => {
+  const orgId = await seedOrg(local.db);
+  const domain = `${orgId}.example.net`;
+  await seedVerifiedDomain(local.db, orgId, domain);
+  const { message, rejections } = fakeMessage(
+    "From: sender@example.org\r\nTo: in@" + domain + "\r\n\r\n",
+    `<in@${domain}>`,
+  );
+
+  await handleInboundEmail(message);
+  expect(rejections).toEqual([
+    "Message could not be accepted as valid RFC 822 mail.",
+  ]);
+  expect(await local.db.select().from(receivedEmails)).toHaveLength(0);
+});
+
+test("angle-bracketed envelope addresses route and slow webhook dispatches flush before return", async () => {
+  const orgId = await seedOrg(local.db);
+  const domain = `${orgId}.example.net`;
+  await seedVerifiedDomain(local.db, orgId, domain);
+  await local.db.insert(webhookEndpoints).values({
+    encryptedSecret: "integration-only-secret-placeholder-32",
+    orgId,
+    url: "https://hooks.example.com/slow",
+  });
+  setJobQueueProducer({
+    send: async (body) => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      sent.push(body);
+    },
+  });
+
+  const { message, rejections } = fakeMessage(
+    mime(`in@${domain}`),
+    `<IN@${domain}>`,
+  );
+  await handleInboundEmail(message);
+  expect(rejections).toEqual([]);
+  // Slow queue dispatch must already have completed before handleInboundEmail resolved.
+  expect(sent).toHaveLength(1);
+  expect(sent[0]?.kind).toBe("webhook");
+});

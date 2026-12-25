@@ -1,6 +1,6 @@
 import vinext from "vinext/server/fetch-handler";
 import { bindWorkerEnv } from "@/db";
-import type { JobMessage } from "@/lib/job-queue";
+import { runWithExecutionContext, type JobMessage } from "@/lib/job-queue";
 
 /**
  * PaperBoy Worker entry.
@@ -18,9 +18,8 @@ type Env = Record<string, unknown> & {
   ATTACHMENTS?: R2Bucket;
 };
 
-function bind(env: Env, ctx: ExecutionContext): void {
+function bind(env: Env): void {
   bindWorkerEnv(env);
-  (globalThis as { __PAPERBOY_CTX__?: ExecutionContext }).__PAPERBOY_CTX__ = ctx;
   // Existing modules read configuration from process.env; mirror string bindings.
   for (const [key, value] of Object.entries(env)) {
     if (typeof value === "string") process.env[key] = value;
@@ -29,36 +28,46 @@ function bind(env: Env, ctx: ExecutionContext): void {
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
-    bind(env, ctx);
-    return vinext.fetch(request, env, ctx);
+    bind(env);
+    return runWithExecutionContext(ctx, () => vinext.fetch(request, env, ctx));
   },
 
   async queue(batch: MessageBatch<JobMessage>, env: Env, ctx: ExecutionContext) {
-    bind(env, ctx);
-    const { runJob } = await import("./jobs");
-    for (const message of batch.messages) {
-      try {
-        await runJob(message.body);
-        message.ack();
-      } catch (error) {
-        console.error(
-          `PaperBoy ${message.body.kind} job failed; retrying.`,
-          error instanceof Error ? error.message : "unknown error",
-        );
-        message.retry({ delaySeconds: Math.min(300, 2 ** message.attempts) });
+    bind(env);
+    await runWithExecutionContext(ctx, async () => {
+      const { runJob } = await import("./jobs");
+      for (const message of batch.messages) {
+        try {
+          await runJob(message.body);
+          message.ack();
+        } catch (error) {
+          const kind =
+            message.body && typeof message.body === "object" && "kind" in message.body
+              ? String(message.body.kind)
+              : "unknown";
+          console.error(
+            `PaperBoy ${kind} job failed; retrying.`,
+            error instanceof Error ? error.name : "unknown error",
+          );
+          message.retry({ delaySeconds: Math.min(300, 2 ** message.attempts) });
+        }
       }
-    }
+    });
   },
 
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
-    bind(env, ctx);
-    const { reconcile } = await import("./jobs");
-    await reconcile();
+    bind(env);
+    await runWithExecutionContext(ctx, async () => {
+      const { reconcile } = await import("./jobs");
+      await reconcile();
+    });
   },
 
   async email(message: ForwardableEmailMessage, env: Env, ctx: ExecutionContext) {
-    bind(env, ctx);
-    const { handleInboundEmail } = await import("./inbound-email");
-    await handleInboundEmail(message);
+    bind(env);
+    await runWithExecutionContext(ctx, async () => {
+      const { handleInboundEmail } = await import("./inbound-email");
+      await handleInboundEmail(message);
+    });
   },
 } satisfies ExportedHandler<Env, JobMessage>;

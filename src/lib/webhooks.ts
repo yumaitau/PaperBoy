@@ -11,6 +11,7 @@ import {
   requirePermission,
   type OrgPermission,
 } from "@/lib/authorization";
+import { requestWebhookJob } from "@/lib/job-queue";
 import {
   WebhookError,
   configuredWebhookEncryptionKey,
@@ -488,7 +489,11 @@ export async function listWebhookEvents(input: {
   const limit = Math.max(1, Math.min(input.limit ?? 100, 100));
 
   const rows = await db
-    .select({ ...deliverySelection, eventType: events.type })
+    .select({
+      ...deliverySelection,
+      eventType: events.type,
+      receivedEmailId: webhookDeliveries.receivedEmailId,
+    })
     .from(webhookDeliveries)
     .leftJoin(events, eq(events.id, webhookDeliveries.eventId))
     .where(
@@ -517,7 +522,7 @@ export async function listWebhookEvents(input: {
         updatedAt: row.updatedAt,
         url: row.url,
       },
-      row.eventType,
+      row.eventType ?? (row.receivedEmailId ? "received" : null),
     ),
   );
 }
@@ -536,7 +541,11 @@ export async function getWebhookEvent(input: {
   }
 
   const [row] = await db
-    .select({ ...deliverySelection, eventType: events.type })
+    .select({
+      ...deliverySelection,
+      eventType: events.type,
+      receivedEmailId: webhookDeliveries.receivedEmailId,
+    })
     .from(webhookDeliveries)
     .leftJoin(events, eq(events.id, webhookDeliveries.eventId))
     .where(
@@ -568,7 +577,7 @@ export async function getWebhookEvent(input: {
       updatedAt: row.updatedAt,
       url: row.url,
     },
-    row.eventType,
+    row.eventType ?? (row.receivedEmailId ? "received" : null),
   );
 }
 
@@ -643,14 +652,26 @@ export async function replayWebhookEvent(input: {
     throw new WebhookError(existing ? "EVENT_IN_PROGRESS" : "EVENT_NOT_FOUND");
   }
 
+  requestWebhookJob({
+    attemptCount: 0,
+    deliveryId: requeued.id,
+    runAt: now,
+  });
+
   const [eventRow] = await db
-    .select({ type: events.type })
+    .select({
+      receivedEmailId: webhookDeliveries.receivedEmailId,
+      type: events.type,
+    })
     .from(webhookDeliveries)
     .leftJoin(events, eq(events.id, webhookDeliveries.eventId))
     .where(eq(webhookDeliveries.id, requeued.id))
     .limit(1);
 
-  return toEventRecord(requeued, eventRow?.type ?? null);
+  return toEventRecord(
+    requeued,
+    eventRow?.type ?? (eventRow?.receivedEmailId ? "received" : null),
+  );
 }
 
 export async function listWebhookEventAttempts(input: {

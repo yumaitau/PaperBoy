@@ -30,7 +30,7 @@ import {
   parseInboundEmailInput,
   type DiscardedInboundEmail,
 } from "@/lib/inbound-core";
-import { enqueuePendingWebhook, jobQueueConfigured } from "@/lib/job-queue";
+import { requestPendingWebhook } from "@/lib/job-queue";
 import { isPostgresErrorCode } from "@/lib/postgres-errors";
 import { receivedEmailWebhookBody } from "@/lib/webhook-core";
 
@@ -381,18 +381,9 @@ export async function receiveInboundEmail(input: {
 
     // Dispatch only after email, attachments and the webhook outbox commit.
     // A queue outage is recoverable by the cron reconcile. On Workers the
-    // dispatch outlives the response via waitUntil.
-    if (jobQueueConfigured()) {
-      for (const deliveryId of created.deliveryIds) {
-        const dispatch = enqueuePendingWebhook(deliveryId).catch(() => {
-          console.error(
-            `PaperBoy could not dispatch inbound webhook ${deliveryId}; the cron reconcile will retry it.`,
-          );
-        });
-        (
-          globalThis as { __PAPERBOY_CTX__?: { waitUntil(promise: Promise<unknown>): void } }
-        ).__PAPERBOY_CTX__?.waitUntil(dispatch);
-      }
+    // dispatch outlives the response via waitUntil and is tracked by flushJobDispatches.
+    for (const deliveryId of created.deliveryIds) {
+      requestPendingWebhook(deliveryId);
     }
     return created.email;
   } catch (error) {

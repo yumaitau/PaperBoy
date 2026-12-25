@@ -52,8 +52,12 @@ import {
 import { authorizeSendingDomain } from "@/lib/domains";
 import { isOrganizationInviteMessage } from "@/lib/organization-invite-content";
 import type { providerVerifiedSenderDomains } from "@/lib/provider-sender-identities";
+import { jsonValues } from "@/lib/d1-bulk";
 import { messageEventStatements } from "@/lib/message-events";
-import { requestMessageJob } from "@/lib/job-queue";
+import {
+  requestEventWebhookJobs,
+  requestMessageJob,
+} from "@/lib/job-queue";
 import {
   appendOpenTrackingPixel,
   createOpenTrackingUrl,
@@ -381,6 +385,7 @@ async function readBroadcastLease(
 }
 
 async function readRecipientSuppressions(orgId: string, normalized: string[]) {
+  if (normalized.length === 0) return [];
   return db
     .select({
       email: emailSuppressions.email,
@@ -390,7 +395,7 @@ async function readRecipientSuppressions(orgId: string, normalized: string[]) {
     .where(
       and(
         eq(emailSuppressions.orgId, orgId),
-        inArray(emailSuppressions.email, normalized),
+        inArray(emailSuppressions.email, jsonValues(normalized)),
       ),
     );
 }
@@ -423,14 +428,16 @@ async function persistQueuedMessage(input: {
   rateLimitNow?: Date;
   requestHash: string;
   scheduledAt: Date | null;
-}): Promise<QueuedMessageRow & { replayed: boolean }> {
+}): Promise<QueuedMessageRow & { eventIds: string[]; replayed: boolean }> {
   const { email, messageId, principal } = input;
   const recipients = { bcc: email.bcc, cc: email.cc, to: email.to };
 
   // Pre-checks, in the order the transactional version applied them.
   if (input.broadcastRecipient) {
     const lease = await readBroadcastLease(input.broadcastRecipient, principal);
-    if (lease.kind === "linked") return { ...lease.message, replayed: true };
+    if (lease.kind === "linked") {
+      return { ...lease.message, eventIds: [], replayed: true };
+    }
   }
   const window = await sendRateLimitWindow({
     environment: principal.environment,
@@ -486,7 +493,7 @@ async function persistQueuedMessage(input: {
     input.normalizedRecipients.length > 0
       ? sql`not exists (select 1 from ${emailSuppressions} where ${and(
           eq(emailSuppressions.orgId, principal.orgId),
-          inArray(emailSuppressions.email, input.normalizedRecipients),
+          inArray(emailSuppressions.email, jsonValues(input.normalizedRecipients)),
         )})`
       : undefined,
     input.broadcastRecipient
@@ -513,6 +520,13 @@ async function persistQueuedMessage(input: {
         ),
     );
   }
+  const queuedEvent = messageEventStatements({
+    createdAt,
+    data: {},
+    messageId,
+    type: "queued",
+  });
+  const eventIds = [queuedEvent.eventId];
   statements.push(
     guardedInsert(
       messages,
@@ -546,12 +560,7 @@ async function persistQueuedMessage(input: {
       insertGuard,
     ),
     window.consume(messageExists),
-    ...messageEventStatements({
-      createdAt,
-      data: {},
-      messageId,
-      type: "queued",
-    }).statements,
+    ...queuedEvent.statements,
   );
   if (input.scheduledAt) {
     const scheduled = messageEventStatements({
@@ -560,6 +569,7 @@ async function persistQueuedMessage(input: {
       messageId,
       type: "scheduled",
     });
+    eventIds.push(scheduled.eventId);
     statements.push(
       ...scheduled.statements,
       // Both events share createdAt; order "scheduled" after "queued" the way
@@ -619,13 +629,15 @@ async function persistQueuedMessage(input: {
     .from(messages)
     .where(eq(messages.id, messageId))
     .limit(1);
-  if (inserted) return { ...inserted, replayed: false };
+  if (inserted) return { ...inserted, eventIds, replayed: false };
 
   // The guarded insert skipped: a concurrent writer changed state between the
   // pre-checks and the batch. Re-run them to raise the matching error.
   if (input.broadcastRecipient) {
     const lease = await readBroadcastLease(input.broadcastRecipient, principal);
-    if (lease.kind === "linked") return { ...lease.message, replayed: true };
+    if (lease.kind === "linked") {
+      return { ...lease.message, eventIds: [], replayed: true };
+    }
   }
   await window.precheck();
   requireRecipientsNotSuppressed(
@@ -672,9 +684,13 @@ export async function queueEmail(input: {
   }
   const requestHash = emailRequestHash(email);
   const scheduledAt = effectiveScheduledAt(email.scheduledAt);
-  const normalizedRecipients = [...email.to, ...email.cc, ...email.bcc].flatMap(
-    (recipient) => normalizeEmailAddress(recipient) ?? [],
-  );
+  const normalizedRecipients = [
+    ...new Set(
+      [...email.to, ...email.cc, ...email.bcc].flatMap(
+        (recipient) => normalizeEmailAddress(recipient) ?? [],
+      ),
+    ),
+  ];
 
   if (idempotencyKey && apiKeyId) {
     const existing = await findIdempotentMessage(
@@ -775,6 +791,7 @@ export async function queueEmail(input: {
         messageId: created.id,
         runAt: created.nextAttemptAt,
       });
+      requestEventWebhookJobs(created.eventIds);
     }
 
     return {

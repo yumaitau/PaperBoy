@@ -290,11 +290,20 @@ function parseInboundAttachments(attachments: Attachment[]): EmailAttachment[] {
 
     const sanitizedFilename =
       typeof attachment.filename === "string"
-        ? attachment.filename.replace(/[\u0000-\u001f\u007f]/g, "").trim()
+        ? attachment.filename
+            .replace(/[\u0000-\u001f\u007f]/g, "")
+            .split(/[/\\]/)
+            .pop()
+            ?.trim() ?? ""
         : "";
-    const filename = sanitizedFilename
-      ? sanitizedFilename.slice(0, 255)
-      : "attachment";
+    let boundedFilename =
+      sanitizedFilename && sanitizedFilename !== "." && sanitizedFilename !== ".."
+        ? sanitizedFilename.slice(0, 255)
+        : "attachment";
+    if (/[\ud800-\udbff]$/.test(boundedFilename)) {
+      boundedFilename = boundedFilename.slice(0, -1) || "attachment";
+    }
+    const filename = boundedFilename;
     const normalizedContentType =
       typeof attachment.contentType === "string"
         ? (attachment.contentType.split(";")[0]?.trim().toLowerCase() ?? "")

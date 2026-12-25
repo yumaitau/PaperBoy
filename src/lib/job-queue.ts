@@ -1,6 +1,8 @@
-import { and, asc, eq, lte, or, sql } from "drizzle-orm";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { and, asc, eq, inArray, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { broadcasts, messages, webhookDeliveries } from "@/db/schema";
+import { jsonValues } from "@/lib/d1-bulk";
 
 /**
  * Job dispatch on Cloudflare Queues (binding `JOBS`).
@@ -166,15 +168,31 @@ export async function enqueueWebhookJob(input: {
   await dispatch({ deliveryId: input.deliveryId, kind: "webhook" }, input.runAt);
 }
 
+/** Per-request/handler ExecutionContext so concurrent isolate work cannot clobber waitUntil. */
+const executionContextStorage = new AsyncLocalStorage<ExecutionContext>();
+
+/** Run a Worker handler with its ExecutionContext bound to the current async scope. */
+export function runWithExecutionContext<T>(
+  ctx: ExecutionContext,
+  fn: () => T,
+): T {
+  return executionContextStorage.run(ctx, fn);
+}
+
 /** Pending work kicked off by a request; dispatched after the response via waitUntil. */
 const pendingDispatches = new Set<Promise<void>>();
+
+function activeExecutionContext(): ExecutionContext | undefined {
+  return (
+    executionContextStorage.getStore() ??
+    (globalThis as { __PAPERBOY_CTX__?: ExecutionContext }).__PAPERBOY_CTX__
+  );
+}
 
 function track(promise: Promise<void>): void {
   pendingDispatches.add(promise);
   void promise.finally(() => pendingDispatches.delete(promise));
-  const ctx = (globalThis as { __PAPERBOY_CTX__?: ExecutionContext })
-    .__PAPERBOY_CTX__;
-  ctx?.waitUntil(promise);
+  activeExecutionContext()?.waitUntil(promise);
 }
 
 /** Await in-flight fire-and-forget dispatches (tests and non-request entry points). */
@@ -207,6 +225,73 @@ export function requestBroadcastJob(input: {
     enqueueBroadcastJob(input).catch(() => {
       console.error(
         `PaperBoy could not dispatch broadcast job ${input.broadcastId}; the cron reconcile will retry it.`,
+      );
+    }),
+  );
+}
+
+export function requestWebhookJob(input: {
+  attemptCount: number;
+  deliveryId: string;
+  runAt: Date;
+}): void {
+  if (!jobQueueConfigured()) return;
+  track(
+    enqueueWebhookJob(input).catch(() => {
+      console.error(
+        `PaperBoy could not dispatch webhook job ${input.deliveryId}; the cron reconcile will retry it.`,
+      );
+    }),
+  );
+}
+
+export function requestPendingWebhook(deliveryId: string): void {
+  if (!jobQueueConfigured()) return;
+  track(
+    enqueuePendingWebhook(deliveryId).catch(() => {
+      console.error(
+        `PaperBoy could not dispatch webhook job ${deliveryId}; the cron reconcile will retry it.`,
+      );
+    }),
+  );
+}
+
+/**
+ * Dispatch queued webhook deliveries fanned out from newly committed events.
+ * Uses waitUntil / flushJobDispatches so responses do not block on queue I/O,
+ * and skips the DB query entirely when no queue producer is configured.
+ */
+export function requestEventWebhookJobs(eventIds: readonly string[]): void {
+  if (!jobQueueConfigured() || eventIds.length === 0) return;
+  const uniqueIds = [...new Set(eventIds)].filter((id) => UUID_PATTERN.test(id));
+  if (uniqueIds.length === 0) return;
+  track(
+    (async () => {
+      const rows = await db
+        .select({
+          attemptCount: webhookDeliveries.attemptCount,
+          id: webhookDeliveries.id,
+          nextAttemptAt: webhookDeliveries.nextAttemptAt,
+        })
+        .from(webhookDeliveries)
+        .where(
+          and(
+            eq(webhookDeliveries.status, "queued"),
+            inArray(webhookDeliveries.eventId, jsonValues(uniqueIds)),
+          ),
+        );
+      await Promise.all(
+        rows.map((row) =>
+          enqueueWebhookJob({
+            attemptCount: row.attemptCount,
+            deliveryId: row.id,
+            runAt: row.nextAttemptAt,
+          }),
+        ),
+      );
+    })().catch(() => {
+      console.error(
+        "PaperBoy could not dispatch event webhook jobs; the cron reconcile will retry them.",
       );
     }),
   );

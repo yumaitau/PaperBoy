@@ -29,12 +29,14 @@ import type { WebhookDeliveryStatus } from "@/lib/webhook-core";
 
 
 // Monotonic event ordering key (replaces the Postgres bigserial). Milliseconds
-// scaled by 1000 plus a per-isolate counter keeps it increasing and unique
-// enough for ordering events of one message.
-let eventSequenceCounter = 0;
-function nextEventSequence(): number {
-  eventSequenceCounter = (eventSequenceCounter + 1) % 1000;
-  return Date.now() * 1000 + eventSequenceCounter;
+// scaled by 1000, clamped strictly above the previous value in this isolate,
+// keeps events strictly ordered even within the same millisecond or slight
+// clock jitter.
+let lastEventSequence = 0;
+export function nextEventSequence(): number {
+  const next = Math.max(Date.now() * 1000, lastEventSequence + 1);
+  lastEventSequence = next;
+  return next;
 }
 
 // JSON columns are stored as TEXT and (de)serialised by Drizzle.

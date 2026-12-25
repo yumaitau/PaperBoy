@@ -159,6 +159,9 @@ export function createLocalAttachmentStore(
     async put({ content, storageKey }) {
       const root = storageRoot(configuredRoot);
       const path = storedPath(root, storageKey);
+      if (content.length > MAX_STORED_ATTACHMENT_BYTES) {
+        throw new AttachmentStorageError("INTEGRITY_FAILED");
+      }
       const parent = path.slice(0, path.lastIndexOf(sep));
       const { chmod, mkdir, open, unlink } = await fs();
       let handle: Awaited<ReturnType<typeof open>> | null = null;
@@ -192,7 +195,16 @@ export function createLocalAttachmentStore(
       const root = storageRoot(configuredRoot);
       const path = storedPath(root, storageKey);
 
-      const { readFile } = await fs();
+      const { readFile, stat } = await fs();
+      let info: Awaited<ReturnType<typeof stat>>;
+      try {
+        info = await stat(path);
+      } catch {
+        throw new AttachmentStorageError("READ_FAILED");
+      }
+      if (info.size > MAX_STORED_ATTACHMENT_BYTES) {
+        throw new AttachmentStorageError("INTEGRITY_FAILED");
+      }
       try {
         return await readFile(path);
       } catch {
@@ -217,7 +229,9 @@ export function createR2AttachmentStore(
   options: R2AttachmentStoreOptions = {},
 ): AttachmentStore {
   const prefix = objectPrefix(
-    options.prefix ?? process.env.PAPERBOY_ATTACHMENT_R2_PREFIX,
+    options.prefix ??
+      process.env.PAPERBOY_ATTACHMENT_R2_PREFIX ??
+      process.env.PAPERBOY_ATTACHMENT_S3_PREFIX,
   );
   const bucket = () => {
     const resolved = options.bucket ?? workerAttachmentBucket();
@@ -300,7 +314,9 @@ export function createConfiguredAttachmentStore(
 
   if (driver === "r2") {
     return createR2AttachmentStore({
-      prefix: environment.PAPERBOY_ATTACHMENT_R2_PREFIX,
+      prefix:
+        environment.PAPERBOY_ATTACHMENT_R2_PREFIX ??
+        environment.PAPERBOY_ATTACHMENT_S3_PREFIX,
     });
   }
 

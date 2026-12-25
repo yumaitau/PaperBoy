@@ -13,6 +13,7 @@ import {
   parseFeedbackReport,
   type FeedbackClassification,
 } from "@/lib/feedback-core";
+import { requestEventWebhookJobs } from "@/lib/job-queue";
 import { messageEventStatements } from "@/lib/message-events";
 import { isPostgresErrorCode } from "@/lib/postgres-errors";
 
@@ -81,6 +82,7 @@ async function ingestParsedReport(
 ): Promise<FeedbackIngestionResult[]> {
   const results: FeedbackIngestionResult[] = [];
   const statements: BatchStatement[] = [];
+  const newEventIds: string[] = [];
 
   for (const outcome of parsed.outcomes) {
     const [message] = await db
@@ -140,6 +142,7 @@ async function ingestParsedReport(
       type: outcome.classification === "complaint" ? "complained" : "bounced",
     });
     statements.push(...event.statements);
+    newEventIds.push(event.eventId);
 
     if (addsSuppression(outcome.classification)) {
       const reason =
@@ -192,6 +195,7 @@ async function ingestParsedReport(
 
   if (statements.length > 0) {
     await db.batch(statements as [BatchStatement, ...BatchStatement[]]);
+    requestEventWebhookJobs(newEventIds);
   }
 
   return results;

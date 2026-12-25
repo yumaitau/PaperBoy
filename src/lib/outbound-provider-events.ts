@@ -12,6 +12,7 @@ import {
 import { isOrgRole, requirePermission } from "@/lib/authorization";
 import { AWS_SES_MAX_EVENT_BYTES, mapAwsSesEvent } from "@/lib/aws-ses-adapter";
 import { normalizeEmailAddress } from "@/lib/email-core";
+import { requestEventWebhookJobs } from "@/lib/job-queue";
 import { messageEventStatements } from "@/lib/message-events";
 import { isPostgresErrorCode } from "@/lib/postgres-errors";
 import { OutboundProviderEventError } from "@/lib/outbound-provider-event-core";
@@ -163,6 +164,7 @@ async function ingestMapped(
   }
 
   const results: OutboundProviderEventIngestionResult[] = [];
+  const newEventIds: string[] = [];
   for (const [index, providerEvent] of mapped.entries()) {
     const providerEventId =
       providerEvent.providerEventId ?? `${payloadSha256}:${index}`;
@@ -274,6 +276,7 @@ async function ingestMapped(
       type: providerEvent.type,
     });
     statements.push(...event.statements);
+    newEventIds.push(event.eventId);
 
     for (const suppression of suppressions) {
       statements.push(
@@ -321,6 +324,7 @@ async function ingestMapped(
   }
   if (statements.length > 0) {
     await db.batch(statements as [BatchStatement, ...BatchStatement[]]);
+    requestEventWebhookJobs(newEventIds);
   }
   return results;
 }

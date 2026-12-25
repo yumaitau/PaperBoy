@@ -4,9 +4,11 @@ import {
   events,
   messageAttachments,
   messages,
+  nextEventSequence,
   webhookDeliveries,
   webhookEndpoints,
 } from "@/db/schema";
+import { requestEventWebhookJobs } from "@/lib/job-queue";
 import {
   requireMessageEventAllowed,
   type MessageEventRecord,
@@ -85,7 +87,7 @@ export function messageEventStatements(input: {
   const createdAt = input.createdAt ?? new Date();
   const data = JSON.stringify(input.data ?? {});
   const guard = input.onlyIf ? sql`and ${input.onlyIf}` : sql``;
-  const sequence = Date.now() * 1000 + Math.floor(Math.random() * 1000);
+  const sequence = nextEventSequence();
 
   const insertEvent = db.run(sql`
     insert into ${events} (id, sequence, message_id, type, data, created_at)
@@ -146,6 +148,7 @@ export async function insertMessageEvent(input: {
   if (!event) {
     throw new Error("Message event insert returned no row.");
   }
+  requestEventWebhookJobs([event.id]);
   return event;
 }
 

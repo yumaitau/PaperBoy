@@ -8,7 +8,11 @@ import {
   type EmailValidationIssue,
 } from "@/lib/email-core";
 import { isOrgRole, requirePermission } from "@/lib/authorization";
-import { removeMessageJob, requestMessageJob } from "@/lib/job-queue";
+import {
+  removeMessageJob,
+  requestEventWebhookJobs,
+  requestMessageJob,
+} from "@/lib/job-queue";
 import {
   getMessageDetail,
   messageEventStatements,
@@ -195,6 +199,7 @@ export async function cancelEmail(input: {
     messageId: input.messageId,
     runAt: locked.nextAttemptAt,
   });
+  requestEventWebhookJobs([event.eventId]);
 
   return getMessageDetail(lifecycleContext(input.principal, input.messageId));
 }
