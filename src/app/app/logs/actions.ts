@@ -3,12 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { AuthorizationError, can } from "@/lib/authorization";
-import {
-  getMessageDetail,
-  listMessageEvents,
-} from "@/lib/message-events";
+import { getMessageDetailWithEvents } from "@/lib/message-events";
 import { MessageStatusError } from "@/lib/message-status-core";
-import { getMessageDeliveryStatus } from "@/lib/message-statuses";
 import { dispatchQueuedOrganizationMessages } from "@/lib/queued-delivery";
 import { requireOrganization } from "@/lib/session";
 import { formatDateTime } from "@/lib/time";
@@ -89,21 +85,11 @@ export async function getMessageDrawerAction(
   const { organization, session } = await requireOrganization();
 
   try {
-    const delivery = await getMessageDeliveryStatus({
+    const { events, message } = await getMessageDetailWithEvents({
       actorUserId: session.user.id,
       messageId,
       orgId: organization.id,
     });
-    const context = {
-      actorUserId: session.user.id,
-      environment: delivery.environment,
-      messageId,
-      orgId: organization.id,
-    } as const;
-    const [message, events] = await Promise.all([
-      getMessageDetail(context),
-      listMessageEvents(context),
-    ]);
     const timestamp = (value: Date | null) =>
       value ? formatDateTime(value, session.user.timezone) : null;
 

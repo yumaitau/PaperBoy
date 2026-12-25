@@ -53,6 +53,7 @@ export async function GET(request: Request) {
       headers: {
         "Cache-Control": "private, no-store",
         "Content-Disposition": `attachment; filename="${dashboardExportFilename({ now, range })}"`,
+        "Content-Security-Policy": "default-src 'none'; sandbox",
         "Content-Type": "text/csv; charset=utf-8",
         "X-Content-Type-Options": "nosniff",
       },

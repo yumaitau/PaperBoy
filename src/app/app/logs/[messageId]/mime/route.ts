@@ -33,6 +33,7 @@ export async function GET(
       headers: {
         "Cache-Control": "private, no-store",
         "Content-Disposition": `attachment; filename="paperboy-${safeId}.eml"`,
+        "Content-Security-Policy": "default-src 'none'; sandbox",
         "Content-Type": "message/rfc822",
         "X-Content-Type-Options": "nosniff",
       },

@@ -233,6 +233,95 @@ export async function getMessageDetail(
   };
 }
 
+/**
+ * Authorize messages.read once, load a tenant-scoped message (optionally
+ * filtered by environment), then fetch its attachment metadata and ordered
+ * event timeline in parallel. Avoids repeating membership and message reads in
+ * console detail drawers.
+ */
+export async function getMessageDetailWithEvents(input: {
+  actorUserId: string | null;
+  environment?: "live" | "test";
+  messageId: string;
+  orgId: string;
+}): Promise<{ events: MessageEventRecord[]; message: MessageDetailRecord }> {
+  await requireMessageRead(input);
+
+  if (!MESSAGE_ID_PATTERN.test(input.messageId)) {
+    throw new MessageStatusError("MESSAGE_NOT_FOUND");
+  }
+
+  const [message] = await db
+    .select({
+      ...statusSelection,
+      bcc: messages.bcc,
+      cc: messages.cc,
+      clickTrackingEnabled: messages.clickTrackingEnabled,
+      from: messages.from,
+      headers: messages.headers,
+      html: messages.html,
+      openTrackingEnabled: messages.openTrackingEnabled,
+      subject: messages.subject,
+      tags: messages.tags,
+      text: messages.textBody,
+      to: messages.to,
+    })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.id, input.messageId),
+        eq(messages.orgId, input.orgId),
+        input.environment
+          ? eq(messages.environment, input.environment)
+          : undefined,
+      ),
+    )
+    .limit(1);
+
+  if (!message) {
+    throw new MessageStatusError("MESSAGE_NOT_FOUND");
+  }
+
+  const [attachments, eventRows] = await Promise.all([
+    db
+      .select({
+        contentId: messageAttachments.contentId,
+        contentType: messageAttachments.contentType,
+        filename: messageAttachments.filename,
+        id: messageAttachments.id,
+        position: messageAttachments.position,
+        size: messageAttachments.byteSize,
+      })
+      .from(messageAttachments)
+      .where(eq(messageAttachments.messageId, message.id))
+      .orderBy(asc(messageAttachments.position)),
+    db
+      .select()
+      .from(events)
+      .where(eq(events.messageId, message.id))
+      .orderBy(asc(events.createdAt), asc(events.sequence)),
+  ]);
+
+  const delivery = statusRecordFromRow(message);
+  return {
+    events: eventRows.map(eventFromRow),
+    message: {
+      ...delivery,
+      attachments,
+      bcc: message.bcc,
+      cc: message.cc,
+      clickTrackingEnabled: message.clickTrackingEnabled,
+      from: message.from,
+      headers: message.headers,
+      openTrackingEnabled: message.openTrackingEnabled,
+      subject: message.subject,
+      tags: message.tags,
+      to: message.to,
+      ...publicMessageContent(message),
+    },
+  };
+}
+
 export async function listMessageEvents(
   input: MessageReadContext,
 ): Promise<MessageEventRecord[]> {

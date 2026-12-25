@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { orgMembers } from "@/db/schema";
+import { messages, orgMembers } from "@/db/schema";
 import type { AttachmentStore } from "@/lib/attachment-storage";
 import {
   isOrgRole,
@@ -8,9 +8,9 @@ import {
 } from "@/lib/authorization";
 import { buildArchiveMimeMessage } from "@/lib/email-delivery";
 import { normalizeEmailAddress } from "@/lib/email-core";
-import { getMessageDetail } from "@/lib/message-events";
 import { MessageStatusError } from "@/lib/message-status-core";
-import { getMessageDeliveryStatus } from "@/lib/message-statuses";
+import { MESSAGE_ID_PATTERN } from "@/lib/message-statuses";
+import { publicMessageContent } from "@/lib/organization-invite-content";
 import { loadMessageAttachments } from "@/lib/stored-message-attachments";
 
 async function requireMimeDownload(input: {
@@ -37,9 +37,10 @@ async function requireMimeDownload(input: {
 /**
  * Require owner-only messages.downloadMime permission and tenant-scoped message
  * access before reconstructing an unsigned archive from stored content and
- * integrity-checked attachment bytes. Retain BCC for the owner's archive; never
- * use this result for delivery. Provider DKIM/ARC signatures are not reproduced.
- * Authorization, missing-message, and attachment-storage errors propagate.
+ * integrity-checked attachment bytes. Retain BCC and Reply-To for the owner's
+ * archive; never use this result for delivery. Provider DKIM/ARC signatures
+ * are not reproduced. Authorization, missing-message, and attachment-storage
+ * errors propagate.
  */
 export async function buildOwnerMessageMime(input: {
   actorUserId: string;
@@ -48,27 +49,47 @@ export async function buildOwnerMessageMime(input: {
   orgId: string;
 }): Promise<Buffer> {
   await requireMimeDownload(input);
-  const delivery = await getMessageDeliveryStatus({
-    actorUserId: input.actorUserId,
-    messageId: input.messageId,
-    orgId: input.orgId,
+  if (!MESSAGE_ID_PATTERN.test(input.messageId)) {
+    throw new MessageStatusError("MESSAGE_NOT_FOUND");
+  }
+
+  const [row] = await db
+    .select({
+      bcc: messages.bcc,
+      cc: messages.cc,
+      createdAt: messages.createdAt,
+      from: messages.from,
+      headers: messages.headers,
+      html: messages.html,
+      id: messages.id,
+      lastAttemptAt: messages.lastAttemptAt,
+      replyTo: messages.replyTo,
+      subject: messages.subject,
+      tags: messages.tags,
+      text: messages.textBody,
+      to: messages.to,
+    })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.id, input.messageId),
+        eq(messages.orgId, input.orgId),
+      ),
+    )
+    .limit(1);
+
+  if (!row) {
+    throw new MessageStatusError("MESSAGE_NOT_FOUND");
+  }
+
+  const attachments = await loadMessageAttachments({
+    attachmentStore: input.attachmentStore,
+    messageId: row.id,
   });
-  const context = {
-    actorUserId: input.actorUserId,
-    environment: delivery.environment,
-    messageId: input.messageId,
-    orgId: input.orgId,
-  } as const;
-  const [message, attachments] = await Promise.all([
-    getMessageDetail(context),
-    loadMessageAttachments({
-      attachmentStore: input.attachmentStore,
-      messageId: input.messageId,
-    }),
-  ]);
-  const sender = normalizeEmailAddress(message.from);
+  const sender = normalizeEmailAddress(row.from);
   const senderDomain = sender?.split("@").at(-1);
   if (!senderDomain) throw new Error("Stored message sender is invalid.");
+  const content = publicMessageContent(row);
 
   return buildArchiveMimeMessage({
     attachments: attachments.map((attachment) => ({
@@ -77,16 +98,17 @@ export async function buildOwnerMessageMime(input: {
       contentType: attachment.contentType,
       filename: attachment.filename,
     })),
-    bcc: message.bcc,
-    cc: message.cc,
-    date: message.lastAttemptAt ?? message.createdAt,
-    extraHeaders: { "X-PaperBoy-Message-ID": message.id },
-    from: message.from,
-    headers: message.headers,
-    html: message.html,
-    messageId: `<${message.id}@${senderDomain}>`,
-    subject: message.subject,
-    text: message.text,
-    to: message.to,
+    bcc: row.bcc,
+    cc: row.cc,
+    date: row.lastAttemptAt ?? row.createdAt,
+    extraHeaders: { "X-PaperBoy-Message-ID": row.id },
+    from: row.from,
+    headers: row.headers,
+    html: content.html,
+    messageId: `<${row.id}@${senderDomain}>`,
+    replyTo: row.replyTo,
+    subject: row.subject,
+    text: content.text,
+    to: row.to,
   });
 }
