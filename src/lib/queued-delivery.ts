@@ -1,4 +1,4 @@
-import { and, asc, count, eq, inArray, isNull, lte, or } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNull, lte, notInArray, or } from "drizzle-orm";
 import { db } from "@/db";
 import { messages } from "@/db/schema";
 import { enqueuePendingMessage } from "@/lib/job-queue";
@@ -52,20 +52,24 @@ export async function dispatchQueuedOrganizationMessages(input: {
   const updatedIds = new Set(updated.map((row) => row.id));
 
   const enqueue = input.enqueue ?? enqueuePendingMessage;
-  let dispatched = 0;
+  const dispatchedIds: string[] = [];
   for (const row of rows) {
     if (!updatedIds.has(row.id)) continue;
     await enqueue(row.id);
-    dispatched += 1;
+    dispatchedIds.push(row.id);
   }
 
+  const remainingCondition =
+    dispatchedIds.length > 0
+      ? and(dueCondition, notInArray(messages.id, dispatchedIds))
+      : dueCondition;
   const [remaining] = await db
     .select({ count: count() })
     .from(messages)
-    .where(dueCondition);
+    .where(remainingCondition);
 
   return {
-    dispatched,
+    dispatched: dispatchedIds.length,
     remaining: Number(remaining?.count ?? 0),
   };
 }

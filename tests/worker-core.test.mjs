@@ -323,3 +323,25 @@ test("HTTP 408 and 429 retry with backoff while other 4xx remain permanent", () 
   assert.equal(httpDeliveryError(400).retryable, false);
   assert.equal(httpDeliveryError(422).retryable, false);
 });
+
+test("DeliveryProviderError TOO_MANY_RECIPIENTS maps to a distinct permanent failure code", async () => {
+  const { DeliveryProviderError } = await import("../src/lib/email-delivery.ts");
+  const { calls, store } = fakeStore(message());
+  const result = await processNextMessage({
+    adapter: {
+      name: "cloudflare-email",
+      async send() {
+        throw new DeliveryProviderError("TOO_MANY_RECIPIENTS");
+      },
+    },
+    deliveryModes: ["live"],
+    now: () => fixedNow,
+    store,
+    workerId: "recipient-limit-worker",
+  });
+  const failed = calls.find(([operation]) => operation === "markFailed")[1];
+
+  assert.equal(result.state, "failed");
+  assert.equal(failed.code, "too_many_recipients");
+  assert.match(failed.reason, /recipient count/i);
+});

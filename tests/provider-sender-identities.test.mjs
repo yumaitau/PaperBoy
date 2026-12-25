@@ -87,3 +87,33 @@ test("SES overrides expose only matching local identities", async () => {
 
   assert.deepEqual(domains, ["yumait.au"]);
 });
+
+test("failing override provider does not hide healthy domains from other providers", async () => {
+  const domains = await readySenderDomains({
+    defaultProvider: "smtp",
+    domains: [
+      {
+        dkimKeys: [{ status: "active" }],
+        id: "smtp-domain",
+        name: "healthy.example.com",
+        status: "verified",
+      },
+      {
+        dkimKeys: [{ status: "active" }],
+        id: "broken-ses-domain",
+        name: "broken-ses.example.com",
+        status: "verified",
+      },
+    ],
+    orgId,
+    providerDomains: [
+      { effectiveProvider: "smtp", id: "smtp-domain" },
+      { effectiveProvider: "aws-ses", id: "broken-ses-domain" },
+    ],
+    async testConnection() {
+      throw new Error("SES temporarily unreachable");
+    },
+  });
+
+  assert.deepEqual(domains, ["healthy.example.com"]);
+});

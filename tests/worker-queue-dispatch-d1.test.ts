@@ -306,3 +306,59 @@ test("local attachment store enforces size bounds and R2 honours S3 prefix fallb
     (globalThis as { __PAPERBOY_ENV__?: unknown }).__PAPERBOY_ENV__ = previousEnv;
   }
 });
+
+test("dispatchQueuedOrganizationMessages reports undispatched remaining count accurately", async () => {
+  const { dispatchQueuedOrganizationMessages } = await import(
+    "../src/lib/queued-delivery"
+  );
+  const orgId = await seedOrg(local.db, "Queued dispatch counts");
+  const actorUserId = await seedMember(local.db, [orgId], "owner");
+  const principal = {
+    actorUserId,
+    apiKeyId: null,
+    environment: "test" as const,
+    orgId,
+    scopes: null,
+  };
+
+  for (let i = 0; i < 3; i += 1) {
+    await queueEmail({
+      payload: {
+        from: "news@example.com",
+        subject: `Due ${i}`,
+        text: "Hello",
+        to: [`reader-${i}@example.net`],
+      },
+      principal,
+    });
+  }
+  await queueEmail({
+    payload: {
+      from: "news@example.com",
+      scheduled_at: new Date(Date.now() + 60 * 60_000).toISOString(),
+      subject: "Future scheduled",
+      text: "Later",
+      to: ["future@example.net"],
+    },
+    principal,
+  });
+  await flushJobDispatches();
+
+  const dispatchedIds: string[] = [];
+  const firstBatch = await dispatchQueuedOrganizationMessages({
+    enqueue: async (messageId) => {
+      dispatchedIds.push(messageId);
+    },
+    limit: 2,
+    orgId,
+  });
+  expect(firstBatch).toEqual({ dispatched: 2, remaining: 1 });
+  expect(dispatchedIds).toHaveLength(2);
+
+  const allDue = await dispatchQueuedOrganizationMessages({
+    enqueue: async () => {},
+    limit: 25,
+    orgId,
+  });
+  expect(allDue).toEqual({ dispatched: 3, remaining: 0 });
+});

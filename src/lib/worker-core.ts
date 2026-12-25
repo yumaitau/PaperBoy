@@ -154,13 +154,21 @@ function deliveryFailure(error: unknown): DeliveryFailure {
   }
 
   if (error instanceof DeliveryProviderError) {
-    return {
-      code: "message_too_large",
-      consumeAttempt: true,
-      reason: "Outbound provider rejected the message size.",
-      retryAt: null,
-      retryable: false,
-    };
+    return error.code === "TOO_MANY_RECIPIENTS"
+      ? {
+          code: "too_many_recipients",
+          consumeAttempt: true,
+          reason: "Outbound provider rejected the recipient count.",
+          retryAt: null,
+          retryable: false,
+        }
+      : {
+          code: "message_too_large",
+          consumeAttempt: true,
+          reason: "Outbound provider rejected the message size.",
+          retryAt: null,
+          retryable: false,
+        };
   }
 
   return {

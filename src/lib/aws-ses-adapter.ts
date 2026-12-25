@@ -75,7 +75,9 @@ const AWS_SES_IDENTITY_PAGE_SIZE = 1_000;
 const AWS_SES_MAX_IDENTITY_PAGES = 100;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
 }
 
 function safeProviderMessageId(value: unknown): string | null {
@@ -206,11 +208,15 @@ function accountQuota(value: unknown): unknown {
 
 function attachmentFingerprint(message: OutboundDeliveryMessage): string {
   const hash = createHash("sha256");
+  hash.update(`${message.attachments.length}\0`);
   for (const attachment of message.attachments) {
+    hash.update(`${Buffer.byteLength(attachment.filename, "utf8")}:`);
     hash.update(attachment.filename);
     hash.update("\0");
+    hash.update(`${Buffer.byteLength(attachment.contentType, "utf8")}:`);
     hash.update(attachment.contentType);
     hash.update("\0");
+    hash.update(`${attachment.content.byteLength}:`);
     hash.update(attachment.content);
     hash.update("\0");
   }
