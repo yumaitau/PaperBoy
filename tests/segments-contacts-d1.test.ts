@@ -368,3 +368,54 @@ test("contact imports scale past D1's 100-parameter limit and updateContactTopic
     }),
   ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
 });
+
+test("duplicate CSV rows preserve opt-out and updateTopLevelContact honors suppressions without email changes", async () => {
+  const imported = await createContactImport({
+    actorUserId: adminId,
+    orgId,
+    payload: {
+      csv: [
+        "email,first_name,unsubscribed",
+        "optout-dup@example.net,First,true",
+        "optout-dup@example.net,Second,false",
+      ].join("\n"),
+    },
+  });
+  expect(imported.status).toBe("completed");
+  expect(imported.createdRows).toBe(1);
+  const importedContact = await getTopLevelContact({
+    actorUserId: adminId,
+    contactId: "optout-dup@example.net",
+    orgId,
+  });
+  expect(importedContact.unsubscribedAt).not.toBeNull();
+
+  // Without a suppression row, toggling unsubscribed: false clears unsubscribedAt.
+  const resubscribed = await updateTopLevelContact({
+    actorUserId: adminId,
+    contactId: importedContact.id,
+    orgId,
+    payload: { unsubscribed: false },
+  });
+  expect(resubscribed.unsubscribedAt).toBeNull();
+
+  // With an unsubscribed suppression row, toggling unsubscribed: false without
+  // changing email must NOT clear unsubscribedAt.
+  const suppressAt = new Date("2026-10-05T00:00:00.000Z");
+  await local.db.insert(emailSuppressions).values({
+    createdAt: suppressAt,
+    email: "optout-dup@example.net",
+    orgId,
+    reason: "unsubscribed",
+    updatedAt: suppressAt,
+  });
+  const updateAt = new Date("2026-10-06T00:00:00.000Z");
+  const guarded = await updateTopLevelContact({
+    actorUserId: adminId,
+    contactId: importedContact.id,
+    now: updateAt,
+    orgId,
+    payload: { unsubscribed: false },
+  });
+  expect(guarded.unsubscribedAt?.toISOString()).toBe(updateAt.toISOString());
+});

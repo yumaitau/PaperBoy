@@ -224,3 +224,56 @@ test("concurrent duplicate provider events are ingested once", async () => {
   expect(await db.select().from(providerEventIngestions)).toHaveLength(1);
   expect(await db.select().from(events)).toHaveLength(1);
 });
+
+test("SES event ingestion batches lookups and correlates by providerMessageId alone", async () => {
+  const { db } = local;
+  const orgId = await seedOrg(db, "SES provider-id correlation");
+  const userId = await seedMember(db, [orgId]);
+  const messageId = crypto.randomUUID();
+  const providerMessageId = `ses-provider-only-${crypto.randomUUID()}`;
+  const receivedAt = new Date("2026-08-24T01:06:00.000Z");
+  await db.insert(messages).values({
+    deliveryMode: "live",
+    environment: "live",
+    from: "news@example.com",
+    id: messageId,
+    orgId,
+    outboundProvider: "aws-ses",
+    providerMessageId,
+    sentAt: receivedAt,
+    status: "sent",
+    subject: "Provider-ID only",
+    textBody: "Body",
+    to: ["reader@example.net"],
+  });
+
+  const payload = await fixture("aws-ses-sns-delivery", messageId);
+  const inner = JSON.parse(payload.Message);
+  delete inner.mail.tags.paperboy_message_id;
+  inner.mail.messageId = providerMessageId;
+  payload.Message = JSON.stringify(inner);
+  payload.MessageId = `provider-only-${crypto.randomUUID()}`;
+
+  let batchCalls = 0;
+  const originalBatch = db.batch;
+  (db as { batch: unknown }).batch = function (...args: unknown[]) {
+    batchCalls += 1;
+    return (originalBatch as (...a: unknown[]) => unknown).apply(this, args);
+  };
+  try {
+    const result = await ingestOutboundProviderEvent({
+      actorUserId: userId,
+      now: receivedAt,
+      orgId,
+      payload,
+      provider: "aws-ses",
+    });
+    expect(result).toHaveLength(1);
+    expect(result[0].messageId).toBe(messageId);
+    expect(result[0].type).toBe("delivered");
+    // One batched read + one batched write.
+    expect(batchCalls).toBe(2);
+  } finally {
+    (db as { batch: unknown }).batch = originalBatch;
+  }
+});

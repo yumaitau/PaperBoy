@@ -104,12 +104,8 @@ function requireId(value: string): void {
   }
 }
 
-async function requireOrganizationPermission(input: {
-  actorUserId: string;
-  orgId: string;
-  permission: OrgPermission;
-}): Promise<void> {
-  const [membership] = await db
+function segmentMembershipQuery(input: { actorUserId: string; orgId: string }) {
+  return db
     .select({ role: orgMembers.role })
     .from(orgMembers)
     .where(
@@ -119,12 +115,26 @@ async function requireOrganizationPermission(input: {
       ),
     )
     .limit(1);
+}
 
+function assertSegmentPermission(
+  membership: { role: string } | undefined,
+  permission: OrgPermission,
+): void {
   if (!membership || !isOrgRole(membership.role)) {
     throw new SegmentError("MEMBERSHIP_REQUIRED");
   }
 
-  requirePermission(membership.role, input.permission);
+  requirePermission(membership.role, permission);
+}
+
+async function requireOrganizationPermission(input: {
+  actorUserId: string;
+  orgId: string;
+  permission: OrgPermission;
+}): Promise<void> {
+  const [membership] = await segmentMembershipQuery(input);
+  assertSegmentPermission(membership, input.permission);
 }
 
 async function contactCountsBySegmentIds(
@@ -380,49 +390,82 @@ async function resolveContactId(
   return row.id;
 }
 
-async function requireSegments(
+async function requireSegmentsAndTopics(
   orgId: string,
   segmentIds: readonly string[],
+  topicIds: readonly string[],
 ): Promise<void> {
-  if (segmentIds.length === 0) return;
-  const uniqueIds = [...new Set(segmentIds)];
-  for (const segmentId of uniqueIds) {
+  const uniqueSegmentIds = [...new Set(segmentIds)];
+  for (const segmentId of uniqueSegmentIds) {
     requireId(segmentId);
   }
-  const rows = await db
+  const uniqueTopicIds = [...new Set(topicIds)];
+  for (const topicId of uniqueTopicIds) {
+    if (!UUID_PATTERN.test(topicId)) {
+      throw new SegmentError("TOPIC_NOT_FOUND");
+    }
+  }
+  if (uniqueSegmentIds.length === 0 && uniqueTopicIds.length === 0) return;
+
+  const segmentsQuery = db
     .select({ id: segments.id })
     .from(segments)
     .where(
       and(
         eq(segments.orgId, orgId),
-        inArray(segments.id, jsonValues(uniqueIds)),
+        inArray(segments.id, jsonValues(uniqueSegmentIds)),
       ),
     );
-  if (rows.length !== uniqueIds.length) {
-    throw new SegmentError("SEGMENT_NOT_FOUND");
+  const topicsQuery = db
+    .select({ id: topics.id })
+    .from(topics)
+    .where(
+      and(
+        eq(topics.orgId, orgId),
+        inArray(topics.id, jsonValues(uniqueTopicIds)),
+      ),
+    );
+
+  if (uniqueSegmentIds.length > 0 && uniqueTopicIds.length > 0) {
+    const [segmentRows, topicRows] = await db.batch([
+      segmentsQuery,
+      topicsQuery,
+    ]);
+    if (segmentRows.length !== uniqueSegmentIds.length) {
+      throw new SegmentError("SEGMENT_NOT_FOUND");
+    }
+    if (topicRows.length !== uniqueTopicIds.length) {
+      throw new SegmentError("TOPIC_NOT_FOUND");
+    }
+    return;
   }
+
+  if (uniqueSegmentIds.length > 0) {
+    const segmentRows = await segmentsQuery;
+    if (segmentRows.length !== uniqueSegmentIds.length) {
+      throw new SegmentError("SEGMENT_NOT_FOUND");
+    }
+    return;
+  }
+
+  const topicRows = await topicsQuery;
+  if (topicRows.length !== uniqueTopicIds.length) {
+    throw new SegmentError("TOPIC_NOT_FOUND");
+  }
+}
+
+async function requireSegments(
+  orgId: string,
+  segmentIds: readonly string[],
+): Promise<void> {
+  await requireSegmentsAndTopics(orgId, segmentIds, []);
 }
 
 async function requireTopics(
   orgId: string,
   topicIds: readonly string[],
 ): Promise<void> {
-  if (topicIds.length === 0) return;
-  const uniqueIds = [...new Set(topicIds)];
-  for (const topicId of uniqueIds) {
-    if (!UUID_PATTERN.test(topicId)) {
-      throw new SegmentError("TOPIC_NOT_FOUND");
-    }
-  }
-  const rows = await db
-    .select({ id: topics.id })
-    .from(topics)
-    .where(
-      and(eq(topics.orgId, orgId), inArray(topics.id, jsonValues(uniqueIds))),
-    );
-  if (rows.length !== uniqueIds.length) {
-    throw new SegmentError("TOPIC_NOT_FOUND");
-  }
+  await requireSegmentsAndTopics(orgId, [], topicIds);
 }
 
 async function requireSegment(
@@ -554,16 +597,15 @@ export async function listSegments(input: {
   actorUserId: string;
   orgId: string;
 }): Promise<SegmentRecord[]> {
-  await requireOrganizationPermission({
-    ...input,
-    permission: "segments.read",
-  });
-
-  const rows = await db
-    .select(segmentSelection)
-    .from(segments)
-    .where(eq(segments.orgId, input.orgId))
-    .orderBy(asc(segments.name), asc(segments.id));
+  const [[membership], rows] = await db.batch([
+    segmentMembershipQuery(input),
+    db
+      .select(segmentSelection)
+      .from(segments)
+      .where(eq(segments.orgId, input.orgId))
+      .orderBy(asc(segments.name), asc(segments.id)),
+  ]);
+  assertSegmentPermission(membership, "segments.read");
 
   const counts = await contactCountsBySegmentIds(rows.map((row) => row.id));
   return rows.map((row) => toSegmentRecord(row, counts.get(row.id) ?? 0));
@@ -574,25 +616,35 @@ export async function getSegment(input: {
   orgId: string;
   segmentId: string;
 }): Promise<SegmentRecord> {
-  await requireOrganizationPermission({
-    ...input,
-    permission: "segments.read",
-  });
-  requireId(input.segmentId);
+  if (!UUID_PATTERN.test(input.segmentId)) {
+    await requireOrganizationPermission({
+      ...input,
+      permission: "segments.read",
+    });
+    throw new SegmentError("SEGMENT_NOT_FOUND");
+  }
 
-  const [row] = await db
-    .select(segmentSelection)
-    .from(segments)
-    .where(
-      and(eq(segments.id, input.segmentId), eq(segments.orgId, input.orgId)),
-    )
-    .limit(1);
+  const [[membership], [row], [countRow]] = await db.batch([
+    segmentMembershipQuery(input),
+    db
+      .select(segmentSelection)
+      .from(segments)
+      .where(
+        and(eq(segments.id, input.segmentId), eq(segments.orgId, input.orgId)),
+      )
+      .limit(1),
+    db
+      .select({ total: sql<number>`count(*)` })
+      .from(contactSegments)
+      .where(eq(contactSegments.segmentId, input.segmentId)),
+  ]);
+  assertSegmentPermission(membership, "segments.read");
 
   if (!row) {
     throw new SegmentError("SEGMENT_NOT_FOUND");
   }
 
-  return toSegmentRecord(row, await contactCountForSegment(row.id));
+  return toSegmentRecord(row, Number(countRow?.total ?? 0));
 }
 
 export async function updateSegment(input: {
@@ -695,13 +747,15 @@ export async function listTopics(input: {
   actorUserId: string;
   orgId: string;
 }): Promise<TopicRecord[]> {
-  await requireOrganizationPermission({ ...input, permission: "topics.read" });
-
-  const rows = await db
-    .select(topicSelection)
-    .from(topics)
-    .where(eq(topics.orgId, input.orgId))
-    .orderBy(asc(topics.name), asc(topics.id));
+  const [[membership], rows] = await db.batch([
+    segmentMembershipQuery(input),
+    db
+      .select(topicSelection)
+      .from(topics)
+      .where(eq(topics.orgId, input.orgId))
+      .orderBy(asc(topics.name), asc(topics.id)),
+  ]);
+  assertSegmentPermission(membership, "topics.read");
 
   return rows.map(toTopicRecord);
 }
@@ -711,17 +765,20 @@ export async function getTopic(input: {
   orgId: string;
   topicId: string;
 }): Promise<TopicRecord> {
-  await requireOrganizationPermission({ ...input, permission: "topics.read" });
-
   if (!UUID_PATTERN.test(input.topicId)) {
+    await requireOrganizationPermission({ ...input, permission: "topics.read" });
     throw new SegmentError("TOPIC_NOT_FOUND");
   }
 
-  const [row] = await db
-    .select(topicSelection)
-    .from(topics)
-    .where(and(eq(topics.id, input.topicId), eq(topics.orgId, input.orgId)))
-    .limit(1);
+  const [[membership], [row]] = await db.batch([
+    segmentMembershipQuery(input),
+    db
+      .select(topicSelection)
+      .from(topics)
+      .where(and(eq(topics.id, input.topicId), eq(topics.orgId, input.orgId)))
+      .limit(1),
+  ]);
+  assertSegmentPermission(membership, "topics.read");
 
   if (!row) {
     throw new SegmentError("TOPIC_NOT_FOUND");
@@ -832,16 +889,15 @@ export async function listContactProperties(input: {
   actorUserId: string;
   orgId: string;
 }): Promise<ContactPropertyRecord[]> {
-  await requireOrganizationPermission({
-    ...input,
-    permission: "contactProperties.read",
-  });
-
-  const rows = await db
-    .select(propertySelection)
-    .from(contactProperties)
-    .where(eq(contactProperties.orgId, input.orgId))
-    .orderBy(asc(contactProperties.key), asc(contactProperties.id));
+  const [[membership], rows] = await db.batch([
+    segmentMembershipQuery(input),
+    db
+      .select(propertySelection)
+      .from(contactProperties)
+      .where(eq(contactProperties.orgId, input.orgId))
+      .orderBy(asc(contactProperties.key), asc(contactProperties.id)),
+  ]);
+  assertSegmentPermission(membership, "contactProperties.read");
 
   return rows.map(toPropertyRecord);
 }
@@ -851,25 +907,28 @@ export async function getContactProperty(input: {
   orgId: string;
   propertyId: string;
 }): Promise<ContactPropertyRecord> {
-  await requireOrganizationPermission({
-    ...input,
-    permission: "contactProperties.read",
-  });
-
   if (!UUID_PATTERN.test(input.propertyId)) {
+    await requireOrganizationPermission({
+      ...input,
+      permission: "contactProperties.read",
+    });
     throw new SegmentError("CONTACT_PROPERTY_NOT_FOUND");
   }
 
-  const [row] = await db
-    .select(propertySelection)
-    .from(contactProperties)
-    .where(
-      and(
-        eq(contactProperties.id, input.propertyId),
-        eq(contactProperties.orgId, input.orgId),
-      ),
-    )
-    .limit(1);
+  const [[membership], [row]] = await db.batch([
+    segmentMembershipQuery(input),
+    db
+      .select(propertySelection)
+      .from(contactProperties)
+      .where(
+        and(
+          eq(contactProperties.id, input.propertyId),
+          eq(contactProperties.orgId, input.orgId),
+        ),
+      )
+      .limit(1),
+  ]);
+  assertSegmentPermission(membership, "contactProperties.read");
 
   if (!row) {
     throw new SegmentError("CONTACT_PROPERTY_NOT_FOUND");
@@ -884,25 +943,28 @@ export async function updateContactProperty(input: {
   payload: unknown;
   propertyId: string;
 }): Promise<ContactPropertyRecord> {
-  await requireOrganizationPermission({
-    ...input,
-    permission: "contactProperties.manage",
-  });
-
   if (!UUID_PATTERN.test(input.propertyId)) {
+    await requireOrganizationPermission({
+      ...input,
+      permission: "contactProperties.manage",
+    });
     throw new SegmentError("CONTACT_PROPERTY_NOT_FOUND");
   }
 
-  const [existing] = await db
-    .select({ type: contactProperties.type })
-    .from(contactProperties)
-    .where(
-      and(
-        eq(contactProperties.id, input.propertyId),
-        eq(contactProperties.orgId, input.orgId),
-      ),
-    )
-    .limit(1);
+  const [[membership], [existing]] = await db.batch([
+    segmentMembershipQuery(input),
+    db
+      .select({ type: contactProperties.type })
+      .from(contactProperties)
+      .where(
+        and(
+          eq(contactProperties.id, input.propertyId),
+          eq(contactProperties.orgId, input.orgId),
+        ),
+      )
+      .limit(1),
+  ]);
+  assertSegmentPermission(membership, "contactProperties.manage");
 
   if (!existing) {
     throw new SegmentError("CONTACT_PROPERTY_NOT_FOUND");
@@ -980,16 +1042,11 @@ export async function createTopLevelContact(input: {
     ...new Map(definition.topics.map((topic) => [topic.id, topic])).values(),
   ];
 
-  await Promise.all([
-    requireSegments(
-      input.orgId,
-      uniqueSegmentRefs.map((segment) => segment.id),
-    ),
-    requireTopics(
-      input.orgId,
-      uniqueTopicRefs.map((topic) => topic.id),
-    ),
-  ]);
+  await requireSegmentsAndTopics(
+    input.orgId,
+    uniqueSegmentRefs.map((segment) => segment.id),
+    uniqueTopicRefs.map((topic) => topic.id),
+  );
 
   try {
     const contactId = crypto.randomUUID();
@@ -1043,42 +1100,47 @@ export async function listTopLevelContacts(input: {
   orgId: string;
   segmentId?: string | null;
 }): Promise<SegmentContactRecord[]> {
-  await requireOrganizationPermission({
-    ...input,
-    permission: "audiences.read",
-  });
-
   const limit =
     typeof input.limit === "number" && Number.isFinite(input.limit)
       ? Math.max(1, Math.min(Math.trunc(input.limit), 100))
       : 100;
-  let rows;
 
-  if (input.segmentId) {
-    requireId(input.segmentId);
-    rows = await db
-      .select(contactSelection)
-      .from(contacts)
-      .innerJoin(
-        contactSegments,
-        eq(contactSegments.contactId, contacts.id),
-      )
-      .where(
-        and(
-          eq(contacts.orgId, input.orgId),
-          eq(contactSegments.segmentId, input.segmentId),
-        ),
-      )
-      .orderBy(asc(contacts.email), asc(contacts.id))
-      .limit(limit);
-  } else {
-    rows = await db
-      .select(contactSelection)
-      .from(contacts)
-      .where(eq(contacts.orgId, input.orgId))
-      .orderBy(asc(contacts.email), asc(contacts.id))
-      .limit(limit);
+  if (input.segmentId && !UUID_PATTERN.test(input.segmentId)) {
+    await requireOrganizationPermission({
+      ...input,
+      permission: "audiences.read",
+    });
+    throw new SegmentError("SEGMENT_NOT_FOUND");
   }
+
+  const rowsQuery = input.segmentId
+    ? db
+        .select(contactSelection)
+        .from(contacts)
+        .innerJoin(
+          contactSegments,
+          eq(contactSegments.contactId, contacts.id),
+        )
+        .where(
+          and(
+            eq(contacts.orgId, input.orgId),
+            eq(contactSegments.segmentId, input.segmentId),
+          ),
+        )
+        .orderBy(asc(contacts.email), asc(contacts.id))
+        .limit(limit)
+    : db
+        .select(contactSelection)
+        .from(contacts)
+        .where(eq(contacts.orgId, input.orgId))
+        .orderBy(asc(contacts.email), asc(contacts.id))
+        .limit(limit);
+
+  const [[membership], rows] = await db.batch([
+    segmentMembershipQuery(input),
+    rowsQuery,
+  ]);
+  assertSegmentPermission(membership, "audiences.read");
 
   const memberships = await membershipsForContacts(
     rows.map((row) => row.id),
@@ -1095,15 +1157,94 @@ export async function getTopLevelContact(input: {
   contactId: string;
   orgId: string;
 }): Promise<SegmentContactRecord> {
-  await requireOrganizationPermission({
-    ...input,
-    permission: "audiences.read",
-  });
+  if (UUID_PATTERN.test(input.contactId)) {
+    const [[membership], [row], segmentRows, topicRows] = await db.batch([
+      segmentMembershipQuery(input),
+      db
+        .select(contactSelection)
+        .from(contacts)
+        .where(
+          and(eq(contacts.id, input.contactId), eq(contacts.orgId, input.orgId)),
+        )
+        .limit(1),
+      db
+        .select({ id: segments.id, name: segments.name })
+        .from(contactSegments)
+        .innerJoin(segments, eq(segments.id, contactSegments.segmentId))
+        .where(
+          and(
+            eq(contactSegments.contactId, input.contactId),
+            eq(segments.orgId, input.orgId),
+          ),
+        )
+        .orderBy(asc(segments.name), asc(segments.id)),
+      db
+        .select({
+          id: topics.id,
+          name: topics.name,
+          subscription: contactTopics.subscription,
+        })
+        .from(contactTopics)
+        .innerJoin(topics, eq(topics.id, contactTopics.topicId))
+        .where(
+          and(
+            eq(contactTopics.contactId, input.contactId),
+            eq(topics.orgId, input.orgId),
+          ),
+        )
+        .orderBy(asc(topics.name), asc(topics.id)),
+    ]);
+    assertSegmentPermission(membership, "audiences.read");
+    if (!row) {
+      throw new SegmentError("CONTACT_NOT_FOUND");
+    }
+    return {
+      ...row,
+      segments: segmentRows.map((entry) => ({ id: entry.id, name: entry.name })),
+      topics: topicRows.map((entry) => ({
+        id: entry.id,
+        name: entry.name,
+        subscription: entry.subscription as "opt_in" | "opt_out",
+      })),
+    };
+  }
 
-  return segmentContactRecord(
-    await resolveContactId(input.orgId, input.contactId),
-    input.orgId,
-  );
+  const email = contactEmail(input.contactId);
+  if (!email) {
+    await requireOrganizationPermission({
+      ...input,
+      permission: "audiences.read",
+    });
+    throw new SegmentError("CONTACT_NOT_FOUND");
+  }
+
+  const [[membership], [row]] = await db.batch([
+    segmentMembershipQuery(input),
+    db
+      .select(contactSelection)
+      .from(contacts)
+      .where(
+        and(
+          eq(contacts.orgId, input.orgId),
+          sql`lower(${contacts.email}) = lower(${email})`,
+        ),
+      )
+      .orderBy(
+        sql`${contacts.audienceId} is not null`,
+        asc(contacts.createdAt),
+        asc(contacts.id),
+      )
+      .limit(1),
+  ]);
+  assertSegmentPermission(membership, "audiences.read");
+  if (!row) {
+    throw new SegmentError("CONTACT_NOT_FOUND");
+  }
+  const memberships = await membershipsForContacts([row.id], input.orgId);
+  return {
+    ...row,
+    ...(memberships.get(row.id) ?? { segments: [], topics: [] }),
+  };
 }
 
 export async function updateTopLevelContact(input: {
@@ -1143,7 +1284,7 @@ export async function updateTopLevelContact(input: {
       updatedAt: now,
     };
 
-    if (definition.email !== undefined) {
+    if (definition.email !== undefined || definition.unsubscribed === false) {
       const [updatedRows] = await db.batch([
         db
           .update(contacts)
@@ -1160,7 +1301,7 @@ export async function updateTopLevelContact(input: {
             and(
               eq(contacts.id, id),
               eq(contacts.orgId, input.orgId),
-              sql`exists (select 1 from ${emailSuppressions} where ${emailSuppressions.orgId} = ${input.orgId} and ${emailSuppressions.email} = ${definition.email} and ${emailSuppressions.reason} = 'unsubscribed')`,
+              sql`exists (select 1 from ${emailSuppressions} where ${emailSuppressions.orgId} = ${input.orgId} and ${emailSuppressions.email} = ${contacts.email} and ${emailSuppressions.reason} = 'unsubscribed')`,
             ),
           ),
       ]);
@@ -1538,7 +1679,12 @@ function parseImportRows(
 
   const deduplicated = new Map<string, ImportRow>();
   for (const row of parsed) {
-    deduplicated.set(row.email, row);
+    const previous = deduplicated.get(row.email);
+    deduplicated.set(row.email, {
+      ...row,
+      // Never let a later duplicate row erase an explicit opt-out in the same file.
+      unsubscribed: (previous?.unsubscribed ?? false) || row.unsubscribed,
+    });
   }
 
   return { columnMap: mappedColumns, rows: [...deduplicated.values()] };
@@ -1585,16 +1731,11 @@ export async function createContactImport(input: {
       ...new Map(definition.topics.map((topic) => [topic.id, topic])).values(),
     ];
 
-    await Promise.all([
-      requireSegments(
-        input.orgId,
-        uniqueSegmentRefs.map((segment) => segment.id),
-      ),
-      requireTopics(
-        input.orgId,
-        uniqueTopicRefs.map((topic) => topic.id),
-      ),
-    ]);
+    await requireSegmentsAndTopics(
+      input.orgId,
+      uniqueSegmentRefs.map((segment) => segment.id),
+      uniqueTopicRefs.map((topic) => topic.id),
+    );
 
     const existingByEmail = new Map<
       string,
@@ -1751,16 +1892,15 @@ export async function listContactImports(input: {
   actorUserId: string;
   orgId: string;
 }): Promise<ContactImportRecord[]> {
-  await requireOrganizationPermission({
-    ...input,
-    permission: "audiences.read",
-  });
-
-  const rows = await db
-    .select(importSelection)
-    .from(contactImports)
-    .where(eq(contactImports.orgId, input.orgId))
-    .orderBy(asc(contactImports.createdAt), asc(contactImports.id));
+  const [[membership], rows] = await db.batch([
+    segmentMembershipQuery(input),
+    db
+      .select(importSelection)
+      .from(contactImports)
+      .where(eq(contactImports.orgId, input.orgId))
+      .orderBy(asc(contactImports.createdAt), asc(contactImports.id)),
+  ]);
+  assertSegmentPermission(membership, "audiences.read");
 
   return rows.map(toImportRecord);
 }
@@ -1770,25 +1910,28 @@ export async function getContactImport(input: {
   importId: string;
   orgId: string;
 }): Promise<ContactImportRecord> {
-  await requireOrganizationPermission({
-    ...input,
-    permission: "audiences.read",
-  });
-
   if (!UUID_PATTERN.test(input.importId)) {
+    await requireOrganizationPermission({
+      ...input,
+      permission: "audiences.read",
+    });
     throw new SegmentError("CONTACT_IMPORT_NOT_FOUND");
   }
 
-  const [row] = await db
-    .select(importSelection)
-    .from(contactImports)
-    .where(
-      and(
-        eq(contactImports.id, input.importId),
-        eq(contactImports.orgId, input.orgId),
-      ),
-    )
-    .limit(1);
+  const [[membership], [row]] = await db.batch([
+    segmentMembershipQuery(input),
+    db
+      .select(importSelection)
+      .from(contactImports)
+      .where(
+        and(
+          eq(contactImports.id, input.importId),
+          eq(contactImports.orgId, input.orgId),
+        ),
+      )
+      .limit(1),
+  ]);
+  assertSegmentPermission(membership, "audiences.read");
 
   if (!row) {
     throw new SegmentError("CONTACT_IMPORT_NOT_FOUND");
