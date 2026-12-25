@@ -46,7 +46,7 @@ export default async function SharedEmailPage({ params }: Props) {
           </>
         ) : (
           <>
-            <h1>{email.subject}</h1>
+            <h1>{email.subject.trim() || "(no subject)"}</h1>
             <dl className="shared-email-meta">
               <div><dt>From</dt><dd>{email.from}</dd></div>
               <div><dt>To</dt><dd>{email.to.join(", ")}</dd></div>

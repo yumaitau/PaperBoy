@@ -10,6 +10,7 @@ import {
 function noStore(response: Response): Response {
   const headers = new Headers(response.headers);
   headers.set("Cache-Control", "no-store");
+  headers.set("X-Content-Type-Options", "nosniff");
 
   return new Response(response.body, {
     headers,
@@ -41,7 +42,13 @@ async function handleMcpRequest(request: Request) {
           message: "Cross-origin MCP requests are not allowed.",
         },
       },
-      { headers: { "Cache-Control": "no-store" }, status: 403 },
+      {
+        headers: {
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+        },
+        status: 403,
+      },
     );
   }
 

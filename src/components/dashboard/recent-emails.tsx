@@ -43,7 +43,7 @@ export function RecentEmails({ emails, now }: { emails: DashboardEmail[]; now: D
             <li key={email.id}>
               <Mail aria-hidden="true" className="recent-email-icon" strokeWidth={1.6} />
               <span className="recent-email-copy">
-                <strong>{email.subject}</strong>
+                <strong>{email.subject.trim() || "(no subject)"}</strong>
                 <small>to: {email.recipient}</small>
               </span>
               <Badge variant={email.status}>{statusLabel(email.status)}</Badge>

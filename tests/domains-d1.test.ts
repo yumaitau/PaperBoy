@@ -158,3 +158,42 @@ test("verification that races a key-set change writes nothing", async () => {
   expect(row.status).toBe("pending");
   expect(row.lastCheckedAt).toBeNull();
 });
+
+test("domain and DKIM operations enforce membership and permissions before validation or ID lookup", async () => {
+  const { AuthorizationError } = await import("../src/lib/authorization");
+  const { getDomain } = await import("../src/lib/domains");
+  const { memberId, orgId } = await seed();
+  const outsiderId = crypto.randomUUID();
+  const missingDomainId = crypto.randomUUID();
+
+  // createDomain checks role/membership before domain validation.
+  await expect(
+    createDomain({ actorUserId: memberId, name: "not a domain!!", orgId }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  await expect(
+    createDomain({ actorUserId: outsiderId, name: "not a domain!!", orgId }),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+
+  // getDomain / verifyDomain / deleteDomain / DKIM check role/membership before ID lookup.
+  await expect(
+    getDomain({ actorUserId: outsiderId, domainId: missingDomainId, orgId }),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+  await expect(
+    verifyDomain({ actorUserId: memberId, domainId: missingDomainId, orgId }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  await expect(
+    deleteDomain({ actorUserId: memberId, domainId: missingDomainId, orgId }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  await expect(
+    deleteDomain({ actorUserId: outsiderId, domainId: missingDomainId, orgId }),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+  await expect(
+    setupDomainDkim({ actorUserId: memberId, domainId: missingDomainId, orgId }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  await expect(
+    rotateDomainDkim({ actorUserId: outsiderId, domainId: missingDomainId, orgId }),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+  await expect(
+    finalizeDomainDkimRotation({ actorUserId: memberId, domainId: missingDomainId, orgId }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+});

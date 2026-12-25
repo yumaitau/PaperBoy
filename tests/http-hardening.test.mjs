@@ -141,7 +141,7 @@ test("contact import endpoint maps oversized JSON and multipart uploads to 413 c
   assert.equal(called, false);
 });
 
-test("click-tracking redirects set Cache-Control: no-store", async () => {
+test("click-tracking redirects set Cache-Control: no-store and Referrer-Policy: no-referrer", async () => {
   const response = await handleClickTrackingRedirectRequest(
     {
       messageId: "11111111-1111-4111-8111-111111111111",
@@ -153,6 +153,20 @@ test("click-tracking redirects set Cache-Control: no-store", async () => {
   assert.equal(response.status, 302);
   assert.equal(response.headers.get("location"), "https://example.com/article");
   assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+
+  const fallback = await handleClickTrackingRedirectRequest(
+    {
+      messageId: "11111111-1111-4111-8111-111111111111",
+      signature: "sig",
+      targetUrl: "javascript:alert(1)",
+    },
+    { record: async () => true },
+  );
+  assert.equal(fallback.status, 404);
+  assert.equal(fallback.headers.get("cache-control"), "no-store");
+  assert.equal(fallback.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(fallback.headers.get("content-type"), "text/plain; charset=utf-8");
 });
 
 test("email batch catches top-level queueBatch errors into structured HTTP responses", async () => {

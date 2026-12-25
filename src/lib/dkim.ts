@@ -59,25 +59,34 @@ async function requireDkimRole(input: {
   domainId: string;
   orgId: string;
 }): Promise<OrgRole> {
-  const [access] = await db
+  const [membership] = await db
     .select({ role: orgMembers.role })
-    .from(domains)
-    .innerJoin(
-      orgMembers,
+    .from(orgMembers)
+    .where(
       and(
-        eq(orgMembers.orgId, domains.orgId),
+        eq(orgMembers.orgId, input.orgId),
         eq(orgMembers.userId, input.actorUserId),
       ),
     )
+    .limit(1);
+
+  if (!membership || !isOrgRole(membership.role)) {
+    throw new DomainError("MEMBERSHIP_REQUIRED");
+  }
+
+  requirePermission(membership.role, "domains.manageDkim");
+
+  const [domain] = await db
+    .select({ id: domains.id })
+    .from(domains)
     .where(and(eq(domains.id, input.domainId), eq(domains.orgId, input.orgId)))
     .limit(1);
 
-  if (!access || !isOrgRole(access.role)) {
+  if (!domain) {
     throw new DomainError("DOMAIN_NOT_FOUND");
   }
 
-  requirePermission(access.role, "domains.manageDkim");
-  return access.role;
+  return membership.role;
 }
 
 /** SQL predicate: the domain still exists in this org. */

@@ -323,6 +323,30 @@ function sameScopes(
   );
 }
 
+async function requireApiKeyRole(input: {
+  actorUserId: string;
+  orgId: string;
+  permission: OrgPermission;
+}): Promise<OrgRole> {
+  const [membership] = await db
+    .select({ role: orgMembers.role })
+    .from(orgMembers)
+    .where(
+      and(
+        eq(orgMembers.orgId, input.orgId),
+        eq(orgMembers.userId, input.actorUserId),
+      ),
+    )
+    .limit(1);
+
+  if (!membership || !isOrgRole(membership.role)) {
+    throw new ApiKeyError("MEMBERSHIP_REQUIRED");
+  }
+
+  requirePermission(membership.role, input.permission);
+  return membership.role;
+}
+
 export async function createApiKey(input: {
   actorUserId: string;
   callingKey?: CallingApiKey;
@@ -332,6 +356,12 @@ export async function createApiKey(input: {
   orgId: string;
   scopes?: unknown;
 }) {
+  const actorRole = await requireApiKeyRole({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+    permission: "apiKeys.create",
+  });
+
   const name = normalizeKeyName(input.name);
   const environment = input.environment;
 
@@ -349,28 +379,11 @@ export async function createApiKey(input: {
   }
 
   const expiresAt = normalizeExpiresAt(input.expiresAt, new Date());
-  const generated = generateApiKey(environment);
-
-  const [membership] = await db
-    .select({ role: orgMembers.role })
-    .from(orgMembers)
-    .where(
-      and(
-        eq(orgMembers.orgId, input.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
-    .limit(1);
-
-  if (!membership || !isOrgRole(membership.role)) {
-    throw new ApiKeyError("MEMBERSHIP_REQUIRED");
-  }
-
-  requirePermission(membership.role, "apiKeys.create");
   const scopes = boundByCallingKey(
-    normalizeScopes(input.scopes, membership.role),
+    normalizeScopes(input.scopes, actorRole),
     input.callingKey,
   );
+  const generated = generateApiKey(environment);
 
   const id = crypto.randomUUID();
   // The key and its "created" audit row commit together.
@@ -515,24 +528,16 @@ export async function listApiKeyAuditEvents(input: {
   limit?: number;
   orgId: string;
 }) {
-  const [membership] = await db
-    .select({ role: orgMembers.role })
-    .from(orgMembers)
-    .where(
-      and(
-        eq(orgMembers.orgId, input.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
-    .limit(1);
+  await requireApiKeyRole({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+    permission: "apiKeys.read",
+  });
 
-  if (!membership || !isOrgRole(membership.role)) {
-    throw new ApiKeyError("MEMBERSHIP_REQUIRED");
-  }
-
-  requirePermission(membership.role, "apiKeys.read");
-
-  const limit = Math.min(Math.max(input.limit ?? 100, 1), 200);
+  const limit =
+    typeof input.limit === "number" && Number.isSafeInteger(input.limit)
+      ? Math.min(Math.max(input.limit, 1), 200)
+      : 100;
 
   return db
     .select({
@@ -576,6 +581,12 @@ export async function updateApiKey(input: {
 
 /** One optimistic attempt; null means a concurrent change won and we must re-read. */
 async function tryUpdateApiKey(input: Parameters<typeof updateApiKey>[0]) {
+  const actorRole = await requireApiKeyRole({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+    permission: "apiKeys.update",
+  });
+
   const [key] = await db
     .select({
       createdByUserId: apiKeys.createdByUserId,
@@ -587,29 +598,18 @@ async function tryUpdateApiKey(input: Parameters<typeof updateApiKey>[0]) {
       scopes: apiKeys.scopes,
     })
     .from(apiKeys)
-    .where(and(eq(apiKeys.id, input.apiKeyId), isNull(apiKeys.deletedAt)))
-    .limit(1);
-
-  if (!key || key.orgId !== input.orgId) {
-    throw new ApiKeyError("KEY_NOT_FOUND");
-  }
-
-  const [membership] = await db
-    .select({ role: orgMembers.role })
-    .from(orgMembers)
     .where(
       and(
-        eq(orgMembers.orgId, key.orgId),
-        eq(orgMembers.userId, input.actorUserId),
+        eq(apiKeys.id, input.apiKeyId),
+        eq(apiKeys.orgId, input.orgId),
+        isNull(apiKeys.deletedAt),
       ),
     )
     .limit(1);
 
-  if (!membership || !isOrgRole(membership.role)) {
-    throw new ApiKeyError("MEMBERSHIP_REQUIRED");
+  if (!key) {
+    throw new ApiKeyError("KEY_NOT_FOUND");
   }
-
-  requirePermission(membership.role, "apiKeys.update");
 
   const patch: { name?: string; scopes?: OrgPermission[] | null } = {};
 
@@ -629,7 +629,7 @@ async function tryUpdateApiKey(input: Parameters<typeof updateApiKey>[0]) {
 
   if (input.scopes !== undefined) {
     const scopes = boundByCallingKey(
-      normalizeScopes(input.scopes, membership.role),
+      normalizeScopes(input.scopes, actorRole),
       input.callingKey,
     );
     // A key runs with its creator's role, so an editor may only rescope keys
@@ -645,7 +645,6 @@ async function tryUpdateApiKey(input: Parameters<typeof updateApiKey>[0]) {
           ),
         )
         .limit(1);
-      const actorRole = membership.role;
       if (creator && isOrgRole(creator.role)) {
         const creatorRole = creator.role;
         if (
@@ -728,6 +727,15 @@ export async function revokeApiKey(input: {
   callingKey?: CallingApiKey;
   orgId?: string;
 }) {
+  let actorRole: OrgRole | null = null;
+  if (input.orgId) {
+    actorRole = await requireApiKeyRole({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "apiKeys.revoke",
+    });
+  }
+
   const [key] = await db
     .select({
       createdByUserId: apiKeys.createdByUserId,
@@ -739,10 +747,16 @@ export async function revokeApiKey(input: {
       scopes: apiKeys.scopes,
     })
     .from(apiKeys)
-    .where(and(eq(apiKeys.id, input.apiKeyId), isNull(apiKeys.deletedAt)))
+    .where(
+      and(
+        eq(apiKeys.id, input.apiKeyId),
+        ...(input.orgId ? [eq(apiKeys.orgId, input.orgId)] : []),
+        isNull(apiKeys.deletedAt),
+      ),
+    )
     .limit(1);
 
-  if (!key || (input.orgId && key.orgId !== input.orgId)) {
+  if (!key) {
     throw new ApiKeyError("KEY_NOT_FOUND");
   }
 
@@ -750,22 +764,13 @@ export async function revokeApiKey(input: {
     throw new ApiKeyError("KEY_NOT_FOUND");
   }
 
-  const [membership] = await db
-    .select({ role: orgMembers.role })
-    .from(orgMembers)
-    .where(
-      and(
-        eq(orgMembers.orgId, key.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
-    .limit(1);
-
-  if (!membership || !isOrgRole(membership.role)) {
-    throw new ApiKeyError("MEMBERSHIP_REQUIRED");
+  if (!actorRole) {
+    actorRole = await requireApiKeyRole({
+      actorUserId: input.actorUserId,
+      orgId: key.orgId,
+      permission: "apiKeys.revoke",
+    });
   }
-
-  requirePermission(membership.role, "apiKeys.revoke");
 
   if (key.createdByUserId && key.createdByUserId !== input.actorUserId) {
     const [creator] = await db
@@ -781,7 +786,7 @@ export async function revokeApiKey(input: {
     if (
       creator &&
       isOrgRole(creator.role) &&
-      !canManageKeysOf(membership.role, creator.role)
+      !canManageKeysOf(actorRole, creator.role)
     ) {
       throw new AuthorizationError("apiKeys.revoke");
     }
@@ -790,7 +795,9 @@ export async function revokeApiKey(input: {
   // Re-revoking an already revoked key is a no-op and is not logged: the audit
   // row and the update are both guarded on the key still being live.
   const live = sql`exists (select 1 from ${apiKeys}
-    where ${apiKeys.id} = ${input.apiKeyId} and ${apiKeys.revokedAt} is null)`;
+    where ${apiKeys.id} = ${input.apiKeyId}
+      and ${apiKeys.revokedAt} is null
+      and ${apiKeys.deletedAt} is null)`;
   await db.batch([
     apiKeyAuditStatement(
       apiKeyAuditRow({
@@ -805,7 +812,13 @@ export async function revokeApiKey(input: {
     db
       .update(apiKeys)
       .set({ revokedAt: new Date() })
-      .where(and(eq(apiKeys.id, input.apiKeyId), isNull(apiKeys.revokedAt))),
+      .where(
+        and(
+          eq(apiKeys.id, input.apiKeyId),
+          isNull(apiKeys.revokedAt),
+          isNull(apiKeys.deletedAt),
+        ),
+      ),
   ]);
 }
 

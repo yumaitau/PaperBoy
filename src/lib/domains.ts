@@ -139,6 +139,12 @@ async function getDomainAccess(input: {
   orgId: string;
   permission: OrgPermission;
 }): Promise<DomainAccess> {
+  const role = await requireOrganizationRole({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+    permission: input.permission,
+  });
+
   const [row] = await db
     .select({
       clickTrackingEnabled: domains.clickTrackingEnabled,
@@ -148,34 +154,24 @@ async function getDomainAccess(input: {
       id: domains.id,
       lastCheckedAt: domains.lastCheckedAt,
       name: domains.name,
-      role: orgMembers.role,
       status: domains.status,
       updatedAt: domains.updatedAt,
       verificationToken: domains.verificationToken,
       verifiedAt: domains.verifiedAt,
     })
     .from(domains)
-    .innerJoin(
-      orgMembers,
-      and(
-        eq(orgMembers.orgId, domains.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
     .where(and(eq(domains.id, input.domainId), eq(domains.orgId, input.orgId)))
     .limit(1);
 
-  if (!row || !isOrgRole(row.role)) {
+  if (!row) {
     throw new DomainError("DOMAIN_NOT_FOUND");
   }
-
-  requirePermission(row.role, input.permission);
 
   const keys = await dkimKeysByDomainIds([row.id]);
 
   return {
     ...normalizeDomainRow(row, keys.get(row.id) ?? []),
-    role: row.role,
+    role,
   };
 }
 
@@ -243,17 +239,18 @@ export async function createDomain(input: {
   name: unknown;
   orgId: string;
 }): Promise<SendingDomainRecord> {
+  await requireOrganizationRole({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+    permission: "domains.create",
+  });
+
   const name = normalizeSendingDomain(input.name);
 
   if (!name) {
     throw new DomainError("INVALID_DOMAIN");
   }
 
-  await requireOrganizationRole({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "domains.create",
-  });
   const domainId = randomUUID();
   const preparedKey = await prepareEncryptedDkimKey({ domainId });
 
@@ -391,26 +388,22 @@ export async function verifyDomain(input: {
   });
   const checkedAt = new Date();
   const status: DomainStatus = verified ? "verified" : "pending";
+  await requireOrganizationRole({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+    permission: "domains.verify",
+  });
   const [current] = await db
-    .select({ role: orgMembers.role, verifiedAt: domains.verifiedAt })
+    .select({ verifiedAt: domains.verifiedAt })
     .from(domains)
-    .innerJoin(
-      orgMembers,
-      and(
-        eq(orgMembers.orgId, domains.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
     .where(
       and(eq(domains.id, input.domainId), eq(domains.orgId, input.orgId)),
     )
     .limit(1);
 
-  if (!current || !isOrgRole(current.role)) {
+  if (!current) {
     throw new DomainError("DOMAIN_NOT_FOUND");
   }
-
-  requirePermission(current.role, "domains.verify");
 
   // The DNS checks ran against `currentKeys`. Every write is guarded on the
   // domain's non-retired key set still being exactly that set (same IDs and
@@ -589,26 +582,11 @@ export async function deleteDomain(input: {
   domainId: string;
   orgId: string;
 }): Promise<void> {
-  const [access] = await db
-    .select({ role: orgMembers.role })
-    .from(domains)
-    .innerJoin(
-      orgMembers,
-      and(
-        eq(orgMembers.orgId, domains.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
-    .where(
-      and(eq(domains.id, input.domainId), eq(domains.orgId, input.orgId)),
-    )
-    .limit(1);
-
-  if (!access || !isOrgRole(access.role)) {
-    throw new DomainError("DOMAIN_NOT_FOUND");
-  }
-
-  requirePermission(access.role, "domains.delete");
+  await requireOrganizationRole({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+    permission: "domains.delete",
+  });
 
   const [deleted] = await db
     .delete(domains)

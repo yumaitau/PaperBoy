@@ -125,6 +125,7 @@ async function smtpLoopback() {
   const sockets = new Set();
   const server = createServer((socket) => {
     sockets.add(socket);
+    socket.on("error", () => {});
     socket.on("close", () => sockets.delete(socket));
     let buffered = "";
     let recipients = [];

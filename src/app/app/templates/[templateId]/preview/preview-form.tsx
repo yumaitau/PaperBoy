@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useMemo } from "react";
 import { templateBrowserPreviewDocument } from "@/lib/template-browser-preview";
 import type { TemplatePreviewState } from "@/lib/template-preview-state";
 
@@ -19,6 +19,10 @@ export function TemplatePreviewForm({
   initialState,
 }: TemplatePreviewFormProps) {
   const [state, formAction, pending] = useActionState(action, initialState);
+  const previewDocument = useMemo(
+    () => (state.html !== null ? templateBrowserPreviewDocument(state.html) : null),
+    [state.html],
+  );
 
   return (
     <>
@@ -70,13 +74,13 @@ export function TemplatePreviewForm({
         <h3>Subject</h3>
         <pre>{state.subject}</pre>
 
-        {state.html !== null ? (
+        {state.html !== null && previewDocument !== null ? (
           <>
             <h3>HTML</h3>
             <iframe
               referrerPolicy="no-referrer"
               sandbox=""
-              srcDoc={templateBrowserPreviewDocument(state.html)}
+              srcDoc={previewDocument}
               title="Rendered email HTML preview"
             />
             <details>

@@ -11,7 +11,11 @@ export async function handleClickTrackingRedirectRequest(
   },
 ): Promise<Response> {
   const fallback = new Response("That tracking link is no longer valid.", {
-    headers: { "Cache-Control": "no-store" },
+    headers: {
+      "Cache-Control": "no-store",
+      "Content-Type": "text/plain; charset=utf-8",
+      "X-Content-Type-Options": "nosniff",
+    },
     status: 404,
   });
   if (!input.targetUrl || !isTrackableUrl(input.targetUrl)) return fallback;
@@ -31,6 +35,7 @@ export async function handleClickTrackingRedirectRequest(
     headers: {
       "Cache-Control": "no-store",
       Location: input.targetUrl,
+      "Referrer-Policy": "no-referrer",
     },
     status: 302,
   });

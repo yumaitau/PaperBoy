@@ -170,3 +170,52 @@ test("legacy soft-deleted API keys are rejected everywhere and admins cannot del
   ).rejects.toThrow();
   await deleteApiKey({ actorUserId: ownerId, apiKeyId: ownerKey.id, orgId });
 });
+
+test("API key operations enforce membership and permissions before validation or ID lookup and guard NaN limits", async () => {
+  const { db } = local;
+  const { AuthorizationError } = await import("../src/lib/authorization");
+  const { updateApiKey } = await import("../src/lib/api-keys");
+  const orgId = crypto.randomUUID();
+  const adminId = crypto.randomUUID();
+  const memberId = crypto.randomUUID();
+  const outsiderId = crypto.randomUUID();
+  await db.insert(orgs).values({ id: orgId, name: "Key auth ordering" });
+  await db.insert(users).values([adminId, memberId, outsiderId].map((id) => ({
+    email: `${id}@example.com`, id, name: "Auth tester",
+  })));
+  await db.insert(orgMembers).values([
+    { orgId, role: "admin", userId: adminId },
+    { orgId, role: "member", userId: memberId },
+  ]);
+
+  // Auth runs before input validation on createApiKey.
+  await expect(
+    createApiKey({ actorUserId: memberId, environment: "invalid", name: "", orgId }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  await expect(
+    createApiKey({ actorUserId: outsiderId, environment: "invalid", name: "", orgId }),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+
+  // Auth runs before key-ID lookup on updateApiKey and revokeApiKey (no existence oracle).
+  const missingKeyId = crypto.randomUUID();
+  await expect(
+    updateApiKey({ actorUserId: memberId, apiKeyId: missingKeyId, name: "New", orgId }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  await expect(
+    updateApiKey({ actorUserId: outsiderId, apiKeyId: missingKeyId, name: "New", orgId }),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+  await expect(
+    revokeApiKey({ actorUserId: memberId, apiKeyId: missingKeyId, orgId }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  await expect(
+    revokeApiKey({ actorUserId: outsiderId, apiKeyId: missingKeyId, orgId }),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+
+  // NaN limit falls back safely instead of failing SQLite LIMIT.
+  const auditEvents = await listApiKeyAuditEvents({
+    actorUserId: adminId,
+    limit: Number.NaN,
+    orgId,
+  });
+  expect(auditEvents).toEqual([]);
+});
