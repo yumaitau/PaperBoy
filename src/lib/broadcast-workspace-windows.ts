@@ -92,7 +92,7 @@ export function defaultBroadcastWindowLayout(
         y: pad + stackHeight + gap,
       },
       preview: {
-        height: availableHeight - stackHeight * 2 - gap * 2,
+        height: Math.max(200, availableHeight - stackHeight * 2 - gap * 2),
         width: availableWidth,
         x: pad,
         y: pad + (stackHeight + gap) * 2,
@@ -122,7 +122,7 @@ export function defaultBroadcastWindowLayout(
       y: pad,
     },
     preview: {
-      height: availableHeight - sourceHeight - gap,
+      height: Math.max(180, availableHeight - sourceHeight - gap),
       width: restWidth,
       x: pad + envelopeWidth + gap,
       y: pad + sourceHeight + gap,

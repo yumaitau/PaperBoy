@@ -27,7 +27,7 @@ export function MobileDashboardNavigation({ children }: { children: ReactNode })
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetTrigger asChild>
           <Button aria-label="Open navigation" size="icon" variant="ghost-paper">
-            <Menu strokeWidth={1.6} />
+            <Menu aria-hidden="true" strokeWidth={1.6} />
           </Button>
         </SheetTrigger>
         <SheetContent

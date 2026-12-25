@@ -50,4 +50,13 @@ test("the stdio service graph loads outside the Next.js compiler", async () => {
   assert.equal(typeof events.paperBoyMcpEventServices.list, "function");
   assert.equal(typeof automations.paperBoyMcpAutomationServices.list, "function");
   assert.equal(typeof logs.paperBoyMcpLogServices.list, "function");
+
+  const { readFile } = await import("node:fs/promises");
+  const stdioEntry = await readFile(
+    new URL("../src/mcp/stdio.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(stdioEntry, /PAPERBOY_LOCAL_DATABASE_PATH/);
+  assert.match(stdioEntry, /openLocalDatabase\(databasePath\)/);
+  assert.match(stdioEntry, /setDatabase\(local\.db\)/);
 });

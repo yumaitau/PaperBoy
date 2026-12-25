@@ -70,8 +70,13 @@ function literal(value: unknown, kind: ColumnInfo["kind"]): string {
     }
     case "boolean":
       return value ? "1" : "0";
-    case "integer":
-      return String(Number(value));
+    case "integer": {
+      const numeric = Number(value);
+      if (!Number.isFinite(numeric) || !Number.isInteger(numeric)) {
+        throw new Error(`Bad integer: ${String(value)}`);
+      }
+      return String(numeric);
+    }
     case "json":
       return quote(JSON.stringify(value));
     default:
@@ -82,6 +87,17 @@ function literal(value: unknown, kind: ColumnInfo["kind"]): string {
 /** D1 rejects SQL statements over 100 KB; stay well under it. */
 const MAX_STATEMENT_BYTES = 90_000;
 const CHUNK_CHARS = 20_000;
+
+function surrogateSafeEnd(text: string, start: number, maxLength: number): number {
+  let end = Math.min(text.length, start + maxLength);
+  if (end < text.length) {
+    const code = text.charCodeAt(end - 1);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      end -= 1;
+    }
+  }
+  return end;
+}
 
 /**
  * Rows too large for one statement: insert with oversized text columns set to
@@ -100,17 +116,20 @@ function splitLargeRow(
     const value = row[column.name];
     const text = column.kind === "json" && value != null ? JSON.stringify(value) : value;
     if (typeof text === "string" && text.length > CHUNK_CHARS) {
-      pending.push({ column: column.name, rest: text.slice(CHUNK_CHARS) });
-      return quote(text.slice(0, CHUNK_CHARS));
+      const end = surrogateSafeEnd(text, 0, CHUNK_CHARS);
+      pending.push({ column: column.name, rest: text.slice(end) });
+      return quote(text.slice(0, end));
     }
     return literal(value, column.kind);
   });
   const names = columns.map((column) => `"${column.name}"`).join(", ");
   const out = [`INSERT INTO "${table}" (${names}) VALUES (${values.join(", ")});`];
   for (const { column, rest } of pending) {
-    for (let offset = 0; offset < rest.length; offset += CHUNK_CHARS) {
-      const chunk = rest.slice(offset, offset + CHUNK_CHARS);
+    for (let offset = 0; offset < rest.length; ) {
+      const end = surrogateSafeEnd(rest, offset, CHUNK_CHARS);
+      const chunk = rest.slice(offset, end);
       out.push(`UPDATE "${table}" SET "${column}" = "${column}" || ${quote(chunk)} WHERE "id" = ${quote(id)};`);
+      offset = end;
     }
   }
   for (const statement of out) {

@@ -8,7 +8,7 @@
  * Usage: cf-vault bun scripts/r2-upload-dir.ts <bucket> <local-dir>
  */
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 const [bucket, root] = process.argv.slice(2);
@@ -22,8 +22,10 @@ if (!bucket || !root || !token || !account) {
 function* walk(directory: string): Generator<string> {
   for (const entry of readdirSync(directory)) {
     const path = join(directory, entry);
-    if (statSync(path).isDirectory()) yield* walk(path);
-    else yield path;
+    const info = lstatSync(path);
+    if (info.isSymbolicLink()) continue;
+    if (info.isDirectory()) yield* walk(path);
+    else if (info.isFile()) yield path;
   }
 }
 
@@ -33,7 +35,7 @@ for (const path of walk(root)) {
   const key = relative(root, path).split("\\").join("/");
   const body = readFileSync(path);
   const md5 = createHash("md5").update(body).digest("hex");
-  const url = `https://api.cloudflare.com/client/v4/accounts/${account}/r2/buckets/${bucket}/objects/${key
+  const url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(account)}/r2/buckets/${encodeURIComponent(bucket)}/objects/${key
     .split("/")
     .map(encodeURIComponent)
     .join("/")}`;

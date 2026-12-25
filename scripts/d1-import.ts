@@ -20,7 +20,7 @@ if (!databaseId || !file || !token || !account) {
   process.exit(64);
 }
 
-const endpoint = `https://api.cloudflare.com/client/v4/accounts/${account}/d1/database/${databaseId}/import`;
+const endpoint = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(account)}/d1/database/${encodeURIComponent(databaseId)}/import`;
 
 async function call(body: Record<string, unknown>) {
   const response = await fetch(endpoint, {

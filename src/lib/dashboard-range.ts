@@ -220,5 +220,9 @@ export function dashboardRangeLabel(input: {
     return `${startParts.day}–${endParts.day} ${endParts.month} ${endParts.year}`;
   }
 
+  if (startParts.year !== endParts.year) {
+    return `${startParts.day} ${startParts.month} ${startParts.year} – ${endParts.day} ${endParts.month} ${endParts.year}`;
+  }
+
   return `${startParts.day} ${startParts.month} – ${endParts.day} ${endParts.month} ${endParts.year}`;
 }

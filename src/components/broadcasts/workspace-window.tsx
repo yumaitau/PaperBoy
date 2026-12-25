@@ -1,6 +1,11 @@
 "use client";
 
-import { useRef, type PointerEvent, type ReactNode } from "react";
+import {
+  useRef,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+} from "react";
 import {
   moveWindowRect,
   resizeWindowRect,
@@ -52,7 +57,11 @@ export function WorkspaceWindow({
   ) {
     if (event.button !== 0) return;
     event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Synthetic events or unsupported pointers do not allow capture.
+    }
     drag.current = {
       edge,
       pointerId: event.pointerId,
@@ -88,6 +97,37 @@ export function WorkspaceWindow({
     drag.current = null;
   }
 
+  function resizeFromKeyboard(
+    edge: ResizeEdge,
+    event: KeyboardEvent<HTMLButtonElement>,
+  ) {
+    const step = event.shiftKey ? 48 : 16;
+    let deltaX = 0;
+    let deltaY = 0;
+    if (event.key === "ArrowRight") deltaX = step;
+    else if (event.key === "ArrowLeft") deltaX = -step;
+    else if (event.key === "ArrowDown") deltaY = step;
+    else if (event.key === "ArrowUp") deltaY = -step;
+    else return;
+
+    if (edge === "e" && deltaX === 0) return;
+    if (edge === "s" && deltaY === 0) return;
+
+    event.preventDefault();
+    onFocus();
+    onChange(
+      resizeWindowRect(
+        rect,
+        edge,
+        deltaX,
+        deltaY,
+        bounds,
+        minWidth,
+        minHeight,
+      ),
+    );
+  }
+
   return (
     <section
       aria-label={label}
@@ -104,7 +144,12 @@ export function WorkspaceWindow({
       <header
         className="broadcast-window-title"
         onPointerDown={(event) => {
-          if ((event.target as HTMLElement).closest("button")) return;
+          if (
+            event.target instanceof Element &&
+            event.target.closest("button, a")
+          ) {
+            return;
+          }
           start("move", event);
         }}
         onPointerMove={move}
@@ -121,6 +166,7 @@ export function WorkspaceWindow({
       <button
         aria-label={`Resize ${label} from the right edge`}
         className="broadcast-window-resize broadcast-window-resize-e"
+        onKeyDown={(event) => resizeFromKeyboard("e", event)}
         onPointerCancel={stop}
         onPointerDown={(event) => start("e", event)}
         onPointerMove={move}
@@ -130,6 +176,7 @@ export function WorkspaceWindow({
       <button
         aria-label={`Resize ${label} from the bottom edge`}
         className="broadcast-window-resize broadcast-window-resize-s"
+        onKeyDown={(event) => resizeFromKeyboard("s", event)}
         onPointerCancel={stop}
         onPointerDown={(event) => start("s", event)}
         onPointerMove={move}
@@ -139,6 +186,7 @@ export function WorkspaceWindow({
       <button
         aria-label={`Resize ${label} from the corner`}
         className="broadcast-window-resize broadcast-window-resize-se"
+        onKeyDown={(event) => resizeFromKeyboard("se", event)}
         onPointerCancel={stop}
         onPointerDown={(event) => start("se", event)}
         onPointerMove={move}

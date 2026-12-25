@@ -56,6 +56,16 @@ const INITIAL_TEST_STATE: BroadcastTestSendState = {
   queuedId: null,
 };
 
+const EDIT_ERROR_MESSAGES: Record<string, string> = {
+  "audience-empty": "Choose an audience with at least one active subscribed contact.",
+  "audience-not-found": "That audience is no longer available.",
+  forbidden: "Your role does not allow editing this broadcast.",
+  "invalid-schedule": "Type one unambiguous future date and time.",
+  "invalid-transition": "This broadcast can no longer be edited.",
+  "not-found": "That broadcast is no longer available.",
+  validation: "Check the sender address, subject, HTML body, and schedule.",
+};
+
 export function BroadcastPreviewWorkspace({
   audienceName,
   audiences,
@@ -281,9 +291,8 @@ export function BroadcastPreviewWorkspace({
 
               {error ? (
                 <p className="form-error broadcast-edit-message" role="alert">
-                  {error === "invalid-schedule"
-                    ? "Type one unambiguous future date and time."
-                    : "Broadcast changes could not be saved."}
+                  {EDIT_ERROR_MESSAGES[error] ??
+                    "Broadcast changes could not be saved."}
                 </p>
               ) : null}
               {success === "updated" ? (

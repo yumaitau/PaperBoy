@@ -127,7 +127,7 @@ function parseOperations(
 
     const inlineDescription = rawLine.match(/^      description: (.+)$/);
     if (inlineDescription) {
-      collecting.description = inlineDescription[1];
+      descriptionLines = [inlineDescription[1].trim()];
     }
   }
 

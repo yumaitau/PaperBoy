@@ -41,22 +41,24 @@ export default async function BroadcastPreviewPage({
     }
     throw error;
   }
-  const audience = broadcast.sourceAudienceId
-    ? await getAudience({
-        actorUserId: session.user.id,
-        audienceId: broadcast.sourceAudienceId,
-        orgId: organization.id,
-      }).catch(() => null)
-    : null;
   const canControl = can(organization.role, "broadcasts.control");
   const canEdit = canControl && broadcast.status === "scheduled";
   const canSend = can(organization.role, "messages.send");
-  const audiences = canEdit
-    ? await listAudiences({
-        actorUserId: session.user.id,
-        orgId: organization.id,
-      })
-    : [];
+  const [audience, audiences] = await Promise.all([
+    broadcast.sourceAudienceId
+      ? getAudience({
+          actorUserId: session.user.id,
+          audienceId: broadcast.sourceAudienceId,
+          orgId: organization.id,
+        }).catch(() => null)
+      : null,
+    canEdit
+      ? listAudiences({
+          actorUserId: session.user.id,
+          orgId: organization.id,
+        })
+      : [],
+  ]);
   const eventDate = broadcast.scheduledFor ?? broadcast.createdAt;
   const scheduledLabel = `${broadcast.scheduledFor ? "on " : "since "}${formatDateTime(
     eventDate,
@@ -95,7 +97,10 @@ export default async function BroadcastPreviewPage({
       text={broadcast.templateText ?? ""}
       timeZone={session.user.timezone}
       userEmail={session.user.email}
-      userInitial={(session.user.name || session.user.email).trim().charAt(0).toUpperCase()}
+      userInitial={
+        Array.from((session.user.name || session.user.email).trim())[0]?.toUpperCase() ||
+        "P"
+      }
     />
   );
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { templateBrowserPreviewDocument } from "@/lib/template-browser-preview";
 import type { VisualEmailContent } from "./visual-email-editor";
 
@@ -37,6 +37,11 @@ export function TemplateHtmlEditor({
   // Re-parsing exported email HTML nests its wrapper tables, so reuse the
   // editor document while the HTML is still exactly what the editor produced.
   const lastVisual = useRef<{ html: string; json: VisualEmailContent } | null>(null);
+
+  const previewDocument = useMemo(
+    () => templateBrowserPreviewDocument(html, { showEmptyState: true }),
+    [html],
+  );
 
   function switchMode(next: EditorMode) {
     if (next === mode) return;
@@ -121,7 +126,7 @@ export function TemplateHtmlEditor({
         <iframe
           referrerPolicy="no-referrer"
           sandbox=""
-          srcDoc={templateBrowserPreviewDocument(html, { showEmptyState: true })}
+          srcDoc={previewDocument}
           title={`${label} browser preview`}
         />
       </div>

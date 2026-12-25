@@ -2,7 +2,7 @@ import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { createPaperBoyMcpServer } from "@/mcp/server";
 
 async function main() {
-  const rawApiKey = process.env.PAPERBOY_API_KEY;
+  const rawApiKey = process.env.PAPERBOY_API_KEY?.trim();
 
   if (!rawApiKey) {
     console.error("PaperBoy MCP requires PAPERBOY_API_KEY.");
@@ -10,7 +10,19 @@ async function main() {
     return;
   }
 
+  const databasePath = process.env.PAPERBOY_LOCAL_DATABASE_PATH?.trim();
+
+  if (!databasePath) {
+    console.error(
+      "PaperBoy MCP stdio requires PAPERBOY_LOCAL_DATABASE_PATH pointing to a migrated local SQLite database.",
+    );
+    process.exitCode = 1;
+    return;
+  }
+
   const [
+    { setDatabase },
+    { openLocalDatabase },
     { authenticateApiKey },
     { findOrganizationById },
     { paperBoyMcpAudienceServices },
@@ -32,6 +44,8 @@ async function main() {
     { paperBoyMcpAutomationServices },
     { paperBoyMcpLogServices },
   ] = await Promise.all([
+    import("@/db"),
+    import("@/db/local"),
     import("@/lib/api-key-auth"),
     import("@/lib/organization-reader"),
     import("@/mcp/audience-services"),
@@ -53,13 +67,34 @@ async function main() {
     import("@/mcp/automation-services"),
     import("@/mcp/log-services"),
   ]);
+  const local = openLocalDatabase(databasePath);
+  setDatabase(local.db);
+  let closed = false;
+  const closeLocal = () => {
+    if (closed) return;
+    closed = true;
+    setDatabase(null);
+    local.close();
+  };
+
   const principal = await authenticateApiKey(rawApiKey);
 
   if (!principal) {
+    closeLocal();
     console.error("PaperBoy MCP could not authenticate the API key.");
     process.exitCode = 1;
     return;
   }
+
+  process.once("exit", closeLocal);
+  process.once("SIGINT", () => {
+    closeLocal();
+    process.exit(0);
+  });
+  process.once("SIGTERM", () => {
+    closeLocal();
+    process.exit(0);
+  });
 
   serveStdio(
     () =>
@@ -96,7 +131,7 @@ async function main() {
 
 void main().catch(() => {
   console.error(
-    "PaperBoy MCP failed to start. Check DATABASE_URL, migrations, and PAPERBOY_API_KEY.",
+    "PaperBoy MCP failed to start. Check PAPERBOY_LOCAL_DATABASE_PATH, migrations, and PAPERBOY_API_KEY.",
   );
   process.exitCode = 1;
 });
