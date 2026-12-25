@@ -304,7 +304,14 @@ export function registerPaperBoyEventTools(input: {
           name: z.string().min(1).max(120).optional(),
           schema: schemaInput,
         })
-        .strict(),
+        .strict()
+        .refine(
+          (value) => value.name !== undefined || value.schema !== undefined,
+          {
+            message: "Provide name or schema to update.",
+            path: ["body"],
+          },
+        ),
       outputSchema: definitionOutput,
       title: "Update PaperBoy event",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
@@ -378,7 +385,14 @@ export function registerPaperBoyEventTools(input: {
           event: z.string().min(1).max(120),
           payload: z.record(z.string(), z.unknown()).optional(),
         })
-        .strict(),
+        .strict()
+        .refine(
+          (value) => Boolean(value.contactId) !== Boolean(value.email),
+          {
+            message: "Provide exactly one of contactId or email.",
+            path: ["contactId"],
+          },
+        ),
       outputSchema: sendOutput,
       title: "Send PaperBoy event",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
@@ -390,10 +404,10 @@ export function registerPaperBoyEventTools(input: {
 
       try {
         const occurrence = await input.services.send(principal, {
-          contact_id: args.contactId,
-          email: args.email,
+          ...(args.contactId === undefined ? {} : { contact_id: args.contactId }),
+          ...(args.email === undefined ? {} : { email: args.email }),
           event: args.event,
-          payload: args.payload,
+          ...(args.payload === undefined ? {} : { payload: args.payload }),
         });
         return successResult({
           ...metadata(),

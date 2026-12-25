@@ -3514,6 +3514,50 @@ test("MCP tools surface domain-specific errors and accept multi-broadcast metric
         name: "paperboy_list_logs",
       });
       assert.equal(bothCursors.isError, true);
+
+      // Metrics honors the deterministic clock for observedAt.
+      assert.equal(multiBroadcast.structuredContent.observedAt, fixedNow.toISOString());
+
+      // Empty updates and invalid XOR event sends fail schema validation cleanly.
+      const emptyTopicUpdate = await client.callTool({
+        arguments: { topicId: firstMessage.id },
+        name: "paperboy_update_topic",
+      });
+      assert.equal(emptyTopicUpdate.isError, true);
+
+      const emptyWebhookUpdate = await client.callTool({
+        arguments: { webhookId: firstMessage.id },
+        name: "paperboy_update_webhook",
+      });
+      assert.equal(emptyWebhookUpdate.isError, true);
+
+      const emptyAutomationUpdate = await client.callTool({
+        arguments: { automationId: firstMessage.id },
+        name: "paperboy_update_automation",
+      });
+      assert.equal(emptyAutomationUpdate.isError, true);
+
+      const ambiguousSendEvent = await client.callTool({
+        arguments: {
+          contactId: firstMessage.id,
+          email: "reader@example.net",
+          event: "signup",
+        },
+        name: "paperboy_send_event",
+      });
+      assert.equal(ambiguousSendEvent.isError, true);
+
+      const missingTargetSendEvent = await client.callTool({
+        arguments: { event: "signup" },
+        name: "paperboy_send_event",
+      });
+      assert.equal(missingTargetSendEvent.isError, true);
+
+      const reactOnlyTemplateUpdate = await client.callTool({
+        arguments: { react: "export default () => null;", templateId: firstTemplate.id },
+        name: "paperboy_update_template",
+      });
+      assert.equal(reactOnlyTemplateUpdate.isError, undefined);
     },
   );
 });

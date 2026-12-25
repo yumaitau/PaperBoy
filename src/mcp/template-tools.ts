@@ -150,6 +150,7 @@ const updateTemplateInputSchema = z
     (value) =>
       value.html !== undefined ||
       value.name !== undefined ||
+      value.react !== undefined ||
       value.requiredVariables !== undefined ||
       value.subject !== undefined ||
       value.text !== undefined,
@@ -277,6 +278,10 @@ function templateErrorMessage(error: unknown): string {
         return "A template with that name already exists in this organization.";
       case "TEMPLATE_NOT_FOUND":
         return "No template with that ID exists in this organization.";
+      case "TEMPLATE_NOT_PUBLISHED":
+        return "Publish the template before sending with it. Draft templates cannot send.";
+      case "MISSING_REQUIRED_VARIABLES":
+        return error.issues[0]?.message ?? "Provide every required template variable.";
       default:
         return error.issues[0]?.message ?? "Check the template fields.";
     }

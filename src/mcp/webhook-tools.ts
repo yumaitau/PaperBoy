@@ -375,10 +375,6 @@ export function registerPaperBoyWebhookTools(input: {
     ...metadataSchema,
     webhooks: z.array(webhookSchema),
   });
-  const webhookOutput = z.object({
-    ...metadataSchema,
-    webhook: webhookSchema,
-  });
   const webhookCreateOutput = z.object({
     ...metadataSchema,
     signingSecret: z.string(),
@@ -489,7 +485,14 @@ export function registerPaperBoyWebhookTools(input: {
           url: z.string().min(1).max(WEBHOOK_URL_MAX_LENGTH).optional(),
           webhookId: z.string().uuid(),
         })
-        .strict(),
+        .strict()
+        .refine(
+          (value) => value.enabled !== undefined || value.url !== undefined,
+          {
+            message: "Provide url or enabled to update.",
+            path: ["body"],
+          },
+        ),
       outputSchema: configureWebhookOutputSchema,
       title: "Update PaperBoy webhook",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },

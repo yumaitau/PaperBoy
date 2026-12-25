@@ -255,15 +255,26 @@ export function registerPaperBoyOutboundProviderTools(input: {
           defaultProvider: providerSchema.optional(),
           domainOverrides: z
             .array(
-              z.object({
-                domainId: z.string().uuid(),
-                provider: providerSchema.nullable(),
-              }),
+              z
+                .object({
+                  domainId: z.string().uuid(),
+                  provider: providerSchema.nullable(),
+                })
+                .strict(),
             )
             .max(1000)
             .optional(),
         })
-        .strict(),
+        .strict()
+        .refine(
+          (value) =>
+            value.defaultProvider !== undefined ||
+            value.domainOverrides !== undefined,
+          {
+            message: "Provide defaultProvider or domainOverrides to update.",
+            path: ["body"],
+          },
+        ),
       outputSchema: settingsOutputSchema,
       title: "Update PaperBoy outbound providers",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },

@@ -88,7 +88,15 @@ export const paperBoyMcpSegmentServices: PaperBoyMcpSegmentServices = {
       topics: input["topics"] ?? [],
     }),
   updateSegment: (principal, segmentId, input) =>
-    segmentApiServices.updateSegment(principal, segmentId, input),
+    segmentApiServices.updateSegment(principal, segmentId, { name: input.name }),
   updateTopic: (principal, topicId, input) =>
-    segmentApiServices.updateTopic(principal, topicId, input),
+    segmentApiServices.updateTopic(principal, topicId, {
+      ...(input["description"] === undefined
+        ? {}
+        : { description: input["description"] }),
+      ...(input["name"] === undefined ? {} : { name: input["name"] }),
+      ...(input["visibility"] === undefined
+        ? {}
+        : { visibility: input["visibility"] }),
+    }),
 };

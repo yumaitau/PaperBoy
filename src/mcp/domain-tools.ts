@@ -172,6 +172,10 @@ function domainErrorMessage(error: unknown): string {
         return "Enter a hostname such as mail.example.com, without a URL or wildcard.";
       case "DOMAIN_EXISTS":
         return "That domain already exists in this organization.";
+      case "DOMAIN_NOT_FOUND":
+        return "No domain with that ID exists in this organization.";
+      case "DOMAIN_NOT_VERIFIED":
+        return "Verify the domain before using it.";
       case "DNS_CONFIGURATION_INVALID":
         return "The PaperBoy operator must correct PAPERBOY_SPF_RECORD.";
       case "MEMBERSHIP_REQUIRED":

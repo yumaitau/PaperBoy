@@ -157,7 +157,7 @@ const runOutput = z.object({ ...metadataSchema, run: runSchema });
 const automationIdInput = z.object({ automationId: z.string().uuid() }).strict();
 const automationInput = z
   .object({
-    connections: z.array(z.unknown()).optional(),
+    connections: z.array(z.unknown()).max(500).optional(),
     name: z.string().min(1).max(120),
     status: z.enum(["enabled", "disabled"]).default("disabled"),
     steps: z.array(z.unknown()).min(1).max(150),
@@ -166,12 +166,23 @@ const automationInput = z
 const automationUpdateInput = z
   .object({
     automationId: z.string().uuid(),
-    connections: z.array(z.unknown()).optional(),
+    connections: z.array(z.unknown()).max(500).optional(),
     name: z.string().min(1).max(120).optional(),
     status: z.enum(["enabled", "disabled"]).optional(),
     steps: z.array(z.unknown()).min(1).max(150).optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (value) =>
+      value.connections !== undefined ||
+      value.name !== undefined ||
+      value.status !== undefined ||
+      value.steps !== undefined,
+    {
+      message: "Provide name, status, steps, or connections to update.",
+      path: ["body"],
+    },
+  );
 
 function serializeAutomation(record: AutomationRecord) {
   return {

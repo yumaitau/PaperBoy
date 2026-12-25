@@ -651,6 +651,7 @@ export function createPaperBoyMcpServer(
 
   registerPaperBoyEmailTools({
     authorize: dependencies.authorize,
+    now,
     server,
     services: dependencies.emails,
   });

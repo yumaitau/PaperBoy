@@ -443,7 +443,17 @@ const topicUpdateInput = z
     topicId: z.string().uuid(),
     visibility: z.enum(["public", "private"]).optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (value) =>
+      value.name !== undefined ||
+      value.description !== undefined ||
+      value.visibility !== undefined,
+    {
+      message: "Provide name, description, or visibility to update.",
+      path: ["body"],
+    },
+  );
 
 const propertyInput = z
   .object({
@@ -493,7 +503,19 @@ const contactUpdateInput = z
       .optional(),
     unsubscribed: z.boolean().optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (value) =>
+      value.email !== undefined ||
+      value.firstName !== undefined ||
+      value.lastName !== undefined ||
+      value.properties !== undefined ||
+      value.unsubscribed !== undefined,
+    {
+      message: "Provide email, a name, properties, or unsubscribed to update.",
+      path: ["body"],
+    },
+  );
 
 const contactTopicsUpdateInput = z
   .object({ contactId: z.string().min(3).max(254), topics: z.array(topicRef).max(100) })
@@ -700,11 +722,13 @@ export function registerPaperBoySegmentTools(input: {
       PAPERBOY_SEGMENT_MCP_TOOL_NAMES[3],
       "Update a PaperBoy segment",
       { destructive: false, readOnly: false },
-      nameInput.extend({ segmentId: z.string().uuid() }),
+      nameInput.extend({ segmentId: z.string().uuid() }).strict(),
       segmentResponseOutput,
       async (principal, args) => ({
         segment: serializeSegment(
-          await input.services.updateSegment(principal, args.segmentId, args),
+          await input.services.updateSegment(principal, args.segmentId, {
+            name: args.name,
+          }),
         ),
       }),
     ],
@@ -755,11 +779,14 @@ export function registerPaperBoySegmentTools(input: {
       { destructive: false, readOnly: false },
       topicUpdateInput,
       topicResponseOutput,
-      async (principal, args) => ({
-        topic: serializeTopic(
-          await input.services.updateTopic(principal, args.topicId, args),
-        ),
-      }),
+      async (principal, args) => {
+        const { topicId, ...payload } = args;
+        return {
+          topic: serializeTopic(
+            await input.services.updateTopic(principal, topicId, payload),
+          ),
+        };
+      },
     ],
     [
       PAPERBOY_SEGMENT_MCP_TOOL_NAMES[9],
@@ -819,7 +846,7 @@ export function registerPaperBoySegmentTools(input: {
           await input.services.updateContactProperty(
             principal,
             args.propertyId,
-            args,
+            { fallbackValue: args.fallbackValue },
           ),
         ),
       }),
@@ -873,11 +900,14 @@ export function registerPaperBoySegmentTools(input: {
       { destructive: false, readOnly: false },
       contactUpdateInput,
       contactResponseOutput,
-      async (principal, args) => ({
-        contact: serializeContact(
-          await input.services.updateContact(principal, args.contactId, args),
-        ),
-      }),
+      async (principal, args) => {
+        const { contactId, ...payload } = args;
+        return {
+          contact: serializeContact(
+            await input.services.updateContact(principal, contactId, payload),
+          ),
+        };
+      },
     ],
     [
       PAPERBOY_SEGMENT_MCP_TOOL_NAMES[19],
@@ -905,7 +935,7 @@ export function registerPaperBoySegmentTools(input: {
       PAPERBOY_SEGMENT_MCP_TOOL_NAMES[21],
       "Add a contact to a segment",
       { destructive: false, readOnly: false },
-      contactIdInput.extend({ segmentId: z.string().uuid() }),
+      contactIdInput.extend({ segmentId: z.string().uuid() }).strict(),
       contactResponseOutput,
       async (principal, args) => ({
         contact: serializeContact(
@@ -921,7 +951,7 @@ export function registerPaperBoySegmentTools(input: {
       PAPERBOY_SEGMENT_MCP_TOOL_NAMES[22],
       "Remove a contact from a segment",
       { destructive: false, readOnly: false },
-      contactIdInput.extend({ segmentId: z.string().uuid() }),
+      contactIdInput.extend({ segmentId: z.string().uuid() }).strict(),
       contactResponseOutput,
       async (principal, args) => ({
         contact: serializeContact(
@@ -952,7 +982,9 @@ export function registerPaperBoySegmentTools(input: {
       contactResponseOutput,
       async (principal, args) => ({
         contact: serializeContact(
-          await input.services.updateContactTopics(principal, args.contactId, args),
+          await input.services.updateContactTopics(principal, args.contactId, {
+            topics: args.topics,
+          }),
         ),
       }),
     ],

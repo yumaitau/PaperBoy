@@ -608,9 +608,11 @@ function queuedOutput(message: QueuedMessageRecord) {
 
 export function registerPaperBoyEmailTools(input: {
   authorize: () => Promise<ApiKeyPrincipal | null>;
+  now?: () => Date;
   server: McpServer;
   services: PaperBoyMcpEmailServices;
 }) {
+  const now = input.now ?? (() => new Date());
   input.server.registerTool(
     PAPERBOY_EMAIL_MCP_TOOL_NAMES[0],
     {
@@ -704,7 +706,7 @@ export function registerPaperBoyEmailTools(input: {
   );
 
   const metadata = () => ({
-    observedAt: protocolTimestamp(new Date()),
+    observedAt: protocolTimestamp(now()),
     protocolTimeZone: "UTC" as const,
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
   });
@@ -922,17 +924,17 @@ export function registerPaperBoyEmailTools(input: {
       description: PAPERBOY_EMAIL_MCP_TOOL_DEFINITIONS[5].description,
       inputSchema: z
         .object({
-          broadcastId: z.string().optional(),
-          dimensions: z.string().optional(),
-          domainId: z.string().optional(),
-          emailId: z.string().optional(),
-          endDate: z.string().optional(),
+          broadcastId: z.string().max(4000).optional(),
+          dimensions: z.string().max(200).optional(),
+          domainId: z.string().max(4000).optional(),
+          emailId: z.string().max(4000).optional(),
+          endDate: z.string().max(64).optional(),
           granularity: z
             .enum(["hourly", "daily", "weekly", "monthly"])
             .optional(),
-          metrics: z.string().optional(),
-          startDate: z.string().optional(),
-          timezone: z.string().optional(),
+          metrics: z.string().max(200).optional(),
+          startDate: z.string().max(64).optional(),
+          timezone: z.string().max(100).optional(),
         })
         .strict(),
       outputSchema: metricsOutputSchema,
@@ -988,7 +990,14 @@ function publicOrigin(): string {
   for (const candidate of candidates) {
     if (!candidate) continue;
     try {
-      return new URL(candidate).origin;
+      const parsed = new URL(candidate);
+      if (
+        (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+        !parsed.username &&
+        !parsed.password
+      ) {
+        return parsed.origin;
+      }
     } catch {
       continue;
     }
