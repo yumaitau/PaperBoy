@@ -1,4 +1,4 @@
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   automationRuns,
@@ -8,6 +8,7 @@ import {
 import {
   isOrgRole,
   requirePermission,
+  rolesWithPermission,
   type OrgPermission,
 } from "@/lib/authorization";
 import {
@@ -202,39 +203,67 @@ export async function getAutomation(input: {
   return toAutomation(row);
 }
 
+function actorHasAutomationPermission(
+  input: { actorUserId: string; orgId: string },
+  permission: OrgPermission,
+) {
+  return sql`exists (select 1 from ${orgMembers}
+    where ${orgMembers.orgId} = ${input.orgId}
+      and ${orgMembers.userId} = ${input.actorUserId}
+      and ${inArray(orgMembers.role, rolesWithPermission(permission))})`;
+}
+
 export async function updateAutomation(input: {
   actorUserId: string | null;
   automationId: string;
   orgId: string;
   payload: unknown;
 }): Promise<AutomationRecord> {
-  await requireAutomationsPermission({ ...input, permission: "automations.manage" });
+  if (!input.actorUserId) {
+    throw new AutomationError("MEMBERSHIP_REQUIRED");
+  }
   if (!UUID_PATTERN.test(input.automationId)) {
+    await requireAutomationsPermission({ ...input, permission: "automations.manage" });
     throw new AutomationError("AUTOMATION_NOT_FOUND");
   }
-  const definition = parseUpdateAutomationInput(input.payload);
 
-  const [updated] = await db
-    .update(automations)
-    .set({
-      ...(definition.name !== undefined ? { name: definition.name } : {}),
-      ...(definition.status !== undefined ? { status: definition.status } : {}),
-      ...(definition.steps !== undefined ? { steps: definition.steps } : {}),
-      ...(definition.connections !== undefined
-        ? { connections: definition.connections }
-        : {}),
-      ...(definition.triggerEvent !== undefined
-        ? { triggerEvent: definition.triggerEvent }
-        : {}),
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(automations.id, input.automationId),
-        eq(automations.orgId, input.orgId),
-      ),
-    )
-    .returning(automationSelection);
+  let definition: ReturnType<typeof parseUpdateAutomationInput>;
+  try {
+    definition = parseUpdateAutomationInput(input.payload);
+  } catch (error) {
+    await requireAutomationsPermission({ ...input, permission: "automations.manage" });
+    throw error;
+  }
+
+  const [[membership], [updated]] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    db
+      .update(automations)
+      .set({
+        ...(definition.name !== undefined ? { name: definition.name } : {}),
+        ...(definition.status !== undefined ? { status: definition.status } : {}),
+        ...(definition.steps !== undefined ? { steps: definition.steps } : {}),
+        ...(definition.connections !== undefined
+          ? { connections: definition.connections }
+          : {}),
+        ...(definition.triggerEvent !== undefined
+          ? { triggerEvent: definition.triggerEvent }
+          : {}),
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(automations.id, input.automationId),
+          eq(automations.orgId, input.orgId),
+          actorHasAutomationPermission(
+            { actorUserId: input.actorUserId, orgId: input.orgId },
+            "automations.manage",
+          ),
+        ),
+      )
+      .returning(automationSelection),
+  ]);
+  assertAutomationsPermission(membership, "automations.manage");
 
   if (!updated) {
     throw new AutomationError("AUTOMATION_NOT_FOUND");
@@ -248,20 +277,31 @@ export async function deleteAutomation(input: {
   automationId: string;
   orgId: string;
 }): Promise<void> {
-  await requireAutomationsPermission({ ...input, permission: "automations.delete" });
+  if (!input.actorUserId) {
+    throw new AutomationError("MEMBERSHIP_REQUIRED");
+  }
   if (!UUID_PATTERN.test(input.automationId)) {
+    await requireAutomationsPermission({ ...input, permission: "automations.delete" });
     throw new AutomationError("AUTOMATION_NOT_FOUND");
   }
 
-  const deleted = await db
-    .delete(automations)
-    .where(
-      and(
-        eq(automations.id, input.automationId),
-        eq(automations.orgId, input.orgId),
-      ),
-    )
-    .returning({ id: automations.id });
+  const [[membership], deleted] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    db
+      .delete(automations)
+      .where(
+        and(
+          eq(automations.id, input.automationId),
+          eq(automations.orgId, input.orgId),
+          actorHasAutomationPermission(
+            { actorUserId: input.actorUserId, orgId: input.orgId },
+            "automations.delete",
+          ),
+        ),
+      )
+      .returning({ id: automations.id }),
+  ]);
+  assertAutomationsPermission(membership, "automations.delete");
 
   if (deleted.length !== 1) {
     throw new AutomationError("AUTOMATION_NOT_FOUND");
@@ -328,21 +368,32 @@ export async function stopAutomation(input: {
   automationId: string;
   orgId: string;
 }): Promise<AutomationRecord> {
-  await requireAutomationsPermission({ ...input, permission: "automations.manage" });
+  if (!input.actorUserId) {
+    throw new AutomationError("MEMBERSHIP_REQUIRED");
+  }
   if (!UUID_PATTERN.test(input.automationId)) {
+    await requireAutomationsPermission({ ...input, permission: "automations.manage" });
     throw new AutomationError("AUTOMATION_NOT_FOUND");
   }
 
-  const [updated] = await db
-    .update(automations)
-    .set({ status: "disabled", updatedAt: new Date() })
-    .where(
-      and(
-        eq(automations.id, input.automationId),
-        eq(automations.orgId, input.orgId),
-      ),
-    )
-    .returning(automationSelection);
+  const [[membership], [updated]] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    db
+      .update(automations)
+      .set({ status: "disabled", updatedAt: new Date() })
+      .where(
+        and(
+          eq(automations.id, input.automationId),
+          eq(automations.orgId, input.orgId),
+          actorHasAutomationPermission(
+            { actorUserId: input.actorUserId, orgId: input.orgId },
+            "automations.manage",
+          ),
+        ),
+      )
+      .returning(automationSelection),
+  ]);
+  assertAutomationsPermission(membership, "automations.manage");
 
   if (!updated) {
     throw new AutomationError("AUTOMATION_NOT_FOUND");

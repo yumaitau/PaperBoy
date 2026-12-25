@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   automationRuns,
@@ -11,6 +11,7 @@ import {
 import {
   isOrgRole,
   requirePermission,
+  rolesWithPermission,
   type OrgPermission,
 } from "@/lib/authorization";
 import {
@@ -205,32 +206,52 @@ export async function updateEvent(input: {
   if (!input.actorUserId) {
     throw new CustomEventError("MEMBERSHIP_REQUIRED");
   }
-  const lookup = definitionLookupQuery(input.orgId, input.identifier);
-  if (!lookup) {
+  const isUuid = UUID_PATTERN.test(input.identifier);
+  const name = input.identifier.trim();
+  if (!isUuid && !name) {
     await requireEventsPermission({ ...input, permission: "events.manage" });
     throw new CustomEventError("EVENT_NOT_FOUND");
   }
-  const [[membership], [resolved]] = await db.batch([
-    eventMembershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
-    lookup,
-  ]);
-  assertEventPermission(membership, "events.manage");
-  if (!resolved) {
-    throw new CustomEventError("EVENT_NOT_FOUND");
+
+  let definition: ReturnType<typeof parseUpdateEventInput>;
+  try {
+    definition = parseUpdateEventInput(input.payload);
+  } catch (error) {
+    const lookup = definitionLookupQuery(input.orgId, input.identifier);
+    const [[membership], [resolved]] = lookup
+      ? await db.batch([
+          eventMembershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+          lookup,
+        ])
+      : [await eventMembershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }), []];
+    assertEventPermission(membership, "events.manage");
+    if (!resolved) {
+      throw new CustomEventError("EVENT_NOT_FOUND");
+    }
+    throw error;
   }
-  const definition = parseUpdateEventInput(input.payload);
 
   try {
-    const [updated] = await db
-      .update(customEvents)
-      .set({ ...definition, updatedAt: new Date() })
-      .where(
-        and(
-          eq(customEvents.id, resolved.id as string),
-          eq(customEvents.orgId, input.orgId),
-        ),
-      )
-      .returning(definitionSelection);
+    const [[membership], [updated]] = await db.batch([
+      eventMembershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+      db
+        .update(customEvents)
+        .set({ ...definition, updatedAt: new Date() })
+        .where(
+          and(
+            eq(customEvents.orgId, input.orgId),
+            isUuid
+              ? eq(customEvents.id, input.identifier)
+              : sql`lower(${customEvents.name}) = lower(${name})`,
+            sql`exists (select 1 from ${orgMembers}
+              where ${orgMembers.orgId} = ${input.orgId}
+                and ${orgMembers.userId} = ${input.actorUserId}
+                and ${inArray(orgMembers.role, rolesWithPermission("events.manage"))})`,
+          ),
+        )
+        .returning(definitionSelection),
+    ]);
+    assertEventPermission(membership, "events.manage");
 
     if (!updated) {
       throw new CustomEventError("EVENT_NOT_FOUND");
@@ -251,24 +272,35 @@ export async function deleteEvent(input: {
   identifier: string;
   orgId: string;
 }): Promise<void> {
-  await requireEventsPermission({ ...input, permission: "events.delete" });
+  if (!input.actorUserId) {
+    throw new CustomEventError("MEMBERSHIP_REQUIRED");
+  }
   const isUuid = UUID_PATTERN.test(input.identifier);
   const name = input.identifier.trim();
   if (!isUuid && !name) {
+    await requireEventsPermission({ ...input, permission: "events.delete" });
     throw new CustomEventError("EVENT_NOT_FOUND");
   }
 
-  const deleted = await db
-    .delete(customEvents)
-    .where(
-      and(
-        eq(customEvents.orgId, input.orgId),
-        isUuid
-          ? eq(customEvents.id, input.identifier)
-          : sql`lower(${customEvents.name}) = lower(${name})`,
-      ),
-    )
-    .returning({ id: customEvents.id });
+  const [[membership], deleted] = await db.batch([
+    eventMembershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    db
+      .delete(customEvents)
+      .where(
+        and(
+          eq(customEvents.orgId, input.orgId),
+          isUuid
+            ? eq(customEvents.id, input.identifier)
+            : sql`lower(${customEvents.name}) = lower(${name})`,
+          sql`exists (select 1 from ${orgMembers}
+            where ${orgMembers.orgId} = ${input.orgId}
+              and ${orgMembers.userId} = ${input.actorUserId}
+              and ${inArray(orgMembers.role, rolesWithPermission("events.delete"))})`,
+        ),
+      )
+      .returning({ id: customEvents.id }),
+  ]);
+  assertEventPermission(membership, "events.delete");
 
   if (deleted.length === 0) {
     throw new CustomEventError("EVENT_NOT_FOUND");

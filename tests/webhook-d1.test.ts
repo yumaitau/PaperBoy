@@ -15,6 +15,7 @@ import { processNextWebhook } from "../src/lib/webhook-worker-core";
 import {
   configureWebhookEndpoint,
   createWebhook,
+  deleteWebhook,
   getWebhookEndpoint,
   replayWebhookEvent,
   updateWebhook,
@@ -366,4 +367,59 @@ test("replayWebhookEvent returns event types for both outbound and inbound webho
     .from(webhookDeliveries)
     .where(eq(webhookDeliveries.id, inboundDelivery.id));
   expect(stillFailed?.status).toBe("failed");
+
+  // Single-batch updateWebhook & deleteWebhook and 2-batch replayWebhookEvent.
+  let batchCalls = 0;
+  let standaloneStatements = 0;
+  let insideBatch = false;
+  const originalBatch = local.db.batch.bind(local.db);
+  const originalQuery = local.sqlite.query.bind(local.sqlite);
+  (local.db as unknown as { batch: typeof local.db.batch }).batch = (async (
+    statements: Parameters<typeof local.db.batch>[0],
+  ) => {
+    batchCalls += 1;
+    insideBatch = true;
+    try {
+      return await originalBatch(statements);
+    } finally {
+      insideBatch = false;
+    }
+  }) as unknown as typeof local.db.batch;
+  local.sqlite.query = ((...args: Parameters<typeof local.sqlite.query>) => {
+    if (!insideBatch) standaloneStatements += 1;
+    return originalQuery(...args);
+  }) as typeof local.sqlite.query;
+  try {
+    const enabledAgain = await updateWebhook({
+      actorUserId: userId,
+      orgId,
+      payload: { enabled: true },
+      webhookId: endpoint.id,
+    });
+    expect(enabledAgain.endpoint.enabled).toBe(true);
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+
+    batchCalls = 0;
+    standaloneStatements = 0;
+    const replayedAgain = await replayWebhookEvent({
+      actorUserId: userId,
+      eventId: outboundDelivery.id,
+      now: new Date("2026-08-24T01:08:00.000Z"),
+      orgId,
+      webhookId: endpoint.id,
+    });
+    expect(replayedAgain.eventType).toBe("queued");
+    expect(batchCalls).toBe(2);
+    expect(standaloneStatements).toBe(0);
+
+    batchCalls = 0;
+    standaloneStatements = 0;
+    await deleteWebhook({ actorUserId: userId, orgId, webhookId: endpoint.id });
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+  } finally {
+    (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
+    local.sqlite.query = originalQuery;
+  }
 });

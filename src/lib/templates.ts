@@ -1,9 +1,10 @@
-import { and, asc, eq, ne } from "drizzle-orm";
+import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { emailTemplates, orgMembers } from "@/db/schema";
 import {
   isOrgRole,
   requirePermission,
+  rolesWithPermission,
   type OrgPermission,
 } from "@/lib/authorization";
 import {
@@ -45,12 +46,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isUniqueViolation(error: unknown): boolean {
   return isPostgresErrorCode(error, "23505");
-}
-
-function requireTemplateId(templateId: string): void {
-  if (!TEMPLATE_ID_PATTERN.test(templateId)) {
-    throw new TemplateError("TEMPLATE_NOT_FOUND");
-  }
 }
 
 function membershipQuery(input: { actorUserId: string; orgId: string }) {
@@ -405,21 +400,32 @@ export async function deleteTemplate(input: {
   orgId: string;
   templateId: string;
 }): Promise<void> {
-  await requireOrganizationPermission({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "templates.delete",
-  });
-  requireTemplateId(input.templateId);
-  const deleted = await db
-    .delete(emailTemplates)
-    .where(
-      and(
-        eq(emailTemplates.id, input.templateId),
-        eq(emailTemplates.orgId, input.orgId),
-      ),
-    )
-    .returning({ id: emailTemplates.id });
+  if (!TEMPLATE_ID_PATTERN.test(input.templateId)) {
+    await requireOrganizationPermission({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "templates.delete",
+    });
+    throw new TemplateError("TEMPLATE_NOT_FOUND");
+  }
+
+  const [[membership], deleted] = await db.batch([
+    membershipQuery(input),
+    db
+      .delete(emailTemplates)
+      .where(
+        and(
+          eq(emailTemplates.id, input.templateId),
+          eq(emailTemplates.orgId, input.orgId),
+          sql`exists (select 1 from ${orgMembers}
+            where ${orgMembers.orgId} = ${input.orgId}
+              and ${orgMembers.userId} = ${input.actorUserId}
+              and ${inArray(orgMembers.role, rolesWithPermission("templates.delete"))})`,
+        ),
+      )
+      .returning({ id: emailTemplates.id }),
+  ]);
+  assertOrganizationPermission(membership, "templates.delete");
 
   if (deleted.length !== 1) {
     throw new TemplateError("TEMPLATE_NOT_FOUND");

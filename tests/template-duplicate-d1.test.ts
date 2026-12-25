@@ -127,4 +127,44 @@ test("template read and mutation helpers enforce membership and role permissions
   await expect(
     deleteTemplate({ actorUserId: memberId, orgId, templateId: fakeId }),
   ).rejects.toBeInstanceOf(AuthorizationError);
+
+  // Authorized deleteTemplate commits in one single D1 batch and member cannot delete.
+  const created = await createTemplate({
+    actorUserId,
+    orgId,
+    payload: { name: "Single Batch Delete", subject: "Hi", text: "Body" },
+  });
+  await expect(
+    deleteTemplate({ actorUserId: memberId, orgId, templateId: created.id }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  expect(await local.db.select().from(emailTemplates)).toHaveLength(1);
+
+  let batchCalls = 0;
+  let standaloneStatements = 0;
+  let insideBatch = false;
+  const originalBatch = local.db.batch.bind(local.db);
+  const originalQuery = local.sqlite.query.bind(local.sqlite);
+  (local.db as unknown as { batch: typeof local.db.batch }).batch = (async (
+    statements: Parameters<typeof local.db.batch>[0],
+  ) => {
+    batchCalls += 1;
+    insideBatch = true;
+    try {
+      return await originalBatch(statements);
+    } finally {
+      insideBatch = false;
+    }
+  }) as unknown as typeof local.db.batch;
+  local.sqlite.query = ((...args: Parameters<typeof local.sqlite.query>) => {
+    if (!insideBatch) standaloneStatements += 1;
+    return originalQuery(...args);
+  }) as typeof local.sqlite.query;
+  try {
+    await deleteTemplate({ actorUserId, orgId, templateId: created.id });
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+  } finally {
+    (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
+    local.sqlite.query = originalQuery;
+  }
 });

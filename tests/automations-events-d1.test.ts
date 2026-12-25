@@ -434,3 +434,125 @@ test("outbound and received attachment listings sign URLs in constant D1 queries
     (local.db as { select: unknown }).select = originalSelect;
   }
 });
+
+test("automation and custom-event mutations commit in a single D1 batch and enforce authorization", async () => {
+  const orgId = crypto.randomUUID();
+  const adminId = crypto.randomUUID();
+  const memberId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [
+      { orgId, role: "admin", userId: adminId },
+      { orgId, role: "member", userId: memberId },
+    ],
+    orgs: [orgId],
+  });
+
+  const event = await createEvent({
+    actorUserId: adminId,
+    orgId,
+    payload: { name: "Order.Placed" },
+  });
+  const automation = await createAutomation({
+    actorUserId: adminId,
+    orgId,
+    payload: {
+      name: "Order Flow",
+      status: "enabled",
+      steps: [{ event: "Order.Placed", type: "trigger" }],
+    },
+  });
+
+  // Member mutations fail with FORBIDDEN without modifying rows.
+  await expect(
+    updateEvent({ actorUserId: memberId, identifier: event.id, orgId, payload: { name: "Bad" } }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  await expect(
+    deleteEvent({ actorUserId: memberId, identifier: event.id, orgId }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  await expect(
+    updateAutomation({ actorUserId: memberId, automationId: automation.id, orgId, payload: { name: "Bad" } }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  await expect(
+    stopAutomation({ actorUserId: memberId, automationId: automation.id, orgId }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  await expect(
+    deleteAutomation({ actorUserId: memberId, automationId: automation.id, orgId }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  expect((await getEvent({ actorUserId: adminId, identifier: event.id, orgId })).name).toBe("Order.Placed");
+  expect((await getAutomation({ actorUserId: adminId, automationId: automation.id, orgId })).status).toBe("enabled");
+
+  let batchCalls = 0;
+  let standaloneStatements = 0;
+  let insideBatch = false;
+  const originalBatch = local.db.batch.bind(local.db);
+  const originalQuery = local.sqlite.query.bind(local.sqlite);
+  (local.db as unknown as { batch: typeof local.db.batch }).batch = (async (
+    statements: Parameters<typeof local.db.batch>[0],
+  ) => {
+    batchCalls += 1;
+    insideBatch = true;
+    try {
+      return await originalBatch(statements);
+    } finally {
+      insideBatch = false;
+    }
+  }) as unknown as typeof local.db.batch;
+  local.sqlite.query = ((...args: Parameters<typeof local.sqlite.query>) => {
+    if (!insideBatch) standaloneStatements += 1;
+    return originalQuery(...args);
+  }) as typeof local.sqlite.query;
+  const reset = () => {
+    batchCalls = 0;
+    standaloneStatements = 0;
+  };
+  try {
+    reset();
+    const renamedEvent = await updateEvent({
+      actorUserId: adminId,
+      identifier: "order.placed",
+      orgId,
+      payload: { name: "Order.Paid" },
+    });
+    expect(renamedEvent.name).toBe("Order.Paid");
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+
+    reset();
+    await deleteEvent({ actorUserId: adminId, identifier: "order.paid", orgId });
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+
+    reset();
+    const renamedAuto = await updateAutomation({
+      actorUserId: adminId,
+      automationId: automation.id,
+      orgId,
+      payload: { name: "Updated Flow" },
+    });
+    expect(renamedAuto.name).toBe("Updated Flow");
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+
+    reset();
+    const stopped = await stopAutomation({
+      actorUserId: adminId,
+      automationId: automation.id,
+      orgId,
+    });
+    expect(stopped.status).toBe("disabled");
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+
+    reset();
+    await deleteAutomation({
+      actorUserId: adminId,
+      automationId: automation.id,
+      orgId,
+    });
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+  } finally {
+    (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
+    local.sqlite.query = originalQuery;
+  }
+});
