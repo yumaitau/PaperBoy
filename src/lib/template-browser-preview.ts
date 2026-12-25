@@ -207,13 +207,14 @@ const NAMED_PREVIEW_ENTITIES: Readonly<Record<string, string>> = {
 function decodePreviewAttributeEntities(value: string): string {
   if (!value.includes("&")) return value;
   return value.replace(
-    /&(?:#(\d{1,7});?|#x([0-9a-f]{1,6});?|([a-z]+);)/gi,
+    /&(?:#([0-9]+);?|#x([0-9a-f]+);?|([a-z]+);)/gi,
     (match, dec?: string, hex?: string, named?: string) => {
       if (dec !== undefined || hex !== undefined) {
-        const codePoint = Number.parseInt(
-          dec ?? hex ?? "",
-          dec !== undefined ? 10 : 16,
-        );
+        const digits = (dec ?? hex ?? "").replace(/^0+/, "") || "0";
+        if (digits.length > (dec !== undefined ? 7 : 6)) {
+          return match;
+        }
+        const codePoint = Number.parseInt(digits, dec !== undefined ? 10 : 16);
         if (
           Number.isInteger(codePoint) &&
           codePoint >= 0 &&
@@ -290,6 +291,14 @@ function stripUnsafePreviewTags(html: string): string {
     UNSAFE_TAG_START_PATTERN.lastIndex = lt;
     const match = UNSAFE_TAG_START_PATTERN.exec(html);
     if (!match) {
+      OPENING_TAG_PATTERN.lastIndex = lt;
+      const otherTag = OPENING_TAG_PATTERN.exec(html);
+      if (otherTag) {
+        const otherEnd = findTagEnd(html, lt + 1 + otherTag[1].length);
+        if (otherEnd === -1) break;
+        i = otherEnd;
+        continue;
+      }
       i = lt + 1;
       continue;
     }

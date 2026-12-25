@@ -221,6 +221,8 @@ function findTagClose(html: string, start: number): number {
   return -1;
 }
 
+const OPENING_TAG_START_PATTERN = /<[a-z][a-z0-9:-]*(?=[\s/>])/iy;
+
 function findRawTextEnd(
   html: string,
   lower: string,
@@ -280,6 +282,15 @@ function findLastBodyCloseIndex(html: string): number {
         i = j + 1;
         continue;
       }
+    }
+
+    OPENING_TAG_START_PATTERN.lastIndex = lt;
+    const otherTag = OPENING_TAG_START_PATTERN.exec(html);
+    if (otherTag) {
+      const openEnd = findTagClose(html, lt + otherTag[0].length);
+      if (openEnd < 0) break;
+      i = openEnd + 1;
+      continue;
     }
 
     i = lt + 1;

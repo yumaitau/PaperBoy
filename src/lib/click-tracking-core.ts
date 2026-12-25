@@ -242,6 +242,16 @@ function findTagClose(html: string, start: number): number {
   return -1;
 }
 
+const OPENING_TAG_START_PATTERN = /<[a-z][a-z0-9:-]*(?=[\s/>])/iy;
+
+function skipOpeningTag(html: string, lt: number): number | null {
+  OPENING_TAG_START_PATTERN.lastIndex = lt;
+  const match = OPENING_TAG_START_PATTERN.exec(html);
+  if (!match) return null;
+  const close = findTagClose(html, lt + match[0].length);
+  return close < 0 ? html.length : close + 1;
+}
+
 function findRawTextElementEnd(
   html: string,
   lower: string,
@@ -423,6 +433,12 @@ export function rewriteHtmlLinks(input: {
       continue;
     }
 
+    const nextAfterTag = skipOpeningTag(html, lt);
+    if (nextAfterTag !== null) {
+      i = nextAfterTag;
+      continue;
+    }
+
     i = lt + 1;
   }
 
@@ -562,6 +578,12 @@ export function extractHtmlLinks(html: string): string[] {
         collectAnchorTagLinks(html.slice(attrStart, tagClose), links);
       }
       i = tagClose + 1;
+      continue;
+    }
+
+    const nextAfterTag = skipOpeningTag(html, lt);
+    if (nextAfterTag !== null) {
+      i = nextAfterTag;
       continue;
     }
 

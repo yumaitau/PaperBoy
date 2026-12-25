@@ -332,3 +332,22 @@ test("extractHtmlLinks extracts only trackable anchor/area hrefs and ignores sty
   assert.equal(isTrackableUrl("https://example.com/read "), false);
   assert.equal(isTrackableUrl(" https://example.com/read"), false);
 });
+
+test("link rewriting and extraction ignore fake tags and comment markers inside ordinary tag attributes", () => {
+  const html = [
+    '<div title="<a href=\'https://fake-in-attr.example/x\'>">Text</div>',
+    '<div data-note="<!--"><a href="https://real-after-attr.example/y">Go</a></div>',
+  ].join("");
+  const { html: rewritten, rewritten: count } = rewriteHtmlLinks({
+    html,
+    rewrite: (to) => `https://mail.example.com/c/1/sig?u=${encodeURIComponent(to)}`,
+  });
+  assert.equal(count, 1);
+  assert.ok(rewritten.includes('title="<a href=\'https://fake-in-attr.example/x\'>"'));
+  assert.ok(
+    rewritten.includes(
+      'href="https://mail.example.com/c/1/sig?u=https%3A%2F%2Freal-after-attr.example%2Fy"',
+    ),
+  );
+  assert.deepEqual(extractHtmlLinks(html), ["https://real-after-attr.example/y"]);
+});

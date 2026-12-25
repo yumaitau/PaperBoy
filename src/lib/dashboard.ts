@@ -155,6 +155,9 @@ async function loadPaperBoyDashboard(input: {
 }> {
   const timeZone = normalizeTimeZone(input.timeZone);
   const now = input.now ?? new Date();
+  if (!Number.isFinite(now.getTime())) {
+    throw new RangeError("Dashboard timestamp must be a valid date.");
+  }
   const today = localDateKey(now, timeZone);
   const window = dashboardWindow({ range: input.range, today });
   const currentStart = window.currentStartKey

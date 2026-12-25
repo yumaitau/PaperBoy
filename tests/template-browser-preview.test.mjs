@@ -151,3 +151,23 @@ test("preview strips open-tracking pixels embedded in img srcset and picture sou
   assert.doesNotMatch(document, /123e4567-e89b-42d3-a456-426614174000/);
   assert.match(document, /safe-2x\.png/);
 });
+
+test("preview strips meta refresh and tracking pixels even after '<!--' inside tag attributes and zero-padded numeric entities", () => {
+  const messageId = "123e4567-e89b-42d3-a456-426614174000";
+  const signature = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123456789_";
+  const document = templateBrowserPreviewDocument(
+    [
+      '<!DOCTYPE html><html><head>',
+      '<div title="<!--"></div>',
+      '<meta http-equiv="refresh" content="0;url=https://evil-after-attr-comment.test">',
+      '<meta http-equiv="&#000000000114;efresh" content="0;url=https://evil-zero-padded.test">',
+      "</head><body>",
+      `<div data-x="<!--"><img src="https://mail.example.test/o/${messageId}/${signature}.gif"><p>Safe</p></div>`,
+      "</body></html>",
+    ].join(""),
+  );
+  assert.doesNotMatch(document, /evil-after-attr-comment\.test/);
+  assert.doesNotMatch(document, /evil-zero-padded\.test/);
+  assert.doesNotMatch(document, /123e4567-e89b-42d3-a456-426614174000/);
+  assert.match(document, /<p>Safe<\/p>/);
+});

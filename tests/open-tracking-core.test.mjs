@@ -148,4 +148,12 @@ test("open-tracking URL is first-party and the pixel is inserted before body clo
     url,
   });
   assert.ok(withScriptBody.indexOf("<img ") > withScriptBody.indexOf("<p>Hi</p>"));
+
+  const withAttrBody = appendOpenTrackingPixel({
+    html: '<html><body><div title="</body>" data-note="<!--"><p>Hi</p></div></body></html>',
+    url,
+  });
+  assert.ok(withAttrBody.includes('title="</body>"'));
+  assert.ok(withAttrBody.indexOf("<img ") > withAttrBody.indexOf("</div>"));
+  assert.ok(withAttrBody.indexOf("<img ") < withAttrBody.lastIndexOf("</body>"));
 });
