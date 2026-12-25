@@ -237,7 +237,7 @@ class BroadcastsApi
                         $request,
                         $response,
                     );
-                case 422:
+                case 409:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -305,7 +305,7 @@ class BroadcastsApi
                     );
                     $e->setResponseObject($data);
                     throw $e;
-                case 422:
+                case 409:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
@@ -507,7 +507,7 @@ class BroadcastsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return \PaperBoy\OpenApi\Model\BroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     * @return \PaperBoy\OpenApi\Model\BroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
     public function createBroadcast($broadcast_create_input, string $contentType = self::contentTypes['createBroadcast'][0])
     {
@@ -525,7 +525,7 @@ class BroadcastsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return array of \PaperBoy\OpenApi\Model\BroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     * @return array of \PaperBoy\OpenApi\Model\BroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
     public function createBroadcastWithHttpInfo($broadcast_create_input, string $contentType = self::contentTypes['createBroadcast'][0])
     {
@@ -580,6 +580,12 @@ class BroadcastsApi
                         $response,
                     );
                 case 404:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 413:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -660,6 +666,14 @@ class BroadcastsApi
                     $e->setResponseObject($data);
                     throw $e;
                 case 404:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 413:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
@@ -876,7 +890,7 @@ class BroadcastsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return \PaperBoy\OpenApi\Model\DeletedResource|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     * @return \PaperBoy\OpenApi\Model\DeletedBroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
     public function deleteBroadcast($broadcast_id, string $contentType = self::contentTypes['deleteBroadcast'][0])
     {
@@ -894,7 +908,7 @@ class BroadcastsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return array of \PaperBoy\OpenApi\Model\DeletedResource|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     * @return array of \PaperBoy\OpenApi\Model\DeletedBroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
     public function deleteBroadcastWithHttpInfo($broadcast_id, string $contentType = self::contentTypes['deleteBroadcast'][0])
     {
@@ -926,7 +940,7 @@ class BroadcastsApi
             switch($statusCode) {
                 case 200:
                     return $this->handleResponseWithDataType(
-                        '\PaperBoy\OpenApi\Model\DeletedResource',
+                        '\PaperBoy\OpenApi\Model\DeletedBroadcastEnvelope',
                         $request,
                         $response,
                     );
@@ -978,7 +992,7 @@ class BroadcastsApi
             }
 
             return $this->handleResponseWithDataType(
-                '\PaperBoy\OpenApi\Model\DeletedResource',
+                '\PaperBoy\OpenApi\Model\DeletedBroadcastEnvelope',
                 $request,
                 $response,
             );
@@ -987,7 +1001,7 @@ class BroadcastsApi
                 case 200:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
-                        '\PaperBoy\OpenApi\Model\DeletedResource',
+                        '\PaperBoy\OpenApi\Model\DeletedBroadcastEnvelope',
                         $e->getResponseHeaders()
                     );
                     $e->setResponseObject($data);
@@ -1073,7 +1087,7 @@ class BroadcastsApi
      */
     public function deleteBroadcastAsyncWithHttpInfo($broadcast_id, string $contentType = self::contentTypes['deleteBroadcast'][0])
     {
-        $returnType = '\PaperBoy\OpenApi\Model\DeletedResource';
+        $returnType = '\PaperBoy\OpenApi\Model\DeletedBroadcastEnvelope';
         $request = $this->deleteBroadcastRequest($broadcast_id, $contentType);
 
         return $this->client
@@ -2648,7 +2662,7 @@ class BroadcastsApi
                         $request,
                         $response,
                     );
-                case 422:
+                case 409:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -2716,7 +2730,7 @@ class BroadcastsApi
                     );
                     $e->setResponseObject($data);
                     throw $e;
-                case 422:
+                case 409:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
@@ -2990,7 +3004,7 @@ class BroadcastsApi
                         $request,
                         $response,
                     );
-                case 422:
+                case 409:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -3058,7 +3072,7 @@ class BroadcastsApi
                     );
                     $e->setResponseObject($data);
                     throw $e;
-                case 422:
+                case 409:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
@@ -3261,7 +3275,7 @@ class BroadcastsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return \PaperBoy\OpenApi\Model\BroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     * @return \PaperBoy\OpenApi\Model\BroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
     public function sendBroadcast($broadcast_id, $broadcast_send_input = null, string $contentType = self::contentTypes['sendBroadcast'][0])
     {
@@ -3280,7 +3294,7 @@ class BroadcastsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return array of \PaperBoy\OpenApi\Model\BroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     * @return array of \PaperBoy\OpenApi\Model\BroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
     public function sendBroadcastWithHttpInfo($broadcast_id, $broadcast_send_input = null, string $contentType = self::contentTypes['sendBroadcast'][0])
     {
@@ -3341,6 +3355,12 @@ class BroadcastsApi
                         $response,
                     );
                 case 409:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 413:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -3423,6 +3443,14 @@ class BroadcastsApi
                     $e->setResponseObject($data);
                     throw $e;
                 case 409:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 413:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
@@ -3644,7 +3672,7 @@ class BroadcastsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return \PaperBoy\OpenApi\Model\BroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     * @return \PaperBoy\OpenApi\Model\BroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
     public function updateBroadcast($broadcast_id, $broadcast_update_input, string $contentType = self::contentTypes['updateBroadcast'][0])
     {
@@ -3663,7 +3691,7 @@ class BroadcastsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return array of \PaperBoy\OpenApi\Model\BroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     * @return array of \PaperBoy\OpenApi\Model\BroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
     public function updateBroadcastWithHttpInfo($broadcast_id, $broadcast_update_input, string $contentType = self::contentTypes['updateBroadcast'][0])
     {
@@ -3718,6 +3746,18 @@ class BroadcastsApi
                         $response,
                     );
                 case 404:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 409:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 413:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -3792,6 +3832,22 @@ class BroadcastsApi
                     $e->setResponseObject($data);
                     throw $e;
                 case 404:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 409:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 413:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',

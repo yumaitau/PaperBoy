@@ -77,6 +77,7 @@ src/Model/CustomEvent.php
 src/Model/CustomEventInput.php
 src/Model/CustomEventListEnvelope.php
 src/Model/CustomEventUpdateInput.php
+src/Model/DeletedBroadcastEnvelope.php
 src/Model/DeletedResource.php
 src/Model/Email.php
 src/Model/EmailAttachment.php
@@ -141,6 +142,7 @@ src/Model/SendEventInput.php
 src/Model/ShareEmailInput.php
 src/Model/SharedEmail.php
 src/Model/SharedEmailContent.php
+src/Model/SnsReceipt.php
 src/Model/StoredAttachment.php
 src/Model/Suppression.php
 src/Model/SuppressionInput.php
@@ -173,5 +175,6 @@ src/Model/WebhookEvent.php
 src/Model/WebhookEventData.php
 src/Model/WebhookListEnvelope.php
 src/Model/WebhookReadEnvelope.php
+src/Model/WebhookUpdateEnvelope.php
 src/Model/WebhookUpdateInput.php
 src/ObjectSerializer.php

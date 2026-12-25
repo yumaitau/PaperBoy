@@ -21,7 +21,7 @@ import type {
     BroadcastRecipientListEnvelope,
     BroadcastSendInput,
     BroadcastUpdateInput,
-    DeletedResource,
+    DeletedBroadcastEnvelope,
     ErrorEnvelope,
 } from '../models/index';
 
@@ -227,7 +227,7 @@ export class BroadcastsApi extends runtime.BaseAPI {
      * Deletes a scheduled, completed, or cancelled broadcast and its recipient rows. Cancel a running or paused broadcast first. Delivered messages stay in delivery logs. Requires the broadcasts.delete permission.
      * Delete a broadcast
      */
-    async deleteBroadcastRaw(requestParameters: DeleteBroadcastRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<DeletedResource>> {
+    async deleteBroadcastRaw(requestParameters: DeleteBroadcastRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<DeletedBroadcastEnvelope>> {
         const requestOptions = await this.deleteBroadcastRequestOpts(requestParameters);
         const response = await this.request(requestOptions, initOverrides);
 
@@ -238,7 +238,7 @@ export class BroadcastsApi extends runtime.BaseAPI {
      * Deletes a scheduled, completed, or cancelled broadcast and its recipient rows. Cancel a running or paused broadcast first. Delivered messages stay in delivery logs. Requires the broadcasts.delete permission.
      * Delete a broadcast
      */
-    async deleteBroadcast(requestParameters: DeleteBroadcastRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<DeletedResource> {
+    async deleteBroadcast(requestParameters: DeleteBroadcastRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<DeletedBroadcastEnvelope> {
         const response = await this.deleteBroadcastRaw(requestParameters, initOverrides);
         return await response.value();
     }

@@ -230,6 +230,7 @@ All URIs are relative to *http://localhost*
 - [CustomEventInput](docs/CustomEventInput.md)
 - [CustomEventListEnvelope](docs/CustomEventListEnvelope.md)
 - [CustomEventUpdateInput](docs/CustomEventUpdateInput.md)
+- [DeletedBroadcastEnvelope](docs/DeletedBroadcastEnvelope.md)
 - [DeletedResource](docs/DeletedResource.md)
 - [Email](docs/Email.md)
 - [EmailAttachment](docs/EmailAttachment.md)
@@ -293,6 +294,7 @@ All URIs are relative to *http://localhost*
 - [ShareEmailInput](docs/ShareEmailInput.md)
 - [SharedEmail](docs/SharedEmail.md)
 - [SharedEmailContent](docs/SharedEmailContent.md)
+- [SnsReceipt](docs/SnsReceipt.md)
 - [StoredAttachment](docs/StoredAttachment.md)
 - [Suppression](docs/Suppression.md)
 - [SuppressionInput](docs/SuppressionInput.md)
@@ -325,6 +327,7 @@ All URIs are relative to *http://localhost*
 - [WebhookEventData](docs/WebhookEventData.md)
 - [WebhookListEnvelope](docs/WebhookListEnvelope.md)
 - [WebhookReadEnvelope](docs/WebhookReadEnvelope.md)
+- [WebhookUpdateEnvelope](docs/WebhookUpdateEnvelope.md)
 - [WebhookUpdateInput](docs/WebhookUpdateInput.md)
 
 ### Authorization

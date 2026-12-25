@@ -250,6 +250,7 @@ Class | Method | HTTP request | Description
 - [CustomEventInput](docs/Model/CustomEventInput.md)
 - [CustomEventListEnvelope](docs/Model/CustomEventListEnvelope.md)
 - [CustomEventUpdateInput](docs/Model/CustomEventUpdateInput.md)
+- [DeletedBroadcastEnvelope](docs/Model/DeletedBroadcastEnvelope.md)
 - [DeletedResource](docs/Model/DeletedResource.md)
 - [Email](docs/Model/Email.md)
 - [EmailAttachment](docs/Model/EmailAttachment.md)
@@ -313,6 +314,7 @@ Class | Method | HTTP request | Description
 - [ShareEmailInput](docs/Model/ShareEmailInput.md)
 - [SharedEmail](docs/Model/SharedEmail.md)
 - [SharedEmailContent](docs/Model/SharedEmailContent.md)
+- [SnsReceipt](docs/Model/SnsReceipt.md)
 - [StoredAttachment](docs/Model/StoredAttachment.md)
 - [Suppression](docs/Model/Suppression.md)
 - [SuppressionInput](docs/Model/SuppressionInput.md)
@@ -345,6 +347,7 @@ Class | Method | HTTP request | Description
 - [WebhookEventData](docs/Model/WebhookEventData.md)
 - [WebhookListEnvelope](docs/Model/WebhookListEnvelope.md)
 - [WebhookReadEnvelope](docs/Model/WebhookReadEnvelope.md)
+- [WebhookUpdateEnvelope](docs/Model/WebhookUpdateEnvelope.md)
 - [WebhookUpdateInput](docs/Model/WebhookUpdateInput.md)
 
 ## Authorization

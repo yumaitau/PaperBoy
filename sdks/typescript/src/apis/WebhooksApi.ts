@@ -25,6 +25,7 @@ import type {
     WebhookDeliveryAttemptListEnvelope,
     WebhookDeliveryListEnvelope,
     WebhookListEnvelope,
+    WebhookUpdateEnvelope,
     WebhookUpdateInput,
 } from '../models/index';
 
@@ -628,7 +629,7 @@ export class WebhooksApi extends runtime.BaseAPI {
     /**
      * Update one webhook
      */
-    async updateWebhookRaw(requestParameters: UpdateWebhookRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Webhook>> {
+    async updateWebhookRaw(requestParameters: UpdateWebhookRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<WebhookUpdateEnvelope>> {
         const requestOptions = await this.updateWebhookRequestOpts(requestParameters);
         const response = await this.request(requestOptions, initOverrides);
 
@@ -638,7 +639,7 @@ export class WebhooksApi extends runtime.BaseAPI {
     /**
      * Update one webhook
      */
-    async updateWebhook(requestParameters: UpdateWebhookRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Webhook> {
+    async updateWebhook(requestParameters: UpdateWebhookRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<WebhookUpdateEnvelope> {
         const response = await this.updateWebhookRaw(requestParameters, initOverrides);
         return await response.value();
     }

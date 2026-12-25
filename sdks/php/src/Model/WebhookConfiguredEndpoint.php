@@ -58,6 +58,7 @@ class WebhookConfiguredEndpoint implements ModelInterface, ArrayAccess, \JsonSer
      */
     protected static $openAPITypes = [
         'created_at' => '\DateTime',
+        'enabled' => 'bool',
         'id' => 'string',
         'signing_secret' => 'string',
         'updated_at' => '\DateTime',
@@ -73,6 +74,7 @@ class WebhookConfiguredEndpoint implements ModelInterface, ArrayAccess, \JsonSer
      */
     protected static $openAPIFormats = [
         'created_at' => 'date-time',
+        'enabled' => null,
         'id' => 'uuid',
         'signing_secret' => null,
         'updated_at' => 'date-time',
@@ -86,6 +88,7 @@ class WebhookConfiguredEndpoint implements ModelInterface, ArrayAccess, \JsonSer
      */
     protected static array $openAPINullables = [
         'created_at' => false,
+        'enabled' => false,
         'id' => false,
         'signing_secret' => true,
         'updated_at' => false,
@@ -179,6 +182,7 @@ class WebhookConfiguredEndpoint implements ModelInterface, ArrayAccess, \JsonSer
      */
     protected static $attributeMap = [
         'created_at' => 'created_at',
+        'enabled' => 'enabled',
         'id' => 'id',
         'signing_secret' => 'signing_secret',
         'updated_at' => 'updated_at',
@@ -192,6 +196,7 @@ class WebhookConfiguredEndpoint implements ModelInterface, ArrayAccess, \JsonSer
      */
     protected static $setters = [
         'created_at' => 'setCreatedAt',
+        'enabled' => 'setEnabled',
         'id' => 'setId',
         'signing_secret' => 'setSigningSecret',
         'updated_at' => 'setUpdatedAt',
@@ -205,6 +210,7 @@ class WebhookConfiguredEndpoint implements ModelInterface, ArrayAccess, \JsonSer
      */
     protected static $getters = [
         'created_at' => 'getCreatedAt',
+        'enabled' => 'getEnabled',
         'id' => 'getId',
         'signing_secret' => 'getSigningSecret',
         'updated_at' => 'getUpdatedAt',
@@ -269,6 +275,7 @@ class WebhookConfiguredEndpoint implements ModelInterface, ArrayAccess, \JsonSer
     public function __construct(?array $data = null)
     {
         $this->setIfExists('created_at', $data ?? [], null);
+        $this->setIfExists('enabled', $data ?? [], null);
         $this->setIfExists('id', $data ?? [], null);
         $this->setIfExists('signing_secret', $data ?? [], null);
         $this->setIfExists('updated_at', $data ?? [], null);
@@ -304,6 +311,9 @@ class WebhookConfiguredEndpoint implements ModelInterface, ArrayAccess, \JsonSer
 
         if ($this->container['created_at'] === null) {
             $invalidProperties[] = "'created_at' can't be null";
+        }
+        if ($this->container['enabled'] === null) {
+            $invalidProperties[] = "'enabled' can't be null";
         }
         if ($this->container['id'] === null) {
             $invalidProperties[] = "'id' can't be null";
@@ -355,6 +365,33 @@ class WebhookConfiguredEndpoint implements ModelInterface, ArrayAccess, \JsonSer
             throw new \InvalidArgumentException('non-nullable created_at cannot be null');
         }
         $this->container['created_at'] = $created_at;
+
+        return $this;
+    }
+
+    /**
+     * Gets enabled
+     *
+     * @return bool
+     */
+    public function getEnabled()
+    {
+        return $this->container['enabled'];
+    }
+
+    /**
+     * Sets enabled
+     *
+     * @param bool $enabled enabled
+     *
+     * @return self
+     */
+    public function setEnabled($enabled)
+    {
+        if (is_null($enabled)) {
+            throw new \InvalidArgumentException('non-nullable enabled cannot be null');
+        }
+        $this->container['enabled'] = $enabled;
 
         return $this;
     }

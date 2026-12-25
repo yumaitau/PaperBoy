@@ -62,6 +62,7 @@ class ErrorEnvelopeError implements ModelInterface, ArrayAccess, \JsonSerializab
         'fields' => '\PaperBoy\OpenApi\Model\ValidationIssue[]',
         'environment' => 'string',
         'limit' => 'int',
+        'provider' => '\PaperBoy\OpenApi\Model\OutboundProvider',
         'retry_after_seconds' => 'int'
     ];
 
@@ -78,6 +79,7 @@ class ErrorEnvelopeError implements ModelInterface, ArrayAccess, \JsonSerializab
         'fields' => null,
         'environment' => null,
         'limit' => null,
+        'provider' => null,
         'retry_after_seconds' => null
     ];
 
@@ -92,6 +94,7 @@ class ErrorEnvelopeError implements ModelInterface, ArrayAccess, \JsonSerializab
         'fields' => false,
         'environment' => false,
         'limit' => false,
+        'provider' => false,
         'retry_after_seconds' => false
     ];
 
@@ -186,6 +189,7 @@ class ErrorEnvelopeError implements ModelInterface, ArrayAccess, \JsonSerializab
         'fields' => 'fields',
         'environment' => 'environment',
         'limit' => 'limit',
+        'provider' => 'provider',
         'retry_after_seconds' => 'retry_after_seconds'
     ];
 
@@ -200,6 +204,7 @@ class ErrorEnvelopeError implements ModelInterface, ArrayAccess, \JsonSerializab
         'fields' => 'setFields',
         'environment' => 'setEnvironment',
         'limit' => 'setLimit',
+        'provider' => 'setProvider',
         'retry_after_seconds' => 'setRetryAfterSeconds'
     ];
 
@@ -214,6 +219,7 @@ class ErrorEnvelopeError implements ModelInterface, ArrayAccess, \JsonSerializab
         'fields' => 'getFields',
         'environment' => 'getEnvironment',
         'limit' => 'getLimit',
+        'provider' => 'getProvider',
         'retry_after_seconds' => 'getRetryAfterSeconds'
     ];
 
@@ -294,6 +300,7 @@ class ErrorEnvelopeError implements ModelInterface, ArrayAccess, \JsonSerializab
         $this->setIfExists('fields', $data ?? [], null);
         $this->setIfExists('environment', $data ?? [], null);
         $this->setIfExists('limit', $data ?? [], null);
+        $this->setIfExists('provider', $data ?? [], null);
         $this->setIfExists('retry_after_seconds', $data ?? [], null);
     }
 
@@ -507,6 +514,33 @@ class ErrorEnvelopeError implements ModelInterface, ArrayAccess, \JsonSerializab
         }
 
         $this->container['limit'] = $limit;
+
+        return $this;
+    }
+
+    /**
+     * Gets provider
+     *
+     * @return \PaperBoy\OpenApi\Model\OutboundProvider|null
+     */
+    public function getProvider()
+    {
+        return $this->container['provider'];
+    }
+
+    /**
+     * Sets provider
+     *
+     * @param \PaperBoy\OpenApi\Model\OutboundProvider|null $provider provider
+     *
+     * @return self
+     */
+    public function setProvider($provider)
+    {
+        if (is_null($provider)) {
+            throw new \InvalidArgumentException('non-nullable provider cannot be null');
+        }
+        $this->container['provider'] = $provider;
 
         return $this;
     }

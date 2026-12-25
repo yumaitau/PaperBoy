@@ -52,3 +52,17 @@ test("generated TypeScript and PHP clients exist for the HTTP surface", async ()
   assert.match(phpEmails, /function sendEmail/);
   assert.match(phpWebhooks, /function configureWebhook/);
 });
+
+test("no schema is typed only null, which the generator turns into a missing type", async () => {
+  const spec = Bun.YAML.parse(
+    await readFile(new URL("../openapi.yaml", import.meta.url), "utf8"),
+  );
+  const nullOnly = [];
+  const visit = (node, path) => {
+    if (!node || typeof node !== "object") return;
+    if (node.type === "null" && !/\.(?:oneOf|anyOf)\.\d+$/.test(path)) nullOnly.push(path);
+    for (const [key, value] of Object.entries(node)) visit(value, `${path}.${key}`);
+  };
+  visit(spec.components.schemas, "schemas");
+  assert.deepEqual(nullOnly, [], "Use type: [string, 'null'] instead");
+});

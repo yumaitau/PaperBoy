@@ -15,7 +15,6 @@
 import * as runtime from '../runtime';
 import type {
     Email,
-    EmailAttachment,
     EmailBatchEnvelope,
     EmailListEnvelope,
     EmailMetrics,
@@ -27,6 +26,7 @@ import type {
     ReceivedEmailAccepted,
     ReceivedEmailDiscarded,
     RescheduleEmailInput,
+    RetrievedEmailAttachment,
     RetrievedEmailAttachmentListEnvelope,
     SendEmailInput,
     ShareEmailInput,
@@ -323,7 +323,7 @@ export class EmailsApi extends runtime.BaseAPI {
     /**
      * Get one email attachment
      */
-    async getEmailAttachmentRaw(requestParameters: GetEmailAttachmentRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<EmailAttachment>> {
+    async getEmailAttachmentRaw(requestParameters: GetEmailAttachmentRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<RetrievedEmailAttachment>> {
         const requestOptions = await this.getEmailAttachmentRequestOpts(requestParameters);
         const response = await this.request(requestOptions, initOverrides);
 
@@ -333,7 +333,7 @@ export class EmailsApi extends runtime.BaseAPI {
     /**
      * Get one email attachment
      */
-    async getEmailAttachment(requestParameters: GetEmailAttachmentRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<EmailAttachment> {
+    async getEmailAttachment(requestParameters: GetEmailAttachmentRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<RetrievedEmailAttachment> {
         const response = await this.getEmailAttachmentRaw(requestParameters, initOverrides);
         return await response.value();
     }
@@ -522,7 +522,7 @@ export class EmailsApi extends runtime.BaseAPI {
     /**
      * Get one inbound email attachment
      */
-    async getReceivedEmailAttachmentRaw(requestParameters: GetReceivedEmailAttachmentRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<EmailAttachment>> {
+    async getReceivedEmailAttachmentRaw(requestParameters: GetReceivedEmailAttachmentRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<RetrievedEmailAttachment>> {
         const requestOptions = await this.getReceivedEmailAttachmentRequestOpts(requestParameters);
         const response = await this.request(requestOptions, initOverrides);
 
@@ -532,7 +532,7 @@ export class EmailsApi extends runtime.BaseAPI {
     /**
      * Get one inbound email attachment
      */
-    async getReceivedEmailAttachment(requestParameters: GetReceivedEmailAttachmentRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<EmailAttachment> {
+    async getReceivedEmailAttachment(requestParameters: GetReceivedEmailAttachmentRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<RetrievedEmailAttachment> {
         const response = await this.getReceivedEmailAttachmentRaw(requestParameters, initOverrides);
         return await response.value();
     }

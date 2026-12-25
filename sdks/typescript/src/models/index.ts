@@ -1708,6 +1708,19 @@ export interface CustomEventUpdateInput {
 /**
  * 
  * @export
+ * @interface DeletedBroadcastEnvelope
+ */
+export interface DeletedBroadcastEnvelope {
+    /**
+     * 
+     * @type {DeletedResource}
+     * @memberof DeletedBroadcastEnvelope
+     */
+    data: DeletedResource;
+}
+/**
+ * 
+ * @export
  * @interface DeletedResource
  */
 export interface DeletedResource {
@@ -2340,6 +2353,12 @@ export interface ErrorEnvelopeError {
     limit?: number;
     /**
      * 
+     * @type {OutboundProvider}
+     * @memberof ErrorEnvelopeError
+     */
+    provider?: OutboundProvider;
+    /**
+     * 
      * @type {number}
      * @memberof ErrorEnvelopeError
      */
@@ -2925,7 +2944,7 @@ export interface OutboundProviderConnectionDetails {
      */
     account_mode: OutboundProviderConnectionDetailsAccountModeEnum;
     /**
-     * 
+     * AWS region, or `global` for a provider without regions.
      * @type {string}
      * @memberof OutboundProviderConnectionDetails
      */
@@ -3989,6 +4008,19 @@ export interface SharedEmailContent {
 /**
  * 
  * @export
+ * @interface SnsReceipt
+ */
+export interface SnsReceipt {
+    /**
+     * 
+     * @type {boolean}
+     * @memberof SnsReceipt
+     */
+    accepted: boolean;
+}
+/**
+ * 
+ * @export
  * @interface StoredAttachment
  */
 export interface StoredAttachment {
@@ -4692,6 +4724,12 @@ export interface WebhookConfiguredEndpoint {
     created_at: string;
     /**
      * 
+     * @type {boolean}
+     * @memberof WebhookConfiguredEndpoint
+     */
+    enabled: boolean;
+    /**
+     * 
      * @type {string}
      * @memberof WebhookConfiguredEndpoint
      */
@@ -5072,6 +5110,49 @@ export interface WebhookReadEnvelope {
      * @memberof WebhookReadEnvelope
      */
     data: WebhookEndpoint | null;
+}
+/**
+ * 
+ * @export
+ * @interface WebhookUpdateEnvelope
+ */
+export interface WebhookUpdateEnvelope {
+    /**
+     * RFC 3339 UTC instant. PaperBoy serializes this with a trailing `Z`.
+     * @type {string}
+     * @memberof WebhookUpdateEnvelope
+     */
+    created_at: string;
+    /**
+     * 
+     * @type {boolean}
+     * @memberof WebhookUpdateEnvelope
+     */
+    enabled: boolean;
+    /**
+     * 
+     * @type {string}
+     * @memberof WebhookUpdateEnvelope
+     */
+    id: string;
+    /**
+     * Null on every update. The secret is returned only on creation.
+     * @type {string}
+     * @memberof WebhookUpdateEnvelope
+     */
+    signing_secret: string | null;
+    /**
+     * RFC 3339 UTC instant. PaperBoy serializes this with a trailing `Z`.
+     * @type {string}
+     * @memberof WebhookUpdateEnvelope
+     */
+    updated_at: string;
+    /**
+     * 
+     * @type {string}
+     * @memberof WebhookUpdateEnvelope
+     */
+    url: string;
 }
 /**
  * 

@@ -21,6 +21,7 @@ import type {
     OutboundProviderTestInput,
     OutboundProviderTestResult,
     OutboundProviderUpdateInput,
+    SnsReceipt,
 } from '../models/index';
 
 export interface IngestAwsSesEventRequest {
@@ -190,19 +191,27 @@ export class OutboundProvidersApi extends runtime.BaseAPI {
      * Public Amazon SNS subscription endpoint. PaperBoy requires the exact per-organization topic ARN, verifies the AWS certificate and SNS signature before ingestion, and automatically handles signed subscription confirmation. Configure SNS signature version 2.
      * Receive one signed Amazon SNS notification
      */
-    async receiveAwsSesSnsEventRaw(requestParameters: ReceiveAwsSesSnsEventRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<void>> {
+    async receiveAwsSesSnsEventRaw(requestParameters: ReceiveAwsSesSnsEventRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<SnsReceipt>> {
         const requestOptions = await this.receiveAwsSesSnsEventRequestOpts(requestParameters);
         const response = await this.request(requestOptions, initOverrides);
 
-        return new runtime.VoidApiResponse(response);
+        return new runtime.JSONApiResponse(response);
     }
 
     /**
      * Public Amazon SNS subscription endpoint. PaperBoy requires the exact per-organization topic ARN, verifies the AWS certificate and SNS signature before ingestion, and automatically handles signed subscription confirmation. Configure SNS signature version 2.
      * Receive one signed Amazon SNS notification
      */
-    async receiveAwsSesSnsEvent(requestParameters: ReceiveAwsSesSnsEventRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<void> {
-        await this.receiveAwsSesSnsEventRaw(requestParameters, initOverrides);
+    async receiveAwsSesSnsEvent(requestParameters: ReceiveAwsSesSnsEventRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<SnsReceipt | null | undefined > {
+        const response = await this.receiveAwsSesSnsEventRaw(requestParameters, initOverrides);
+        switch (response.raw.status) {
+            case 202:
+                return await response.value();
+            case 204:
+                return null;
+            default:
+                return await response.value();
+        }
     }
 
     /**

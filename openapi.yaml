@@ -5516,8 +5516,8 @@ components:
           type: string
           format: uuid
         signing_secret:
-          type: 'null'
-          description: Always null. The secret is returned only on creation.
+          type: [string, 'null']
+          description: Null on every update. The secret is returned only on creation.
         updated_at:
           $ref: '#/components/schemas/UtcDateTime'
         url:
