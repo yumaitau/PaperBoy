@@ -358,4 +358,51 @@ func TestParseAndBodyHardening(t *testing.T) {
 	if _, _, err := ParseArgs([]string{"-e", "https://user:pass@example.com", "templates", "list"}); err == nil {
 		t.Fatal("expected error for endpoint with userinfo")
 	}
+
+	// Huge --timeout values are bounded to prevent time.Duration overflow.
+	if _, _, err := ParseArgs([]string{"--timeout", "999999999999", "templates", "list"}); err == nil {
+		t.Fatal("expected error for excessive --timeout")
+	}
+
+	// API keys with C0/DEL control characters are rejected.
+	if _, _, err := ParseArgs([]string{"-k", "pb_test_\x07bell", "templates", "list"}); err == nil {
+		t.Fatal("expected error for control character in API key")
+	}
+
+	// JSON null bodies are rejected explicitly instead of silently sending an empty body.
+	_, inv = mustParse(t, []string{"templates", "create", "--json", "null"})
+	if _, _, err := inv.BuildBody(); err == nil {
+		t.Fatal("expected error for --json null")
+	}
+
+	// Help words after -- or as flag values do not hijack command execution.
+	var gotPath string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"help"}`))
+	}))
+	defer server.Close()
+	var out, stderr bytes.Buffer
+	if err := run([]string{"-e", server.URL, "-k", "test-key", "contacts", "get", "--", "help"}, &out, &stderr); err != nil {
+		t.Fatalf("unexpected error for literal positional help after --: %v", err)
+	}
+	if gotPath != "/api/v1/contacts/help" {
+		t.Fatalf("expected request to /api/v1/contacts/help, got %q (stdout=%q)", gotPath, out.String())
+	}
+
+	// Flag value matching a resource name does not confuse printHelp.
+	out.Reset()
+	if err := run([]string{"-k", "templates", "--help"}, &out, &stderr); err != nil {
+		t.Fatalf("help failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "Resources:") {
+		t.Fatalf("expected root help when 'templates' was the -k value, got: %s", out.String())
+	}
+
+	// Empty or control-char positional path arguments are rejected in RequestURL.
+	_, inv = mustParse(t, []string{"templates", "get", ""})
+	if _, err := inv.RequestURL("http://localhost:3000"); err == nil {
+		t.Fatal("expected error for empty path argument")
+	}
 }

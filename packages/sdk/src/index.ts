@@ -193,6 +193,11 @@ function parseRetryAfterHeader(value: string | null | undefined): number | undef
     const seconds = Number(trimmed);
     return Number.isSafeInteger(seconds) ? seconds : undefined;
   }
+  const timestampMs = Date.parse(trimmed);
+  if (Number.isFinite(timestampMs)) {
+    const deltaSeconds = Math.ceil((timestampMs - Date.now()) / 1000);
+    return Number.isSafeInteger(deltaSeconds) ? Math.max(0, deltaSeconds) : undefined;
+  }
   return undefined;
 }
 
@@ -208,7 +213,9 @@ function responseError(
       ? error.message
       : `PaperBoy request failed with HTTP ${status}.`;
   const retryAfterSeconds =
-    typeof error?.retry_after_seconds === "number"
+    typeof error?.retry_after_seconds === "number" &&
+    Number.isFinite(error.retry_after_seconds) &&
+    error.retry_after_seconds >= 0
       ? error.retry_after_seconds
       : parseRetryAfterHeader(retryAfterHeader);
 
@@ -310,8 +317,15 @@ export class PaperBoy {
   }
 
   get(id: string): Promise<Email> {
-    if (typeof id !== "string" || id.trim().length === 0) {
-      throw new TypeError("PaperBoy email id must be a non-empty string.");
+    if (
+      typeof id !== "string" ||
+      id.length === 0 ||
+      id.trim() !== id ||
+      hasControlChars(id)
+    ) {
+      throw new TypeError(
+        "PaperBoy email id must be a non-empty unpadded string without control characters.",
+      );
     }
 
     return this.#request<Email>(`api/v1/emails/${encodeURIComponent(id)}`, {

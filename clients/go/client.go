@@ -46,6 +46,17 @@ type httpError struct {
 
 func (e *httpError) Error() string { return "status " + strconv.Itoa(e.Status) }
 
+const maxTimeoutSeconds = 86400
+
+func hasControlChars(value string) bool {
+	for i := 0; i < len(value); i++ {
+		if value[i] < 0x20 || value[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
 // ParseArgs parses global flags plus resource/action/inputs.
 // Flags may appear in any order: the first two non-flag arguments are the
 // resource and action, remaining non-flag arguments fill positional slots.
@@ -53,6 +64,7 @@ func ParseArgs(args []string) (Config, *Invocation, error) {
 	cfg := Config{Timeout: 30 * time.Second}
 	inv := &Invocation{Sets: map[string]string{}, Queries: map[string]string{}}
 	var position []string
+	helpRequested := false
 
 	i := 0
 	endOfFlags := false
@@ -81,10 +93,10 @@ func ParseArgs(args []string) (Config, *Invocation, error) {
 				i++
 				value = args[i]
 			}
-		} else if !endOfFlags && (arg == "-e" || arg == "-k" || arg == "-h") {
+		} else if !endOfFlags && (arg == "-e" || arg == "-k" || arg == "-h" || arg == "-V") {
 			isFlag = true
 			key = arg[1:]
-			if key != "h" {
+			if key != "h" && key != "V" {
 				if i+1 >= len(args) {
 					return cfg, nil, &usageError{msg: "flag -" + key + " requires a value"}
 				}
@@ -93,6 +105,9 @@ func ParseArgs(args []string) (Config, *Invocation, error) {
 			}
 		}
 		if !isFlag {
+			if !endOfFlags && arg == "help" && len(position) <= 1 {
+				helpRequested = true
+			}
 			position = append(position, arg)
 			i++
 			continue
@@ -105,8 +120,8 @@ func ParseArgs(args []string) (Config, *Invocation, error) {
 			cfg.APIKey = value
 		case "timeout":
 			seconds, err := strconv.Atoi(value)
-			if err != nil || seconds <= 0 {
-				return cfg, nil, &usageError{msg: "--timeout needs a positive number of seconds"}
+			if err != nil || seconds <= 0 || seconds > maxTimeoutSeconds {
+				return cfg, nil, &usageError{msg: fmt.Sprintf("--timeout needs a whole number of seconds between 1 and %d", maxTimeoutSeconds)}
 			}
 			cfg.Timeout = time.Duration(seconds) * time.Second
 		case "compact":
@@ -129,7 +144,7 @@ func ParseArgs(args []string) (Config, *Invocation, error) {
 			inv.BodyFile = value
 		case "file":
 			inv.File = value
-		case "version":
+		case "V", "version":
 			return cfg, &Invocation{}, nil
 		case "h", "help":
 			return cfg, nil, &usageError{msg: "help requested"}
@@ -137,6 +152,10 @@ func ParseArgs(args []string) (Config, *Invocation, error) {
 			return cfg, nil, &usageError{msg: "unknown flag --" + key}
 		}
 		i++
+	}
+
+	if helpRequested {
+		return cfg, nil, &usageError{msg: "help requested"}
 	}
 
 	if cfg.Endpoint == "" {
@@ -177,7 +196,7 @@ func ParseArgs(args []string) (Config, *Invocation, error) {
 	if cfg.APIKey == "" {
 		return cfg, nil, fmt.Errorf("set PAPERBOY_API_KEY or pass --api-key")
 	}
-	if strings.TrimSpace(cfg.APIKey) != cfg.APIKey || strings.ContainsAny(cfg.APIKey, "\r\n\x00") {
+	if strings.TrimSpace(cfg.APIKey) != cfg.APIKey || hasControlChars(cfg.APIKey) {
 		return cfg, nil, &usageError{msg: "API key must not contain leading/trailing whitespace or control characters"}
 	}
 	if err := validateEndpoint(cfg.Endpoint); err != nil {
@@ -246,6 +265,9 @@ func (inv *Invocation) RequestURL(endpoint string) (string, error) {
 		if pos >= len(inv.Position) {
 			return "", &usageError{msg: "not enough positional arguments"}
 		}
+		if inv.Position[pos] == "" || hasControlChars(inv.Position[pos]) {
+			return "", &usageError{msg: "path argument must be non-empty without control characters"}
+		}
 		path = path[:start] + url.PathEscape(inv.Position[pos]) + path[end+1:]
 		pos++
 	}
@@ -280,10 +302,16 @@ func (inv *Invocation) BuildBody() (body []byte, contentType string, err error) 
 			if jerr := json.Unmarshal(raw, &arr); jerr != nil {
 				return nil, "", fmt.Errorf("invalid --json: %w", err)
 			}
+			if arr == nil {
+				return nil, "", fmt.Errorf("invalid --json: body must be a JSON object or array")
+			}
 			if len(inv.Sets) > 0 {
 				return nil, "", &usageError{msg: "--set cannot be combined with a JSON array body"}
 			}
 			return raw, "application/json", nil
+		}
+		if merged == nil {
+			return nil, "", fmt.Errorf("invalid --json: body must be a JSON object or array")
 		}
 	}
 	if inv.BodyFile != "" {
@@ -298,10 +326,16 @@ func (inv *Invocation) BuildBody() (body []byte, contentType string, err error) 
 			if jerr := json.Unmarshal(raw, &arr); jerr != nil {
 				return nil, "", fmt.Errorf("invalid --body-file JSON: %w", jerr)
 			}
+			if arr == nil {
+				return nil, "", fmt.Errorf("invalid --body-file JSON: body must be a JSON object or array")
+			}
 			if len(inv.Sets) > 0 {
 				return nil, "", &usageError{msg: "--set cannot be combined with a JSON array body"}
 			}
 			return raw, "application/json", nil
+		}
+		if merged == nil {
+			return nil, "", fmt.Errorf("invalid --body-file JSON: body must be a JSON object or array")
 		}
 	}
 	for k, v := range inv.Sets {

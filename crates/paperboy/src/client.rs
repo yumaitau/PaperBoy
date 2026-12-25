@@ -1,12 +1,31 @@
 use anyhow::{anyhow, Context, Result};
 use reqwest::blocking::Client as HttpClient;
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE};
+use reqwest::redirect::Policy as RedirectPolicy;
 use reqwest::Method;
 use serde_json::{json, Value};
 use std::io::Read;
 use std::time::Duration;
 
+const MAX_REDIRECTS: usize = 10;
 const MAX_RESPONSE_BYTES: usize = 20 * 1024 * 1024;
+
+fn redirect_policy() -> RedirectPolicy {
+    RedirectPolicy::custom(|attempt| {
+        if attempt.previous().len() >= MAX_REDIRECTS {
+            attempt.error("stopped after 10 redirects")
+        } else if attempt
+            .previous()
+            .last()
+            .is_some_and(|previous| previous.scheme() == "https")
+            && attempt.url().scheme() != "https"
+        {
+            attempt.error("refusing redirect from HTTPS to non-HTTPS URL")
+        } else {
+            attempt.follow()
+        }
+    })
+}
 
 #[derive(Debug)]
 pub struct PaperBoyClient {
@@ -22,6 +41,7 @@ impl PaperBoyClient {
             base_url: endpoint_base(base_url)?,
             http: HttpClient::builder()
                 .timeout(Duration::from_secs(30))
+                .redirect(redirect_policy())
                 .build()
                 .context("Could not build the PaperBoy HTTP client")?,
         })
@@ -84,9 +104,11 @@ impl PaperBoyClient {
             );
         }
         if let Some(key) = idempotency_key {
+            let validated = require_secret(key, "Idempotency-Key")?;
             headers.insert(
                 "Idempotency-Key",
-                HeaderValue::from_str(key).context("Idempotency key is not a valid HTTP header")?,
+                HeaderValue::from_str(&validated)
+                    .context("Idempotency key is not a valid HTTP header")?,
             );
         }
 
@@ -223,5 +245,15 @@ mod tests {
         );
         assert!(client.url("https://evil.example/steal").is_err());
         assert!(require_secret("pb_test_x\r\nX-Injected: 1", "PAPERBOY_API_KEY").is_err());
+    }
+
+    #[test]
+    fn exchange_rejects_padded_or_empty_idempotency_key() {
+        let client = super::PaperBoyClient::new("https://paperboy.example", "pb_test_x").unwrap();
+        assert!(client
+            .send_email(&json!({}), Some(" padded-key "))
+            .is_err());
+        assert!(client.send_email(&json!({}), Some("")).is_err());
+        assert!(client.send_email(&json!({}), Some("bad\x07key")).is_err());
     }
 }

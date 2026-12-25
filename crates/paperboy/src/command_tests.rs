@@ -82,3 +82,89 @@ fn path_segments_percent_encode_reserved_characters() {
         "..%2Fother%3Fx%3D1%23y"
     );
 }
+
+#[test]
+fn api_command_normalizes_lowercase_http_method() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let cli = Cli::try_parse_from([
+        "paperboy",
+        "--api-key",
+        "test-key",
+        "--base-url",
+        &endpoint,
+        "api",
+        "get",
+        "/api/v1/templates",
+    ])
+    .unwrap();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut headers = Vec::new();
+        let mut byte = [0];
+        while !headers.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut byte).unwrap();
+            headers.push(byte[0]);
+        }
+        let headers = String::from_utf8(headers).unwrap();
+        assert!(
+            headers.starts_with("GET /api/v1/templates HTTP/1.1\r\n"),
+            "unexpected request line: {headers}"
+        );
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+            .unwrap();
+    });
+    let client = PaperBoyClient::new(&cli.base_url, &cli.api_key).unwrap();
+    dispatch(&client, cli.command).unwrap();
+    server.join().unwrap();
+}
+
+#[test]
+fn email_send_rejects_conflicting_template_and_inline_flags() {
+    let client = PaperBoyClient::new("http://127.0.0.1:1", "test-key").unwrap();
+    let conflicting = Cli::try_parse_from([
+        "paperboy",
+        "--api-key",
+        "test-key",
+        "--base-url",
+        "http://127.0.0.1:1",
+        "email",
+        "send",
+        "--from",
+        "news@example.com",
+        "--to",
+        "reader@example.net",
+        "--template-id",
+        "11111111-1111-4111-8111-111111111111",
+        "--subject",
+        "Should fail",
+    ])
+    .unwrap();
+    assert!(dispatch(&client, conflicting.command).is_err());
+
+    let orphan_data = Cli::try_parse_from([
+        "paperboy",
+        "--api-key",
+        "test-key",
+        "--base-url",
+        "http://127.0.0.1:1",
+        "email",
+        "send",
+        "--from",
+        "news@example.com",
+        "--to",
+        "reader@example.net",
+        "--subject",
+        "Inline",
+        "--text",
+        "Hello",
+        "--data",
+        "{\"a\":1}",
+    ])
+    .unwrap();
+    assert!(dispatch(&client, orphan_data.command).is_err());
+}

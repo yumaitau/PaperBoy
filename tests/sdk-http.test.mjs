@@ -142,6 +142,8 @@ test("TypeScript SDK validates inputs, wraps body read errors, and parses Retry-
   });
 
   assert.throws(() => client.get("   "), TypeError);
+  assert.throws(() => client.get(" msg-1 "), TypeError);
+  assert.throws(() => client.get("msg-1\n"), TypeError);
   assert.throws(
     () =>
       client.send(
@@ -162,5 +164,54 @@ test("TypeScript SDK validates inputs, wraps body read errors, and parses Retry-
       error instanceof PaperBoyError &&
       error.status === 429 &&
       error.retryAfterSeconds === 42,
+  );
+});
+
+test("TypeScript SDK parses HTTP-date Retry-After and ignores negative or non-finite JSON retry_after_seconds", async () => {
+  const futureDate = new Date(Date.now() + 60_000).toUTCString();
+  const client = new PaperBoy({
+    apiKey: "pb_test_ok",
+    baseUrl: "https://paperboy.test",
+    fetch: async (url) => {
+      if (url.endsWith("/api/v1/emails/http-date")) {
+        return {
+          headers: new Headers({ "Retry-After": futureDate }),
+          ok: false,
+          status: 429,
+          text: async () =>
+            JSON.stringify({
+              error: {
+                code: "rate_limited",
+                message: "Slow down",
+                retry_after_seconds: -5,
+              },
+            }),
+        };
+      }
+      return {
+        headers: new Headers({ "Retry-After": "Wed, 21 Oct 2015 07:28:00 GMT" }),
+        ok: false,
+        status: 503,
+        text: async () => "Service Unavailable",
+      };
+    },
+  });
+
+  await assert.rejects(
+    () => client.get("http-date"),
+    (error) =>
+      error instanceof PaperBoyError &&
+      error.status === 429 &&
+      typeof error.retryAfterSeconds === "number" &&
+      error.retryAfterSeconds >= 50 &&
+      error.retryAfterSeconds <= 65,
+  );
+
+  await assert.rejects(
+    () => client.get("past-date"),
+    (error) =>
+      error instanceof PaperBoyError &&
+      error.status === 503 &&
+      error.retryAfterSeconds === 0,
   );
 });

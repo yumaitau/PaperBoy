@@ -333,13 +333,21 @@ fn dispatch(client: &PaperBoyClient, command: Command) -> Result<Value> {
 fn email(client: &PaperBoyClient, command: EmailCommand) -> Result<Value> {
     match command {
         EmailCommand::Send(args) => {
-            let html = optional_file_or_text(args.html, args.html_file)?;
             let to = if args.to.len() == 1 {
                 json!(args.to[0])
             } else {
                 json!(args.to)
             };
             let body = if let Some(template_id) = args.template_id {
+                if args.subject.is_some()
+                    || args.html.is_some()
+                    || args.html_file.is_some()
+                    || args.text.is_some()
+                {
+                    anyhow::bail!(
+                        "Do not combine --template-id with --subject, --html, --html-file, or --text"
+                    );
+                }
                 json_object(vec![
                     ("from", Some(json!(args.from))),
                     ("to", Some(to)),
@@ -347,6 +355,10 @@ fn email(client: &PaperBoyClient, command: EmailCommand) -> Result<Value> {
                     ("data", optional_json(args.data)?),
                 ])
             } else {
+                if args.data.is_some() {
+                    anyhow::bail!("--data can only be used with --template-id");
+                }
+                let html = optional_file_or_text(args.html, args.html_file)?;
                 json_object(vec![
                     ("from", Some(json!(args.from))),
                     ("to", Some(to)),
@@ -674,8 +686,11 @@ fn open_tracking(client: &PaperBoyClient, command: OpenTrackingCommand) -> Resul
 }
 
 fn api(client: &PaperBoyClient, args: ApiArgs) -> Result<Value> {
-    let method = args
-        .method
+    let normalized_method = args.method.trim().to_ascii_uppercase();
+    if normalized_method.is_empty() {
+        anyhow::bail!("HTTP method must not be empty");
+    }
+    let method = normalized_method
         .parse::<Method>()
         .with_context(|| format!("Unsupported HTTP method {}", args.method))?;
     let body = match (args.body, args.body_file) {
