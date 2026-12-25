@@ -33,6 +33,7 @@ function message(error: unknown): string {
       case "CONTACT_EXISTS": return "That email address already belongs to this audience.";
       case "CONTACT_NOT_FOUND": return "That contact is no longer available.";
       case "CSV_TOO_LARGE": return "CSV files must not exceed 1 MiB.";
+      case "MEMBERSHIP_REQUIRED": return "Your organisation membership is no longer available.";
       case "VALIDATION_ERROR": return error.issues[0]?.message ?? "Check the audience input.";
       default: return "That audience action is no longer available.";
     }
@@ -40,6 +41,7 @@ function message(error: unknown): string {
   if (error instanceof SegmentError) {
     switch (error.code) {
       case "CSV_TOO_LARGE": return "CSV files must not exceed 1 MiB.";
+      case "MEMBERSHIP_REQUIRED": return "Your organisation membership is no longer available.";
       case "SEGMENT_EXISTS": return "A segment with that name already exists.";
       case "SEGMENT_NOT_FOUND": return "That segment is no longer available.";
       case "VALIDATION_ERROR": return error.issues[0]?.message ?? "Check the segment name.";

@@ -27,6 +27,22 @@ const navItems: DashboardNavItem[] = [
   { href: "/app/settings", icon: "settings", label: "Settings" },
 ];
 
+function safeAvatarSrc(image?: string | null): string | null {
+  if (!image) return null;
+  const trimmed = image.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 function initials(value: string): string {
   const letters = value
     .split(/\s+/)
@@ -51,6 +67,7 @@ export function DashboardSidebar({
   organizationName,
   signOutAction,
 }: DashboardSidebarProps) {
+  const avatarSrc = safeAvatarSrc(image);
   return (
     <div className="dashboard-sidebar-inner">
       <PaperboyLogo />
@@ -61,7 +78,7 @@ export function DashboardSidebar({
         <details className="sidebar-account">
           <summary>
             <Avatar>
-              {image ? <AvatarImage alt="" src={image} /> : null}
+              {avatarSrc ? <AvatarImage alt="" src={avatarSrc} /> : null}
               <AvatarFallback>{initials(organizationName)}</AvatarFallback>
             </Avatar>
             <span className="sidebar-account-copy">

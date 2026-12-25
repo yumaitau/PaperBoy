@@ -247,4 +247,32 @@ test("console server actions and pages enforce auth, size caps, revalidation, an
   assert.match(mimeRoute, /\.slice\(0,\s*64\)/);
   assert.match(overviewExportRoute, /"Referrer-Policy":\s*"no-referrer"/);
   assert.match(openApiReference, /id="openapi-filter"[\s\S]*maxLength=\{200\}/);
+
+  // Batch 101 hardening: consistent MEMBERSHIP_REQUIRED messages across all console actions,
+  // bounded providerDomains split, UUID pre-check on send page, safe avatar URLs, and noreferrer on external doc links
+  const [sendPage, sidebar, docsPage] = await Promise.all([
+    readFile(new URL("../src/app/app/send/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../src/components/dashboard/dashboard-sidebar.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../src/app/app/docs/page.tsx", import.meta.url), "utf8"),
+  ]);
+  for (const [label, source] of [
+    ["broadcasts/actions.ts", broadcastActions],
+    ["templates/[templateId]/preview/actions.ts", previewActions],
+    ["audiences/actions.ts", audienceActions],
+    ["suppressions/actions.ts", suppressionActions],
+    ["templates/actions.ts", templateActions],
+    ["api-keys/actions.ts", apiKeyActions],
+  ]) {
+    assert.match(
+      source,
+      /MEMBERSHIP_REQUIRED/,
+      `${label} must map MEMBERSHIP_REQUIRED explicitly`,
+    );
+  }
+  assert.match(broadcastWorkspace, /"template-not-found":/);
+  assert.match(broadcastWorkspace, /"template-not-published":/);
+  assert.match(orgPage, /providerDomains\.length <= 6_000[\s\S]*\.split\(",", 20\)/);
+  assert.match(sendPage, /UUID_PATTERN\.test\(input\.messageId\)/);
+  assert.match(sidebar, /safeAvatarSrc\(image\)/);
+  assert.match(docsPage, /rel="noreferrer"/);
 });

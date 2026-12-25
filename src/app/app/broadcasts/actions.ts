@@ -280,12 +280,18 @@ function testSendErrorMessage(error: unknown): string {
   }
 
   if (error instanceof BroadcastError) {
+    if (error.code === "MEMBERSHIP_REQUIRED") {
+      return "Your organisation membership is no longer available.";
+    }
     return error.code === "BROADCAST_NOT_FOUND"
       ? "No broadcast with that ID exists in this organisation."
       : error.issues[0]?.message ?? "This broadcast cannot be tested.";
   }
 
   if (error instanceof TemplateError) {
+    if (error.code === "MEMBERSHIP_REQUIRED") {
+      return "Your organisation membership is no longer available.";
+    }
     return (
       error.issues[0]?.message ??
       "Broadcast HTML could not be rendered for this test."

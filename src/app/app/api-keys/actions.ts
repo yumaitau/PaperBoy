@@ -19,6 +19,10 @@ function apiKeyErrorMessage(error: unknown): string {
   }
 
   if (error instanceof ApiKeyError) {
+    if (error.code === "MEMBERSHIP_REQUIRED") {
+      return "Your organisation membership is no longer available.";
+    }
+
     if (error.code === "INVALID_NAME") {
       return "Enter a key name between 1 and 80 characters.";
     }

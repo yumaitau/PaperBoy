@@ -26,12 +26,14 @@ export default async function ApiDocsPage() {
           <a
             className="btn btn-compact"
             href="https://github.com/jusso-dev/PaperBoy/tree/main/crates/paperboy"
+            rel="noreferrer"
           >
             Rust CLI
           </a>
           <a
             className="btn btn-compact"
             href="https://github.com/jusso-dev/PaperBoy/tree/main/clients/go"
+            rel="noreferrer"
           >
             Go CLI
           </a>

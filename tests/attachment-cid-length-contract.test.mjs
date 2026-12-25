@@ -28,7 +28,7 @@ const template = {
   from: inline.from, to: inline.to, template_id: "11111111-1111-4111-8111-111111111111",
 };
 
-test("attachment CID length agrees with OpenAPI and PHP Unicode character limits", async () => {
+test("attachment CID length agrees with OpenAPI and PHP Unicode character limits", { timeout: 15_000 }, async () => {
   const spec = YAML.parse(await readFile(new URL("../openapi.yaml", import.meta.url), "utf8"));
   const schema = spec.components.schemas.EmailAttachment.properties.content_id;
   const validate = new AjvJsonSchemaValidator().getValidator(schema);

@@ -78,7 +78,7 @@ test("parsed OpenAPI attachment CID pattern agrees with send validation", async 
   }
 });
 
-test("PHP rejects malformed UTF-8 CIDs in both validation paths", () => {
+test("PHP rejects malformed UTF-8 CIDs in both validation paths", { timeout: 15_000 }, () => {
   // JSON cannot carry invalid UTF-8, so send its bytes to the PHP fixture as
   // Base64. Include invalid encodings of whitespace and a lone surrogate.
   const values = [
@@ -97,7 +97,7 @@ test("PHP rejects malformed UTF-8 CIDs in both validation paths", () => {
   })));
 });
 
-test("empty CID remains an absent value at the server and invalid in the PHP setter", () => {
+test("empty CID remains an absent value at the server and invalid in the PHP setter", { timeout: 15_000 }, () => {
   const parsed = parseSendEmailInput({
     from: "sender@example.com", to: "reader@example.net", subject: "CID", text: "Image",
     attachments: [{ content: "aW1hZ2U=", content_type: "image/png", filename: "logo.png", content_id: "" }],
@@ -109,7 +109,7 @@ test("empty CID remains an absent value at the server and invalid in the PHP set
   assert.deepEqual(results, [{ value: "", constructorValid: false, setterValid: false }]);
 });
 
-test("generated PHP attachment model validates CIDs through constructor and setter", () => {
+test("generated PHP attachment model validates CIDs through constructor and setter", { timeout: 15_000 }, () => {
   const results = JSON.parse(execFileSync("php", [
     fileURLToPath(new URL("./fixtures/php-sdk-attachment-cid.php", import.meta.url)),
   ], { input: JSON.stringify(cases.map(({ value }) => value)), encoding: "utf8" }));

@@ -21,7 +21,7 @@ test("CID C0/DEL rejection agrees across shared parser and OpenAPI without restr
   }
 });
 
-test("CID controls are rejected by PHP constructor validation and setter", () => {
+test("CID controls are rejected by PHP constructor validation and setter", { timeout: 15_000 }, () => {
   const results = JSON.parse(execFileSync("php", [fileURLToPath(new URL("./fixtures/php-sdk-attachment-cid.php", import.meta.url))], { input: JSON.stringify(cases.map(({ value }) => value)), encoding: "utf8" }));
   assert.deepEqual(results, cases.map(({ value, valid }) => ({ value, constructorValid: valid, setterValid: valid })));
 });

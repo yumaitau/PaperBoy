@@ -182,10 +182,11 @@ export default async function OrganizationPage({
       ? Number(providerDomainCount)
       : null;
   const testedSesDomains =
-    testedSesDomainCount !== null && typeof providerDomains === "string"
+    testedSesDomainCount !== null &&
+    typeof providerDomains === "string" &&
+    providerDomains.length <= 6_000
       ? providerDomains
-          .split(",")
-          .slice(0, 20)
+          .split(",", 20)
           .map(normalizeSendingDomain)
           .filter((domain): domain is string => Boolean(domain))
       : [];

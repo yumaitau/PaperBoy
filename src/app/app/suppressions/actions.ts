@@ -28,6 +28,8 @@ function suppressionErrorMessage(error: unknown): string {
         return "CSV files must not exceed 1 MiB.";
       case "CSV_TOO_MANY_ROWS":
         return "CSV files must not exceed 5,000 data rows.";
+      case "MEMBERSHIP_REQUIRED":
+        return "Your organisation membership is no longer available.";
       case "VALIDATION_ERROR":
         return error.issues[0]?.message ?? "Check the suppression input.";
       default:

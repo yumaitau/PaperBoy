@@ -64,6 +64,8 @@ const EDIT_ERROR_MESSAGES: Record<string, string> = {
   "invalid-schedule": "Type one unambiguous future date and time.",
   "invalid-transition": "This broadcast can no longer be edited.",
   "not-found": "That broadcast is no longer available.",
+  "template-not-found": "That template is no longer available.",
+  "template-not-published": "Publish the template before using it in a broadcast.",
   "unsubscribe-unavailable": "Public unsubscribe signing is not configured.",
   unexpected: "That broadcast update could not be completed. Try again.",
   validation: "Check the sender address, subject, HTML body, and schedule.",

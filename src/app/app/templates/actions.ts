@@ -18,6 +18,10 @@ function templateErrorMessage(error: unknown): string {
   }
 
   if (error instanceof TemplateError) {
+    if (error.code === "MEMBERSHIP_REQUIRED") {
+      return "Your organisation membership is no longer available.";
+    }
+
     if (error.code === "TEMPLATE_EXISTS") {
       return "A template with that name already exists in this organization.";
     }

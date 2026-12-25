@@ -12,6 +12,10 @@ function previewErrorMessage(error: unknown): string {
   }
 
   if (error instanceof TemplateError) {
+    if (error.code === "MEMBERSHIP_REQUIRED") {
+      return "Your organisation membership is no longer available.";
+    }
+
     if (error.code === "TEMPLATE_NOT_FOUND") {
       return "That template is no longer available.";
     }
