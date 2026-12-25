@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   MAX_CONTROL_JSON_BYTES,
+  readBoundedBytes,
   readBoundedJson,
   readBoundedJsonOrResponse,
   RequestJsonError,
@@ -115,7 +116,33 @@ test("readBoundedJson rejects invalid UTF-8 bytes and malformed JSON as 400", as
   assert.equal(oversized.ok, false);
   assert.equal(oversized.response.status, 413);
   assert.equal(oversized.response.headers.get("cache-control"), "no-store");
+  assert.equal(oversized.response.headers.get("x-content-type-options"), "nosniff");
   assert.equal((await oversized.response.json()).error.code, "payload_too_large");
+
+  // readBoundedBytes returns exact bytes within cap and rejects chunked overflow.
+  const okBytes = await readBoundedBytes(
+    new Request("https://paperboy.test/api/mcp", {
+      body: new Uint8Array([1, 2, 3, 4]),
+      method: "POST",
+    }),
+    { maxBytes: 4 },
+  );
+  assert.deepEqual([...okBytes], [1, 2, 3, 4]);
+  await assert.rejects(
+    readBoundedBytes(
+      new Request("https://paperboy.test/api/mcp", {
+        body: new ReadableStream({
+          pull(controller) {
+            controller.enqueue(new Uint8Array(64));
+          },
+        }),
+        duplex: "half",
+        method: "POST",
+      }),
+      { maxBytes: 100 },
+    ),
+    (error) => error instanceof RequestJsonError && error.code === "TOO_LARGE",
+  );
 });
 
 test("HTTP handlers return 413 payload_too_large before calling services when JSON exceeds cap", async () => {

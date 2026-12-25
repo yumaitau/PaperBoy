@@ -15,10 +15,10 @@ export class RequestJsonError extends Error {
   }
 }
 
-export async function readBoundedJson(
+export async function readBoundedBytes(
   request: Request,
-  options: { allowEmpty?: boolean; maxBytes: number },
-): Promise<unknown> {
+  options: { maxBytes: number },
+): Promise<Uint8Array<ArrayBuffer>> {
   const rawLength = request.headers.get("content-length")?.trim();
   if (rawLength && /^\d+$/.test(rawLength)) {
     const declared = Number(rawLength);
@@ -29,8 +29,7 @@ export async function readBoundedJson(
   }
 
   if (!request.body) {
-    if (options.allowEmpty) return {};
-    throw new RequestJsonError("INVALID_JSON");
+    return new Uint8Array(0);
   }
 
   const reader = request.body.getReader();
@@ -60,6 +59,26 @@ export async function readBoundedJson(
     combined.set(chunk, offset);
     offset += chunk.byteLength;
   }
+  return combined;
+}
+
+export async function readBoundedJson(
+  request: Request,
+  options: { allowEmpty?: boolean; maxBytes: number },
+): Promise<unknown> {
+  if (!request.body) {
+    const rawLength = request.headers.get("content-length")?.trim();
+    if (rawLength && /^\d+$/.test(rawLength)) {
+      const declared = Number(rawLength);
+      if (!Number.isFinite(declared) || declared > options.maxBytes) {
+        throw new RequestJsonError("TOO_LARGE");
+      }
+    }
+    if (options.allowEmpty) return {};
+    throw new RequestJsonError("INVALID_JSON");
+  }
+
+  const combined = await readBoundedBytes(request, options);
 
   let text: string;
   try {
@@ -83,7 +102,11 @@ export function requestJsonErrorResponse(
   error: unknown,
   options: { headers?: HeadersInit; invalidMessage?: string } = {},
 ): Response {
-  const headers = { "Cache-Control": "no-store", ...options.headers };
+  const headers = {
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    ...options.headers,
+  };
   if (error instanceof RequestJsonError && error.code === "TOO_LARGE") {
     return Response.json(
       {

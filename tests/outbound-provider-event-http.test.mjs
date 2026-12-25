@@ -62,6 +62,7 @@ test("authenticated SES event REST ingestion is tenant-bound and UTC", async () 
   );
 
   assert.equal(response.status, 202);
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
   assert.deepEqual(await response.json(), {
     data: [
       {
@@ -191,6 +192,7 @@ test("the public per-org SNS endpoint verifies the configured topic before inges
   );
 
   assert.equal(response.status, 202);
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
   assert.deepEqual(await response.json(), { accepted: true });
   assert.equal(calls[0][1], topicArn);
   assert.equal(calls[1][1].orgId, orgId);

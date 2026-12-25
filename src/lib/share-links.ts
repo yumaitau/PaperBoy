@@ -17,7 +17,7 @@ export class ShareConfigurationError extends Error {
 export function parseShareSigningKey(
   raw = process.env.PAPERBOY_SHARE_SIGNING_KEY,
 ): Buffer {
-  if (!raw) throw new ShareConfigurationError();
+  if (!raw || raw.length > 64) throw new ShareConfigurationError();
   if (/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) {
     const key = Buffer.from(raw, "base64");
     if (key.length === 32 && key.toString("base64") === raw) {
@@ -51,7 +51,11 @@ export function createShareToken(input: {
   subject: ShareTokenSubject;
 }): string {
   const key = input.key ?? parseShareSigningKey();
-  const now = Math.floor((input.now ?? new Date()).getTime() / 1000);
+  const nowMs = (input.now ?? new Date()).getTime();
+  if (Number.isNaN(nowMs)) {
+    throw new TypeError("A valid timestamp is required.");
+  }
+  const now = Math.floor(nowMs / 1000);
   const requestedTtl =
     input.expiresInSeconds === undefined
       ? MAX_SHARE_TTL_SECONDS
@@ -108,7 +112,13 @@ export function verifyShareToken(input: {
   const parts = input.token.split(".");
   if (parts.length !== 3) return null;
   const [prefix, payload, encodedSignature] = parts;
-  if (prefix !== TOKEN_PREFIX || !payload || !encodedSignature) {
+  if (
+    prefix !== TOKEN_PREFIX ||
+    !payload ||
+    !encodedSignature ||
+    !/^[A-Za-z0-9_-]+$/.test(payload) ||
+    !/^[A-Za-z0-9_-]+$/.test(encodedSignature)
+  ) {
     return null;
   }
 
@@ -138,7 +148,9 @@ export function verifyShareToken(input: {
       return null;
     }
     const decoded = JSON.parse(payloadBytes.toString("utf8"));
-    const now = Math.floor((input.now ?? new Date()).getTime() / 1000);
+    const nowMs = (input.now ?? new Date()).getTime();
+    if (Number.isNaN(nowMs)) return null;
+    const now = Math.floor(nowMs / 1000);
 
     if (
       decoded?.v !== 1 ||
@@ -208,7 +220,13 @@ export function parseShareExpiry(value: unknown): number | null {
     return MAX_SHARE_TTL_SECONDS;
   }
 
-  if (typeof value !== "string" || value.length > 64) return null;
+  if (
+    typeof value !== "string" ||
+    value.length > 64 ||
+    /[\u0000-\u001f\u007f]/.test(value)
+  ) {
+    return null;
+  }
   const match = DURATION_PATTERN.exec(value);
   if (!match) return null;
 

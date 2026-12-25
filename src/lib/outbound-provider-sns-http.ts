@@ -28,7 +28,11 @@ function json(
   headers?: Record<string, string>,
 ): Response {
   return Response.json(data, {
-    headers: { "Cache-Control": "no-store", ...headers },
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
     status,
   });
 }
@@ -96,13 +100,19 @@ export async function handleAwsSesSnsRequest(
     if (envelope.Type === "SubscriptionConfirmation") {
       await (dependencies.confirm ?? confirmAwsSnsSubscription)({ envelope });
       return new Response(null, {
-        headers: { "Cache-Control": "no-store" },
+        headers: {
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+        },
         status: 204,
       });
     }
     if (envelope.Type !== "Notification") {
       return new Response(null, {
-        headers: { "Cache-Control": "no-store" },
+        headers: {
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+        },
         status: 204,
       });
     }

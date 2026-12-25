@@ -156,4 +156,27 @@ test("SNS parser rejects newline smuggling in single-line envelope fields and no
     Message: '{\n  "eventType": "Delivery"\n}',
   });
   assert.equal(multiline.Message, '{\n  "eventType": "Delivery"\n}');
+
+  // Control characters such as tabs in SigningCertURL and malformed base64 lengths are rejected.
+  assert.throws(
+    () =>
+      parseAwsSnsEnvelope({
+        ...payload,
+        SigningCertURL:
+          "https://sns.us-east-1\t.amazonaws.com/SimpleNotificationService-0123456789abcdef.pem",
+      }),
+    (error) =>
+      error instanceof AwsSnsVerificationError &&
+      error.code === "INVALID_MESSAGE",
+  );
+  assert.throws(
+    () =>
+      parseAwsSnsEnvelope({
+        ...payload,
+        Signature: "abc",
+      }),
+    (error) =>
+      error instanceof AwsSnsVerificationError &&
+      error.code === "INVALID_MESSAGE",
+  );
 });

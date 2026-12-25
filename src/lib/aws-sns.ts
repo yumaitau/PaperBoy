@@ -66,7 +66,7 @@ function requiredLine(
   return typeof value === "string" &&
     value.length > 0 &&
     value.length <= maximum &&
-    !/[\u0000\r\n]/.test(value)
+    !/[\u0000-\u001f\u007f]/.test(value)
     ? value
     : null;
 }
@@ -93,6 +93,7 @@ export function parseAwsSnsEnvelope(payload: unknown): AwsSnsEnvelope {
     !timestamp ||
     (signatureVersion !== "1" && signatureVersion !== "2") ||
     !signature ||
+    signature.length % 4 !== 0 ||
     !/^[A-Za-z0-9+/]+={0,2}$/.test(signature) ||
     !signingCertURL ||
     Number.isNaN(new Date(timestamp).getTime())
@@ -156,6 +157,9 @@ function topicParts(topicArn: string): {
 
 function amazonSnsUrl(value: string, topicArn: string): URL {
   const topic = topicParts(topicArn);
+  if (value !== value.trim() || /[\u0000-\u001f\u007f]/.test(value)) {
+    throw new AwsSnsVerificationError("INVALID_MESSAGE");
+  }
   let url: URL;
   try {
     url = new URL(value);
@@ -180,7 +184,7 @@ async function boundedResponseText(
   response: Response,
   maximumBytes: number,
 ): Promise<string> {
-  const declaredLength = response.headers.get("content-length");
+  const declaredLength = response.headers.get("content-length")?.trim();
   if (
     declaredLength &&
     /^\d+$/.test(declaredLength) &&
@@ -284,6 +288,11 @@ async function certificate(
   } catch {
     throw new AwsSnsVerificationError("CERTIFICATE_UNAVAILABLE");
   }
+  const nowMs = Date.now();
+  const validToMs = parsed.validToDate.getTime();
+  if (!Number.isFinite(validToMs) || validToMs <= nowMs) {
+    throw new AwsSnsVerificationError("CERTIFICATE_UNAVAILABLE");
+  }
   if (useCache) {
     if (certificateCache.size >= AWS_SNS_CERTIFICATE_CACHE_MAX) {
       const oldest = certificateCache.keys().next().value;
@@ -291,7 +300,7 @@ async function certificate(
     }
     certificateCache.set(cacheKey, {
       cert: parsed,
-      expiresAt: Date.now() + AWS_SNS_CERTIFICATE_CACHE_TTL_MS,
+      expiresAt: Math.min(nowMs + AWS_SNS_CERTIFICATE_CACHE_TTL_MS, validToMs),
     });
   }
   return parsed;

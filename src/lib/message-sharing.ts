@@ -133,7 +133,9 @@ async function requireMessageInOrg(input: {
 function publicBaseUrl(baseUrl?: string): string {
   const raw =
     baseUrl ?? process.env.PAPERBOY_PUBLIC_URL ?? process.env.BETTER_AUTH_URL;
-  if (!raw) throw new ShareConfigurationError();
+  if (!raw || raw !== raw.trim() || /[\u0000-\u001f\u007f]/.test(raw)) {
+    throw new ShareConfigurationError();
+  }
 
   let url: URL;
   try {

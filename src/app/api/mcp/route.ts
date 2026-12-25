@@ -2,7 +2,11 @@ import {
   apiKeyUnauthorizedResponse,
   authenticateApiRequest,
 } from "@/lib/api-key-request";
-import { MAX_EMAIL_JSON_BYTES } from "@/lib/request-json";
+import {
+  MAX_EMAIL_JSON_BYTES,
+  readBoundedBytes,
+  requestJsonErrorResponse,
+} from "@/lib/request-json";
 import {
   mcpAuthInfo,
   paperBoyMcpHttpHandler,
@@ -25,6 +29,10 @@ function rejectsOrigin(request: Request): boolean {
 
   if (!origin) {
     return false;
+  }
+
+  if (/[\u0000-\u001f\u007f]/.test(origin)) {
+    return true;
   }
 
   try {
@@ -82,7 +90,26 @@ async function handleMcpRequest(request: Request) {
     return apiKeyUnauthorizedResponse();
   }
 
-  const response = await paperBoyMcpHttpHandler.fetch(request, {
+  let forwardedRequest = request;
+  if (request.method === "POST" && request.body) {
+    let bodyBytes: Uint8Array<ArrayBuffer>;
+    try {
+      bodyBytes = await readBoundedBytes(request, {
+        maxBytes: MAX_EMAIL_JSON_BYTES,
+      });
+    } catch (error) {
+      return requestJsonErrorResponse(error);
+    }
+    const headers = new Headers(request.headers);
+    headers.set("content-length", String(bodyBytes.byteLength));
+    forwardedRequest = new Request(request.url, {
+      body: bodyBytes,
+      headers,
+      method: request.method,
+    });
+  }
+
+  const response = await paperBoyMcpHttpHandler.fetch(forwardedRequest, {
     authInfo: mcpAuthInfo(principal),
   });
 

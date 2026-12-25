@@ -7,6 +7,8 @@ import {
 import {
   createShareToken,
   parseShareExpiry,
+  parseShareSigningKey,
+  ShareConfigurationError,
   verifyShareToken,
 } from "../src/lib/share-links.ts";
 
@@ -49,6 +51,14 @@ test("share tokens round-trip and expire", () => {
   assert.throws(() =>
     createShareToken({ expiresInSeconds: Number.POSITIVE_INFINITY, key, now, subject: { messageId } }),
   );
+  assert.throws(() =>
+    createShareToken({ key, now: new Date("invalid"), subject: { messageId } }),
+  );
+  assert.equal(verifyShareToken({ key, now: new Date("invalid"), token }), null);
+  assert.throws(
+    () => parseShareSigningKey("a".repeat(65)),
+    ShareConfigurationError,
+  );
 });
 
 test("share attachment tokens carry the attachment subject", () => {
@@ -89,6 +99,8 @@ test("share expiry parsing caps at 48 hours", () => {
   assert.equal(parseShareExpiry("3 days"), 48 * 60 * 60);
   assert.equal(parseShareExpiry("10s"), null);
   assert.equal(parseShareExpiry("soon"), null);
+  assert.equal(parseShareExpiry("10m\r\n"), null);
+  assert.equal(parseShareExpiry("\t1 hour"), null);
   assert.equal(parseShareExpiry(`${" ".repeat(100)}10m`), null);
 });
 
