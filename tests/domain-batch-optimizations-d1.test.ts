@@ -23,8 +23,12 @@ import {
 import {
   createAudience,
   createContact,
+  deleteAudience,
+  deleteContact,
+  deleteUnsubscribedContacts,
   getActiveAudienceContacts,
   listAudiences,
+  updateAudience,
 } from "../src/lib/audiences";
 import {
   createAutomation,
@@ -37,14 +41,22 @@ import {
   sendBroadcast,
 } from "../src/lib/broadcasts";
 import {
+  createContactProperty,
   createSegment,
   createTopLevelContact,
   createTopic,
+  deleteContactProperty,
+  deleteSegment,
+  deleteTopLevelContact,
+  deleteTopic,
   listSegments,
   listTopLevelContacts,
+  updateSegment,
+  updateTopic,
 } from "../src/lib/segments";
 import {
   createSuppression,
+  deleteSuppression,
   importSuppressions,
   listSuppressions,
   updateSuppression,
@@ -590,6 +602,239 @@ test("renameOrganization and deleteDomain run in a single D1 batch and enforce a
     batchCalls = 0;
     standaloneStatements = 0;
     await deleteDomain({ actorUserId: ownerId, domainId, orgId });
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+  } finally {
+    (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
+    local.sqlite.query = originalQuery;
+  }
+});
+
+test("audience, segment, topic, contact property, and suppression mutations commit in atomic D1 batches", async () => {
+  const orgId = crypto.randomUUID();
+  const adminId = crypto.randomUUID();
+  const memberId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [
+      { orgId, role: "admin", userId: adminId },
+      { orgId, role: "member", userId: memberId },
+    ],
+    orgs: [orgId],
+  });
+
+  const audience = await createAudience({
+    actorUserId: adminId,
+    orgId,
+    payload: { name: "Batch Audience" },
+  });
+  const contact = await createContact({
+    actorUserId: adminId,
+    audienceId: audience.id,
+    orgId,
+    payload: { email: "one@example.net" },
+  });
+  const unsubContact = await createContact({
+    actorUserId: adminId,
+    audienceId: audience.id,
+    orgId,
+    payload: { email: "unsub@example.net" },
+  });
+  await local.db
+    .update(contacts)
+    .set({ unsubscribedAt: new Date() })
+    .where(eq(contacts.id, unsubContact.id));
+  const segment = await createSegment({
+    actorUserId: adminId,
+    orgId,
+    payload: { name: "Batch Segment" },
+  });
+  const topic = await createTopic({
+    actorUserId: adminId,
+    orgId,
+    payload: { default_subscription: "opt_in", name: "Batch Topic" },
+  });
+  const prop = await createContactProperty({
+    actorUserId: adminId,
+    orgId,
+    payload: { key: "tier", type: "string" },
+  });
+  const topContact = await createTopLevelContact({
+    actorUserId: adminId,
+    orgId,
+    payload: { email: "top@example.net" },
+  });
+  const suppression = await createSuppression({
+    actorUserId: adminId,
+    orgId,
+    payload: { email: "sup@example.net", reason: "manual" },
+  });
+
+  // Unauthorized member cannot mutate or delete any resource.
+  await expect(
+    updateAudience({ actorUserId: memberId, audienceId: audience.id, orgId, payload: { name: "No" } }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await expect(
+    deleteAudience({ actorUserId: memberId, audienceId: audience.id, orgId }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await expect(
+    deleteContact({ actorUserId: memberId, audienceId: audience.id, contactId: contact.id, orgId }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await expect(
+    deleteUnsubscribedContacts({ actorUserId: memberId, audienceId: audience.id, orgId }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await expect(
+    updateSegment({ actorUserId: memberId, orgId, payload: { name: "No" }, segmentId: segment.id }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await expect(
+    deleteSegment({ actorUserId: memberId, orgId, segmentId: segment.id }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await expect(
+    updateTopic({ actorUserId: memberId, orgId, payload: { name: "No" }, topicId: topic.id }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await expect(
+    deleteTopic({ actorUserId: memberId, orgId, topicId: topic.id }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await expect(
+    deleteContactProperty({ actorUserId: memberId, orgId, propertyId: prop.id }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await expect(
+    deleteTopLevelContact({ actorUserId: memberId, contactId: topContact.id, orgId }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  await expect(
+    deleteSuppression({ actorUserId: memberId, orgId, suppressionId: suppression.id }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+  let batchCalls = 0;
+  let standaloneStatements = 0;
+  let insideBatch = false;
+  const originalBatch = local.db.batch.bind(local.db);
+  const originalQuery = local.sqlite.query.bind(local.sqlite);
+  (local.db as unknown as { batch: typeof local.db.batch }).batch = (async (
+    statements: Parameters<typeof local.db.batch>[0],
+  ) => {
+    batchCalls += 1;
+    insideBatch = true;
+    try {
+      return await originalBatch(statements);
+    } finally {
+      insideBatch = false;
+    }
+  }) as unknown as typeof local.db.batch;
+  local.sqlite.query = ((...args: Parameters<typeof local.sqlite.query>) => {
+    if (!insideBatch) standaloneStatements += 1;
+    return originalQuery(...args);
+  }) as typeof local.sqlite.query;
+  const reset = () => {
+    batchCalls = 0;
+    standaloneStatements = 0;
+  };
+  try {
+    reset();
+    const renamedAud = await updateAudience({
+      actorUserId: adminId,
+      audienceId: audience.id,
+      orgId,
+      payload: { name: "Renamed Audience" },
+    });
+    expect(renamedAud.name).toBe("Renamed Audience");
+    expect(renamedAud.contactCount).toBe(2);
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+
+    reset();
+    const cleared = await deleteUnsubscribedContacts({
+      actorUserId: adminId,
+      audienceId: audience.id,
+      orgId,
+    });
+    expect(cleared.deleted).toBe(1);
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+
+    reset();
+    await deleteContact({
+      actorUserId: adminId,
+      audienceId: audience.id,
+      contactId: contact.id,
+      orgId,
+    });
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+
+    reset();
+    await deleteAudience({ actorUserId: adminId, audienceId: audience.id, orgId });
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+
+    reset();
+    const renamedSeg = await updateSegment({
+      actorUserId: adminId,
+      orgId,
+      payload: { name: "Renamed Segment" },
+      segmentId: segment.id,
+    });
+    expect(renamedSeg.name).toBe("Renamed Segment");
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+
+    reset();
+    await deleteSegment({ actorUserId: adminId, orgId, segmentId: segment.id });
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+
+    reset();
+    const renamedTopic = await updateTopic({
+      actorUserId: adminId,
+      orgId,
+      payload: { name: "Renamed Topic" },
+      topicId: topic.id,
+    });
+    expect(renamedTopic.name).toBe("Renamed Topic");
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+
+    reset();
+    await deleteTopic({ actorUserId: adminId, orgId, topicId: topic.id });
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+
+    reset();
+    await deleteContactProperty({ actorUserId: adminId, orgId, propertyId: prop.id });
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+
+    reset();
+    await deleteTopLevelContact({ actorUserId: adminId, contactId: topContact.id, orgId });
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+
+    reset();
+    const updatedSup = await updateSuppression({
+      actorUserId: adminId,
+      orgId,
+      payload: { reason: "bounced" },
+      suppressionId: suppression.id,
+    });
+    expect(updatedSup.reason).toBe("bounced");
+    expect(batchCalls).toBe(2);
+    expect(standaloneStatements).toBe(0);
+
+    reset();
+    const importedSup = await importSuppressions({
+      actorUserId: adminId,
+      csv: "email,reason\nimported@example.net,manual\n",
+      orgId,
+    });
+    expect(importedSup.created).toBe(1);
+    expect(batchCalls).toBe(2);
+    expect(standaloneStatements).toBe(0);
+
+    reset();
+    await deleteSuppression({
+      actorUserId: adminId,
+      orgId,
+      suppressionId: suppression.id,
+    });
     expect(batchCalls).toBe(1);
     expect(standaloneStatements).toBe(0);
   } finally {

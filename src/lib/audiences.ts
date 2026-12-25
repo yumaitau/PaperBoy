@@ -14,6 +14,7 @@ import {
 import {
   isOrgRole,
   requirePermission,
+  rolesWithPermission,
   type OrgPermission,
 } from "@/lib/authorization";
 import { jsonValues } from "@/lib/d1-bulk";
@@ -101,6 +102,16 @@ async function requireOrganizationPermission(input: {
 }): Promise<void> {
   const [membership] = await audienceMembershipQuery(input);
   assertAudiencePermission(membership, input.permission);
+}
+
+function actorHasAudiencePermission(
+  input: { actorUserId: string; orgId: string },
+  permission: OrgPermission,
+) {
+  return sql`exists (select 1 from ${orgMembers}
+    where ${orgMembers.orgId} = ${input.orgId}
+      and ${orgMembers.userId} = ${input.actorUserId}
+      and ${inArray(orgMembers.role, rolesWithPermission(permission))})`;
 }
 
 function audienceExistsQuery(input: { audienceId: string; orgId: string }) {
@@ -228,20 +239,34 @@ export async function updateAudience(input: {
   orgId: string;
   payload: unknown;
 }): Promise<AudienceRecord> {
-  await requireOrganizationPermission({ ...input, permission: "audiences.manage" });
-  requireId(input.audienceId, "AUDIENCE_NOT_FOUND");
-  const definition = parseUpdateAudienceInput(input.payload);
+  if (!UUID_PATTERN.test(input.audienceId)) {
+    await requireOrganizationPermission({ ...input, permission: "audiences.manage" });
+    throw new AudienceError("AUDIENCE_NOT_FOUND");
+  }
+  let definition: ReturnType<typeof parseUpdateAudienceInput>;
   try {
-    const [[updated], [countRow]] = await db.batch([
+    definition = parseUpdateAudienceInput(input.payload);
+  } catch (error) {
+    await requireOrganizationPermission({ ...input, permission: "audiences.manage" });
+    throw error;
+  }
+  try {
+    const [[membership], [updated], [countRow]] = await db.batch([
+      audienceMembershipQuery(input),
       db
         .update(audiences)
         .set({ ...definition, updatedAt: input.now ?? new Date() })
         .where(
-          and(eq(audiences.id, input.audienceId), eq(audiences.orgId, input.orgId)),
+          and(
+            eq(audiences.id, input.audienceId),
+            eq(audiences.orgId, input.orgId),
+            actorHasAudiencePermission(input, "audiences.manage"),
+          ),
         )
         .returning(audienceSelection),
       audienceCountsQuery(input.audienceId),
     ]);
+    assertAudiencePermission(membership, "audiences.manage");
     if (!updated) throw new AudienceError("AUDIENCE_NOT_FOUND");
     return audienceRecord(updated, {
       activeContactCount: Number(countRow?.active ?? 0),
@@ -258,14 +283,24 @@ export async function deleteAudience(input: {
   audienceId: string;
   orgId: string;
 }): Promise<void> {
-  await requireOrganizationPermission({ ...input, permission: "audiences.delete" });
-  requireId(input.audienceId, "AUDIENCE_NOT_FOUND");
-  const deleted = await db
-    .delete(audiences)
-    .where(
-      and(eq(audiences.id, input.audienceId), eq(audiences.orgId, input.orgId)),
-    )
-    .returning({ id: audiences.id });
+  if (!UUID_PATTERN.test(input.audienceId)) {
+    await requireOrganizationPermission({ ...input, permission: "audiences.delete" });
+    throw new AudienceError("AUDIENCE_NOT_FOUND");
+  }
+  const [[membership], deleted] = await db.batch([
+    audienceMembershipQuery(input),
+    db
+      .delete(audiences)
+      .where(
+        and(
+          eq(audiences.id, input.audienceId),
+          eq(audiences.orgId, input.orgId),
+          actorHasAudiencePermission(input, "audiences.delete"),
+        ),
+      )
+      .returning({ id: audiences.id }),
+  ]);
+  assertAudiencePermission(membership, "audiences.delete");
   if (deleted.length !== 1) throw new AudienceError("AUDIENCE_NOT_FOUND");
 }
 
@@ -482,22 +517,23 @@ export async function deleteContact(input: {
     await requireOrganizationPermission({ ...input, permission: "audiences.delete" });
     throw new AudienceError("AUDIENCE_NOT_FOUND");
   }
-  const [[membership], [audience]] = await db.batch([
+  const [[membership], [audience], deleted] = await db.batch([
     audienceMembershipQuery(input),
     audienceExistsQuery(input),
+    db
+      .delete(contacts)
+      .where(
+        and(
+          eq(contacts.id, input.contactId),
+          eq(contacts.audienceId, input.audienceId),
+          eq(contacts.orgId, input.orgId),
+          actorHasAudiencePermission(input, "audiences.delete"),
+        ),
+      )
+      .returning({ id: contacts.id }),
   ]);
   assertAudiencePermission(membership, "audiences.delete");
   if (!audience) throw new AudienceError("AUDIENCE_NOT_FOUND");
-  const deleted = await db
-    .delete(contacts)
-    .where(
-      and(
-        eq(contacts.id, input.contactId),
-        eq(contacts.audienceId, input.audienceId),
-        eq(contacts.orgId, input.orgId),
-      ),
-    )
-    .returning({ id: contacts.id });
   if (deleted.length !== 1) throw new AudienceError("CONTACT_NOT_FOUND");
 }
 
@@ -510,22 +546,23 @@ export async function deleteUnsubscribedContacts(input: {
     await requireOrganizationPermission({ ...input, permission: "audiences.delete" });
     throw new AudienceError("AUDIENCE_NOT_FOUND");
   }
-  const [[membership], [audience]] = await db.batch([
+  const [[membership], [audience], deleted] = await db.batch([
     audienceMembershipQuery(input),
     audienceExistsQuery(input),
+    db
+      .delete(contacts)
+      .where(
+        and(
+          eq(contacts.audienceId, input.audienceId),
+          eq(contacts.orgId, input.orgId),
+          isNotNull(contacts.unsubscribedAt),
+          actorHasAudiencePermission(input, "audiences.delete"),
+        ),
+      )
+      .returning({ id: contacts.id }),
   ]);
   assertAudiencePermission(membership, "audiences.delete");
   if (!audience) throw new AudienceError("AUDIENCE_NOT_FOUND");
-  const deleted = await db
-    .delete(contacts)
-    .where(
-      and(
-        eq(contacts.audienceId, input.audienceId),
-        eq(contacts.orgId, input.orgId),
-        isNotNull(contacts.unsubscribedAt),
-      ),
-    )
-    .returning({ id: contacts.id });
   return { deleted: deleted.length };
 }
 

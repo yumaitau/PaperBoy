@@ -4,6 +4,7 @@ import { contacts, emailSuppressions, orgMembers } from "@/db/schema";
 import {
   isOrgRole,
   requirePermission,
+  rolesWithPermission,
   type OrgPermission,
   requireKeyScope,
   type KeyScopes,
@@ -44,12 +45,6 @@ export type SuppressionImportResult = {
 
 function isUniqueViolation(error: unknown): boolean {
   return isPostgresErrorCode(error, "23505");
-}
-
-function requireSuppressionId(suppressionId: string): void {
-  if (!SUPPRESSION_ID_PATTERN.test(suppressionId)) {
-    throw new SuppressionError("SUPPRESSION_NOT_FOUND");
-  }
 }
 
 function assertSuppressionPermission(
@@ -188,6 +183,16 @@ function suppressionMembershipQuery(input: {
     .limit(1);
 }
 
+function actorHasSuppressionPermission(
+  input: { actorUserId: string; orgId: string },
+  permission: OrgPermission,
+) {
+  return sql`exists (select 1 from ${orgMembers}
+    where ${orgMembers.orgId} = ${input.orgId}
+      and ${orgMembers.userId} = ${input.actorUserId}
+      and ${inArray(orgMembers.role, rolesWithPermission(permission))})`;
+}
+
 export async function getSuppression(input: {
   actorUserId: string;
   orgId: string;
@@ -227,16 +232,7 @@ async function requireMembershipRole(input: {
   actorUserId: string;
   orgId: string;
 }) {
-  const [membership] = await db
-    .select({ role: orgMembers.role })
-    .from(orgMembers)
-    .where(
-      and(
-        eq(orgMembers.orgId, input.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
-    .limit(1);
+  const [membership] = await suppressionMembershipQuery(input);
 
   if (!membership || !isOrgRole(membership.role)) {
     throw new SuppressionError("MEMBERSHIP_REQUIRED");
@@ -294,27 +290,56 @@ export async function updateSuppression(input: {
   payload: unknown;
   suppressionId: string;
 }): Promise<SuppressionRecord> {
-  const role = await requireMembershipRole(input);
+  if (!SUPPRESSION_ID_PATTERN.test(input.suppressionId)) {
+    await requireOrganizationPermission({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "suppressions.manage",
+    });
+    throw new SuppressionError("SUPPRESSION_NOT_FOUND");
+  }
+
+  let changes: ReturnType<typeof parseUpdateSuppressionInput>;
+  try {
+    changes = parseUpdateSuppressionInput(input.payload);
+  } catch (error) {
+    await requireOrganizationPermission({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "suppressions.manage",
+    });
+    throw error;
+  }
+
+  const currentQuery = () =>
+    db
+      .select({
+        email: emailSuppressions.email,
+        reason: emailSuppressions.reason,
+      })
+      .from(emailSuppressions)
+      .where(
+        and(
+          eq(emailSuppressions.id, input.suppressionId),
+          eq(emailSuppressions.orgId, input.orgId),
+        ),
+      )
+      .limit(1);
+
+  const [[membership], [initial]] = await db.batch([
+    suppressionMembershipQuery(input),
+    currentQuery(),
+  ]);
+  if (!membership || !isOrgRole(membership.role)) {
+    throw new SuppressionError("MEMBERSHIP_REQUIRED");
+  }
+  const role = membership.role;
   requirePermission(role, "suppressions.manage");
-  requireSuppressionId(input.suppressionId);
-  const changes = parseUpdateSuppressionInput(input.payload);
   const now = input.now ?? new Date();
 
   try {
     for (let attempt = 0; attempt < SUPPRESSION_UPDATE_ATTEMPTS; attempt += 1) {
-      const [current] = await db
-        .select({
-          email: emailSuppressions.email,
-          reason: emailSuppressions.reason,
-        })
-        .from(emailSuppressions)
-        .where(
-          and(
-            eq(emailSuppressions.id, input.suppressionId),
-            eq(emailSuppressions.orgId, input.orgId),
-          ),
-        )
-        .limit(1);
+      const current = attempt === 0 ? initial : (await currentQuery())[0];
       if (!current) throw new SuppressionError("SUPPRESSION_NOT_FOUND");
       const currentEmail = current.email;
       // Moving a suppression to another address lifts it for the original
@@ -376,18 +401,28 @@ export async function deleteSuppression(input: {
   orgId: string;
   suppressionId: string;
 }): Promise<void> {
-  const role = await requireMembershipRole(input);
-  requirePermission(role, "suppressions.delete");
-  requireSuppressionId(input.suppressionId);
-  const deleted = await db
-    .delete(emailSuppressions)
-    .where(
-      and(
-        eq(emailSuppressions.id, input.suppressionId),
-        eq(emailSuppressions.orgId, input.orgId),
-      ),
-    )
-    .returning({ id: emailSuppressions.id });
+  if (!SUPPRESSION_ID_PATTERN.test(input.suppressionId)) {
+    await requireOrganizationPermission({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "suppressions.delete",
+    });
+    throw new SuppressionError("SUPPRESSION_NOT_FOUND");
+  }
+  const [[membership], deleted] = await db.batch([
+    suppressionMembershipQuery(input),
+    db
+      .delete(emailSuppressions)
+      .where(
+        and(
+          eq(emailSuppressions.id, input.suppressionId),
+          eq(emailSuppressions.orgId, input.orgId),
+          actorHasSuppressionPermission(input, "suppressions.delete"),
+        ),
+      )
+      .returning({ id: emailSuppressions.id }),
+  ]);
+  assertSuppressionPermission(membership, "suppressions.delete");
 
   if (deleted.length !== 1) {
     throw new SuppressionError("SUPPRESSION_NOT_FOUND");
@@ -400,29 +435,46 @@ export async function importSuppressions(input: {
   now?: Date;
   orgId: string;
 }): Promise<SuppressionImportResult> {
-  await requireOrganizationPermission({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "suppressions.manage",
-  });
-  const parsed = parseSuppressionCsv(input.csv);
+  let parsed: ReturnType<typeof parseSuppressionCsv>;
+  try {
+    parsed = parseSuppressionCsv(input.csv);
+  } catch (error) {
+    await requireOrganizationPermission({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "suppressions.manage",
+    });
+    throw error;
+  }
   const now = input.now ?? new Date();
 
-  const existing =
-    parsed.rows.length > 0
-      ? await db
-          .select({ email: emailSuppressions.email, reason: emailSuppressions.reason })
-          .from(emailSuppressions)
-          .where(
-            and(
-              eq(emailSuppressions.orgId, input.orgId),
-              inArray(
-                emailSuppressions.email,
-                jsonValues(parsed.rows.map((row) => row.email)),
-              ),
+  let existing: Array<{ email: string; reason: SuppressionReason }>;
+  if (parsed.rows.length > 0) {
+    const [[membership], existingRows] = await db.batch([
+      suppressionMembershipQuery(input),
+      db
+        .select({ email: emailSuppressions.email, reason: emailSuppressions.reason })
+        .from(emailSuppressions)
+        .where(
+          and(
+            eq(emailSuppressions.orgId, input.orgId),
+            inArray(
+              emailSuppressions.email,
+              jsonValues(parsed.rows.map((row) => row.email)),
             ),
-          )
-      : [];
+          ),
+        ),
+    ]);
+    assertSuppressionPermission(membership, "suppressions.manage");
+    existing = existingRows;
+  } else {
+    await requireOrganizationPermission({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "suppressions.manage",
+    });
+    existing = [];
+  }
   const existingByEmail = new Map(existing.map((row) => [row.email, row.reason]));
   const created = parsed.rows.filter((row) => !existingByEmail.has(row.email)).length;
   const updated = parsed.rows.filter((row) => {

@@ -14,6 +14,7 @@ import {
 import {
   isOrgRole,
   requirePermission,
+  rolesWithPermission,
   type OrgPermission,
 } from "@/lib/authorization";
 import { AudienceError, parseCsvTable } from "@/lib/audience-core";
@@ -115,6 +116,16 @@ function segmentMembershipQuery(input: { actorUserId: string; orgId: string }) {
       ),
     )
     .limit(1);
+}
+
+function actorHasSegmentPermission(
+  input: { actorUserId: string; orgId: string },
+  permission: OrgPermission,
+) {
+  return sql`exists (select 1 from ${orgMembers}
+    where ${orgMembers.orgId} = ${input.orgId}
+      and ${orgMembers.userId} = ${input.actorUserId}
+      and ${inArray(orgMembers.role, rolesWithPermission(permission))})`;
 }
 
 function assertSegmentPermission(
@@ -643,24 +654,41 @@ export async function updateSegment(input: {
   payload: unknown;
   segmentId: string;
 }): Promise<SegmentRecord> {
-  await requireOrganizationPermission({
-    ...input,
-    permission: "segments.manage",
-  });
-  requireId(input.segmentId);
-  const definition = parseUpdateSegmentInput(input.payload);
+  if (!UUID_PATTERN.test(input.segmentId)) {
+    await requireOrganizationPermission({
+      ...input,
+      permission: "segments.manage",
+    });
+    throw new SegmentError("SEGMENT_NOT_FOUND");
+  }
+  let definition: ReturnType<typeof parseUpdateSegmentInput>;
+  try {
+    definition = parseUpdateSegmentInput(input.payload);
+  } catch (error) {
+    await requireOrganizationPermission({
+      ...input,
+      permission: "segments.manage",
+    });
+    throw error;
+  }
 
   try {
-    const [[updated], [countRow]] = await db.batch([
+    const [[membership], [updated], [countRow]] = await db.batch([
+      segmentMembershipQuery(input),
       db
         .update(segments)
         .set({ name: definition.name, updatedAt: new Date() })
         .where(
-          and(eq(segments.id, input.segmentId), eq(segments.orgId, input.orgId)),
+          and(
+            eq(segments.id, input.segmentId),
+            eq(segments.orgId, input.orgId),
+            actorHasSegmentPermission(input, "segments.manage"),
+          ),
         )
         .returning(segmentSelection),
       segmentContactCountQuery(input.segmentId),
     ]);
+    assertSegmentPermission(membership, "segments.manage");
 
     if (!updated) {
       throw new SegmentError("SEGMENT_NOT_FOUND");
@@ -681,18 +709,28 @@ export async function deleteSegment(input: {
   orgId: string;
   segmentId: string;
 }): Promise<void> {
-  await requireOrganizationPermission({
-    ...input,
-    permission: "segments.delete",
-  });
-  requireId(input.segmentId);
+  if (!UUID_PATTERN.test(input.segmentId)) {
+    await requireOrganizationPermission({
+      ...input,
+      permission: "segments.delete",
+    });
+    throw new SegmentError("SEGMENT_NOT_FOUND");
+  }
 
-  const deleted = await db
-    .delete(segments)
-    .where(
-      and(eq(segments.id, input.segmentId), eq(segments.orgId, input.orgId)),
-    )
-    .returning({ id: segments.id });
+  const [[membership], deleted] = await db.batch([
+    segmentMembershipQuery(input),
+    db
+      .delete(segments)
+      .where(
+        and(
+          eq(segments.id, input.segmentId),
+          eq(segments.orgId, input.orgId),
+          actorHasSegmentPermission(input, "segments.delete"),
+        ),
+      )
+      .returning({ id: segments.id }),
+  ]);
+  assertSegmentPermission(membership, "segments.delete");
 
   if (deleted.length !== 1) {
     throw new SegmentError("SEGMENT_NOT_FOUND");
@@ -786,23 +824,40 @@ export async function updateTopic(input: {
   payload: unknown;
   topicId: string;
 }): Promise<TopicRecord> {
-  await requireOrganizationPermission({
-    ...input,
-    permission: "topics.manage",
-  });
-
   if (!UUID_PATTERN.test(input.topicId)) {
+    await requireOrganizationPermission({
+      ...input,
+      permission: "topics.manage",
+    });
     throw new SegmentError("TOPIC_NOT_FOUND");
   }
-
-  const definition = parseUpdateTopicInput(input.payload);
+  let definition: ReturnType<typeof parseUpdateTopicInput>;
+  try {
+    definition = parseUpdateTopicInput(input.payload);
+  } catch (error) {
+    await requireOrganizationPermission({
+      ...input,
+      permission: "topics.manage",
+    });
+    throw error;
+  }
 
   try {
-    const [updated] = await db
-      .update(topics)
-      .set({ ...definition, updatedAt: new Date() })
-      .where(and(eq(topics.id, input.topicId), eq(topics.orgId, input.orgId)))
-      .returning(topicSelection);
+    const [[membership], [updated]] = await db.batch([
+      segmentMembershipQuery(input),
+      db
+        .update(topics)
+        .set({ ...definition, updatedAt: new Date() })
+        .where(
+          and(
+            eq(topics.id, input.topicId),
+            eq(topics.orgId, input.orgId),
+            actorHasSegmentPermission(input, "topics.manage"),
+          ),
+        )
+        .returning(topicSelection),
+    ]);
+    assertSegmentPermission(membership, "topics.manage");
 
     if (!updated) {
       throw new SegmentError("TOPIC_NOT_FOUND");
@@ -823,19 +878,28 @@ export async function deleteTopic(input: {
   orgId: string;
   topicId: string;
 }): Promise<void> {
-  await requireOrganizationPermission({
-    ...input,
-    permission: "topics.delete",
-  });
-
   if (!UUID_PATTERN.test(input.topicId)) {
+    await requireOrganizationPermission({
+      ...input,
+      permission: "topics.delete",
+    });
     throw new SegmentError("TOPIC_NOT_FOUND");
   }
 
-  const deleted = await db
-    .delete(topics)
-    .where(and(eq(topics.id, input.topicId), eq(topics.orgId, input.orgId)))
-    .returning({ id: topics.id });
+  const [[membership], deleted] = await db.batch([
+    segmentMembershipQuery(input),
+    db
+      .delete(topics)
+      .where(
+        and(
+          eq(topics.id, input.topicId),
+          eq(topics.orgId, input.orgId),
+          actorHasSegmentPermission(input, "topics.delete"),
+        ),
+      )
+      .returning({ id: topics.id }),
+  ]);
+  assertSegmentPermission(membership, "topics.delete");
 
   if (deleted.length !== 1) {
     throw new SegmentError("TOPIC_NOT_FOUND");
@@ -991,24 +1055,28 @@ export async function deleteContactProperty(input: {
   orgId: string;
   propertyId: string;
 }): Promise<void> {
-  await requireOrganizationPermission({
-    ...input,
-    permission: "contactProperties.delete",
-  });
-
   if (!UUID_PATTERN.test(input.propertyId)) {
+    await requireOrganizationPermission({
+      ...input,
+      permission: "contactProperties.delete",
+    });
     throw new SegmentError("CONTACT_PROPERTY_NOT_FOUND");
   }
 
-  const deleted = await db
-    .delete(contactProperties)
-    .where(
-      and(
-        eq(contactProperties.id, input.propertyId),
-        eq(contactProperties.orgId, input.orgId),
-      ),
-    )
-    .returning({ id: contactProperties.id });
+  const [[membership], deleted] = await db.batch([
+    segmentMembershipQuery(input),
+    db
+      .delete(contactProperties)
+      .where(
+        and(
+          eq(contactProperties.id, input.propertyId),
+          eq(contactProperties.orgId, input.orgId),
+          actorHasSegmentPermission(input, "contactProperties.delete"),
+        ),
+      )
+      .returning({ id: contactProperties.id }),
+  ]);
+  assertSegmentPermission(membership, "contactProperties.delete");
 
   if (deleted.length !== 1) {
     throw new SegmentError("CONTACT_PROPERTY_NOT_FOUND");
@@ -1331,6 +1399,27 @@ export async function deleteTopLevelContact(input: {
   contactId: string;
   orgId: string;
 }): Promise<void> {
+  if (UUID_PATTERN.test(input.contactId)) {
+    const [[membership], deleted] = await db.batch([
+      segmentMembershipQuery(input),
+      db
+        .delete(contacts)
+        .where(
+          and(
+            eq(contacts.id, input.contactId),
+            eq(contacts.orgId, input.orgId),
+            actorHasSegmentPermission(input, "audiences.delete"),
+          ),
+        )
+        .returning({ id: contacts.id }),
+    ]);
+    assertSegmentPermission(membership, "audiences.delete");
+    if (deleted.length !== 1) {
+      throw new SegmentError("CONTACT_NOT_FOUND");
+    }
+    return;
+  }
+
   await requireOrganizationPermission({
     ...input,
     permission: "audiences.delete",
