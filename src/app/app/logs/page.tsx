@@ -362,6 +362,7 @@ export default async function Logs({ searchParams }: LogsPageProps) {
           <input
             defaultValue={search ?? ""}
             id="log-query"
+            maxLength={200}
             name="q"
             placeholder="Subject, recipient, or sender"
             type="search"

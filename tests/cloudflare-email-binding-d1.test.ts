@@ -104,6 +104,18 @@ test("binding adapter sends the structured builder with raw attachment bytes and
   ]);
   // Bytes are passed through, not Base64-encoded strings.
   expect(Buffer.isBuffer(sent.attachments![0].content)).toBe(true);
+
+  // Case-insensitive override prevents duplicate X-PaperBoy-Message-ID headers.
+  await adapter.send(message({
+    headers: {
+      "X-Custom": "keep",
+      "x-paperboy-message-id": "spoofed-id",
+    },
+  }));
+  expect(fake.calls[1]?.headers).toEqual({
+    "X-Custom": "keep",
+    "X-PaperBoy-Message-ID": "22222222-2222-4222-8222-222222222222",
+  });
 });
 
 test("binding adapter omits absent optional fields", async () => {

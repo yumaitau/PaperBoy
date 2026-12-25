@@ -102,7 +102,18 @@ export function cloudflareEmailBuilder(
   message: DeliveryMessage,
   extraHeaders: Record<string, string> = {},
 ): CloudflareEmailBuilder {
-  const headers = { ...message.headers, ...extraHeaders };
+  const extraHeaderNames = new Set(
+    Object.keys(extraHeaders).map((name) => name.toLowerCase()),
+  );
+  const headers: Record<string, string> = {};
+  for (const [name, value] of Object.entries(message.headers ?? {})) {
+    if (!extraHeaderNames.has(name.toLowerCase())) {
+      headers[name] = value;
+    }
+  }
+  for (const [name, value] of Object.entries(extraHeaders)) {
+    headers[name] = value;
+  }
   return {
     ...(message.attachments.length > 0
       ? {

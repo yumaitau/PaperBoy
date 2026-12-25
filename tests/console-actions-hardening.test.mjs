@@ -114,6 +114,13 @@ test("console server actions and pages enforce auth, size caps, revalidation, an
   assert.match(suppressionActions, /revalidatePath\("\/app\/audiences"\)/);
   assert.match(apiKeyActions, /rawTtl === null \|\| rawTtl === "" \? "never" : rawTtl/);
   assert.match(logsPage, /includeCounts:\s*false/);
+  assert.match(logsPage, /id="log-query"[\s\S]*maxLength=\{200\}/);
+  const authForm = await readFile(
+    new URL("../src/components/auth-form.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(authForm, /id="name"[\s\S]*maxLength=\{120\}/);
+  assert.match(authForm, /id="email"[\s\S]*maxLength=\{320\}/);
 
   // Broadcasts and console send surface specific domain errors
   assert.match(broadcastActions, /TEMPLATE_NOT_PUBLISHED/);

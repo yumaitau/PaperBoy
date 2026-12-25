@@ -445,3 +445,81 @@ test("TypeScript SDK rejects overflowing Content-Length, non-function fetch, non
       error.retryAfterSeconds === null,
   );
 });
+
+test("TypeScript SDK rejects whitespace in apiKey/idempotencyKey and refuses HTTP redirects", async () => {
+  assert.throws(
+    () => new PaperBoy({ apiKey: "pb_test_abc def", baseUrl: "https://paperboy.test" }),
+    TypeError,
+  );
+
+  let seenRedirectMode = null;
+  const mockClient = new PaperBoy({
+    apiKey: "pb_test_ok",
+    baseUrl: "https://paperboy.test",
+    fetch: async (_url, request) => {
+      seenRedirectMode = request.redirect;
+      return {
+        headers: new Headers(),
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ id: messageId }),
+      };
+    },
+  });
+  assert.throws(
+    () =>
+      mockClient.send(
+        { from: "a@example.com", subject: "Hi", text: "Hi", to: "b@example.net" },
+        { idempotencyKey: "has space" },
+      ),
+    TypeError,
+  );
+  assert.throws(
+    () =>
+      mockClient.send(
+        { from: "a@example.com", subject: "Hi", text: "Hi", to: "b@example.net" },
+        { idempotencyKey: "café" },
+      ),
+    TypeError,
+  );
+  await mockClient.send(
+    { from: "a@example.com", subject: "Hi", text: "Hi", to: "b@example.net" },
+    { idempotencyKey: "valid-key_123" },
+  );
+  assert.equal(seenRedirectMode, "error");
+
+  let targetHits = 0;
+  const server = createServer((request, response) => {
+    if (request.url === "/redirected") {
+      targetHits += 1;
+      response.statusCode = 200;
+      response.end(JSON.stringify({ id: messageId }));
+      return;
+    }
+    response.statusCode = 302;
+    response.setHeader("Location", "/redirected");
+    response.end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    assert.equal(typeof address, "object");
+    const liveClient = new PaperBoy({
+      apiKey: "pb_test_secret",
+      baseUrl: `http://127.0.0.1:${address.port}`,
+    });
+    await assert.rejects(
+      () => liveClient.get(messageId),
+      (error) =>
+        error instanceof PaperBoyError &&
+        error.code === "network_error" &&
+        error.status === 0,
+    );
+    assert.equal(targetHits, 0);
+  } finally {
+    await new Promise((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+    });
+  }
+});

@@ -168,6 +168,7 @@ export function AuthForm({
             <input
               autoComplete="name"
               id="name"
+              maxLength={120}
               name="name"
               required
               type="text"
@@ -181,6 +182,7 @@ export function AuthForm({
             autoComplete={mode === "sign-in" ? "username webauthn" : "email"}
             defaultValue={defaultEmail}
             id="email"
+            maxLength={320}
             name="email"
             readOnly={lockEmail}
             required

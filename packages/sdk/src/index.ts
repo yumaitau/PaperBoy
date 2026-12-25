@@ -129,6 +129,7 @@ type FetchRequest = {
   body?: string;
   headers: Record<string, string>;
   method: "GET" | "POST";
+  redirect?: "error" | "follow" | "manual";
   signal?: AbortSignal;
 };
 
@@ -350,9 +351,10 @@ export class PaperBoy {
       typeof options.apiKey !== "string" ||
       !options.apiKey ||
       options.apiKey.trim() !== options.apiKey ||
+      /\s/.test(options.apiKey) ||
       hasControlChars(options.apiKey)
     ) {
-      throw new TypeError("PaperBoy apiKey must be a non-empty unpadded string.");
+      throw new TypeError("PaperBoy apiKey must be a non-empty string without whitespace or control characters.");
     }
 
     if (options.fetch !== undefined && typeof options.fetch !== "function") {
@@ -392,6 +394,7 @@ export class PaperBoy {
           ...request.headers,
         },
         method: request.method,
+        redirect: "error",
         ...(signal ? { signal } : {}),
       };
       response = await this.#fetch(
@@ -458,13 +461,10 @@ export class PaperBoy {
     if (options.idempotencyKey !== undefined) {
       if (
         typeof options.idempotencyKey !== "string" ||
-        !options.idempotencyKey ||
-        options.idempotencyKey.length > 256 ||
-        options.idempotencyKey.trim() !== options.idempotencyKey ||
-        hasControlChars(options.idempotencyKey)
+        !/^[\x21-\x7e]{1,256}$/.test(options.idempotencyKey)
       ) {
         throw new TypeError(
-          "PaperBoy idempotencyKey must be a non-empty unpadded string of at most 256 characters without control characters.",
+          "PaperBoy idempotencyKey must be 1-256 visible ASCII characters without spaces.",
         );
       }
     }

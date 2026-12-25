@@ -93,8 +93,28 @@ test("browser preview strips meta refresh and tracking pixels even when earlier 
 
   // Unquoted and whitespace-padded quoted open-tracking pixel URLs are also stripped.
   const variants = templateBrowserPreviewDocument(
-    `<!DOCTYPE html><html><body><img src=https://mail.example.test/o/${messageId}/${signature}.gif><img src=" https://mail.example.test/o/${messageId}/${signature}.gif "><p>Clean</p></body></html>`,
+    `<!DOCTYPE html><html><body><img src=https://mail.example.test/o/${messageId}/${signature}.gif><img src=" https://mail.example.test/o/${messageId}/${signature}.gif "><img src=https://mail.example.test/o/${messageId}/${signature}.gif?cache=1/><meta http-equiv=refresh/><p>Clean</p></body></html>`,
   );
   assert.doesNotMatch(variants, /\/o\/123e4567-e89b-42d3-a456-426614174000\//i);
+  assert.doesNotMatch(variants, /http-equiv=refresh/i);
   assert.match(variants, /<p>Clean<\/p>/);
+});
+
+test("browser preview sanitization runs in linear time on pathological unclosed tags", () => {
+  const pathological = `${"<img alt='x' ".repeat(10_000)}<meta http-equiv="refresh" content="0;url=https://evil.test">`;
+  const start = performance.now();
+  const output = templateBrowserPreviewDocument(pathological);
+  const elapsedMs = performance.now() - start;
+  assert.ok(elapsedMs < 500, `expected linear-time scan (<500ms), got ${elapsedMs.toFixed(1)}ms`);
+  assert.match(output, /Content-Security-Policy/);
+
+  const unclosedTail = `${"<meta name='a' ".repeat(10_000)}tail`;
+  const startUnclosed = performance.now();
+  const outputUnclosed = templateBrowserPreviewDocument(unclosedTail);
+  const elapsedUnclosedMs = performance.now() - startUnclosed;
+  assert.ok(
+    elapsedUnclosedMs < 500,
+    `expected linear-time scan on unclosed tail (<500ms), got ${elapsedUnclosedMs.toFixed(1)}ms`,
+  );
+  assert.match(outputUnclosed, /tail/);
 });

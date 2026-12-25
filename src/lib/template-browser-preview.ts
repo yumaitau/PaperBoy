@@ -133,23 +133,129 @@ function injectPreviewGuards(documentHtml: string): string {
   return wrapFragment(documentHtml);
 }
 
-const OPEN_TRACKING_PATH =
-  "\\/o\\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\/[A-Za-z0-9_-]{43}\\.gif";
-const OPEN_TRACKING_PIXEL_PATTERN = new RegExp(
-  `<img\\b(?:"[^"]*"|'[^']*'|[^>"'])*\\bsrc\\s*=\\s*(?:"[^"]*${OPEN_TRACKING_PATH}\\s*"|'[^']*${OPEN_TRACKING_PATH}\\s*'|[^\\s"'>]*${OPEN_TRACKING_PATH}(?=[\\s/>]))(?:"[^"]*"|'[^']*'|[^>"'])*>`,
-  "gi",
-);
+const UNSAFE_TAG_START_PATTERN = /<(img|meta)(?=[\s/>])/iy;
+const OPEN_TRACKING_SRC_PATTERN =
+  /\/o\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/[A-Za-z0-9_-]{43}\.gif(?:[?#].*)?$/i;
 
-const META_REFRESH_PATTERN =
-  /<meta\b(?:"[^"]*"|'[^']*'|[^>"'])*\bhttp-equiv\s*=\s*(?:"\s*refresh\s*"|'\s*refresh\s*'|refresh(?=[\s/>]))(?:"[^"]*"|'[^']*'|[^>"'])*>/gi;
+function readTagAttributes(
+  tagBody: string,
+): Array<{ name: string; unquoted: boolean; value: string }> {
+  const attributes: Array<{ name: string; unquoted: boolean; value: string }> = [];
+  let i = 0;
+  const len = tagBody.length;
+  while (i < len) {
+    while (i < len && /[\s/]/.test(tagBody[i])) i += 1;
+    if (i >= len) break;
+
+    const nameStart = i;
+    while (i < len && !/[\s=/>]/.test(tagBody[i])) i += 1;
+    const name = tagBody.slice(nameStart, i).toLowerCase();
+    if (!name) {
+      i += 1;
+      continue;
+    }
+
+    while (i < len && /\s/.test(tagBody[i])) i += 1;
+    if (i >= len || tagBody[i] !== "=") {
+      attributes.push({ name, unquoted: true, value: "" });
+      continue;
+    }
+    i += 1;
+    while (i < len && /\s/.test(tagBody[i])) i += 1;
+    if (i >= len) {
+      attributes.push({ name, unquoted: true, value: "" });
+      break;
+    }
+
+    const ch = tagBody[i];
+    if (ch === '"' || ch === "'") {
+      const valueStart = i + 1;
+      const close = tagBody.indexOf(ch, valueStart);
+      if (close === -1) {
+        attributes.push({ name, unquoted: false, value: tagBody.slice(valueStart) });
+        break;
+      }
+      attributes.push({ name, unquoted: false, value: tagBody.slice(valueStart, close) });
+      i = close + 1;
+    } else {
+      const valueStart = i;
+      while (i < len && !/\s/.test(tagBody[i])) i += 1;
+      let value = tagBody.slice(valueStart, i);
+      if (i === len && value.endsWith("/")) {
+        value = value.slice(0, -1);
+      }
+      attributes.push({ name, unquoted: true, value });
+    }
+  }
+  return attributes;
+}
+
+function shouldStripPreviewTag(tagName: string, tagBody: string): boolean {
+  const attributes = readTagAttributes(tagBody);
+  if (tagName === "meta") {
+    return attributes.some(
+      (attr) =>
+        attr.name === "http-equiv" &&
+        attr.value.trim().toLowerCase() === "refresh",
+    );
+  }
+  if (tagName === "img") {
+    return attributes.some(
+      (attr) =>
+        attr.name === "src" && OPEN_TRACKING_SRC_PATTERN.test(attr.value.trim()),
+    );
+  }
+  return false;
+}
+
+/**
+ * Strip PaperBoy open-tracking pixels and `<meta http-equiv="refresh">` tags
+ * in strict O(n) time without catastrophic regex backtracking on unclosed tags.
+ */
+function stripUnsafePreviewTags(html: string): string {
+  let parts: string[] | null = null;
+  let lastKeep = 0;
+  let i = 0;
+  while (i < html.length) {
+    const lt = html.indexOf("<", i);
+    if (lt === -1) break;
+    if (html.startsWith("<!--", lt)) {
+      const commentEnd = html.indexOf("-->", lt + 4);
+      if (commentEnd === -1) break;
+      i = commentEnd + 3;
+      continue;
+    }
+    UNSAFE_TAG_START_PATTERN.lastIndex = lt;
+    const match = UNSAFE_TAG_START_PATTERN.exec(html);
+    if (!match) {
+      i = lt + 1;
+      continue;
+    }
+    const tagName = match[1].toLowerCase();
+    const bodyStart = lt + 1 + tagName.length;
+    const tagEnd = findTagEnd(html, bodyStart);
+    if (tagEnd === -1) {
+      // No closing '>' exists in the rest of the document.
+      break;
+    }
+    const tagBody = html.slice(bodyStart, tagEnd - 1);
+    if (shouldStripPreviewTag(tagName, tagBody)) {
+      parts ??= [];
+      if (lt > lastKeep) parts.push(html.slice(lastKeep, lt));
+      lastKeep = tagEnd;
+    }
+    i = tagEnd;
+  }
+  if (!parts) return html;
+  if (lastKeep < html.length) parts.push(html.slice(lastKeep));
+  return parts.join("");
+}
 
 export function templateBrowserPreviewDocument(
   html: string,
   options: { showEmptyState?: boolean } = {},
 ): string {
-  const sanitized = html
-    .replace(OPEN_TRACKING_PIXEL_PATTERN, "")
-    .replace(META_REFRESH_PATTERN, "");
+  const sanitized = stripUnsafePreviewTags(html);
   const content = sanitized.trim() || (options.showEmptyState ? EMPTY_PREVIEW : "");
   if (!content) {
     return wrapFragment("");
