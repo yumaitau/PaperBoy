@@ -379,6 +379,9 @@ export async function signOutboundMessage(input: {
   orgId: string;
   rawMessage: Buffer | string;
 }): Promise<Buffer> {
+  if (!UUID_PATTERN.test(input.domainId) || !UUID_PATTERN.test(input.orgId)) {
+    throw new DomainError("DOMAIN_NOT_VERIFIED");
+  }
   const [key] = await db
     .select({
       domain: domains.name,

@@ -95,6 +95,11 @@ test("withSecurityHeaders enforces Referrer-Policy: no-referrer on token-bearing
       "no-referrer",
       `expected no-referrer for ${path}`,
     );
+    assert.equal(
+      response.headers.get("cache-control"),
+      "no-store",
+      `expected no-store for ${path}`,
+    );
   }
 
   // Unrelated paths keep the baseline referrer policy.
@@ -108,6 +113,7 @@ test("withSecurityHeaders enforces Referrer-Policy: no-referrer on token-bearing
       "strict-origin-when-cross-origin",
       `expected baseline policy for ${path}`,
     );
+    assert.equal(response.headers.get("cache-control"), null);
   }
 });
 

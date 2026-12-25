@@ -247,4 +247,16 @@ test("DKIM selector, envelope decoding, and header parsing reject malformed edge
     (error) =>
       error instanceof DkimError && error.code === "RAW_MESSAGE_INVALID",
   );
+  await assert.rejects(
+    () =>
+      signRawEmail({
+        domain: "example.com",
+        privateKey: "not reached",
+        rawMessage:
+          "From : news@example.com\r\nSubject: Hi\r\nDate: Sun, 23 Aug 2026 11:02:03 +1000\r\n\r\nBody",
+        selector: "pb20260823test",
+      }),
+    (error) =>
+      error instanceof DkimError && error.code === "RAW_MESSAGE_INVALID",
+  );
 });

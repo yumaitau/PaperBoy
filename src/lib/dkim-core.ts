@@ -295,7 +295,12 @@ function rawHeaderNames(rawMessage: Buffer): string[] {
       throw new DkimError("RAW_MESSAGE_INVALID");
     }
 
-    names.push(line.slice(0, separator).trim().toLowerCase());
+    const rawName = line.slice(0, separator);
+    if (!/^[!-9;-~]+$/.test(rawName)) {
+      throw new DkimError("RAW_MESSAGE_INVALID");
+    }
+
+    names.push(rawName.toLowerCase());
   }
 
   return names;

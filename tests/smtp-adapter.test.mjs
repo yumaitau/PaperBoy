@@ -599,7 +599,7 @@ test("SMTP adapter validates From even with bounce address and guards malformed 
     () =>
       smtpTransportOptions({
         SMTP_TLS_MODE: "disabled",
-        SMTP_URL: "smtp://user%0d%0a:pass@127.0.0.1:1025",
+        SMTP_URL: "smtp://user%0d%0a:secret@127.0.0.1:1025",
       }),
     /SMTP_URL contains invalid credentials/,
   );

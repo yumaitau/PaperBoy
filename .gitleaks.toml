@@ -57,6 +57,14 @@ description = "Deliberately weak SMTP adapter test credentials"
 regexTarget = "secret"
 regexes = ['''^(p%40ss|secret|test-token|<password>|<URL-encoded-token>)$''']
 
+[[rules.allowlists]]
+description = "SMTP adapter control-char credential test fixture in git history"
+condition = "AND"
+commits = ["b5f0dfc8b87ebf89577d98adc78673959d6fb992"]
+paths = ['''^tests/smtp-adapter\.test\.mjs$''']
+regexTarget = "secret"
+regexes = ['''^pass$''']
+
 [[rules]]
 id = "paperboy-aws-access-key-id"
 description = "AWS access key ID"

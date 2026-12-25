@@ -4,6 +4,9 @@ import { buildOwnerMessageMime } from "@/lib/message-mime";
 import { MessageStatusError } from "@/lib/message-status-core";
 import { requireOrganization } from "@/lib/session";
 
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 function failure(message: string, status: number): Response {
   return new Response(message, {
     headers: {
@@ -22,6 +25,9 @@ export async function GET(
 ) {
   const { organization, session } = await requireOrganization();
   const { messageId } = await context.params;
+  if (!UUID_PATTERN.test(messageId)) {
+    return failure("Message not found.", 404);
+  }
 
   try {
     const content = await buildOwnerMessageMime({

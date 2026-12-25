@@ -4,6 +4,7 @@ import vectors from "./fixtures/providers/aws-sns-signatures.json" with { type: 
 import {
   AwsSnsVerificationError,
   awsSnsStringToSign,
+  confirmAwsSnsSubscription,
   parseAwsSnsEnvelope,
   verifyAwsSnsEnvelope,
 } from "../src/lib/aws-sns.ts";
@@ -246,4 +247,32 @@ test("SNS verification rejects certificates whose validFrom date is in the futur
       error instanceof AwsSnsVerificationError &&
       error.code === "CERTIFICATE_UNAVAILABLE",
   );
+
+  // ConfirmSubscription rejects non-root paths and duplicate query parameters.
+  const baseConfirm = {
+    Message: "You have chosen to subscribe",
+    MessageId: "confirm-id-1",
+    Signature: "AAAA",
+    SignatureVersion: "1",
+    SigningCertURL: payload.SigningCertURL,
+    Timestamp: "2026-08-24T01:02:03.000Z",
+    Token: "tok-123",
+    TopicArn: payload.TopicArn,
+    Type: "SubscriptionConfirmation",
+  };
+  for (const badSubscribeURL of [
+    `https://sns.us-east-1.amazonaws.com/extra?Action=ConfirmSubscription&TopicArn=${encodeURIComponent(payload.TopicArn)}&Token=tok-123`,
+    `https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription&Action=DeleteTopic&TopicArn=${encodeURIComponent(payload.TopicArn)}&Token=tok-123`,
+  ]) {
+    await assert.rejects(
+      () =>
+        confirmAwsSnsSubscription({
+          envelope: { ...baseConfirm, SubscribeURL: badSubscribeURL },
+          fetcher: async () => assert.fail("must not confirm malformed SubscribeURL"),
+        }),
+      (error) =>
+        error instanceof AwsSnsVerificationError &&
+        error.code === "INVALID_MESSAGE",
+    );
+  }
 });

@@ -39,9 +39,12 @@ function json(
 
 async function payload(request: Request): Promise<unknown> {
   const length = request.headers.get("content-length")?.trim();
-  if (length && /^\d+$/.test(length) && Number(length) > AWS_SES_MAX_EVENT_BYTES) {
-    await request.body?.cancel().catch(() => undefined);
-    throw new OutboundProviderEventError("INVALID_EVENT");
+  if (length && /^\d+$/.test(length)) {
+    const declared = Number(length);
+    if (!Number.isFinite(declared) || declared > AWS_SES_MAX_EVENT_BYTES) {
+      await request.body?.cancel().catch(() => undefined);
+      throw new OutboundProviderEventError("INVALID_EVENT");
+    }
   }
   if (!request.body) {
     throw new OutboundProviderEventError("INVALID_EVENT");
@@ -53,6 +56,7 @@ async function payload(request: Request): Promise<unknown> {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      if (!value) continue;
       if (value.byteLength > AWS_SES_MAX_EVENT_BYTES - size) {
         await reader.cancel().catch(() => undefined);
         throw new OutboundProviderEventError("INVALID_EVENT");
@@ -65,6 +69,7 @@ async function payload(request: Request): Promise<unknown> {
     );
     return JSON.parse(text);
   } catch {
+    await reader.cancel().catch(() => undefined);
     throw new OutboundProviderEventError("INVALID_EVENT");
   } finally {
     reader.releaseLock();
@@ -77,6 +82,7 @@ export async function handleAwsSesSnsRequest(
   dependencies: Dependencies = {},
 ): Promise<Response> {
   if (!UUID_PATTERN.test(orgId)) {
+    await request.body?.cancel().catch(() => undefined);
     return json({ accepted: false }, 404);
   }
   let configuration;
@@ -89,6 +95,7 @@ export async function handleAwsSesSnsRequest(
     configuration = null;
   }
   if (!configuration?.snsTopicArn) {
+    await request.body?.cancel().catch(() => undefined);
     return json({ accepted: false }, 404);
   }
   try {

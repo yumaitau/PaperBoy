@@ -189,13 +189,12 @@ async function boundedResponseText(
   maximumBytes: number,
 ): Promise<string> {
   const declaredLength = response.headers.get("content-length")?.trim();
-  if (
-    declaredLength &&
-    /^\d+$/.test(declaredLength) &&
-    Number(declaredLength) > maximumBytes
-  ) {
-    await response.body?.cancel().catch(() => undefined);
-    throw new Error("Response is too large.");
+  if (declaredLength && /^\d+$/.test(declaredLength)) {
+    const declared = Number(declaredLength);
+    if (!Number.isFinite(declared) || declared > maximumBytes) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new Error("Response is too large.");
+    }
   }
   if (!response.body) {
     if (typeof response.text !== "function") return "";
@@ -213,6 +212,7 @@ async function boundedResponseText(
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      if (!value) continue;
       byteLength += value.byteLength;
       if (byteLength > maximumBytes) {
         await reader.cancel().catch(() => undefined);
@@ -221,6 +221,9 @@ async function boundedResponseText(
       chunks.push(Buffer.from(value));
     }
     return Buffer.concat(chunks, byteLength).toString("utf8");
+  } catch (error) {
+    await reader.cancel().catch(() => undefined);
+    throw error;
   } finally {
     reader.releaseLock();
   }
@@ -370,8 +373,12 @@ export async function confirmAwsSnsSubscription(input: {
   }
   const url = amazonSnsUrl(subscribeURL, input.envelope.TopicArn);
   if (
+    url.pathname !== "/" ||
+    url.searchParams.getAll("Action").length !== 1 ||
     url.searchParams.get("Action") !== "ConfirmSubscription" ||
+    url.searchParams.getAll("TopicArn").length !== 1 ||
     url.searchParams.get("TopicArn") !== input.envelope.TopicArn ||
+    url.searchParams.getAll("Token").length !== 1 ||
     url.searchParams.get("Token") !== input.envelope.Token
   ) {
     throw new AwsSnsVerificationError("INVALID_MESSAGE");

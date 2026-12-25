@@ -58,13 +58,15 @@ export function withSecurityHeaders(
       headers.set(name, value);
     }
   }
+  const tokenBearing = Boolean(parsedUrl && isTokenBearingPath(parsedUrl.pathname));
   if (!headers.has("Referrer-Policy")) {
     headers.set(
       "Referrer-Policy",
-      parsedUrl && isTokenBearingPath(parsedUrl.pathname)
-        ? "no-referrer"
-        : "strict-origin-when-cross-origin",
+      tokenBearing ? "no-referrer" : "strict-origin-when-cross-origin",
     );
+  }
+  if (tokenBearing && !headers.has("Cache-Control")) {
+    headers.set("Cache-Control", "no-store");
   }
   if (parsedUrl?.protocol === "https:" && !headers.has("Strict-Transport-Security")) {
     headers.set("Strict-Transport-Security", HSTS_HEADER);
