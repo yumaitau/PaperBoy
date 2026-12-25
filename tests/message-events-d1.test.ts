@@ -9,6 +9,7 @@ import { messageApiServices } from "../src/lib/message-api-services";
 import { listMessageEvents, recordMessageEvent } from "../src/lib/message-events";
 import { queueEmail } from "../src/lib/messages";
 import { postgresWorkerStore } from "../src/lib/postgres-worker-store";
+import { seedMember, seedOrg } from "./helpers/d1-seed";
 
 let local: LocalDatabase;
 beforeEach(() => {
@@ -253,5 +254,129 @@ test('stores an ordered tenant-safe message timeline with open opt-in', async ()
       }),
       (error: any) => error?.code === "MESSAGE_NOT_FOUND",
     );
+  }
+});
+
+test("batched message detail, events, and attachment reads run in one batch and enforce membership first", async () => {
+  const {
+    attachmentDownloadUrl,
+    getMessageAttachment,
+    listMessageAttachments,
+  } = await import("../src/lib/message-sharing");
+  const { getMessageDetail, getMessageDetailWithEvents } = await import(
+    "../src/lib/message-events"
+  );
+  const { db } = local;
+  const orgId = await seedOrg(db, "Batched message reads");
+  const ownerId = await seedMember(db, [orgId], "owner");
+  const outsiderId = crypto.randomUUID();
+
+  const [msg] = await db
+    .insert(messages)
+    .values({
+      environment: "test",
+      from: "news@example.com",
+      orgId,
+      subject: "Batch check",
+      textBody: "Body",
+      to: ["reader@example.net"],
+    })
+    .returning();
+
+  // Outsider gets MEMBERSHIP_REQUIRED before MESSAGE_NOT_FOUND even on non-UUID IDs.
+  const isMembershipRequired = (error: unknown) =>
+    Boolean(
+      error &&
+        typeof error === "object" &&
+        "code" in error &&
+        error.code === "MEMBERSHIP_REQUIRED",
+    );
+  for (const messageId of ["not-a-uuid", msg.id]) {
+    await assert.rejects(
+      getMessageDetail({ actorUserId: outsiderId, environment: "test", messageId, orgId }),
+      isMembershipRequired,
+    );
+    await assert.rejects(
+      getMessageDetailWithEvents({ actorUserId: outsiderId, messageId, orgId }),
+      isMembershipRequired,
+    );
+    await assert.rejects(
+      listMessageEvents({ actorUserId: outsiderId, environment: "test", messageId, orgId }),
+      isMembershipRequired,
+    );
+    await assert.rejects(
+      listMessageAttachments({ actorUserId: outsiderId, environment: "test", messageId, orgId }),
+      isMembershipRequired,
+    );
+    await assert.rejects(
+      getMessageAttachment({
+        actorUserId: outsiderId,
+        attachmentId: "not-a-uuid",
+        environment: "test",
+        messageId,
+        orgId,
+      }),
+      isMembershipRequired,
+    );
+    await assert.rejects(
+      attachmentDownloadUrl({
+        actorUserId: outsiderId,
+        attachmentId: "not-a-uuid",
+        environment: "test",
+        messageId,
+        orgId,
+      }),
+      isMembershipRequired,
+    );
+  }
+
+  // Authorized reads each complete in 1 db.batch call.
+  let batchCalls = 0;
+  const originalBatch = db.batch.bind(db);
+  db.batch = ((...args: Parameters<typeof db.batch>) => {
+    batchCalls += 1;
+    return originalBatch(...args);
+  }) as unknown as typeof db.batch;
+  try {
+    batchCalls = 0;
+    const detail = await getMessageDetail({
+      actorUserId: ownerId,
+      environment: "test",
+      messageId: msg.id,
+      orgId,
+    });
+    assert.equal(detail.id, msg.id);
+    assert.equal(batchCalls, 1);
+
+    batchCalls = 0;
+    const withEvents = await getMessageDetailWithEvents({
+      actorUserId: ownerId,
+      messageId: msg.id,
+      orgId,
+    });
+    assert.equal(withEvents.message.id, msg.id);
+    assert.equal(batchCalls, 1);
+
+    batchCalls = 0;
+    const eventsList = await listMessageEvents({
+      actorUserId: ownerId,
+      environment: "test",
+      messageId: msg.id,
+      orgId,
+    });
+    assert.deepEqual(eventsList, []);
+    assert.equal(batchCalls, 1);
+
+    batchCalls = 0;
+    const attachmentsList = await listMessageAttachments({
+      actorUserId: ownerId,
+      environment: "test",
+      messageId: msg.id,
+      orgId,
+    });
+    assert.deepEqual(attachmentsList, []);
+    assert.equal(batchCalls, 1);
+  } finally {
+    db.batch = originalBatch;
   }
 });

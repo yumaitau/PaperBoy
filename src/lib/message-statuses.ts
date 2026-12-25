@@ -81,7 +81,10 @@ type StatusRow = Pick<
 type OverviewRow = StatusRow &
   Pick<typeof messages.$inferSelect, "from" | "subject" | "to">;
 
-function membershipQuery(input: { actorUserId: string; orgId: string }) {
+export function messageReadMembershipQuery(input: {
+  actorUserId: string;
+  orgId: string;
+}) {
   return db
     .select({ role: orgMembers.role })
     .from(orgMembers)
@@ -94,7 +97,9 @@ function membershipQuery(input: { actorUserId: string; orgId: string }) {
     .limit(1);
 }
 
-function assertMessageRead(membership: { role: string } | undefined): void {
+export function assertMessageRead(
+  membership: { role: string } | undefined,
+): void {
   if (!membership || !isOrgRole(membership.role)) {
     throw new MessageStatusError("MEMBERSHIP_REQUIRED");
   }
@@ -110,7 +115,7 @@ export async function requireMessageRead(input: {
     throw new MessageStatusError("MEMBERSHIP_REQUIRED");
   }
 
-  const [membership] = await membershipQuery({
+  const [membership] = await messageReadMembershipQuery({
     actorUserId: input.actorUserId,
     orgId: input.orgId,
   });
@@ -301,7 +306,7 @@ export async function listMessageDeliveryStatuses(input: {
     throw new MessageStatusError("MEMBERSHIP_REQUIRED");
   }
   const [[membership], rows] = await db.batch([
-    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    messageReadMembershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
     listRowsQuery(input.orgId, input.limit, input.environment, input),
   ]);
   assertMessageRead(membership);
@@ -323,7 +328,7 @@ export async function getMessageDeliveryStatus(input: {
   }
 
   const [[membership], [row]] = await db.batch([
-    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    messageReadMembershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
     db
       .select(statusSelection)
       .from(messages)
@@ -375,13 +380,13 @@ export async function getMessageDeliveryOverview(input: {
   let totalRows: Awaited<ReturnType<typeof matchingCountQuery>>;
   if (input.includeCounts === false) {
     [[membership], rows, totalRows] = await db.batch([
-      membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+      messageReadMembershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
       overviewRowsQuery(input.orgId, input.limit, input),
       matchingCountQuery(input.orgId, input),
     ]);
   } else {
     [[membership], rows, groupedCounts, totalRows] = await db.batch([
-      membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+      messageReadMembershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
       overviewRowsQuery(input.orgId, input.limit, input),
       statusCountsQuery(input.orgId),
       matchingCountQuery(input.orgId, input),

@@ -13,11 +13,8 @@ import { MESSAGE_ID_PATTERN } from "@/lib/message-statuses";
 import { publicMessageContent } from "@/lib/organization-invite-content";
 import { loadMessageAttachments } from "@/lib/stored-message-attachments";
 
-async function requireMimeDownload(input: {
-  actorUserId: string;
-  orgId: string;
-}): Promise<void> {
-  const [membership] = await db
+function membershipQuery(input: { actorUserId: string; orgId: string }) {
+  return db
     .select({ role: orgMembers.role })
     .from(orgMembers)
     .where(
@@ -27,11 +24,21 @@ async function requireMimeDownload(input: {
       ),
     )
     .limit(1);
+}
 
+function assertMimeDownload(membership: { role: string } | undefined): void {
   if (!membership || !isOrgRole(membership.role)) {
     throw new MessageStatusError("MEMBERSHIP_REQUIRED");
   }
   requirePermission(membership.role, "messages.downloadMime");
+}
+
+async function requireMimeDownload(input: {
+  actorUserId: string;
+  orgId: string;
+}): Promise<void> {
+  const [membership] = await membershipQuery(input);
+  assertMimeDownload(membership);
 }
 
 /**
@@ -48,35 +55,39 @@ export async function buildOwnerMessageMime(input: {
   messageId: string;
   orgId: string;
 }): Promise<Buffer> {
-  await requireMimeDownload(input);
   if (!MESSAGE_ID_PATTERN.test(input.messageId)) {
+    await requireMimeDownload(input);
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
-  const [row] = await db
-    .select({
-      bcc: messages.bcc,
-      cc: messages.cc,
-      createdAt: messages.createdAt,
-      from: messages.from,
-      headers: messages.headers,
-      html: messages.html,
-      id: messages.id,
-      lastAttemptAt: messages.lastAttemptAt,
-      replyTo: messages.replyTo,
-      subject: messages.subject,
-      tags: messages.tags,
-      text: messages.textBody,
-      to: messages.to,
-    })
-    .from(messages)
-    .where(
-      and(
-        eq(messages.id, input.messageId),
-        eq(messages.orgId, input.orgId),
-      ),
-    )
-    .limit(1);
+  const [[membership], [row]] = await db.batch([
+    membershipQuery(input),
+    db
+      .select({
+        bcc: messages.bcc,
+        cc: messages.cc,
+        createdAt: messages.createdAt,
+        from: messages.from,
+        headers: messages.headers,
+        html: messages.html,
+        id: messages.id,
+        lastAttemptAt: messages.lastAttemptAt,
+        replyTo: messages.replyTo,
+        subject: messages.subject,
+        tags: messages.tags,
+        text: messages.textBody,
+        to: messages.to,
+      })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.id, input.messageId),
+          eq(messages.orgId, input.orgId),
+        ),
+      )
+      .limit(1),
+  ]);
+  assertMimeDownload(membership);
 
   if (!row) {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");

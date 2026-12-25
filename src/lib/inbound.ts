@@ -456,46 +456,42 @@ const RECEIVED_ATTACHMENT_SELECTION = {
   receivedEmailId: receivedEmailAttachments.receivedEmailId,
 };
 
-async function requireReceivedEmail(input: {
-  environment: "live" | "test";
-  orgId: string;
-  receivedEmailId: string;
-}): Promise<{ id: string }> {
-  if (!UUID_PATTERN.test(input.receivedEmailId)) {
-    throw new MessageStatusError("MESSAGE_NOT_FOUND");
-  }
-
-  const [row] = await db
-    .select({ id: receivedEmails.id })
-    .from(receivedEmails)
-    .where(
-      and(
-        eq(receivedEmails.id, input.receivedEmailId),
-        eq(receivedEmails.orgId, input.orgId),
-        eq(receivedEmails.environment, input.environment),
-      ),
-    )
-    .limit(1);
-
-  if (!row) {
-    throw new MessageStatusError("MESSAGE_NOT_FOUND");
-  }
-
-  return row;
-}
-
 export async function listReceivedEmailAttachments(input: {
   environment: "live" | "test";
   orgId: string;
   receivedEmailId: string;
 }): Promise<ReceivedEmailAttachmentRecord[]> {
-  const email = await requireReceivedEmail(input);
+  if (!UUID_PATTERN.test(input.receivedEmailId)) {
+    throw new MessageStatusError("MESSAGE_NOT_FOUND");
+  }
 
-  return db
-    .select(RECEIVED_ATTACHMENT_SELECTION)
-    .from(receivedEmailAttachments)
-    .where(eq(receivedEmailAttachments.receivedEmailId, email.id))
-    .orderBy(asc(receivedEmailAttachments.position), asc(receivedEmailAttachments.id));
+  const [[email], attachments] = await db.batch([
+    db
+      .select({ id: receivedEmails.id })
+      .from(receivedEmails)
+      .where(
+        and(
+          eq(receivedEmails.id, input.receivedEmailId),
+          eq(receivedEmails.orgId, input.orgId),
+          eq(receivedEmails.environment, input.environment),
+        ),
+      )
+      .limit(1),
+    db
+      .select(RECEIVED_ATTACHMENT_SELECTION)
+      .from(receivedEmailAttachments)
+      .where(eq(receivedEmailAttachments.receivedEmailId, input.receivedEmailId))
+      .orderBy(
+        asc(receivedEmailAttachments.position),
+        asc(receivedEmailAttachments.id),
+      ),
+  ]);
+
+  if (!email) {
+    throw new MessageStatusError("MESSAGE_NOT_FOUND");
+  }
+
+  return attachments;
 }
 
 export async function getReceivedEmailAttachment(input: {

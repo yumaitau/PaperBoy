@@ -52,16 +52,8 @@ export type MessageAttachmentRecord = {
   messageId: string;
 };
 
-async function requireMessagePermission(input: {
-  actorUserId: string | null;
-  orgId: string;
-  permission: "emails.share" | "messages.read";
-}): Promise<void> {
-  if (!input.actorUserId) {
-    throw new MessageStatusError("MEMBERSHIP_REQUIRED");
-  }
-
-  const [membership] = await db
+function membershipQuery(input: { actorUserId: string; orgId: string }) {
+  return db
     .select({ role: orgMembers.role })
     .from(orgMembers)
     .where(
@@ -71,12 +63,33 @@ async function requireMessagePermission(input: {
       ),
     )
     .limit(1);
+}
 
+function assertMessagePermission(
+  membership: { role: string } | undefined,
+  permission: "emails.share" | "messages.read",
+): void {
   if (!membership || !isOrgRole(membership.role)) {
     throw new MessageStatusError("MEMBERSHIP_REQUIRED");
   }
 
-  requirePermission(membership.role, input.permission);
+  requirePermission(membership.role, permission);
+}
+
+async function requireMessagePermission(input: {
+  actorUserId: string | null;
+  orgId: string;
+  permission: "emails.share" | "messages.read";
+}): Promise<void> {
+  if (!input.actorUserId) {
+    throw new MessageStatusError("MEMBERSHIP_REQUIRED");
+  }
+
+  const [membership] = await membershipQuery({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+  });
+  assertMessagePermission(membership, input.permission);
 }
 
 async function requireMessageInOrg(input: {
@@ -86,23 +99,29 @@ async function requireMessageInOrg(input: {
   orgId: string;
   permission: "emails.share" | "messages.read";
 }): Promise<{ environment: "live" | "test"; id: string }> {
-  await requireMessagePermission(input);
-
+  if (!input.actorUserId) {
+    throw new MessageStatusError("MEMBERSHIP_REQUIRED");
+  }
   if (!UUID_PATTERN.test(input.messageId)) {
+    await requireMessagePermission(input);
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
-  const [row] = await db
-    .select({ environment: messages.environment, id: messages.id })
-    .from(messages)
-    .where(
-      and(
-        eq(messages.id, input.messageId),
-        eq(messages.orgId, input.orgId),
-        eq(messages.environment, input.environment),
-      ),
-    )
-    .limit(1);
+  const [[membership], [row]] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    db
+      .select({ environment: messages.environment, id: messages.id })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.id, input.messageId),
+          eq(messages.orgId, input.orgId),
+          eq(messages.environment, input.environment),
+        ),
+      )
+      .limit(1),
+  ]);
+  assertMessagePermission(membership, input.permission);
 
   if (!row) {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
@@ -237,19 +256,43 @@ export async function listMessageAttachments(input: {
   messageId: string;
   orgId: string;
 }): Promise<MessageAttachmentRecord[]> {
-  const message = await requireMessageInOrg({
-    actorUserId: input.actorUserId,
-    environment: input.environment,
-    messageId: input.messageId,
-    orgId: input.orgId,
-    permission: "messages.read",
-  });
+  if (!input.actorUserId) {
+    throw new MessageStatusError("MEMBERSHIP_REQUIRED");
+  }
+  if (!UUID_PATTERN.test(input.messageId)) {
+    await requireMessagePermission({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "messages.read",
+    });
+    throw new MessageStatusError("MESSAGE_NOT_FOUND");
+  }
 
-  return db
-    .select(attachmentSelection)
-    .from(messageAttachments)
-    .where(eq(messageAttachments.messageId, message.id))
-    .orderBy(asc(messageAttachments.position), asc(messageAttachments.id));
+  const [[membership], [message], attachments] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.id, input.messageId),
+          eq(messages.orgId, input.orgId),
+          eq(messages.environment, input.environment),
+        ),
+      )
+      .limit(1),
+    db
+      .select(attachmentSelection)
+      .from(messageAttachments)
+      .where(eq(messageAttachments.messageId, input.messageId))
+      .orderBy(asc(messageAttachments.position), asc(messageAttachments.id)),
+  ]);
+  assertMessagePermission(membership, "messages.read");
+  if (!message) {
+    throw new MessageStatusError("MESSAGE_NOT_FOUND");
+  }
+
+  return attachments;
 }
 
 export async function getMessageAttachment(input: {
@@ -259,32 +302,38 @@ export async function getMessageAttachment(input: {
   messageId: string;
   orgId: string;
 }): Promise<MessageAttachmentRecord> {
-  await requireMessagePermission({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "messages.read",
-  });
-
+  if (!input.actorUserId) {
+    throw new MessageStatusError("MEMBERSHIP_REQUIRED");
+  }
   if (
     !UUID_PATTERN.test(input.messageId) ||
     !UUID_PATTERN.test(input.attachmentId)
   ) {
+    await requireMessagePermission({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "messages.read",
+    });
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
-  const [row] = await db
-    .select(attachmentSelection)
-    .from(messageAttachments)
-    .innerJoin(messages, eq(messages.id, messageAttachments.messageId))
-    .where(
-      and(
-        eq(messageAttachments.id, input.attachmentId),
-        eq(messageAttachments.messageId, input.messageId),
-        eq(messages.orgId, input.orgId),
-        eq(messages.environment, input.environment),
-      ),
-    )
-    .limit(1);
+  const [[membership], [row]] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    db
+      .select(attachmentSelection)
+      .from(messageAttachments)
+      .innerJoin(messages, eq(messages.id, messageAttachments.messageId))
+      .where(
+        and(
+          eq(messageAttachments.id, input.attachmentId),
+          eq(messageAttachments.messageId, input.messageId),
+          eq(messages.orgId, input.orgId),
+          eq(messages.environment, input.environment),
+        ),
+      )
+      .limit(1),
+  ]);
+  assertMessagePermission(membership, "messages.read");
 
   if (!row) {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
@@ -353,32 +402,38 @@ export async function attachmentDownloadUrl(input: {
   now?: Date;
   orgId: string;
 }): Promise<{ expiresAt: Date; url: string }> {
-  await requireMessagePermission({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "messages.read",
-  });
-
+  if (!input.actorUserId) {
+    throw new MessageStatusError("MEMBERSHIP_REQUIRED");
+  }
   if (
     !UUID_PATTERN.test(input.messageId) ||
     !UUID_PATTERN.test(input.attachmentId)
   ) {
+    await requireMessagePermission({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "messages.read",
+    });
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
-  const [row] = await db
-    .select({ id: messageAttachments.id, messageId: messageAttachments.messageId })
-    .from(messageAttachments)
-    .innerJoin(messages, eq(messages.id, messageAttachments.messageId))
-    .where(
-      and(
-        eq(messageAttachments.id, input.attachmentId),
-        eq(messageAttachments.messageId, input.messageId),
-        eq(messages.orgId, input.orgId),
-        eq(messages.environment, input.environment),
-      ),
-    )
-    .limit(1);
+  const [[membership], [row]] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    db
+      .select({ id: messageAttachments.id, messageId: messageAttachments.messageId })
+      .from(messageAttachments)
+      .innerJoin(messages, eq(messages.id, messageAttachments.messageId))
+      .where(
+        and(
+          eq(messageAttachments.id, input.attachmentId),
+          eq(messageAttachments.messageId, input.messageId),
+          eq(messages.orgId, input.orgId),
+          eq(messages.environment, input.environment),
+        ),
+      )
+      .limit(1),
+  ]);
+  assertMessagePermission(membership, "messages.read");
 
   if (!row) {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");

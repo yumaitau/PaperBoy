@@ -15,8 +15,9 @@ import {
   type MessageEventType,
 } from "@/lib/message-event-core";
 import {
-  getMessageDeliveryStatus,
+  assertMessageRead,
   MESSAGE_ID_PATTERN,
+  messageReadMembershipQuery,
   requireMessageRead,
   statusRecordFromRow,
   statusSelection,
@@ -147,8 +148,12 @@ export async function insertMessageEvent(input: {
   type: MessageEventType;
 }): Promise<MessageEventRecord> {
   const built = messageEventStatements(input);
-  await db.batch(built.statements);
-  const event = await loadMessageEvent(built.eventId);
+  const results = await db.batch([
+    ...built.statements,
+    db.select().from(events).where(eq(events.id, built.eventId)).limit(1),
+  ]);
+  const rows = results[results.length - 1] as Array<typeof events.$inferSelect>;
+  const event = rows[0] ? eventFromRow(rows[0]) : null;
   if (!event) {
     throw new Error("Message event insert returned no row.");
   }
@@ -166,13 +171,19 @@ export async function insertMessageEvent(input: {
 export async function getMessageDetail(
   input: MessageReadContext,
 ): Promise<MessageDetailRecord> {
-  await requireMessageRead(input);
-
+  if (!input.actorUserId) {
+    throw new MessageStatusError("MEMBERSHIP_REQUIRED");
+  }
   if (!MESSAGE_ID_PATTERN.test(input.messageId)) {
+    await requireMessageRead(input);
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
-  const [rows, attachments] = await db.batch([
+  const [[membership], rows, attachments] = await db.batch([
+    messageReadMembershipQuery({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+    }),
     db
       .select({
         ...statusSelection,
@@ -210,6 +221,7 @@ export async function getMessageDetail(
       .where(eq(messageAttachments.messageId, input.messageId))
       .orderBy(asc(messageAttachments.position)),
   ]);
+  assertMessageRead(membership);
   const [message] = rows;
 
   if (!message) {
@@ -245,13 +257,19 @@ export async function getMessageDetailWithEvents(input: {
   messageId: string;
   orgId: string;
 }): Promise<{ events: MessageEventRecord[]; message: MessageDetailRecord }> {
-  await requireMessageRead(input);
-
+  if (!input.actorUserId) {
+    throw new MessageStatusError("MEMBERSHIP_REQUIRED");
+  }
   if (!MESSAGE_ID_PATTERN.test(input.messageId)) {
+    await requireMessageRead(input);
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
-  const [[message], attachments, eventRows] = await db.batch([
+  const [[membership], [message], attachments, eventRows] = await db.batch([
+    messageReadMembershipQuery({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+    }),
     db
       .select({
         ...statusSelection,
@@ -296,6 +314,7 @@ export async function getMessageDetailWithEvents(input: {
       .where(eq(events.messageId, input.messageId))
       .orderBy(asc(events.createdAt), asc(events.sequence)),
   ]);
+  assertMessageRead(membership);
 
   if (!message) {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
@@ -324,13 +343,40 @@ export async function getMessageDetailWithEvents(input: {
 export async function listMessageEvents(
   input: MessageReadContext,
 ): Promise<MessageEventRecord[]> {
-  await getMessageDeliveryStatus(input);
+  if (!input.actorUserId) {
+    throw new MessageStatusError("MEMBERSHIP_REQUIRED");
+  }
+  if (!MESSAGE_ID_PATTERN.test(input.messageId)) {
+    await requireMessageRead(input);
+    throw new MessageStatusError("MESSAGE_NOT_FOUND");
+  }
 
-  const rows = await db
-    .select()
-    .from(events)
-    .where(eq(events.messageId, input.messageId))
-    .orderBy(asc(events.createdAt), asc(events.sequence));
+  const [[membership], [message], rows] = await db.batch([
+    messageReadMembershipQuery({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+    }),
+    db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.id, input.messageId),
+          eq(messages.orgId, input.orgId),
+          eq(messages.environment, input.environment),
+        ),
+      )
+      .limit(1),
+    db
+      .select()
+      .from(events)
+      .where(eq(events.messageId, input.messageId))
+      .orderBy(asc(events.createdAt), asc(events.sequence)),
+  ]);
+  assertMessageRead(membership);
+  if (!message) {
+    throw new MessageStatusError("MESSAGE_NOT_FOUND");
+  }
 
   return rows.map(eventFromRow);
 }
