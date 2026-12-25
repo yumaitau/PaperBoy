@@ -70,12 +70,16 @@ export function parseTxtData(data: string): string[] {
           index += 4;
           continue;
         }
-        bytes.push(...Buffer.from(trimmed[index + 1], "utf8"));
-        index += 2;
+        const escapedCodePoint = trimmed.codePointAt(index + 1)!;
+        const escapedStep = escapedCodePoint > 0xffff ? 2 : 1;
+        bytes.push(...Buffer.from(String.fromCodePoint(escapedCodePoint), "utf8"));
+        index += 1 + escapedStep;
         continue;
       }
-      bytes.push(...Buffer.from(char, "utf8"));
-      index++;
+      const codePoint = trimmed.codePointAt(index)!;
+      const step = codePoint > 0xffff ? 2 : 1;
+      bytes.push(...Buffer.from(String.fromCodePoint(codePoint), "utf8"));
+      index += step;
     }
     chunks.push(Buffer.from(bytes).toString("utf8"));
     if (!closed) break;

@@ -8,6 +8,7 @@ import {
   parseCreateTopicInput,
   parseTopLevelCreateContactInput,
   parseTopLevelUpdateContactInput,
+  parseUpdateContactPropertyInput,
   parseUpdateTopicInput,
 } from "../src/lib/segment-core.ts";
 
@@ -74,6 +75,35 @@ test("contact property keys are restricted and typed", () => {
         type: "number",
       }),
     (error) => error instanceof SegmentError,
+  );
+  assert.throws(
+    () =>
+      parseCreateContactPropertyInput({
+        fallback_value: Number.NaN,
+        key: "seats",
+        type: "number",
+      }),
+    (error) => error instanceof SegmentError,
+  );
+  assert.throws(
+    () =>
+      parseUpdateContactPropertyInput(
+        { fallback_value: "not-a-number" },
+        "number",
+      ),
+    (error) => error instanceof SegmentError,
+  );
+  assert.throws(
+    () =>
+      parseUpdateContactPropertyInput(
+        { fallback_value: Number.POSITIVE_INFINITY },
+        "number",
+      ),
+    (error) => error instanceof SegmentError,
+  );
+  assert.deepEqual(
+    parseUpdateContactPropertyInput({ fallback_value: 42 }, "number"),
+    { fallbackValue: "42" },
   );
 });
 

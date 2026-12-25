@@ -246,12 +246,13 @@ function parseName(
   value: unknown,
   issues: TemplateValidationIssue[],
 ): string {
-  const name = typeof value === "string" ? value.trim() : "";
+  const rawName = typeof value === "string" ? value : "";
+  const name = rawName.trim();
 
   if (
     !name ||
     name.length > MAX_TEMPLATE_NAME_LENGTH ||
-    /[\u0000-\u001f\u007f]/.test(name)
+    /[\u0000-\u001f\u007f]/.test(rawName)
   ) {
     issues.push({
       field: "name",

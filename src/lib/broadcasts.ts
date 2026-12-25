@@ -23,6 +23,7 @@ import {
 import {
   BroadcastError,
   parseCreateBroadcastInput,
+  parseStrictRfc3339,
   parseUpdateBroadcastInput,
   type BroadcastRecipientStatus,
   type BroadcastStatus,
@@ -131,6 +132,18 @@ const CLAIM_ATTEMPTS = 5;
 
 const BROADCAST_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function boundedLimit(limit?: number): number {
+  return typeof limit === "number" && Number.isFinite(limit)
+    ? Math.max(1, Math.min(Math.trunc(limit), 100))
+    : 100;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
 
 function requireBroadcastId(broadcastId: string): void {
   if (!BROADCAST_ID_PATTERN.test(broadcastId)) {
@@ -816,11 +829,11 @@ export async function updateScheduledBroadcast(
   },
   dependencies: Pick<ProcessBroadcastDependencies, "now" | "unsubscribeUrl"> = {},
 ): Promise<BroadcastRecord> {
-  requireBroadcastId(input.broadcastId);
   const actorUserId = await requireOrganizationPermission({
     ...input,
     permission: "broadcasts.control",
   });
+  requireBroadcastId(input.broadcastId);
   const definition = parseUpdateBroadcastInput(input.payload);
   const now = dependencies.now?.() ?? new Date();
   if (definition.scheduledFor && definition.scheduledFor <= now) {
@@ -1098,11 +1111,11 @@ async function setBroadcastStatus(input: {
   target: "paused" | "running" | "cancelled";
   now?: () => Date;
 }): Promise<void> {
-  requireBroadcastId(input.broadcastId);
   await requireOrganizationPermission({
     ...input,
     permission: "broadcasts.control",
   });
+  requireBroadcastId(input.broadcastId);
   const now = input.now?.() ?? new Date();
 
   for (let attempt = 0; ; attempt += 1) {
@@ -1234,12 +1247,12 @@ export async function deleteBroadcast(input: {
   broadcastId: string;
   orgId: string;
 }): Promise<void> {
-  requireBroadcastId(input.broadcastId);
   await requireOrganizationPermission({
     actorUserId: input.actorUserId,
     orgId: input.orgId,
     permission: "broadcasts.delete",
   });
+  requireBroadcastId(input.broadcastId);
 
   const deleted = await db
     .delete(broadcasts)
@@ -1259,8 +1272,6 @@ export async function deleteBroadcast(input: {
   }
 }
 
-const RFC3339_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
-
 export async function sendBroadcast(
   input: {
     actorUserId: string | null;
@@ -1270,20 +1281,19 @@ export async function sendBroadcast(
   },
   dependencies: Pick<ProcessBroadcastDependencies, "now"> = {},
 ): Promise<BroadcastRecord> {
-  requireBroadcastId(input.broadcastId);
   await requireOrganizationPermission({
     actorUserId: input.actorUserId,
     orgId: input.orgId,
     permission: "broadcasts.control",
   });
+  requireBroadcastId(input.broadcastId);
 
   let scheduledAt: Date | null = null;
 
   if (
     input.payload !== undefined &&
     input.payload !== null &&
-    (typeof input.payload !== "object" ||
-      Array.isArray(input.payload) ||
+    (!isPlainRecord(input.payload) ||
       Object.keys(input.payload).some((field) => field !== "scheduled_at"))
   ) {
     throw new BroadcastError("VALIDATION_ERROR", [
@@ -1291,26 +1301,14 @@ export async function sendBroadcast(
     ]);
   }
 
-  const raw =
-    input.payload &&
-    typeof input.payload === "object" &&
-    !Array.isArray(input.payload)
-      ? (input.payload as Record<string, unknown>)["scheduled_at"]
-      : undefined;
+  const raw = isPlainRecord(input.payload)
+    ? input.payload["scheduled_at"]
+    : undefined;
 
   if (raw !== undefined && raw !== null) {
-    if (typeof raw !== "string" || !RFC3339_PATTERN.test(raw)) {
-      throw new BroadcastError("VALIDATION_ERROR", [
-        {
-          field: "scheduled_at",
-          message: "Use an RFC 3339 timestamp with an explicit UTC offset.",
-        },
-      ]);
-    }
+    scheduledAt = parseStrictRfc3339(raw);
 
-    scheduledAt = new Date(raw);
-
-    if (Number.isNaN(scheduledAt.getTime())) {
+    if (!scheduledAt) {
       throw new BroadcastError("VALIDATION_ERROR", [
         {
           field: "scheduled_at",
@@ -1419,12 +1417,12 @@ export async function listBroadcastRecipients(input: {
   orgId: string;
   type?: string | null;
 }): Promise<BroadcastRecipientView[]> {
-  requireBroadcastId(input.broadcastId);
   await requireOrganizationPermission({
     actorUserId: input.actorUserId,
     orgId: input.orgId,
     permission: "broadcasts.read",
   });
+  requireBroadcastId(input.broadcastId);
   await readBroadcastRow({ broadcastId: input.broadcastId, orgId: input.orgId });
 
   const eventType =
@@ -1458,7 +1456,7 @@ export async function listBroadcastRecipients(input: {
     ]);
   }
 
-  const limit = Math.max(1, Math.min(input.limit ?? 100, 100));
+  const limit = boundedLimit(input.limit);
   const rows = await db
     .select({
       contactId: broadcastRecipients.contactId,
@@ -1607,18 +1605,18 @@ export async function listBroadcastClickedLinks(input: {
   limit?: number;
   orgId: string;
 }): Promise<BroadcastClickedLink[]> {
-  requireBroadcastId(input.broadcastId);
   await requireOrganizationPermission({
     actorUserId: input.actorUserId,
     orgId: input.orgId,
     permission: "broadcasts.read",
   });
+  requireBroadcastId(input.broadcastId);
   const broadcast = await readBroadcastRow({
     broadcastId: input.broadcastId,
     orgId: input.orgId,
   });
 
-  const limit = Math.max(1, Math.min(input.limit ?? 100, 100));
+  const limit = boundedLimit(input.limit);
   const links = extractLinks(broadcast.templateHtml, broadcast.templateText).slice(0, limit);
 
   if (links.length === 0) {
@@ -1639,17 +1637,23 @@ export async function listBroadcastClickedLinks(input: {
       ),
     );
 
-  const counts = new Map<string, Set<string>>();
+  const uniqueMessagesByUrl = new Map<string, Set<string>>();
+  const totalClicksByUrl = new Map<string, number>();
   for (const row of clickRows) {
     const url = String((row.data as Record<string, unknown>)?.["url"] ?? "");
     if (!url) continue;
-    if (!counts.has(url)) counts.set(url, new Set());
-    counts.get(url)?.add(row.messageId);
+    totalClicksByUrl.set(url, (totalClicksByUrl.get(url) ?? 0) + 1);
+    let uniqueMessages = uniqueMessagesByUrl.get(url);
+    if (!uniqueMessages) {
+      uniqueMessages = new Set<string>();
+      uniqueMessagesByUrl.set(url, uniqueMessages);
+    }
+    uniqueMessages.add(row.messageId);
   }
 
-  return links.map((url) => {
-    const messages = counts.get(url);
-    const count = messages?.size ?? 0;
-    return { clickCount: count, uniqueClicks: count, url };
-  });
+  return links.map((url) => ({
+    clickCount: totalClicksByUrl.get(url) ?? 0,
+    uniqueClicks: uniqueMessagesByUrl.get(url)?.size ?? 0,
+    url,
+  }));
 }

@@ -827,7 +827,25 @@ export async function updateContactProperty(input: {
     throw new SegmentError("CONTACT_PROPERTY_NOT_FOUND");
   }
 
-  const definition = parseUpdateContactPropertyInput(input.payload);
+  const [existing] = await db
+    .select({ type: contactProperties.type })
+    .from(contactProperties)
+    .where(
+      and(
+        eq(contactProperties.id, input.propertyId),
+        eq(contactProperties.orgId, input.orgId),
+      ),
+    )
+    .limit(1);
+
+  if (!existing) {
+    throw new SegmentError("CONTACT_PROPERTY_NOT_FOUND");
+  }
+
+  const definition = parseUpdateContactPropertyInput(
+    input.payload,
+    existing.type as "string" | "number",
+  );
   const [updated] = await db
     .update(contactProperties)
     .set({ fallbackValue: definition.fallbackValue, updatedAt: new Date() })
@@ -888,10 +906,17 @@ export async function createTopLevelContact(input: {
   const definition = parseTopLevelCreateContactInput(input.payload);
   const now = input.now ?? new Date();
 
-  for (const segment of definition.segments) {
+  const uniqueSegmentRefs = [
+    ...new Map(definition.segments.map((segment) => [segment.id, segment])).values(),
+  ];
+  const uniqueTopicRefs = [
+    ...new Map(definition.topics.map((topic) => [topic.id, topic])).values(),
+  ];
+
+  for (const segment of uniqueSegmentRefs) {
     await requireSegment(input.orgId, segment.id);
   }
-  for (const topic of definition.topics) {
+  for (const topic of uniqueTopicRefs) {
     await requireTopic(input.orgId, topic.id);
   }
 
@@ -925,8 +950,8 @@ export async function createTopLevelContact(input: {
       ...attachStatements(
         input.orgId,
         [contactId],
-        definition.segments,
-        definition.topics,
+        uniqueSegmentRefs,
+        uniqueTopicRefs,
         now,
       ),
     ]);
@@ -952,7 +977,10 @@ export async function listTopLevelContacts(input: {
     permission: "audiences.read",
   });
 
-  const limit = Math.max(1, Math.min(input.limit ?? 100, 100));
+  const limit =
+    typeof input.limit === "number" && Number.isFinite(input.limit)
+      ? Math.max(1, Math.min(Math.trunc(input.limit), 100))
+      : 100;
   let rows;
 
   if (input.segmentId) {
@@ -1137,9 +1165,12 @@ export async function setContactTopic(input: {
   });
   const id = await resolveContactId(input.orgId, input.contactId);
 
-  if (!isRecordPayload(input.payload)) {
+  if (
+    !isRecordPayload(input.payload) ||
+    Object.keys(input.payload).some((field) => field !== "subscription")
+  ) {
     throw new SegmentError("VALIDATION_ERROR", [
-      { field: "body", message: "Must be a JSON object." },
+      { field: "body", message: "Must be a JSON object with a subscription field." },
     ]);
   }
 
@@ -1181,7 +1212,11 @@ export async function updateContactTopics(input: {
   });
   const id = await resolveContactId(input.orgId, input.contactId);
 
-  if (!isRecordPayload(input.payload) || !Array.isArray(input.payload["topics"])) {
+  if (
+    !isRecordPayload(input.payload) ||
+    !Array.isArray(input.payload["topics"]) ||
+    Object.keys(input.payload).some((field) => field !== "topics")
+  ) {
     throw new SegmentError("VALIDATION_ERROR", [
       {
         field: "topics",
@@ -1220,7 +1255,14 @@ export async function updateContactTopics(input: {
     ]);
   }
 
-  const validRefs = refs as { id: string; subscription: "opt_in" | "opt_out" }[];
+  const validRefs = [
+    ...new Map(
+      (refs as { id: string; subscription: "opt_in" | "opt_out" }[]).map((ref) => [
+        ref.id,
+        ref,
+      ]),
+    ).values(),
+  ];
   for (const ref of validRefs) {
     await requireTopic(input.orgId, ref.id);
   }
@@ -1231,7 +1273,19 @@ export async function updateContactTopics(input: {
 }
 
 function isRecordPayload(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+function truncateName(value: string): string | null {
+  const cleaned = value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  if (!cleaned) return null;
+  let bounded = cleaned.slice(0, 200);
+  if (/[\ud800-\udbff]$/.test(bounded)) {
+    bounded = bounded.slice(0, -1);
+  }
+  return bounded || null;
 }
 
 export async function removeContactTopic(input: {
@@ -1338,8 +1392,8 @@ function parseImportRows(
 
     parsed.push({
       email,
-      firstName: firstRaw ? firstRaw.slice(0, 200) : null,
-      lastName: lastRaw ? lastRaw.slice(0, 200) : null,
+      firstName: truncateName(firstRaw),
+      lastName: truncateName(lastRaw),
       unsubscribed: ["true", "1", "yes", "y"].includes(unsubRaw),
     });
   });
@@ -1390,10 +1444,17 @@ export async function createContactImport(input: {
     let updated = 0;
     let skipped = 0;
 
-    for (const segment of definition.segments) {
+    const uniqueSegmentRefs = [
+      ...new Map(definition.segments.map((segment) => [segment.id, segment])).values(),
+    ];
+    const uniqueTopicRefs = [
+      ...new Map(definition.topics.map((topic) => [topic.id, topic])).values(),
+    ];
+
+    for (const segment of uniqueSegmentRefs) {
       await requireSegment(input.orgId, segment.id);
     }
-    for (const topic of definition.topics) {
+    for (const topic of uniqueTopicRefs) {
       await requireTopic(input.orgId, topic.id);
     }
 
@@ -1401,24 +1462,40 @@ export async function createContactImport(input: {
       string,
       { id: string; unsubscribedAt: Date | null }
     >();
+    const suppressedUnsubscribed = new Set<string>();
     for (const group of chunks(rows.map((row) => row.email), IDS_PER_STATEMENT)) {
-      const found = await db
-        .select({
-          email: contacts.email,
-          id: contacts.id,
-          unsubscribedAt: contacts.unsubscribedAt,
-        })
-        .from(contacts)
-        .where(
-          and(
-            eq(contacts.orgId, input.orgId),
-            isNull(contacts.audienceId),
-            inArray(sql`lower(${contacts.email})`, group),
+      const [found, suppressed] = await Promise.all([
+        db
+          .select({
+            email: contacts.email,
+            id: contacts.id,
+            unsubscribedAt: contacts.unsubscribedAt,
+          })
+          .from(contacts)
+          .where(
+            and(
+              eq(contacts.orgId, input.orgId),
+              isNull(contacts.audienceId),
+              inArray(sql`lower(${contacts.email})`, group),
+            ),
           ),
-        );
+        db
+          .select({ email: emailSuppressions.email })
+          .from(emailSuppressions)
+          .where(
+            and(
+              eq(emailSuppressions.orgId, input.orgId),
+              eq(emailSuppressions.reason, "unsubscribed"),
+              inArray(emailSuppressions.email, group),
+            ),
+          ),
+      ]);
       for (const contact of found) {
         const key = contact.email.toLowerCase();
         if (!existingByEmail.has(key)) existingByEmail.set(key, contact);
+      }
+      for (const row of suppressed) {
+        suppressedUnsubscribed.add(row.email.toLowerCase());
       }
     }
 
@@ -1426,7 +1503,10 @@ export async function createContactImport(input: {
     const statements: BatchStatement[] = [];
     const touched: string[] = [];
     for (const row of rows) {
-      const existing = existingByEmail.get(row.email.toLowerCase());
+      const emailKey = row.email.toLowerCase();
+      const existing = existingByEmail.get(emailKey);
+      const isUnsubscribed =
+        row.unsubscribed || suppressedUnsubscribed.has(emailKey);
 
       if (!existing) {
         const id = crypto.randomUUID();
@@ -1440,7 +1520,7 @@ export async function createContactImport(input: {
           name: null,
           orgId: input.orgId,
           properties: {},
-          unsubscribedAt: row.unsubscribed ? now : null,
+          unsubscribedAt: isUnsubscribed ? now : null,
           updatedAt: now,
         });
         touched.push(id);
@@ -1454,7 +1534,7 @@ export async function createContactImport(input: {
             .set({
               ...(Object.hasOwn(columnMap, "first_name") ? { firstName: row.firstName } : {}),
               ...(Object.hasOwn(columnMap, "last_name") ? { lastName: row.lastName } : {}),
-              ...(row.unsubscribed && !existing.unsubscribedAt
+              ...(isUnsubscribed && !existing.unsubscribedAt
                 ? { unsubscribedAt: now }
                 : {}),
               updatedAt: now,
@@ -1487,8 +1567,8 @@ export async function createContactImport(input: {
       ...attachStatements(
         input.orgId,
         touched,
-        definition.segments,
-        definition.topics,
+        uniqueSegmentRefs,
+        uniqueTopicRefs,
         now,
       ),
     ]);

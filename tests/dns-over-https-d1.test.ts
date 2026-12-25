@@ -86,4 +86,6 @@ test("TXT presentation strings are unescaped and long DKIM records are rejoined 
   const dkim = `v=DKIM1; k=rsa; p=${"A".repeat(300)}`;
   const chunks = parseTxtData(`"${dkim.slice(0, 255)}" "${dkim.slice(255)}"`);
   expect(chunks.join("")).toBe(dkim);
+  // Supplementary Unicode characters (surrogate pairs) must not be corrupted.
+  expect(parseTxtData('"hello 🚀" "\\🚀"')).toEqual(["hello 🚀", "🚀"]);
 });

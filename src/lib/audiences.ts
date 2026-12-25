@@ -234,8 +234,8 @@ export async function updateAudience(input: {
   orgId: string;
   payload: unknown;
 }): Promise<AudienceRecord> {
-  requireId(input.audienceId, "AUDIENCE_NOT_FOUND");
   await requireOrganizationPermission({ ...input, permission: "audiences.manage" });
+  requireId(input.audienceId, "AUDIENCE_NOT_FOUND");
   const definition = parseUpdateAudienceInput(input.payload);
   try {
     const [updated] = await db
@@ -258,8 +258,8 @@ export async function deleteAudience(input: {
   audienceId: string;
   orgId: string;
 }): Promise<void> {
-  requireId(input.audienceId, "AUDIENCE_NOT_FOUND");
   await requireOrganizationPermission({ ...input, permission: "audiences.delete" });
+  requireId(input.audienceId, "AUDIENCE_NOT_FOUND");
   const deleted = await db
     .delete(audiences)
     .where(
@@ -311,8 +311,8 @@ export async function createContact(input: {
   orgId: string;
   payload: unknown;
 }): Promise<ContactRecord> {
-  requireId(input.audienceId, "AUDIENCE_NOT_FOUND");
   await requireOrganizationPermission({ ...input, permission: "audiences.manage" });
+  requireId(input.audienceId, "AUDIENCE_NOT_FOUND");
   const definition = parseCreateContactInput(input.payload);
   const now = input.now ?? new Date();
   try {
@@ -359,8 +359,8 @@ export async function updateContact(input: {
   orgId: string;
   payload: unknown;
 }): Promise<ContactRecord> {
-  requireId(input.contactId, "CONTACT_NOT_FOUND");
   await requireOrganizationPermission({ ...input, permission: "audiences.manage" });
+  requireId(input.contactId, "CONTACT_NOT_FOUND");
   await readAudience(input);
   const changes = parseUpdateContactInput(input.payload);
   try {
@@ -388,8 +388,8 @@ export async function deleteContact(input: {
   contactId: string;
   orgId: string;
 }): Promise<void> {
-  requireId(input.contactId, "CONTACT_NOT_FOUND");
   await requireOrganizationPermission({ ...input, permission: "audiences.delete" });
+  requireId(input.contactId, "CONTACT_NOT_FOUND");
   await readAudience(input);
   const deleted = await db
     .delete(contacts)
@@ -408,8 +408,8 @@ export async function deleteUnsubscribedContacts(input: {
   audienceId: string;
   orgId: string;
 }): Promise<{ deleted: number }> {
-  requireId(input.audienceId, "AUDIENCE_NOT_FOUND");
   await requireOrganizationPermission({ ...input, permission: "audiences.delete" });
+  requireId(input.audienceId, "AUDIENCE_NOT_FOUND");
   await readAudience(input);
   const deleted = await db
     .delete(contacts)
@@ -430,8 +430,8 @@ export async function importContacts(input: {
   now?: Date;
   orgId: string;
 }): Promise<ContactImportResult> {
-  requireId(input.audienceId, "AUDIENCE_NOT_FOUND");
   await requireOrganizationPermission({ ...input, permission: "audiences.manage" });
+  requireId(input.audienceId, "AUDIENCE_NOT_FOUND");
   const parsed = parseContactCsv(input.csv);
   const now = input.now ?? new Date();
 

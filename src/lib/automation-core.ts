@@ -51,11 +51,11 @@ function invalid(field: string, message: string) {
 }
 
 function automationName(value: unknown): string | null {
-  if (typeof value !== "string") return null;
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
+    return null;
+  }
   const name = value.trim();
-  return name.length > 0 && name.length <= 120 && !/[\u0000-\u001f\u007f]/.test(name)
-    ? name
-    : null;
+  return name.length > 0 && name.length <= 120 ? name : null;
 }
 
 function automationStatus(value: unknown): "enabled" | "disabled" | null {

@@ -1,11 +1,19 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import type { LocalDatabase } from "../src/db/local";
-import { contactImports, contactSegments, contactTopics, contacts } from "../src/db/schema";
+import {
+  contactImports,
+  contactSegments,
+  contactTopics,
+  contacts,
+  emailSuppressions,
+} from "../src/db/schema";
 import {
   createContactImport,
+  createContactProperty,
   createSegment,
   createTopic,
+  updateContactProperty,
 } from "../src/lib/segments";
 import { installD1TestDatabase, seedOrgUsers } from "./d1-test-helpers";
 
@@ -116,4 +124,81 @@ test("large imports count rows exactly and link segments and topics in one batch
     .from(contactImports)
     .where(eq(contactImports.status, "failed"));
   expect(failed).toHaveLength(1);
+});
+
+test("contact imports honor existing unsubscribed suppressions and contact property updates enforce stored type", async () => {
+  const now = new Date("2026-09-10T12:00:00.000Z");
+  await local.db.insert(emailSuppressions).values({
+    createdAt: now,
+    email: "opted-out@example.net",
+    orgId,
+    reason: "unsubscribed",
+    updatedAt: now,
+  });
+
+  await createContactImport({
+    actorUserId,
+    now,
+    orgId,
+    payload: {
+      csv: "email,first_name\nopted-out@example.net,Ada\nactive@example.net,Grace\n",
+    },
+  });
+
+  const [optedOut] = await local.db
+    .select()
+    .from(contacts)
+    .where(and(eq(contacts.orgId, orgId), eq(contacts.email, "opted-out@example.net")));
+  const [active] = await local.db
+    .select()
+    .from(contacts)
+    .where(and(eq(contacts.orgId, orgId), eq(contacts.email, "active@example.net")));
+  expect(optedOut!.unsubscribedAt?.getTime()).toBe(now.getTime());
+  expect(active!.unsubscribedAt).toBeNull();
+
+  // Upserting an existing contact that later became suppressed marks it unsubscribed.
+  await local.db.insert(emailSuppressions).values({
+    createdAt: now,
+    email: "active@example.net",
+    orgId,
+    reason: "unsubscribed",
+    updatedAt: now,
+  });
+  await createContactImport({
+    actorUserId,
+    now,
+    orgId,
+    payload: {
+      csv: "email,first_name\nactive@example.net,Grace Updated\n",
+      on_conflict: "upsert",
+    },
+  });
+  const [activeAfter] = await local.db
+    .select()
+    .from(contacts)
+    .where(and(eq(contacts.orgId, orgId), eq(contacts.email, "active@example.net")));
+  expect(activeAfter!.unsubscribedAt?.getTime()).toBe(now.getTime());
+
+  // Contact property updates must enforce the stored property type.
+  const seats = await createContactProperty({
+    actorUserId,
+    orgId,
+    payload: { fallback_value: 1, key: "seats", type: "number" },
+  });
+  await expect(
+    updateContactProperty({
+      actorUserId,
+      orgId,
+      payload: { fallback_value: "not-a-number" },
+      propertyId: seats.id,
+    }),
+  ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+
+  const updated = await updateContactProperty({
+    actorUserId,
+    orgId,
+    payload: { fallback_value: 5 },
+    propertyId: seats.id,
+  });
+  expect(updated.fallbackValue).toBe("5");
 });

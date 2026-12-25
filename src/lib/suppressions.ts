@@ -223,10 +223,10 @@ export async function createSuppression(input: {
   orgId: string;
   payload: unknown;
 }): Promise<SuppressionRecord> {
-  const definition = parseCreateSuppressionInput(input.payload);
-  const now = input.now ?? new Date();
   const role = await requireMembershipRole(input);
   requirePermission(role, "suppressions.manage");
+  const definition = parseCreateSuppressionInput(input.payload);
+  const now = input.now ?? new Date();
 
   try {
     // The suppression and the contact unsubscribe state commit together.
@@ -266,11 +266,11 @@ export async function updateSuppression(input: {
   payload: unknown;
   suppressionId: string;
 }): Promise<SuppressionRecord> {
+  const role = await requireMembershipRole(input);
+  requirePermission(role, "suppressions.manage");
   requireSuppressionId(input.suppressionId);
   const changes = parseUpdateSuppressionInput(input.payload);
   const now = input.now ?? new Date();
-  const role = await requireMembershipRole(input);
-  requirePermission(role, "suppressions.manage");
 
   try {
     for (let attempt = 0; attempt < SUPPRESSION_UPDATE_ATTEMPTS; attempt += 1) {
@@ -348,9 +348,9 @@ export async function deleteSuppression(input: {
   orgId: string;
   suppressionId: string;
 }): Promise<void> {
-  requireSuppressionId(input.suppressionId);
   const role = await requireMembershipRole(input);
   requirePermission(role, "suppressions.delete");
+  requireSuppressionId(input.suppressionId);
   const deleted = await db
     .delete(emailSuppressions)
     .where(

@@ -109,13 +109,11 @@ function unsupportedFields(
 }
 
 function cleanName(value: unknown, maxLength: number): string | null {
-  if (typeof value !== "string") return null;
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
+    return null;
+  }
   const name = value.trim();
-  return name.length > 0 &&
-    name.length <= maxLength &&
-    !/[\u0000-\u001f\u007f]/.test(name)
-    ? name
-    : null;
+  return name.length > 0 && name.length <= maxLength ? name : null;
 }
 
 function invalid(
@@ -340,7 +338,9 @@ export function parseCreateContactPropertyInput(value: unknown): {
   if (value.fallback_value !== undefined && value.fallback_value !== null) {
     if (
       (type === "string" && typeof value.fallback_value === "string") ||
-      (type === "number" && typeof value.fallback_value === "number")
+      (type === "number" &&
+        typeof value.fallback_value === "number" &&
+        Number.isFinite(value.fallback_value))
     ) {
       fallbackValue = String(value.fallback_value);
     } else {
@@ -355,7 +355,10 @@ export function parseCreateContactPropertyInput(value: unknown): {
   return { fallbackValue, key, type };
 }
 
-export function parseUpdateContactPropertyInput(value: unknown): {
+export function parseUpdateContactPropertyInput(
+  value: unknown,
+  expectedType?: "string" | "number",
+): {
   fallbackValue: string | null;
 } {
   if (!isRecord(value)) {
@@ -372,19 +375,34 @@ export function parseUpdateContactPropertyInput(value: unknown): {
     );
   }
 
-  const fallbackValue =
+  let fallbackValue: string | null | undefined;
+  if (
     value.fallback_value === null ||
     value.fallback_value === undefined ||
     value.fallback_value === ""
-      ? null
-      : typeof value.fallback_value === "string" ||
-          typeof value.fallback_value === "number"
-        ? String(value.fallback_value)
-        : undefined;
+  ) {
+    fallbackValue = null;
+  } else if (
+    typeof value.fallback_value === "string" &&
+    (expectedType === undefined || expectedType === "string")
+  ) {
+    fallbackValue = value.fallback_value;
+  } else if (
+    typeof value.fallback_value === "number" &&
+    Number.isFinite(value.fallback_value) &&
+    (expectedType === undefined || expectedType === "number")
+  ) {
+    fallbackValue = String(value.fallback_value);
+  }
 
   if (fallbackValue === undefined) {
     issues.push(
-      invalid("fallback_value", "Must be a string, a number, or null."),
+      invalid(
+        "fallback_value",
+        expectedType
+          ? `Must be a ${expectedType} or null.`
+          : "Must be a finite number, a string, or null.",
+      ),
     );
   }
   if (issues.length > 0 || fallbackValue === undefined) {
@@ -764,10 +782,16 @@ export function parseContactImportInput(value: unknown): {
     }
   }
 
-  const fileName =
-    typeof value.file_name === "string" && value.file_name.trim()
-      ? value.file_name.trim().slice(0, 254)
-      : null;
+  let fileName: string | null = null;
+  if (typeof value.file_name === "string") {
+    const cleaned = value.file_name.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+    if (cleaned) {
+      fileName = cleaned.slice(0, 254);
+      if (/[\ud800-\udbff]$/.test(fileName)) {
+        fileName = fileName.slice(0, -1);
+      }
+    }
+  }
 
   if (issues.length > 0 || !csv || !columnMap || !onConflict) {
     throw new SegmentError("VALIDATION_ERROR", issues);

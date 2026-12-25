@@ -1,3 +1,7 @@
+import { normalizeEmailAddress } from "@/lib/email-core";
+
+export const MAX_CUSTOM_EVENT_PAYLOAD_BYTES = 256 * 1024;
+
 export type CustomEventValidationIssue = {
   field: string;
   message: string;
@@ -47,11 +51,12 @@ function invalid(field: string, message: string) {
 }
 
 function eventName(value: unknown): string | null {
-  if (typeof value !== "string") return null;
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
+    return null;
+  }
   const name = value.trim();
   return name.length > 0 &&
     name.length <= 120 &&
-    !/[\u0000-\u001f\u007f]/.test(name) &&
     !name.toLowerCase().startsWith("resend:")
     ? name
     : null;
@@ -241,17 +246,16 @@ export function parseSendEventInput(value: unknown): {
   }
 
   if (hasEmail) {
-    const trimmedEmail = typeof value.email === "string" ? value.email.trim() : "";
-    if (
-      typeof value.email !== "string" ||
-      trimmedEmail.length < 3 ||
-      trimmedEmail.length > 254 ||
-      /[\u0000-\u001f\u007f]/.test(trimmedEmail) ||
-      !/^[^<>\s@]+@[^<>\s@]+\.[^<>\s@]+$/.test(trimmedEmail)
-    ) {
+    const rawEmail = typeof value.email === "string" ? value.email : "";
+    const normalized =
+      typeof value.email === "string" &&
+      !/[<>\u0000-\u001f\u007f]/.test(rawEmail)
+        ? normalizeEmailAddress(rawEmail.trim())
+        : null;
+    if (!normalized) {
       issues.push(invalid("email", "Provide a valid email address."));
     } else {
-      email = trimmedEmail.toLowerCase();
+      email = normalized;
     }
   }
 
@@ -260,7 +264,22 @@ export function parseSendEventInput(value: unknown): {
     if (!isRecord(value.payload)) {
       issues.push(invalid("payload", "Use an object of key/value pairs."));
     } else {
-      payload = value.payload;
+      let serialized: string | null = null;
+      try {
+        serialized = JSON.stringify(value.payload);
+      } catch {
+        serialized = null;
+      }
+      if (
+        serialized === null ||
+        Buffer.byteLength(serialized, "utf8") > MAX_CUSTOM_EVENT_PAYLOAD_BYTES
+      ) {
+        issues.push(
+          invalid("payload", "Must be valid JSON of at most 256 KiB."),
+        );
+      } else {
+        payload = value.payload;
+      }
     }
   }
 

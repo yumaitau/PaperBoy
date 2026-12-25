@@ -83,8 +83,14 @@ async function ingestParsedReport(
   const results: FeedbackIngestionResult[] = [];
   const statements: BatchStatement[] = [];
   const newEventIds: string[] = [];
+  const seen = new Set<string>();
 
   for (const outcome of parsed.outcomes) {
+    const dedupKey = `${outcome.messageId}\0${outcome.recipient}\0${outcome.classification}`;
+    if (seen.has(dedupKey)) {
+      continue;
+    }
+    seen.add(dedupKey);
     const [message] = await db
       .select({
         id: messages.id,
@@ -160,7 +166,7 @@ async function ingestParsedReport(
           .onConflictDoUpdate({
             set: {
               reason: sql`case when ${emailSuppressions.reason} = 'complained' then 'complained' else ${reason} end`,
-              updatedAt: now,
+              updatedAt: sql`case when ${emailSuppressions.reason} = 'complained' and ${reason} != 'complained' then ${emailSuppressions.updatedAt} else ${now.getTime()} end`,
             },
             target: [emailSuppressions.orgId, emailSuppressions.email],
           }),

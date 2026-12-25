@@ -75,7 +75,7 @@ const UUID_PATTERN =
 const RFC3339_PATTERN =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?(Z|([+-])(\d{2}):(\d{2}))$/;
 
-function parseStrictRfc3339(raw: unknown): Date | null {
+export function parseStrictRfc3339(raw: unknown): Date | null {
   if (typeof raw !== "string") return null;
   const match = RFC3339_PATTERN.exec(raw);
   if (!match) return null;
@@ -138,12 +138,13 @@ export function parseCreateBroadcastInput(value: unknown): CreateBroadcastInput 
     issues.push({ field, message: "This field is not supported." });
   });
 
-  const name = typeof value.name === "string" ? value.name.trim() : "";
+  const rawName = typeof value.name === "string" ? value.name : "";
+  const name = rawName.trim();
 
   if (
     !name ||
     name.length > MAX_BROADCAST_NAME_LENGTH ||
-    /[\u0000-\u001f\u007f]/.test(name)
+    /[\u0000-\u001f\u007f]/.test(rawName)
   ) {
     issues.push({
       field: "name",
@@ -217,11 +218,12 @@ export function parseUpdateBroadcastInput(value: unknown): UpdateBroadcastInput 
 
   const result: UpdateBroadcastInput = {};
   if (Object.hasOwn(value, "name")) {
-    const name = typeof value.name === "string" ? value.name.trim() : "";
+    const rawName = typeof value.name === "string" ? value.name : "";
+    const name = rawName.trim();
     if (
       !name ||
       name.length > MAX_BROADCAST_NAME_LENGTH ||
-      /[\u0000-\u001f\u007f]/.test(name)
+      /[\u0000-\u001f\u007f]/.test(rawName)
     ) {
       issues.push({
         field: "name",

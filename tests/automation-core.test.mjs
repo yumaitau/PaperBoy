@@ -61,6 +61,31 @@ test("sending requires exactly one contact reference", () => {
     () => parseSendEventInput({ event: "signup" }),
     (error) => error instanceof CustomEventError,
   );
+  assert.throws(
+    () =>
+      parseSendEventInput({
+        email: "reader@a..b.com",
+        event: "signup",
+      }),
+    (error) => error instanceof CustomEventError,
+  );
+  assert.throws(
+    () =>
+      parseSendEventInput({
+        email: "\nreader@example.net",
+        event: "signup",
+      }),
+    (error) => error instanceof CustomEventError,
+  );
+  assert.throws(
+    () =>
+      parseSendEventInput({
+        email: "reader@example.net",
+        event: "signup",
+        payload: { blob: "x".repeat(265_000) },
+      }),
+    (error) => error instanceof CustomEventError,
+  );
 });
 
 test("payloads validate against definition schemas", () => {

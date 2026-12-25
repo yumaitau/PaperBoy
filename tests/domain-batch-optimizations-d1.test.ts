@@ -22,6 +22,7 @@ import {
 import {
   listBroadcastClickedLinks,
   listBroadcastRecipients,
+  sendBroadcast,
 } from "../src/lib/broadcasts";
 import {
   createSegment,
@@ -286,6 +287,11 @@ test("broadcast recipient bounce filtering excludes non-bounced rows and clicked
       type: "clicked",
     },
     {
+      data: { url: "https://example.com/read?a=1&b=2" },
+      messageId: hardBounceMsgId,
+      type: "clicked",
+    },
+    {
       data: { classification: "hard_bounce", status: "5.1.1" },
       messageId: hardBounceMsgId,
       type: "bounced",
@@ -310,7 +316,7 @@ test("broadcast recipient bounce filtering excludes non-bounced rows and clicked
   });
   expect(permanent.map((r) => r.email)).toEqual(["dead@example.net"]);
 
-  // Clicked link matches decoded URL with query parameters.
+  // Clicked link matches decoded URL with query parameters across recipients.
   const clickedLinks = await listBroadcastClickedLinks({
     actorUserId: adminId,
     broadcastId,
@@ -318,11 +324,30 @@ test("broadcast recipient bounce filtering excludes non-bounced rows and clicked
   });
   expect(clickedLinks).toEqual([
     {
-      clickCount: 1,
-      uniqueClicks: 1,
+      clickCount: 2,
+      uniqueClicks: 2,
       url: "https://example.com/read?a=1&b=2",
     },
   ]);
+
+  // sendBroadcast enforces strict RFC 3339 calendar validation (rejects Feb 30 rollover)
+  // and checks membership before broadcast ID format validation.
+  await expect(
+    sendBroadcast({
+      actorUserId: adminId,
+      broadcastId,
+      orgId,
+      payload: { scheduled_at: "2027-02-30T00:00:00Z" },
+    }),
+  ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+  await expect(
+    sendBroadcast({
+      actorUserId: crypto.randomUUID(),
+      broadcastId: "not-a-uuid",
+      orgId,
+      payload: {},
+    }),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
 });
 
 test("dkimKeysByDomainIds scales past D1 100-parameter limit and normalizeInviteEmail rejects malformed addresses", async () => {

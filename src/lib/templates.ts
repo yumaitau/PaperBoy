@@ -79,11 +79,11 @@ export async function createTemplate(input: {
   orgId: string;
   payload: unknown;
 }): Promise<TemplateRecord> {
-  const definition = parseCreateTemplateInput(input.payload);
   await requireOrganizationPermission({
     ...input,
     permission: "templates.create",
   });
+  const definition = parseCreateTemplateInput(input.payload);
 
   try {
     const [created] = await db

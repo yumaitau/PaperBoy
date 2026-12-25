@@ -79,13 +79,19 @@ function toDefinition(row: {
   return row;
 }
 
+function boundedLimit(limit?: number): number {
+  return typeof limit === "number" && Number.isFinite(limit)
+    ? Math.max(1, Math.min(Math.trunc(limit), 100))
+    : 100;
+}
+
 async function resolveDefinition(
   orgId: string,
   identifier: string,
-): Promise<{ id: string | null; name: string; schema: EventDefinitionRecord["schema"] }> {
+): Promise<EventDefinitionRecord> {
   if (UUID_PATTERN.test(identifier)) {
     const [row] = await db
-      .select({ id: customEvents.id, name: customEvents.name, schema: customEvents.schema })
+      .select(definitionSelection)
       .from(customEvents)
       .where(and(eq(customEvents.id, identifier), eq(customEvents.orgId, orgId)))
       .limit(1);
@@ -94,12 +100,12 @@ async function resolveDefinition(
       throw new CustomEventError("EVENT_NOT_FOUND");
     }
 
-    return row;
+    return toDefinition(row);
   }
 
   const name = identifier.trim();
   const [row] = await db
-    .select({ id: customEvents.id, name: customEvents.name, schema: customEvents.schema })
+    .select(definitionSelection)
     .from(customEvents)
     .where(
       and(
@@ -113,7 +119,7 @@ async function resolveDefinition(
     throw new CustomEventError("EVENT_NOT_FOUND");
   }
 
-  return row;
+  return toDefinition(row);
 }
 
 export async function createEvent(input: {
@@ -150,7 +156,7 @@ export async function listEvents(input: {
   orgId: string;
 }): Promise<EventDefinitionRecord[]> {
   await requireEventsPermission({ ...input, permission: "events.read" });
-  const limit = Math.max(1, Math.min(input.limit ?? 100, 100));
+  const limit = boundedLimit(input.limit);
 
   const rows = await db
     .select(definitionSelection)
@@ -168,19 +174,7 @@ export async function getEvent(input: {
   orgId: string;
 }): Promise<EventDefinitionRecord> {
   await requireEventsPermission({ ...input, permission: "events.read" });
-  const resolved = await resolveDefinition(input.orgId, input.identifier);
-
-  const [row] = await db
-    .select(definitionSelection)
-    .from(customEvents)
-    .where(and(eq(customEvents.id, resolved.id as string), eq(customEvents.orgId, input.orgId)))
-    .limit(1);
-
-  if (!row) {
-    throw new CustomEventError("EVENT_NOT_FOUND");
-  }
-
-  return toDefinition(row);
+  return resolveDefinition(input.orgId, input.identifier);
 }
 
 export async function updateEvent(input: {
@@ -321,7 +315,7 @@ export async function sendCustomEvent(input: {
         (id, org_id, automation_id, occurrence_id, status, created_at, updated_at)
       select lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' ||
                substr(hex(randomblob(2)), 2) || '-' ||
-               substr('89ab', 1 + (abs(random()) % 4), 1) ||
+               substr('89ab', 1 + (random() & 3), 1) ||
                substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))),
              ${input.orgId}, ${automations.id}, ${occurrenceId}, 'completed',
              ${now.getTime()}, ${now.getTime()}
@@ -346,7 +340,7 @@ export async function listEventOccurrences(input: {
   orgId: string;
 }): Promise<EventOccurrenceRecord[]> {
   await requireEventsPermission({ ...input, permission: "events.read" });
-  const limit = Math.max(1, Math.min(input.limit ?? 100, 100));
+  const limit = boundedLimit(input.limit);
 
   return db
     .select({

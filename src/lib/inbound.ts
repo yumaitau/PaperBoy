@@ -188,7 +188,7 @@ function receivedEmailWebhookStatement(input: {
        status, attempt_count, next_attempt_at, created_at, updated_at)
     select lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' ||
              substr(hex(randomblob(2)), 2) || '-' ||
-             substr('89ab', 1 + (abs(random()) % 4), 1) ||
+             substr('89ab', 1 + (random() & 3), 1) ||
              substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))),
            ${webhookEndpoints.orgId}, ${webhookEndpoints.id}, ${input.email.id},
            ${webhookEndpoints.url}, ${webhookEndpoints.encryptedSecret}, ${body},

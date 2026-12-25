@@ -6,6 +6,7 @@ import { installTestDatabase, type LocalDatabase } from "../src/db/local";
 import { domainDkimKeys, domains, messages, orgMembers, orgs, users } from "../src/db/schema";
 import { AuthorizationError } from "../src/lib/authorization";
 import { queueConsoleTestEmail } from "../src/lib/console-send";
+import { DomainError } from "../src/lib/domain-core";
 import { getMessageDeliveryStatus } from "../src/lib/message-statuses";
 import { createSmtpAdapter } from "../src/lib/smtp-adapter";
 
@@ -156,6 +157,20 @@ test("admin console send enters the live provider queue, appears in logs, and bl
         to: recipient,
       }),
     AuthorizationError,
+  );
+  await assert.rejects(
+    () =>
+      queueConsoleTestEmail({
+        actorUserId: adminId,
+        fromDomain: "bad domain> <evil@example.com",
+        html: "<p>Invalid domain.</p>",
+        orgId,
+        subject: "Invalid domain",
+        text: "Invalid domain.",
+        to: recipient,
+      }),
+    (error: unknown) =>
+      error instanceof DomainError && error.code === "INVALID_DOMAIN",
   );
   assert.equal(
     (

@@ -98,15 +98,15 @@ export async function updateRateLimitSettings(input: {
   orgId: string;
   payload: unknown;
 }): Promise<RateLimitSettings> {
-  const changes = parseUpdateRateLimitInput(input.payload);
-  const defaults = configuredRateLimitDefaults();
-  const now = input.now ?? new Date();
-
   await requireOrganizationPermission({
     actorUserId: input.actorUserId,
     orgId: input.orgId,
     permission: "rateLimits.manage",
   });
+
+  const changes = parseUpdateRateLimitInput(input.payload);
+  const defaults = configuredRateLimitDefaults();
+  const now = input.now ?? new Date();
 
   // D1 has no row locks. Read the current overrides, validate the merged
   // result, then write only if the overrides are still what we validated.

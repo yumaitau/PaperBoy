@@ -315,7 +315,10 @@ export async function listAutomationRuns(input: {
 }): Promise<AutomationRunRecord[]> {
   await requireAutomationsPermission({ ...input, permission: "automations.read" });
   const { id } = await readAutomation(input.orgId, input.automationId);
-  const limit = Math.max(1, Math.min(input.limit ?? 100, 100));
+  const limit =
+    typeof input.limit === "number" && Number.isFinite(input.limit)
+      ? Math.max(1, Math.min(Math.trunc(input.limit), 100))
+      : 100;
 
   const rows = await db
     .select(runSelection)
