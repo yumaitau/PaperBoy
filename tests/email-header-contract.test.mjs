@@ -323,3 +323,25 @@ test("accepted Unicode values and RFC 5322 header names survive MIME serializati
     }
   }
 });
+
+test("extraHeaders override matching custom headers case-insensitively in MIME output", async () => {
+  const input = parseSendEmailInput({
+    ...inline,
+    headers: {
+      "list-unsubscribe": "<https://spoofed.example/unsub>",
+      "X-Keep": "stay",
+    },
+  });
+  const raw = await buildSmtpMimeMessage({
+    ...input,
+    extraHeaders: {
+      "List-Unsubscribe": "<https://paperboy.example/unsubscribe?token=real>",
+    },
+  });
+  const headerBlock = raw.toString("utf8").split("\r\n\r\n")[0];
+  const matches = headerBlock.match(/^list-unsubscribe:/gim) ?? [];
+  assert.equal(matches.length, 1);
+  assert.match(headerBlock, /List-Unsubscribe: <https:\/\/paperboy\.example\/unsubscribe\?token=real>/);
+  assert.doesNotMatch(headerBlock, /spoofed\.example/);
+  assert.match(headerBlock, /X-Keep: stay/);
+});

@@ -724,10 +724,16 @@ export function parseTopLevelUpdateContactInput(value: unknown): {
   return result;
 }
 
+const MAX_COLUMN_MAP_JSON_BYTES = 16 * 1024;
+const MAX_CONTACT_REFS_JSON_BYTES = 64 * 1024;
+
 export function parseColumnMap(value: unknown): Record<string, string> | null {
   if (value === undefined || value === null) return {};
   let parsed: unknown = value;
   if (typeof value === "string") {
+    if (Buffer.byteLength(value, "utf8") > MAX_COLUMN_MAP_JSON_BYTES) {
+      return null;
+    }
     try {
       parsed = JSON.parse(value);
     } catch {
@@ -814,10 +820,14 @@ export function parseContactImportInput(value: unknown): {
   if (value.segments !== undefined && value.segments !== null) {
     let parsed: unknown = value.segments;
     if (typeof parsed === "string") {
-      try {
-        parsed = JSON.parse(parsed);
-      } catch {
+      if (Buffer.byteLength(parsed, "utf8") > MAX_CONTACT_REFS_JSON_BYTES) {
         parsed = null;
+      } else {
+        try {
+          parsed = JSON.parse(parsed);
+        } catch {
+          parsed = null;
+        }
       }
     }
     if (Array.isArray(parsed) && parsed.length > MAX_CONTACT_SEGMENT_REFS) {
@@ -841,10 +851,14 @@ export function parseContactImportInput(value: unknown): {
   if (value.topics !== undefined && value.topics !== null) {
     let parsed: unknown = value.topics;
     if (typeof parsed === "string") {
-      try {
-        parsed = JSON.parse(parsed);
-      } catch {
+      if (Buffer.byteLength(parsed, "utf8") > MAX_CONTACT_REFS_JSON_BYTES) {
         parsed = null;
+      } else {
+        try {
+          parsed = JSON.parse(parsed);
+        } catch {
+          parsed = null;
+        }
       }
     }
     if (Array.isArray(parsed) && parsed.length > MAX_CONTACT_TOPIC_REFS) {

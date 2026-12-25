@@ -285,6 +285,11 @@ test("100-UUID ID filters stay within D1's 100-parameter limit and reject non-st
   expect(() => parseMetricsQuery({ start_date: "2026-10-01\n" })).toThrow("VALIDATION_ERROR");
   expect(() => parseMetricsQuery({ metrics: "sent\t" })).toThrow("VALIDATION_ERROR");
   expect(() => parseMetricsQuery({ email_id: `${emailIds[0]}\n` })).toThrow("VALIDATION_ERROR");
+  expect(() => parseMetricsQuery({ metrics: ",".repeat(9_000) })).toThrow("VALIDATION_ERROR");
+  expect(() => parseMetricsQuery({ email_id: ",".repeat(17_000) })).toThrow("VALIDATION_ERROR");
+  expect(() =>
+    parseMetricsQuery({ email_id: Array.from({ length: 201 }, () => "") }),
+  ).toThrow("VALIDATION_ERROR");
   try {
     parseMetricsQuery({ metrics: "x".repeat(120) });
     throw new Error("expected parseMetricsQuery to reject unknown metric");

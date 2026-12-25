@@ -130,7 +130,7 @@ test("withApiLog registers persistence with ExecutionContext.waitUntil and redac
   const response = await runWithExecutionContext(ctx, () =>
     withApiLog(
       new Request(
-        "https://paperboy.test/api/v1/emails/download?token=super-secret-value&limit=10&Signature=abc",
+        "https://paperboy.test/api/v1/emails/download?token=super-secret-value&limit=10&Signature=abc&code=oauth-code&refresh_token=rt-1&client_secret=cs-1&session=s-1",
         { headers: { "user-agent": "paperboy-test/1.0" }, method: "GET" },
       ),
       {
@@ -154,7 +154,7 @@ test("withApiLog registers persistence with ExecutionContext.waitUntil and redac
   const rows = await listRequestLogs({ actorUserId: adminId, limit: 10, orgId });
   expect(rows).toHaveLength(1);
   expect(rows[0]?.path).toBe(
-    "/api/v1/emails/download?token=REDACTED&limit=10&Signature=REDACTED",
+    "/api/v1/emails/download?token=REDACTED&limit=10&Signature=REDACTED&code=REDACTED&refresh_token=REDACTED&client_secret=REDACTED&session=REDACTED",
   );
   expect(rows[0]?.status).toBe(200);
   expect(rows[0]?.environment).toBe("live");

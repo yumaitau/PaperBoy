@@ -73,6 +73,29 @@ async function buildMimeMessage(
   const cc = message.cc ?? [];
   const bcc = message.bcc ?? [];
   const customHeaders = message.headers ?? {};
+  const extraHeaders = message.extraHeaders ?? {};
+  const extraHeaderNames = new Set(
+    Object.keys(extraHeaders).map((name) => name.toLowerCase()),
+  );
+  const mergedHeaders: Record<string, string> = {};
+  for (const [name, value] of Object.entries(customHeaders)) {
+    if (!extraHeaderNames.has(name.toLowerCase())) {
+      Object.defineProperty(mergedHeaders, name, {
+        configurable: true,
+        enumerable: true,
+        value,
+        writable: true,
+      });
+    }
+  }
+  for (const [name, value] of Object.entries(extraHeaders)) {
+    Object.defineProperty(mergedHeaders, name, {
+      configurable: true,
+      enumerable: true,
+      value,
+      writable: true,
+    });
+  }
   const contentIds = mimeContentIds(
     message.attachments.map((attachment) => attachment.contentId),
   );
@@ -94,7 +117,7 @@ async function buildMimeMessage(
     disableFileAccess: true,
     disableUrlAccess: true,
     from: message.from,
-    headers: { ...customHeaders, ...message.extraHeaders },
+    headers: mergedHeaders,
     html:
       message.html === null
         ? undefined

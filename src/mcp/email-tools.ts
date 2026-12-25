@@ -848,7 +848,7 @@ export function registerPaperBoyEmailTools(input: {
         });
         return successResult({
           ...metadata(),
-          expiresAt: shared.expiresAt.toISOString(),
+          expiresAt: protocolTimestamp(shared.expiresAt),
           id: shared.id,
           url: shared.url,
         });
@@ -1000,9 +1000,9 @@ export function registerPaperBoyEmailTools(input: {
         return successResult({
           ...metadata(),
           data: result.data,
-          endDate: result.endDate.toISOString(),
+          endDate: protocolTimestamp(result.endDate),
           granularity: result.granularity,
-          startDate: result.startDate.toISOString(),
+          startDate: protocolTimestamp(result.startDate),
           timezone: result.timezone,
           totals: result.totals,
         });
@@ -1014,42 +1014,40 @@ export function registerPaperBoyEmailTools(input: {
 }
 
 function publicOrigin(): string {
-  const candidates = [
-    process.env.PAPERBOY_PUBLIC_URL,
-    process.env.BETTER_AUTH_URL,
-  ];
-  for (const candidate of candidates) {
-    if (
-      !candidate ||
-      candidate.trim() !== candidate ||
-      /[\u0000-\u001f\u007f]/.test(candidate)
-    ) {
-      continue;
+  const raw =
+    process.env.PAPERBOY_PUBLIC_URL !== undefined
+      ? process.env.PAPERBOY_PUBLIC_URL
+      : process.env.BETTER_AUTH_URL;
+  if (raw === undefined) {
+    if (process.env.NODE_ENV === "production") {
+      throw new ShareConfigurationError();
     }
-    try {
-      const parsed = new URL(candidate);
-      const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(
-        parsed.hostname.toLowerCase(),
-      );
-      const insecureLoopback =
-        parsed.protocol === "http:" &&
-        loopback &&
-        process.env.NODE_ENV !== "production";
-      if (
-        (parsed.protocol === "https:" || insecureLoopback) &&
-        !parsed.username &&
-        !parsed.password &&
-        !parsed.search &&
-        !parsed.hash
-      ) {
-        return parsed.origin;
-      }
-    } catch {
-      continue;
-    }
+    return "http://localhost";
   }
-  if (process.env.NODE_ENV === "production") {
+  if (!raw || raw.trim() !== raw || /[\u0000-\u001f\u007f]/.test(raw)) {
     throw new ShareConfigurationError();
   }
-  return "http://localhost";
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new ShareConfigurationError();
+  }
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(
+    parsed.hostname.toLowerCase(),
+  );
+  const insecureLoopback =
+    parsed.protocol === "http:" &&
+    loopback &&
+    process.env.NODE_ENV !== "production";
+  if (
+    !(parsed.protocol === "https:" || insecureLoopback) ||
+    parsed.username ||
+    parsed.password ||
+    parsed.search ||
+    parsed.hash
+  ) {
+    throw new ShareConfigurationError();
+  }
+  return parsed.origin;
 }

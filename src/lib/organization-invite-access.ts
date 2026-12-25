@@ -17,9 +17,12 @@ export function organizationInvitePath(invitationToken: string): string {
   return `/invite/${invitationToken}`;
 }
 
+const MAX_AUTH_CALLBACK_PATH_LENGTH = 2048;
+
 export function safeAuthCallbackPath(value: unknown): string {
   if (
     typeof value !== "string" ||
+    value.length > MAX_AUTH_CALLBACK_PATH_LENGTH ||
     !value.startsWith("/") ||
     value.startsWith("//") ||
     /[\u0000-\u001f\u007f\\]/.test(value)

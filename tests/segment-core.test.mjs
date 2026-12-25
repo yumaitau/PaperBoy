@@ -345,4 +345,37 @@ test("contact imports accept JSON and string-encoded references", () => {
       error.code === "VALIDATION_ERROR" &&
       error.issues.some((issue) => issue.field === "file_name"),
   );
+  assert.throws(
+    () =>
+      parseContactImportInput({
+        column_map: `{"email":"${"a".repeat(20_000)}"}`,
+        csv: "email\nreader@example.net\n",
+      }),
+    (error) =>
+      error instanceof SegmentError &&
+      error.code === "VALIDATION_ERROR" &&
+      error.issues.some((issue) => issue.field === "column_map"),
+  );
+  assert.throws(
+    () =>
+      parseContactImportInput({
+        csv: "email\nreader@example.net\n",
+        segments: `[${" ".repeat(70_000)}]`,
+      }),
+    (error) =>
+      error instanceof SegmentError &&
+      error.code === "VALIDATION_ERROR" &&
+      error.issues.some((issue) => issue.field === "segments"),
+  );
+  assert.throws(
+    () =>
+      parseContactImportInput({
+        csv: "email\nreader@example.net\n",
+        topics: `[${" ".repeat(70_000)}]`,
+      }),
+    (error) =>
+      error instanceof SegmentError &&
+      error.code === "VALIDATION_ERROR" &&
+      error.issues.some((issue) => issue.field === "topics"),
+  );
 });

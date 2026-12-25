@@ -151,6 +151,15 @@ function parseList(
     ]);
   }
 
+  if (
+    rawValues.length > 200 ||
+    rawValues.reduce((sum, entry) => sum + entry.length, 0) > 8_192
+  ) {
+    throw new EmailMetricsError("VALIDATION_ERROR", [
+      { field, message: "Provide at most 100 values." },
+    ]);
+  }
+
   const items = rawValues.flatMap((entry) =>
     entry.split(",").map((part) => part.trim()).filter(Boolean),
   );
@@ -189,6 +198,16 @@ function parseUuidList(value: unknown, field: string, max = 100): string[] | nul
   if (!rawValues || rawValues.some((entry) => /[\u0000-\u001f\u007f]/.test(entry))) {
     throw new EmailMetricsError("VALIDATION_ERROR", [
       { field, message: "Use a comma-separated list." },
+    ]);
+  }
+
+  if (
+    rawValues.length > max * 2 ||
+    rawValues.reduce((sum, entry) => sum + entry.length, 0) >
+      Math.max(16_384, max * 64)
+  ) {
+    throw new EmailMetricsError("VALIDATION_ERROR", [
+      { field, message: `Provide at most ${max} IDs.` },
     ]);
   }
 

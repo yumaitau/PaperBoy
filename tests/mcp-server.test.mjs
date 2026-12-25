@@ -3716,6 +3716,17 @@ test("MCP server catches resolveAccount errors, rejects CRLF subjects, bounds ma
         });
         assert.equal(prodShare.isError, true);
         assert.match(prodShare.content[0].text, /PAPERBOY_SHARE_SIGNING_KEY/);
+
+        // An explicitly configured invalid PAPERBOY_PUBLIC_URL fails closed rather than silently falling back.
+        process.env.NODE_ENV = "test";
+        process.env.PAPERBOY_PUBLIC_URL = "http://evil.example";
+        process.env.BETTER_AUTH_URL = "https://paperboy.example";
+        const invalidOriginShare = await client.callTool({
+          arguments: { messageId: firstMessage.id },
+          name: "paperboy_share_email",
+        });
+        assert.equal(invalidOriginShare.isError, true);
+        assert.match(invalidOriginShare.content[0].text, /PAPERBOY_SHARE_SIGNING_KEY/);
       });
     } finally {
       if (savedNodeEnv === undefined) delete process.env.NODE_ENV;
