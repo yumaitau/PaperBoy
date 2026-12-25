@@ -209,6 +209,12 @@ export async function handleCreateApiKeyRequest(
     return unauthorized();
   }
 
+  try {
+    requireKeyScope(principal.scopes, "apiKeys.create");
+  } catch (error) {
+    return failure(error);
+  }
+
   const parsed = await readBoundedJsonOrResponse(request, {
     maxBytes: MAX_CONTROL_JSON_BYTES,
   });
@@ -261,6 +267,12 @@ export async function handleUpdateApiKeyRequest(
 
   if (!principal) {
     return unauthorized();
+  }
+
+  try {
+    requireKeyScope(principal.scopes, "apiKeys.update");
+  } catch (error) {
+    return failure(error);
   }
 
   const parsed = await readBoundedJsonOrResponse(request, {

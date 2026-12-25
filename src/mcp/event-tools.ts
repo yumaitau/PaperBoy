@@ -132,7 +132,13 @@ const sendEventInput = z
     contactId: z.string().uuid().optional(),
     email: z.string().min(3).max(254).optional(),
     event: z.string().min(1).max(120),
-    payload: z.record(z.string().min(1).max(128), z.unknown()).optional(),
+    payload: z
+      .record(z.string().min(1).max(128), z.unknown())
+      .refine((value) => Object.keys(value).length <= 100, {
+        message: "Provide at most 100 event payload fields.",
+      })
+      .meta({ maxProperties: 100 })
+      .optional(),
   })
   .strict()
   .refine(

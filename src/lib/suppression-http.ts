@@ -250,6 +250,11 @@ export async function handleCreateSuppressionRequest(
 ): Promise<Response> {
   const principal = await dependencies.authenticate(request);
   if (!principal) return unauthorized();
+  try {
+    requireKeyScope(principal.scopes, "suppressions.manage");
+  } catch (error) {
+    return failure(error);
+  }
 
   let payload: unknown;
   try {
@@ -287,6 +292,11 @@ export async function handleUpdateSuppressionRequest(
 ): Promise<Response> {
   const principal = await dependencies.authenticate(request);
   if (!principal) return unauthorized();
+  try {
+    requireKeyScope(principal.scopes, "suppressions.manage");
+  } catch (error) {
+    return failure(error);
+  }
 
   let payload: unknown;
   try {

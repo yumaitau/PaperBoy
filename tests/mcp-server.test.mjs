@@ -3627,3 +3627,109 @@ test("MCP tools enforce scope before base64 decode and map domain/audience error
     },
   );
 });
+
+test("MCP server catches resolveAccount errors, rejects CRLF subjects, bounds maps, and fails closed on production share origin", async () => {
+  const originalConsoleError = console.error;
+  const loggedErrors = [];
+  console.error = (...args) => {
+    loggedErrors.push(args.join(" "));
+  };
+
+  try {
+    await withClient(
+      dependencies({
+        findOrganization: async () => {
+          throw new Error("transient d1 outage");
+        },
+      }),
+      async (client) => {
+        const capabilities = await client.callTool({
+          arguments: {},
+          name: "paperboy_list_capabilities",
+        });
+        assert.equal(capabilities.isError, true);
+        assert.doesNotMatch(capabilities.content[0].text, /transient d1 outage/i);
+
+        const account = await client.callTool({
+          arguments: {},
+          name: "paperboy_get_account_context",
+        });
+        assert.equal(account.isError, true);
+        assert.doesNotMatch(account.content[0].text, /transient d1 outage/i);
+      },
+    );
+
+    const savedNodeEnv = process.env.NODE_ENV;
+    const savedPublicUrl = process.env.PAPERBOY_PUBLIC_URL;
+    const savedAuthUrl = process.env.BETTER_AUTH_URL;
+    try {
+      await withClient(dependencies(), async (client) => {
+        // Trailing CRLF must be rejected before .trim() strips it.
+        const crlfSubject = await client.callTool({
+          arguments: {
+            broadcastId: firstBroadcast.id,
+            subject: "Edition update\r\n",
+          },
+          name: "paperboy_update_broadcast",
+        });
+        assert.equal(crlfSubject.isError, true);
+
+        // Over-limit record maps (>100 entries) are rejected by MCP input schemas.
+        const oversizedProperties = Object.fromEntries(
+          Array.from({ length: 101 }, (_, i) => [`key_${i}`, "value"]),
+        );
+        const tooManyProps = await client.callTool({
+          arguments: {
+            email: "reader@example.net",
+            properties: oversizedProperties,
+          },
+          name: "paperboy_create_contact",
+        });
+        assert.equal(tooManyProps.isError, true);
+
+        const tooManyColumns = await client.callTool({
+          arguments: {
+            columnMap: oversizedProperties,
+            csv: "email\nreader@example.net\n",
+          },
+          name: "paperboy_create_contact_import",
+        });
+        assert.equal(tooManyColumns.isError, true);
+
+        const tooManyPayloadKeys = await client.callTool({
+          arguments: {
+            email: "reader@example.net",
+            event: "signup",
+            payload: oversizedProperties,
+          },
+          name: "paperboy_send_event",
+        });
+        assert.equal(tooManyPayloadKeys.isError, true);
+
+        // In production without a valid HTTPS origin, share signing fails closed instead of signing http://localhost.
+        process.env.NODE_ENV = "production";
+        delete process.env.PAPERBOY_PUBLIC_URL;
+        delete process.env.BETTER_AUTH_URL;
+        const prodShare = await client.callTool({
+          arguments: { messageId: firstMessage.id },
+          name: "paperboy_share_email",
+        });
+        assert.equal(prodShare.isError, true);
+        assert.match(prodShare.content[0].text, /PAPERBOY_SHARE_SIGNING_KEY/);
+      });
+    } finally {
+      if (savedNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = savedNodeEnv;
+      if (savedPublicUrl === undefined) delete process.env.PAPERBOY_PUBLIC_URL;
+      else process.env.PAPERBOY_PUBLIC_URL = savedPublicUrl;
+      if (savedAuthUrl === undefined) delete process.env.BETTER_AUTH_URL;
+      else process.env.BETTER_AUTH_URL = savedAuthUrl;
+    }
+
+    assert.ok(
+      loggedErrors.some((line) => line.includes("PaperBoy MCP server operation failed.")),
+    );
+  } finally {
+    console.error = originalConsoleError;
+  }
+});

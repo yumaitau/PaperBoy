@@ -700,6 +700,11 @@ export async function handleCreateSegmentRequest(
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
+  try {
+    requireKeyScope(principal.scopes, "segments.manage");
+  } catch (error) {
+    return failure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request);
@@ -740,6 +745,11 @@ export async function handleUpdateSegmentRequest(
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
+  try {
+    requireKeyScope(principal.scopes, "segments.manage");
+  } catch (error) {
+    return failure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request);
@@ -793,6 +803,11 @@ export async function handleCreateTopicRequest(
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
+  try {
+    requireKeyScope(principal.scopes, "topics.manage");
+  } catch (error) {
+    return failure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request);
@@ -833,6 +848,11 @@ export async function handleUpdateTopicRequest(
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
+  try {
+    requireKeyScope(principal.scopes, "topics.manage");
+  } catch (error) {
+    return failure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request);
@@ -886,6 +906,11 @@ export async function handleCreateContactPropertyRequest(
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
+  try {
+    requireKeyScope(principal.scopes, "contactProperties.manage");
+  } catch (error) {
+    return failure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request);
@@ -930,6 +955,11 @@ export async function handleUpdateContactPropertyRequest(
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
+  try {
+    requireKeyScope(principal.scopes, "contactProperties.manage");
+  } catch (error) {
+    return failure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request);
@@ -990,6 +1020,11 @@ export async function handleCreateContactRequest(
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
+  try {
+    requireKeyScope(principal.scopes, "audiences.manage");
+  } catch (error) {
+    return failure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request);
@@ -1030,6 +1065,11 @@ export async function handleUpdateContactRequest(
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
+  try {
+    requireKeyScope(principal.scopes, "audiences.manage");
+  } catch (error) {
+    return failure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request);
@@ -1119,6 +1159,11 @@ export async function handleSetContactTopicRequest(
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
+  try {
+    requireKeyScope(principal.scopes, "audiences.manage");
+  } catch (error) {
+    return failure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request);
@@ -1285,6 +1330,11 @@ export async function handleUpdateContactTopicsRequest(
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
+  try {
+    requireKeyScope(principal.scopes, "audiences.manage");
+  } catch (error) {
+    return failure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request);

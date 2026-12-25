@@ -1,5 +1,5 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
-import { AuthorizationError } from "@/lib/authorization";
+import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
 import {
   MAX_CONTROL_JSON_BYTES,
   readBoundedJson,
@@ -257,6 +257,12 @@ export async function handleConfigureWebhookRequest(
     return authenticated;
   }
 
+  try {
+    requireKeyScope(authenticated.scopes, "webhooks.manage");
+  } catch (error) {
+    return failure(error);
+  }
+
   const parsed = await readBoundedJsonOrResponse(request, {
     invalidMessage: "Request body must be valid JSON.",
     maxBytes: MAX_CONTROL_JSON_BYTES,
@@ -321,6 +327,12 @@ export async function handleCreateWebhookRequest(
     return authenticated;
   }
 
+  try {
+    requireKeyScope(authenticated.scopes, "webhooks.manage");
+  } catch (error) {
+    return failure(error);
+  }
+
   let payload: unknown;
 
   try {
@@ -373,6 +385,12 @@ export async function handleUpdateWebhookRequest(
 
   if (authenticated instanceof Response) {
     return authenticated;
+  }
+
+  try {
+    requireKeyScope(authenticated.scopes, "webhooks.manage");
+  } catch (error) {
+    return failure(error);
   }
 
   let payload: unknown;

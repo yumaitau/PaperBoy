@@ -483,10 +483,15 @@ const topicRef = z
   })
   .strict();
 
-const contactPropertiesInput = z.record(
-  z.string().min(1).max(64),
-  z.union([z.string().max(4000), z.number().finite(), z.boolean()]),
-);
+const contactPropertiesInput = z
+  .record(
+    z.string().min(1).max(64),
+    z.union([z.string().max(4000), z.number().finite(), z.boolean()]),
+  )
+  .refine((value) => Object.keys(value).length <= 100, {
+    message: "Provide at most 100 contact properties.",
+  })
+  .meta({ maxProperties: 100 });
 
 const contactInput = z
   .object({
@@ -531,6 +536,10 @@ const importInput = z
   .object({
     columnMap: z
       .record(z.string().min(1).max(64), z.string().min(1).max(200))
+      .refine((value) => Object.keys(value).length <= 100, {
+        message: "Provide at most 100 column mappings.",
+      })
+      .meta({ maxProperties: 100 })
       .optional(),
     csv: z.string().min(1).max(1024 * 1024),
     fileName: z.string().min(1).max(254).nullable().optional(),

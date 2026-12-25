@@ -1,6 +1,6 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { AudienceError } from "@/lib/audience-core";
-import { AuthorizationError } from "@/lib/authorization";
+import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
 import {
   MAX_BROADCAST_JSON_BYTES,
   MAX_CONTROL_JSON_BYTES,
@@ -220,6 +220,12 @@ export async function handleCreateBroadcastRequest(
     return principal;
   }
 
+  try {
+    requireKeyScope(principal.scopes, "broadcasts.create");
+  } catch (error) {
+    return failure(error);
+  }
+
   const parsed = await readBoundedJsonOrResponse(request, {
     invalidMessage: "Request body must be valid JSON.",
     maxBytes: MAX_BROADCAST_JSON_BYTES,
@@ -279,6 +285,12 @@ export async function handleUpdateBroadcastRequest(
 ): Promise<Response> {
   const principal = await authenticate(request, dependencies);
   if (principal instanceof Response) return principal;
+
+  try {
+    requireKeyScope(principal.scopes, "broadcasts.control");
+  } catch (error) {
+    return failure(error);
+  }
 
   const parsed = await readBoundedJsonOrResponse(request, {
     invalidMessage: "Request body must be valid JSON.",
@@ -399,6 +411,12 @@ export async function handleSendBroadcastRequest(
 
   if (principal instanceof Response) {
     return principal;
+  }
+
+  try {
+    requireKeyScope(principal.scopes, "broadcasts.control");
+  } catch (error) {
+    return failure(error);
   }
 
   const parsed = await readBoundedJsonOrResponse(request, {

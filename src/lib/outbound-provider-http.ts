@@ -1,5 +1,5 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
-import { AuthorizationError } from "@/lib/authorization";
+import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
 import {
   MAX_CONTROL_JSON_BYTES,
   readBoundedJsonOrResponse,
@@ -199,6 +199,11 @@ export async function handleUpdateOutboundProvidersRequest(
 ): Promise<Response> {
   const authenticated = await principal(request, dependencies);
   if (authenticated instanceof Response) return authenticated;
+  try {
+    requireKeyScope(authenticated.scopes, "outboundProviders.manage");
+  } catch (error) {
+    return failure(error);
+  }
   const body = await payload(request);
   if (body instanceof Response) return body;
   try {
@@ -219,6 +224,11 @@ export async function handleTestOutboundProviderRequest(
 ): Promise<Response> {
   const authenticated = await principal(request, dependencies);
   if (authenticated instanceof Response) return authenticated;
+  try {
+    requireKeyScope(authenticated.scopes, "outboundProviders.manage");
+  } catch (error) {
+    return failure(error);
+  }
   const body = await payload(request);
   if (body instanceof Response) return body;
   try {

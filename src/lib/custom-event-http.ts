@@ -256,6 +256,11 @@ export async function handleCreateEventRequest(
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
+  try {
+    requireKeyScope(principal.scopes, "events.manage");
+  } catch (error) {
+    return customEventFailure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request);
@@ -292,6 +297,11 @@ export async function handleUpdateEventRequest(
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
+  try {
+    requireKeyScope(principal.scopes, "events.manage");
+  } catch (error) {
+    return customEventFailure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request);
@@ -331,6 +341,11 @@ export async function handleSendEventRequest(
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
+  try {
+    requireKeyScope(principal.scopes, "events.manage");
+  } catch (error) {
+    return customEventFailure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request, MAX_WORKFLOW_JSON_BYTES);

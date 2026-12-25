@@ -191,10 +191,10 @@ const updateBroadcastInputSchema = z
     scheduledFor: z.iso.datetime({ offset: true }).optional(),
     subject: z
       .string()
+      .regex(/^[^\u0000-\u001f\u007f]*$/)
       .trim()
       .min(1)
       .max(MAX_TEMPLATE_SUBJECT_LENGTH)
-      .regex(/^[^\r\n]*$/)
       .optional(),
     templateId: z.string().uuid().optional(),
   })

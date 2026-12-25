@@ -541,27 +541,40 @@ export function createPaperBoyMcpServer(
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async () => {
-      const account = await resolveAccount();
+      try {
+        const account = await resolveAccount();
 
-      if (!account) {
-        return authorizationError();
+        if (!account) {
+          return authorizationError();
+        }
+
+        const output = {
+          generatedAt: protocolTimestamp(now()),
+          protocolTimeZone: "UTC" as const,
+          resources: resourceDefinitions.map((resource) => ({ ...resource })),
+          schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
+          tools: toolDefinitions.map((tool) => ({ ...tool })),
+          transports: ["streamable-http", "stdio"] as const,
+        };
+
+        return {
+          content: [
+            { text: JSON.stringify(output, null, 2), type: "text" as const },
+          ],
+          structuredContent: output,
+        };
+      } catch {
+        console.error("PaperBoy MCP server operation failed.");
+        return {
+          content: [
+            {
+              text: "PaperBoy could not complete the request.",
+              type: "text" as const,
+            },
+          ],
+          isError: true,
+        };
       }
-
-      const output = {
-        generatedAt: protocolTimestamp(now()),
-        protocolTimeZone: "UTC" as const,
-        resources: resourceDefinitions.map((resource) => ({ ...resource })),
-        schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
-        tools: toolDefinitions.map((tool) => ({ ...tool })),
-        transports: ["streamable-http", "stdio"] as const,
-      };
-
-      return {
-        content: [
-          { text: JSON.stringify(output, null, 2), type: "text" as const },
-        ],
-        structuredContent: output,
-      };
     },
   );
 
@@ -576,26 +589,39 @@ export function createPaperBoyMcpServer(
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async () => {
-      const account = await resolveAccount();
+      try {
+        const account = await resolveAccount();
 
-      if (!account) {
-        return authorizationError();
+        if (!account) {
+          return authorizationError();
+        }
+
+        const output = {
+          credential: { environment: account.principal.environment },
+          observedAt: protocolTimestamp(now()),
+          organization: account.organization,
+          protocolTimeZone: "UTC" as const,
+          schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
+        };
+
+        return {
+          content: [
+            { text: JSON.stringify(output, null, 2), type: "text" as const },
+          ],
+          structuredContent: output,
+        };
+      } catch {
+        console.error("PaperBoy MCP server operation failed.");
+        return {
+          content: [
+            {
+              text: "PaperBoy could not complete the request.",
+              type: "text" as const,
+            },
+          ],
+          isError: true,
+        };
       }
-
-      const output = {
-        credential: { environment: account.principal.environment },
-        observedAt: protocolTimestamp(now()),
-        organization: account.organization,
-        protocolTimeZone: "UTC" as const,
-        schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
-      };
-
-      return {
-        content: [
-          { text: JSON.stringify(output, null, 2), type: "text" as const },
-        ],
-        structuredContent: output,
-      };
     },
   );
 

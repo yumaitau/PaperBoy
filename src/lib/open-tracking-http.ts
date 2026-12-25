@@ -1,5 +1,5 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
-import { AuthorizationError } from "@/lib/authorization";
+import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
 import {
   MAX_CONTROL_JSON_BYTES,
   readBoundedJsonOrResponse,
@@ -141,6 +141,11 @@ export async function handleUpdateOpenTrackingRequest(
 ): Promise<Response> {
   const authenticated = await principal(request, dependencies);
   if (authenticated instanceof Response) return authenticated;
+  try {
+    requireKeyScope(authenticated.scopes, "openTracking.manage");
+  } catch (error) {
+    return failure(error);
+  }
   const parsed = await readBoundedJsonOrResponse(request, {
     maxBytes: MAX_CONTROL_JSON_BYTES,
   });

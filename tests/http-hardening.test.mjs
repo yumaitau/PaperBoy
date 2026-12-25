@@ -1,16 +1,36 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { apiKeyApiServices } from "../src/lib/api-key-http.ts";
+import {
+  apiKeyApiServices,
+  handleCreateApiKeyRequest,
+  handleUpdateApiKeyRequest,
+} from "../src/lib/api-key-http.ts";
 import { attachmentDownloadResponse } from "../src/lib/attachment-download.ts";
 import { AudienceError } from "../src/lib/audience-core.ts";
-import { handleImportContactsRequest } from "../src/lib/audience-http.ts";
+import {
+  handleCreateAudienceRequest,
+  handleCreateContactRequest as handleCreateAudienceContactRequest,
+  handleImportContactsRequest,
+  handleUpdateAudienceRequest,
+  handleUpdateContactRequest as handleUpdateAudienceContactRequest,
+} from "../src/lib/audience-http.ts";
+import {
+  handleCreateAutomationRequest,
+  handleUpdateAutomationRequest,
+} from "../src/lib/automation-http.ts";
 import { AuthorizationError } from "../src/lib/authorization.ts";
 import {
   handleCreateBroadcastRequest,
   handleSendBroadcastRequest,
+  handleUpdateBroadcastRequest,
 } from "../src/lib/broadcast-http.ts";
 import { handleClickTrackingRedirectRequest } from "../src/lib/click-tracking-http.ts";
+import {
+  handleCreateEventRequest,
+  handleSendEventRequest,
+  handleUpdateEventRequest,
+} from "../src/lib/custom-event-http.ts";
 import { handleSendEmailBatchRequest } from "../src/lib/email-batch-http.ts";
 import {
   handleGetReceivedEmailRequest,
@@ -19,13 +39,41 @@ import {
 import {
   handleGetEmailMetricsRequest,
   handleGetSharedEmailRequest,
+  handleRescheduleMessageRequest,
   handleShareEmailRequest,
 } from "../src/lib/message-http.ts";
 import { MessageStatusError } from "../src/lib/message-status-core.ts";
+import { handleUpdateOpenTrackingRequest } from "../src/lib/open-tracking-http.ts";
+import {
+  handleTestOutboundProviderRequest,
+  handleUpdateOutboundProvidersRequest,
+} from "../src/lib/outbound-provider-http.ts";
+import { handleUpdateRateLimitsRequest } from "../src/lib/rate-limit-http.ts";
 import { MAX_CONTACT_CSV_BYTES, SegmentError } from "../src/lib/segment-core.ts";
-import { handleCreateContactImportRequest } from "../src/lib/segment-http.ts";
+import {
+  handleCreateContactImportRequest,
+  handleCreateContactPropertyRequest,
+  handleCreateContactRequest,
+  handleCreateSegmentRequest,
+  handleCreateTopicRequest,
+  handleSetContactTopicRequest,
+  handleUpdateContactPropertyRequest,
+  handleUpdateContactRequest,
+  handleUpdateContactTopicsRequest,
+  handleUpdateSegmentRequest,
+  handleUpdateTopicRequest,
+} from "../src/lib/segment-http.ts";
 import { ShareConfigurationError } from "../src/lib/share-links.ts";
-import { handleImportSuppressionsRequest } from "../src/lib/suppression-http.ts";
+import {
+  handleCreateSuppressionRequest,
+  handleImportSuppressionsRequest,
+  handleUpdateSuppressionRequest,
+} from "../src/lib/suppression-http.ts";
+import {
+  handleConfigureWebhookRequest,
+  handleCreateWebhookRequest,
+  handleUpdateWebhookRequest,
+} from "../src/lib/webhook-http.ts";
 
 const principal = {
   actorUserId: "user-1",
@@ -392,4 +440,72 @@ test("inbound, broadcast, api-key, and attachment download edge cases fail safel
   ]);
   assert.equal((emailsRoute.match(/withApiLog\(/g) ?? []).length, 2);
   assert.equal((propertyRoute.match(/withApiLog\(/g) ?? []).length, 3);
+});
+
+test("JSON write handlers enforce API key scope before buffering request bodies", async () => {
+  const id = "33333333-3333-4333-8333-333333333333";
+  const readOnlyPrincipal = { ...principal, scopes: ["messages.read"] };
+  const unreachableServices = new Proxy(
+    {},
+    {
+      get() {
+        return async () => {
+          assert.fail("service must not run when API key scope is denied");
+        };
+      },
+    },
+  );
+  const deps = {
+    authenticate: async () => readOnlyPrincipal,
+    services: unreachableServices,
+  };
+  const badJsonRequest = (method = "POST") =>
+    new Request(`https://paperboy.test/api/v1/resource/${id}`, {
+      body: "{not-json",
+      headers: { "Content-Type": "application/json" },
+      method,
+    });
+
+  const checks = [
+    ["broadcasts.create", () => handleCreateBroadcastRequest(badJsonRequest("POST"), deps)],
+    ["broadcasts.update", () => handleUpdateBroadcastRequest(badJsonRequest("PATCH"), id, deps)],
+    ["broadcasts.send", () => handleSendBroadcastRequest(badJsonRequest("POST"), id, deps)],
+    ["automations.create", () => handleCreateAutomationRequest(badJsonRequest("POST"), deps)],
+    ["automations.update", () => handleUpdateAutomationRequest(badJsonRequest("PATCH"), id, deps)],
+    ["events.create", () => handleCreateEventRequest(badJsonRequest("POST"), deps)],
+    ["events.update", () => handleUpdateEventRequest(badJsonRequest("PATCH"), id, deps)],
+    ["events.send", () => handleSendEventRequest(badJsonRequest("POST"), deps)],
+    ["webhooks.configure", () => handleConfigureWebhookRequest(badJsonRequest("PUT"), deps)],
+    ["webhooks.create", () => handleCreateWebhookRequest(badJsonRequest("POST"), deps)],
+    ["webhooks.update", () => handleUpdateWebhookRequest(badJsonRequest("PATCH"), id, deps)],
+    ["openTracking.update", () => handleUpdateOpenTrackingRequest(badJsonRequest("PATCH"), deps)],
+    ["rateLimits.update", () => handleUpdateRateLimitsRequest(badJsonRequest("PATCH"), deps)],
+    ["outboundProviders.update", () => handleUpdateOutboundProvidersRequest(badJsonRequest("PATCH"), deps)],
+    ["outboundProviders.test", () => handleTestOutboundProviderRequest(badJsonRequest("POST"), deps)],
+    ["apiKeys.create", () => handleCreateApiKeyRequest(badJsonRequest("POST"), deps)],
+    ["apiKeys.update", () => handleUpdateApiKeyRequest(badJsonRequest("PATCH"), id, deps)],
+    ["messages.reschedule", () => handleRescheduleMessageRequest(badJsonRequest("PATCH"), id, deps)],
+    ["audiences.create", () => handleCreateAudienceRequest(badJsonRequest("POST"), deps)],
+    ["audiences.update", () => handleUpdateAudienceRequest(badJsonRequest("PATCH"), id, deps)],
+    ["audiences.createContact", () => handleCreateAudienceContactRequest(badJsonRequest("POST"), id, deps)],
+    ["audiences.updateContact", () => handleUpdateAudienceContactRequest(badJsonRequest("PATCH"), id, id, deps)],
+    ["suppressions.create", () => handleCreateSuppressionRequest(badJsonRequest("POST"), deps)],
+    ["suppressions.update", () => handleUpdateSuppressionRequest(badJsonRequest("PATCH"), id, deps)],
+    ["segments.create", () => handleCreateSegmentRequest(badJsonRequest("POST"), deps)],
+    ["segments.update", () => handleUpdateSegmentRequest(badJsonRequest("PATCH"), id, deps)],
+    ["topics.create", () => handleCreateTopicRequest(badJsonRequest("POST"), deps)],
+    ["topics.update", () => handleUpdateTopicRequest(badJsonRequest("PATCH"), id, deps)],
+    ["contactProperties.create", () => handleCreateContactPropertyRequest(badJsonRequest("POST"), deps)],
+    ["contactProperties.update", () => handleUpdateContactPropertyRequest(badJsonRequest("PATCH"), id, deps)],
+    ["contacts.create", () => handleCreateContactRequest(badJsonRequest("POST"), deps)],
+    ["contacts.update", () => handleUpdateContactRequest(badJsonRequest("PATCH"), id, deps)],
+    ["contacts.setTopic", () => handleSetContactTopicRequest(badJsonRequest("PUT"), id, id, deps)],
+    ["contacts.updateTopics", () => handleUpdateContactTopicsRequest(badJsonRequest("PATCH"), id, deps)],
+  ];
+
+  for (const [label, invoke] of checks) {
+    const response = await invoke();
+    assert.equal(response.status, 403, `${label} should fail with 403 before parsing JSON`);
+    assert.equal((await response.json()).error.code, "forbidden", `${label} error code`);
+  }
 });

@@ -598,6 +598,8 @@ function errorDetails(error: unknown) {
           ? "This API key is not granted the messages.send scope required to send email."
           : `The API key or creator's current role does not grant ${error.permission}.`,
     };
+  } else {
+    console.error("PaperBoy MCP email operation failed.");
   }
 
   return details;
@@ -1039,6 +1041,9 @@ function publicOrigin(): string {
     } catch {
       continue;
     }
+  }
+  if (process.env.NODE_ENV === "production") {
+    throw new ShareConfigurationError();
   }
   return "http://localhost";
 }

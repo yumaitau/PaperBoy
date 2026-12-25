@@ -426,6 +426,12 @@ export async function handleRescheduleMessageRequest(
     return authenticated;
   }
 
+  try {
+    requireKeyScope(authenticated.scopes, "messages.send");
+  } catch (error) {
+    return failure(error);
+  }
+
   const payload = await readJsonBody(request);
   if (payload instanceof Response) return payload;
 

@@ -296,6 +296,11 @@ export async function handleCreateAutomationRequest(
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
+  try {
+    requireKeyScope(principal.scopes, "automations.manage");
+  } catch (error) {
+    return automationFailure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request);
@@ -338,6 +343,11 @@ export async function handleUpdateAutomationRequest(
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
+  try {
+    requireKeyScope(principal.scopes, "automations.manage");
+  } catch (error) {
+    return automationFailure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request);
