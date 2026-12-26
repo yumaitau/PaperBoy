@@ -55,12 +55,11 @@ type SmtpAdapterInput = {
   ) => SmtpTransportClient;
 };
 
-const PERMANENT_SMTP_ERROR_CODES = new Set([
-  "EAUTH",
-  "EENVELOPE",
-  "EMESSAGE",
-  "ESTREAM",
-]);
+const PERMANENT_SMTP_ERROR_CODES = new Set(["EENVELOPE", "EMESSAGE", "ESTREAM"]);
+
+// The server refused PaperBoy, not the email, so the email waits for a fix.
+const SMTP_CREDENTIAL_ERROR_CODES = new Set(["EAUTH", "ENOAUTH", "EOAUTH2"]);
+const SMTP_CREDENTIAL_RESPONSES = new Set([530, 534, 535, 538]);
 
 function configurationError(message: string): Error {
   const error = new Error(message);
@@ -227,6 +226,17 @@ function smtpError(error: unknown): OutboundDeliveryError {
     const candidate = error as { code?: unknown; responseCode?: unknown };
 
     if (
+      SMTP_CREDENTIAL_ERROR_CODES.has(String(candidate.code)) ||
+      SMTP_CREDENTIAL_RESPONSES.has(Number(candidate.responseCode))
+    ) {
+      return new OutboundDeliveryError({
+        code: "smtp_credentials_rejected",
+        reason: "The SMTP server refused PaperBoy's username or password.",
+        retryable: true,
+      });
+    }
+
+    if (
       typeof candidate.responseCode === "number" &&
       Number.isInteger(candidate.responseCode)
     ) {
@@ -239,7 +249,7 @@ function smtpError(error: unknown): OutboundDeliveryError {
     ) {
       return new OutboundDeliveryError({
         code: "smtp_configuration_error",
-        reason: "SMTP rejected the configured sender, recipient, message, or credentials.",
+        reason: "SMTP rejected the sender, recipient, or message.",
         retryable: false,
       });
     }

@@ -148,7 +148,9 @@ export function createEnvironmentOutboundRouter(input: {
             throw new OutboundDeliveryError({
               code: "provider_configuration_error",
               reason: providerConfigurationErrorMessage(error),
-              retryable: false,
+              // It had credentials when the email was accepted, so a deployment
+              // probably lost them; the email waits for them to come back.
+              retryable: error.code === "CREDENTIALS_MISSING",
             });
           }
           if (error instanceof Error && error.name === "SmtpConfigurationError") {

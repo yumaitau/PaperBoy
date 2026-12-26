@@ -378,8 +378,23 @@ test("SMTP response classes become safe retry decisions", async () => {
       retryable: false,
     },
     {
-      expectedCode: "smtp_configuration_error",
+      expectedCode: "smtp_credentials_rejected",
       failure: { code: "EAUTH", response: "private credential response" },
+      retryable: true,
+    },
+    {
+      expectedCode: "smtp_credentials_rejected",
+      failure: { code: "EAUTH", response: "private credential response", responseCode: 535 },
+      retryable: true,
+    },
+    {
+      expectedCode: "smtp_credentials_rejected",
+      failure: { code: "EENVELOPE", response: "private: log in first", responseCode: 530 },
+      retryable: true,
+    },
+    {
+      expectedCode: "smtp_configuration_error",
+      failure: { code: "EENVELOPE", response: "private envelope response" },
       retryable: false,
     },
     {

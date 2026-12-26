@@ -72,6 +72,11 @@ const TRANSIENT_ERROR_NAMES = new Set([
   "TimeoutError",
   "TooManyRequestsException",
 ]);
+// SES refused PaperBoy's account, not the email, so the email waits for a fix.
+const ACCOUNT_ERROR_REASONS = new Map([
+  ["AccountSuspendedException", "Amazon SES has suspended sending for this AWS account."],
+  ["SendingPausedException", "Sending is paused for this Amazon SES account or configuration set."],
+]);
 const AWS_SES_IDENTITY_PAGE_SIZE = 1_000;
 const AWS_SES_MAX_IDENTITY_PAGES = 100;
 
@@ -193,11 +198,23 @@ function sesError(error: unknown, now: Date): OutboundDeliveryError {
         retryable: true,
       });
     }
+    const accountReason =
+      ACCOUNT_ERROR_REASONS.get(name) ??
+      (status === 401 || status === 403
+        ? "Amazon SES refused PaperBoy's AWS credentials or their permissions."
+        : undefined);
+    if (accountReason) {
+      return new OutboundDeliveryError({
+        code: "aws_ses_account_rejected",
+        reason: accountReason,
+        retryable: true,
+      });
+    }
     if (hasHttpStatus || candidate.$fault === "client") {
       return new OutboundDeliveryError({
         code: "aws_ses_rejected",
         reason:
-          "Amazon SES rejected the configured sender, message, or credentials.",
+          "Amazon SES rejected the sender, recipient, or message.",
         retryable: false,
       });
     }

@@ -805,6 +805,36 @@ test("SES retries transport errors without HTTP status, rejects empty-vs-null bu
       error.retryable === false,
   );
 
+  // A refused account keeps the email for a fix; the reason never quotes AWS.
+  for (const [name, status] of [
+    ["ExpiredTokenException", 403],
+    ["AccessDeniedException", 403],
+    ["SendingPausedException", 400],
+    ["AccountSuspendedException", 400],
+  ]) {
+    const refused = createAwsSesAdapter({
+      client: {
+        async send() {
+          const err = new Error("private account 123456789012");
+          err.name = name;
+          err.$fault = "client";
+          err.$metadata = { httpStatusCode: status };
+          throw err;
+        },
+      },
+      configuration,
+    });
+    await assert.rejects(
+      refused.send(message()),
+      (error) =>
+        error instanceof OutboundDeliveryError &&
+        error.code === "aws_ses_account_rejected" &&
+        error.retryable === true &&
+        !error.reason.includes("private"),
+      name,
+    );
+  }
+
   // Empty string html vs null html must be rejected as incompatible before calling SES
   await assert.rejects(
     networkAdapter.sendBatch([

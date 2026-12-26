@@ -282,6 +282,14 @@ test("SMTP fails readiness on Workers with a clear configuration error", async (
   expect(failure.retryable).toBe(false);
   expect(failure.reason.includes("127.0.0.1")).toBe(false);
 
+  // Credentials that have gone missing may come back, so that email waits.
+  const unconfigured = createEnvironmentOutboundRouter({
+    environment: {},
+    runtime: { emailBinding: null, workers: false },
+  });
+  const waiting = await unconfigured.send(message({ provider: "aws-ses" })).catch((caught) => caught);
+  expect(waiting).toMatchObject({ code: "provider_configuration_error", retryable: true });
+
   // The operator-facing message names the Workers limitation when running there.
   const realNavigator = globalThis.navigator;
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: { userAgent: "Cloudflare-Workers" } });
