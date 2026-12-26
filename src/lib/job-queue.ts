@@ -229,35 +229,46 @@ export async function enqueueWebhookJob(input: {
   await dispatch({ deliveryId: input.deliveryId, kind: "webhook" }, input.runAt);
 }
 
-/** Per-request/handler ExecutionContext so concurrent isolate work cannot clobber waitUntil. */
-const executionContextStorage = new AsyncLocalStorage<ExecutionContext>();
+/**
+ * One Worker invocation: its ExecutionContext and the background work it began.
+ *
+ * An isolate serves many invocations at once. Work must be tracked per
+ * invocation, because a promise belongs to the request that created it: waiting
+ * on another request's work can hang, and on a busy isolate a shared set might
+ * never empty, so a queue job would never finish.
+ */
+type Invocation = {
+  ctx: ExecutionContext | undefined;
+  pending: Set<Promise<void>>;
+};
+
+const invocationStorage = new AsyncLocalStorage<Invocation>();
+
+/** Work begun outside a Worker handler: local scripts and tests. */
+const processInvocation: Invocation = { ctx: undefined, pending: new Set() };
 
 /** Run a Worker handler with its ExecutionContext bound to the current async scope. */
 export function runWithExecutionContext<T>(
   ctx: ExecutionContext,
   fn: () => T,
 ): T {
-  return executionContextStorage.run(ctx, fn);
+  return invocationStorage.run({ ctx, pending: new Set() }, fn);
 }
 
-/** Pending work kicked off by a request; dispatched after the response via waitUntil. */
-const pendingDispatches = new Set<Promise<void>>();
-
-function activeExecutionContext(): ExecutionContext | undefined {
-  return (
-    executionContextStorage.getStore() ??
-    (globalThis as { __PAPERBOY_CTX__?: ExecutionContext }).__PAPERBOY_CTX__
-  );
+function currentInvocation(): Invocation {
+  return invocationStorage.getStore() ?? processInvocation;
 }
 
+/** Keep the invocation alive until `promise` settles, without delaying its response. */
 function track(promise: Promise<void>): void {
+  const { ctx, pending } = currentInvocation();
   let tracked: Promise<void>;
   const cleanup = () => {
-    pendingDispatches.delete(tracked);
+    pending.delete(tracked);
   };
   tracked = promise.then(cleanup, cleanup);
-  pendingDispatches.add(tracked);
-  activeExecutionContext()?.waitUntil(tracked);
+  pending.add(tracked);
+  ctx?.waitUntil(tracked);
 }
 
 /** Register best-effort post-response work with Workers ExecutionContext.waitUntil. */
@@ -265,10 +276,11 @@ export function waitUntilBackground(promise: Promise<void>): void {
   track(promise);
 }
 
-/** Await in-flight fire-and-forget dispatches (tests and non-request entry points). */
+/** Await the current invocation's background work, including work it leads to. */
 export async function flushJobDispatches(): Promise<void> {
-  while (pendingDispatches.size > 0) {
-    await Promise.allSettled([...pendingDispatches]);
+  const { pending } = currentInvocation();
+  while (pending.size > 0) {
+    await Promise.allSettled([...pending]);
   }
 }
 

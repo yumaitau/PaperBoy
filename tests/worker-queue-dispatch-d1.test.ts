@@ -21,6 +21,7 @@ import {
   requestMessageJob,
   runWithExecutionContext,
   setJobQueueProducer,
+  waitUntilBackground,
   type JobMessage,
 } from "../src/lib/job-queue";
 import { cancelEmail } from "../src/lib/message-lifecycle";
@@ -91,10 +92,34 @@ test("runWithExecutionContext isolates concurrent waitUntil registrations", asyn
       requestMessageJob({ attemptCount: 0, messageId: idB, runAt: new Date() });
     }),
   ]);
-  await flushJobDispatches();
   expect(ctxAPromises).toHaveLength(1);
   expect(ctxBPromises).toHaveLength(1);
+  await Promise.all([...ctxAPromises, ...ctxBPromises]);
   expect(sent).toHaveLength(2);
+});
+
+test("a job finishes without waiting for work another request began", async () => {
+  const ctx = { waitUntil() {} } as unknown as ExecutionContext;
+  let finishRequest = () => {};
+  // A request on the same isolate whose background work is still running.
+  const request = runWithExecutionContext(ctx, async () => {
+    waitUntilBackground(new Promise<void>((resolve) => (finishRequest = resolve)));
+    await flushJobDispatches();
+    return "request";
+  });
+
+  const messageId = crypto.randomUUID();
+  const job = runWithExecutionContext(ctx, async () => {
+    requestMessageJob({ attemptCount: 0, messageId, runAt: new Date() });
+    await flushJobDispatches();
+    return "job";
+  });
+
+  expect(await Promise.race([request, job])).toBe("job");
+  // The job still waited for its own dispatch.
+  expect(sent).toEqual([{ kind: "message", messageId }]);
+  finishRequest();
+  expect(await request).toBe("request");
 });
 
 test("queueEmail handles 50 unique recipients without exceeding D1's 100-parameter limit", async () => {
