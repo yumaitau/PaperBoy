@@ -63,7 +63,6 @@ import {
 import { containsInsensitive } from "@/lib/postgres-search";
 import { OpenTrackingConfigurationError } from "@/lib/open-tracking-core";
 import { OutboundProviderConfigurationError } from "@/lib/outbound-provider-configuration";
-import { isPostgresErrorCode } from "@/lib/postgres-errors";
 import { RateLimitConfigurationError, RateLimitError } from "@/lib/rate-limit-core";
 import { contentBytes, MAX_ROW_CONTENT_BYTES } from "@/lib/row-size";
 import { requestBroadcastJob } from "@/lib/job-queue";
@@ -1133,11 +1132,16 @@ export async function createBroadcast(
   try {
     created = await create;
   } catch (error) {
-    // Another request with the same key was first.
-    if (!input.idempotencyKey || !isPostgresErrorCode(error, "23505")) throw error;
-    const earlier = await replayedBroadcast({ broadcastId, definition, orgId });
-    if (!earlier) throw error;
-    return earlier;
+    // Another request with the same key was first, or this one did create it and
+    // only the answer was lost. Whoever hears that it failed sends it again, to
+    // everybody. The cron starts it if nothing else does.
+    const existing = await replayedBroadcast({ broadcastId, definition, orgId }).catch(
+      (reason: unknown) => {
+        throw reason instanceof BroadcastError ? reason : error;
+      },
+    );
+    if (!existing) throw error;
+    return existing;
   }
   const [[writeMembership], [createdRow]] = created;
   assertOrganizationRole(writeMembership, "broadcasts.create");

@@ -18,6 +18,10 @@ mock.module("next/headers", () => ({
   headers: async () => new Headers(cookie ? { cookie } : {}),
 }));
 
+// Loaded with the file, as opening this many modules can outlast a test's limit.
+const { auth } = await import("../../src/lib/auth");
+const { getSession } = await import("../../src/lib/session");
+
 export type ConsoleUser = { cookie: string; email: string; id: string; orgId: string };
 
 /** Act as this person from now on, or as nobody. */
@@ -27,7 +31,6 @@ export function signInAs(user: ConsoleUser | null): void {
 
 /** Create an account the way the sign-up page does, with its own organisation. */
 export async function signUp(name: string): Promise<ConsoleUser> {
-  const { auth } = await import("../../src/lib/auth");
   const email = `${name.toLowerCase()}-${crypto.randomUUID()}@example.com`;
   const response = await auth.api.signUpEmail({
     asResponse: true,
@@ -38,7 +41,6 @@ export async function signUp(name: string): Promise<ConsoleUser> {
   );
   if (!session) throw new Error(`Sign-up answered ${response.status} without a session.`);
   signInAs({ cookie: session[0], email, id: "", orgId: "" });
-  const { getSession } = await import("../../src/lib/session");
   const signedIn = await getSession();
   signInAs(null);
   return {
