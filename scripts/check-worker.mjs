@@ -131,6 +131,8 @@ try {
     }
     assert.deepEqual(statuses, [401, 401, 401, 429, 429, 429]);
     assert.equal(await attempt("203.0.113.10"), 401, "Another client was throttled");
+    const stored = await row("select count(*) as n from auth_rate_limits");
+    assert.equal(stored.n, 3, "Expected one sign-up and two sign-in counters");
   });
 
   await check("domain verification reaches DNS", async () => {

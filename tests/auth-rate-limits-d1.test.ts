@@ -49,9 +49,29 @@ test("a blocked client writes nothing, and no address is stored", async () => {
   expect(rows[0].key).toMatch(/^[0-9a-f]{64}$/);
 });
 
+test("made-up paths share one allowance and one row", async () => {
+  const allowed = [];
+  for (const path of ["/sign-in/email", "/sign-in/x1", "/sign-in/x2", "/sign-in/x3", "/sign-inx4"]) {
+    allowed.push((await attempt(`203.0.113.9|${path}`)).allowed);
+  }
+  expect(allowed).toEqual([true, true, true, false, false]);
+  expect(await local.db.select().from(authRateLimits)).toHaveLength(1);
+});
+
+test("ordinary auth requests are limited without touching the database", async () => {
+  const generous = { max: 100, window: 10 };
+  let allowed = 0;
+  for (let i = 0; i < 120; i += 1) {
+    const { allowed: ok } = await consumeAuthRateLimit("203.0.113.9|/get-session", generous, start);
+    if (ok) allowed += 1;
+  }
+  expect(allowed).toBe(100);
+  expect(await local.db.select().from(authRateLimits)).toHaveLength(0);
+});
+
 test("finished windows are deleted and active ones kept", async () => {
-  await attempt("old", start);
-  await attempt("active", start + 5_000);
+  await attempt("203.0.113.9|/sign-in/email", start);
+  await attempt("203.0.113.10|/sign-in/email", start + 5_000);
   await deleteExpiredAuthRateLimits(start + 10_000);
   expect(await local.db.select().from(authRateLimits)).toHaveLength(1);
 });
@@ -60,9 +80,9 @@ test("throttling continues in memory while the table is missing", async () => {
   const logged = spyOn(console, "error").mockImplementation(() => {});
   local.sqlite.exec("drop table auth_rate_limits");
   const allowed = [];
-  for (let i = 0; i < 5; i += 1) allowed.push((await attempt("before-migration")).allowed);
+  for (let i = 0; i < 5; i += 1) allowed.push((await attempt("203.0.113.9|/sign-in/email")).allowed);
   expect(allowed).toEqual([true, true, true, false, false]);
-  expect((await attempt("before-migration", start + 10_000)).allowed).toBe(true);
+  expect((await attempt("203.0.113.9|/sign-in/email", start + 10_000)).allowed).toBe(true);
   expect(logged).toHaveBeenCalled();
   logged.mockRestore();
 });

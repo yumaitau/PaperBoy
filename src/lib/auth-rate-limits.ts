@@ -14,23 +14,49 @@ import { authRateLimits } from "@/db/schema";
 type Rule = { max: number; window: number };
 type Decision = { allowed: boolean; retryAfter: number | null };
 
-/** The key contains the client address; only a digest needs to be stored. */
-function storedKey(key: string): string {
-  return createHash("sha256").update(key, "utf8").digest("hex");
+/**
+ * Endpoints where guessing matters. Better Auth gives them a small allowance;
+ * everything else gets a generous one that only needs counting in memory.
+ */
+const GUARDED_PREFIXES = [
+  "/change-email",
+  "/change-password",
+  "/email-otp",
+  "/forget-password",
+  "/request-password-reset",
+  "/send-verification-email",
+  "/sign-in",
+  "/sign-up",
+  "/two-factor",
+];
+const MAX_GUARDED_ALLOWANCE = 10;
+
+/**
+ * Better Auth's key is `address|path`, and its strict rules match any path with
+ * the prefix. Count per prefix, so made-up paths neither earn a caller a fresh
+ * allowance nor add rows. Only a digest is stored: the key names a client.
+ */
+function storedKey(rawKey: string): string {
+  const separator = rawKey.indexOf("|");
+  const path = rawKey.slice(separator + 1);
+  const prefix = GUARDED_PREFIXES.find((guarded) => path.startsWith(guarded)) ?? "other";
+  return createHash("sha256")
+    .update(`${rawKey.slice(0, separator)}|${prefix}`, "utf8")
+    .digest("hex");
 }
 
 const MAX_FALLBACK_ENTRIES = 10_000;
-const fallback = new Map<string, { count: number; expiresAt: number }>();
+const counts = new Map<string, { count: number; expiresAt: number }>();
 
-/** Per-isolate counting, for when the D1 table is missing or unreachable. */
+/** Per-isolate counting: for generous limits, and while the D1 table is unavailable. */
 function consumeInMemory(key: string, rule: Rule, now: number): Decision {
-  const current = fallback.get(key);
+  const current = counts.get(key);
   const active = current && current.expiresAt > now ? current : null;
   if (active && active.count >= rule.max) {
     return { allowed: false, retryAfter: Math.ceil((active.expiresAt - now) / 1000) };
   }
-  if (!active && fallback.size >= MAX_FALLBACK_ENTRIES) fallback.clear();
-  fallback.set(key, {
+  if (!active && counts.size >= MAX_FALLBACK_ENTRIES) counts.clear();
+  counts.set(key, {
     count: (active?.count ?? 0) + 1,
     expiresAt: active?.expiresAt ?? now + rule.window * 1000,
   });
@@ -42,6 +68,7 @@ export async function consumeAuthRateLimit(
   rule: Rule,
   now = Date.now(),
 ): Promise<Decision> {
+  if (rule.max > MAX_GUARDED_ALLOWANCE) return consumeInMemory(rawKey, rule, now);
   const key = storedKey(rawKey);
   const expiresAt = now + rule.window * 1000;
   const expired = sql`${authRateLimits.expiresAt} <= ${now}`;
