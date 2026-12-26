@@ -15,9 +15,14 @@ type ConnectionTest = (input: {
   provider: LiveOutboundProvider;
 }) => Promise<OutboundProviderConnectionDetails | null>;
 
+/**
+ * Results only, never the lookup in progress. On Workers a promise belongs to
+ * the request that started it: if that request is cancelled it never settles,
+ * and every other request sharing it would hang.
+ */
 type CachedIdentities = {
   expiresAt: number;
-  value: Promise<string[]>;
+  value: string[];
 };
 
 const cache = new Map<string, CachedIdentities>();
@@ -70,16 +75,10 @@ export async function providerVerifiedSenderDomains(input: {
   const cached = cache.get(key);
   if (cached && cached.expiresAt > now) return cached.value;
 
+  const value = normalizedVerifiedDomains(await testConnection(input));
   pruneCache(now);
-  const value = testConnection(input).then(normalizedVerifiedDomains);
   cache.set(key, { expiresAt: now + CACHE_TTL_MS, value });
-
-  try {
-    return await value;
-  } catch (error) {
-    if (cache.get(key)?.value === value) cache.delete(key);
-    throw error;
-  }
+  return value;
 }
 
 export async function readySenderDomains(input: {
