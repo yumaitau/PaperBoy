@@ -78,6 +78,9 @@ Beyond that:
   end a row before its empty cells, as Excel does. Such files used to be refused.
 - **Click tracking** also covers links written without quotes, as in minified HTML,
   and links that come after a stray quote mark.
+- **`PUT /api/v1/webhooks`** and `paperboy_configure_webhook` answer `422
+  several_webhooks` when an organisation has more than one. They used to change the
+  address of the oldest. Change one by its ID instead.
 - **Test keys** can no longer change live broadcasts (`404`) or report bounces of
   live mail.
 - **Received mail** that repeats a `Message-ID` with different content is stored,

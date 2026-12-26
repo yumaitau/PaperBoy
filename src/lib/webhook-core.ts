@@ -34,6 +34,7 @@ export type WebhookErrorCode =
   | "INVALID_URL"
   | "MEMBERSHIP_REQUIRED"
   | "SECRET_UNAVAILABLE"
+  | "SEVERAL_WEBHOOKS"
   | "WEBHOOK_NOT_FOUND";
 
 export class WebhookError extends Error {

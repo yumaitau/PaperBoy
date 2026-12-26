@@ -172,7 +172,7 @@ func Resources() []Resource {
 			Name: "webhooks", Desc: "Manage outbound webhooks",
 			Actions: []Action{
 				A("list", "List webhooks", "GET", "/api/v1/webhooks"),
-				A("configure", "Create or replace the default webhook (legacy)", "PUT", "/api/v1/webhooks").Body(),
+				A("configure", "Create the only webhook, or change its address", "PUT", "/api/v1/webhooks").Body(),
 				A("create", "Create one webhook", "POST", "/api/v1/webhooks").Body(),
 				A("get", "Get one webhook", "GET", "/api/v1/webhooks/{webhookId}", "webhook-id"),
 				A("update", "Update one webhook", "PATCH", "/api/v1/webhooks/{webhookId}", "webhook-id").Body(),

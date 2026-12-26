@@ -190,6 +190,19 @@ function failure(error: unknown): Response {
       );
     }
 
+    if (error.code === "SEVERAL_WEBHOOKS") {
+      return json(
+        {
+          error: {
+            code: "several_webhooks",
+            message:
+              "This organization has several webhooks. Change the address of one with PATCH /api/v1/webhooks/{webhookId}, or add one with POST /api/v1/webhooks.",
+          },
+        },
+        422,
+      );
+    }
+
     if (error.code === "INVALID_LIST_FILTER") {
       return json(
         {

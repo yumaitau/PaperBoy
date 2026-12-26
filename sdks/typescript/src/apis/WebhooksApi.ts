@@ -115,7 +115,7 @@ export class WebhooksApi extends runtime.BaseAPI {
     }
 
     /**
-     * Creates or replaces the organization endpoint. A signing secret is returned only on first creation; later configuration returns null.
+     * For an organization with one webhook: creates it, or changes its address. A signing secret is returned only on first creation; later configuration returns null. With several webhooks it answers `several_webhooks`; change one of those by its ID.
      * Configure webhook delivery
      */
     async configureWebhookRaw(requestParameters: ConfigureWebhookRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<WebhookConfigurationEnvelope>> {
@@ -126,7 +126,7 @@ export class WebhooksApi extends runtime.BaseAPI {
     }
 
     /**
-     * Creates or replaces the organization endpoint. A signing secret is returned only on first creation; later configuration returns null.
+     * For an organization with one webhook: creates it, or changes its address. A signing secret is returned only on first creation; later configuration returns null. With several webhooks it answers `several_webhooks`; change one of those by its ID.
      * Configure webhook delivery
      */
     async configureWebhook(requestParameters: ConfigureWebhookRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<WebhookConfigurationEnvelope> {

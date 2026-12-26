@@ -330,7 +330,7 @@ const configurationDocument = `# PaperBoy MCP configuration
 - paperboy_send_email and paperboy_send_email_batch use the same validation, domain authorization, and queue services as their HTTP peers. Optional reply_to is persisted onto the MIME Reply-To header so support-desk plus-addresses can receive answers without replacing From. Single-send idempotencyKey values are scoped to the authenticated API key for 24 hours using D1 UTC instants; identical replays return the original message without another SMTP or Cloudflare submission. Single sends can persist private attachments in R2 (or private local storage) outside D1; batch sends reject them. Tool output never includes attachment content. Test keys always select the test sink; batch results preserve input order and report failures per item.
 - paperboy_list_delivery_statuses accepts optional status, domainId, createdAtFrom, createdAtBefore, and limit filters. Date bounds are RFC 3339 UTC instants; tenant and environment always come from the key.
 - paperboy_list_message_events returns the same tenant- and environment-scoped ordered timeline as GET /api/v1/emails/:id/events. Delivery status and event tools omit recipients, content, event data, provider payloads, and raw MIME. Owner-only reconstructed MIME remains an explicit console download.
-- paperboy_get_webhook and paperboy_configure_webhook manage one organization webhook without accepting an organization ID. A new signing secret is returned only on first creation and is never returned by reads.
+- paperboy_get_webhook and paperboy_configure_webhook are for an organization with one webhook; with several, list them and use the tools that take a webhook ID. A new signing secret is returned only on first creation and is never returned by reads.
 - paperboy_list_invitations, paperboy_invite_member, and paperboy_revoke_invitation manage pending organization membership invitations without accepting an organization ID. Invite queues the same live email as the console and returns the queued message ID, not the email body. Revoke stops the emailed link from working.
 - paperboy_ingest_feedback accepts a bounded Base64 DSN or ARF, correlates only within the authenticated organization, and never sends a test message.
 - Suppression CRUD and CSV import use the same organization blocklist checked before HTTP, MCP, batch, broadcast, SMTP, or Cloudflare delivery can be queued.
@@ -406,11 +406,11 @@ const jobsDocument = `# PaperBoy jobs
 
 const webhookDocument = `# PaperBoy signed webhooks
 
-- Configure one organization endpoint with PUT /api/v1/webhooks or paperboy_configure_webhook. The generated whsec_ signing secret is shown only in the first successful response; store it immediately in the receiver's secret manager.
+- Set up one organization endpoint with PUT /api/v1/webhooks or paperboy_configure_webhook, and further ones with POST /api/v1/webhooks or paperboy_create_webhook. The generated whsec_ signing secret is shown only in the first successful response; store it immediately in the receiver's secret manager.
 - Production endpoints must use HTTPS. Plain HTTP is accepted only for loopback development receivers outside production.
 - Each POST uses webhook-id, webhook-timestamp, and webhook-signature headers. Verify HMAC-SHA256 over the exact raw UTF-8 bytes of id.timestamp.body with the Base64-decoded part after whsec_. Reject stale timestamps before parsing JSON.
 - The webhook ID is the stable message-event ID and does not change across retries. Timestamp and signature are regenerated for each attempt.
-- Any 2xx response completes delivery. Network failures and 5xx responses retry after one minute, five minutes, thirty minutes, and two hours; other responses fail without retry. Five attempts exhaust the queue.
+- Any 2xx response completes delivery. Network failures and 408, 429, and 5xx responses retry after one minute, five minutes, thirty minutes, and two hours; other responses fail without retry. Five attempts exhaust the queue.
 - Outbound event bodies contain type, created_at in RFC 3339 UTC, data.email_id, and data.environment. Inbound email.received also includes to, from, and subject so a support desk can match a plus-address; fetch the body with GET /api/v1/received-emails/:id. SMTP, Cloudflare Email Service, and Amazon SES share the outbound event path, including SES deferred delivery events.
 - Keep stored instants and protocol timestamps in UTC. Convert only receiver presentation with an explicit IANA timezone.
 `;

@@ -137,16 +137,15 @@ export async function configureWebhookEndpoint(input: {
     throw new WebhookError("MEMBERSHIP_REQUIRED");
   }
 
-  // Authorization is a plain read (D1 has no row locks); the single-endpoint
-  // invariant the org lock protected is enforced by a conditional insert below.
-  const [[membership], [existing]] = await db.batch([
+  // Authorization is a plain read (D1 has no row locks); the conditional insert
+  // below keeps two calls at once from making two endpoints.
+  const [[membership], endpoints] = await db.batch([
     membershipQuery({ actorUserId, orgId: input.orgId }),
     db
-      .select({ id: webhookEndpoints.id })
+      .select({ id: webhookEndpoints.id, url: webhookEndpoints.url })
       .from(webhookEndpoints)
       .where(eq(webhookEndpoints.orgId, input.orgId))
-      .orderBy(asc(webhookEndpoints.createdAt), asc(webhookEndpoints.id))
-      .limit(1),
+      .orderBy(asc(webhookEndpoints.createdAt), asc(webhookEndpoints.id)),
   ]);
   assertWebhookPermission(membership, "webhooks.manage");
   const { url } = parseWebhookConfigurationInput(input.payload, {
@@ -184,8 +183,14 @@ export async function configureWebhookEndpoint(input: {
     return { endpoint: endpointFromRow(updated), signingSecret: null };
   };
 
+  // Changing the address of any one of several would take away its receiver's events.
+  const existing =
+    endpoints.length > 1 ? endpoints.find((endpoint) => endpoint.url === url) : endpoints[0];
   if (existing) {
     return updateExisting(existing.id);
+  }
+  if (endpoints.length > 0) {
+    throw new WebhookError("SEVERAL_WEBHOOKS");
   }
 
   const id = crypto.randomUUID();

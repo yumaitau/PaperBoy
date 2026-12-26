@@ -32,14 +32,14 @@ export const PAPERBOY_WEBHOOK_MCP_TOOL_NAMES = [
 export const PAPERBOY_WEBHOOK_MCP_TOOL_DEFINITIONS = [
   {
     description:
-      "Read the authenticated organization's single outbound webhook URL without exposing its signing secret.",
+      "Read the organization's outbound webhook without its signing secret; the oldest one if there are several. paperboy_list_webhooks shows all.",
     mutating: false,
     name: PAPERBOY_WEBHOOK_MCP_TOOL_NAMES[0],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
   },
   {
     description:
-      "Configure the authenticated organization's outbound webhook URL; a newly generated signing secret is returned only on first creation.",
+      "Create the organization's outbound webhook, or change its URL if it is the only one. The signing secret is returned only on first creation. With several webhooks use paperboy_update_webhook.",
     mutating: true,
     name: PAPERBOY_WEBHOOK_MCP_TOOL_NAMES[1],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
@@ -277,6 +277,10 @@ function errorResult(error: unknown) {
       case "EVENT_IN_PROGRESS":
         message =
           "Wait for the in-progress webhook delivery to finish before replaying it.";
+        break;
+      case "SEVERAL_WEBHOOKS":
+        message =
+          "This organization has several webhooks. Find the one to change with paperboy_list_webhooks and pass its ID to paperboy_update_webhook, or add one with paperboy_create_webhook.";
         break;
       case "CONFIGURATION_INVALID":
       case "SECRET_UNAVAILABLE":

@@ -20,6 +20,7 @@ import {
   createWebhook,
   deleteWebhook,
   getWebhookEndpoint,
+  listWebhooks,
   replayWebhookEvent,
   updateWebhook,
 } from "../src/lib/webhooks";
@@ -586,4 +587,27 @@ test("configureWebhookEndpoint and replayWebhookEvent fail closed if actor is co
     (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
     local.sqlite.query = originalQuery;
   }
+});
+
+test("setting up the one webhook never takes away an address of several", async () => {
+  const { db } = local;
+  const orgId = await seedOrg(db);
+  const actor = { actorUserId: await seedMember(db, [orgId]), encryptionKey: Buffer.alloc(32, 11), orgId };
+  const configure = (path: string) =>
+    configureWebhookEndpoint({ ...actor, payload: { url: `https://hooks.example.com/${path}` } });
+  const addresses = async () => (await listWebhooks(actor)).map(({ url }) => new URL(url).pathname);
+
+  const { endpoint } = await configure("orders");
+  expect((await configure("orders-2")).endpoint.id).toBe(endpoint.id);
+  expect(await addresses()).toEqual(["/orders-2"]);
+
+  const second = await createWebhook({ ...actor, payload: { url: "https://hooks.example.com/billing" } });
+  await expect(configure("new")).rejects.toMatchObject({ code: "SEVERAL_WEBHOOKS" });
+  expect(await addresses()).toEqual(["/orders-2", "/billing"]);
+  // Saying again what is so already is no change.
+  expect((await configure("billing")).endpoint.id).toBe(second.endpoint.id);
+
+  await deleteWebhook({ ...actor, webhookId: endpoint.id });
+  expect((await configure("new")).endpoint.id).toBe(second.endpoint.id);
+  expect(await addresses()).toEqual(["/new"]);
 });

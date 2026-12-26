@@ -309,7 +309,7 @@ enum SuppressionCommand {
 enum WebhookCommand {
     /// List webhooks.
     Get,
-    /// Create the default webhook, or change its address. Its secret is shown only the first time.
+    /// Create the only webhook, or change its address. Its secret is shown only the first time.
     Configure { url: String },
 }
 
