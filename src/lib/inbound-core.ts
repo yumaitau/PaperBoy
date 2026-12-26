@@ -520,18 +520,19 @@ function bounceLocalPart(from: string | null): boolean {
   return BOUNCE_LOCAL_PARTS.has(local) || /mailer-daemon/i.test(from);
 }
 
+// The phrasings mail systems use, from the start of the subject. People write
+// "My parcel was returned to sender" and "Vacation rental enquiry".
+const BOUNCE_SUBJECT =
+  /^(?:undeliverable:|undelivered mail returned to sender|delivery status notification|mail delivery (?:failed|failure|system)|returned mail:|failure notice$)/i;
+const AUTO_REPLY_SUBJECT =
+  /^(?:(?:automatic|auto)[\s-]*reply|autoreply|out of (?:the )?office|vacation (?:reply|response|notice|message))\b/i;
+
 function subjectLooksLikeBounce(subject: string | null): boolean {
-  if (!subject) return false;
-  return /undeliverable|undelivered mail|delivery status notification|mail delivery failed|returned mail|delivery failure|failure notice|returned to sender/i.test(
-    subject,
-  );
+  return BOUNCE_SUBJECT.test(subject?.trim() ?? "");
 }
 
 function subjectLooksLikeAutoReply(subject: string | null): boolean {
-  if (!subject) return false;
-  return /^(?:(?:automatic|auto)\s*reply|out of office|ooo\b|vacation|autoreply)\b/i.test(
-    subject.trim(),
-  );
+  return AUTO_REPLY_SUBJECT.test(subject?.trim() ?? "");
 }
 
 function inboundSinkholeReasonFromHeaders(
@@ -550,6 +551,11 @@ function inboundSinkholeReasonFromHeaders(
         contentType,
       )?.[1] ?? null
     : null;
+  // A subject alone must never discard mail that a person may have written.
+  const sentByMachine =
+    /^<\s*>$/.test((firstHeader(headers, "return-path") ?? "").trim()) ||
+    ["bulk", "junk"].includes(precedence) ||
+    headers.has("x-auto-response-suppress");
 
   if (
     reportType === "delivery-status" ||
@@ -558,7 +564,7 @@ function inboundSinkholeReasonFromHeaders(
     firstHeader(headers, "x-failed-recipients") ||
     autoSubmitted === "auto-generated" ||
     bounceLocalPart(from) ||
-    subjectLooksLikeBounce(subject)
+    (sentByMachine && subjectLooksLikeBounce(subject))
   ) {
     return "bounce";
   }
@@ -568,7 +574,7 @@ function inboundSinkholeReasonFromHeaders(
     autoSubmitted === "auto-notified" ||
     precedence === "auto_reply" ||
     AUTO_REPLY_HEADER_NAMES.some((name) => headers.has(name)) ||
-    subjectLooksLikeAutoReply(subject)
+    (sentByMachine && subjectLooksLikeAutoReply(subject))
   ) {
     return "auto_reply";
   }

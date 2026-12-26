@@ -4,7 +4,9 @@ import test from "node:test";
 import { EmailError } from "../src/lib/email-core.ts";
 import {
   inboundRecipientDomains,
+  inboundSinkholeReasonFromFields,
   inboundSinkholeReasonFromPayload,
+  inboundSinkholeReasonFromRaw,
   parseInboundEmailInput,
   parseInboundMime,
 } from "../src/lib/inbound-core.ts";
@@ -359,4 +361,56 @@ test("inbound MIME caps excessive recipient lists and rejects non-plain JSON obj
   // Repeated raw headers parse cleanly in linear time without scanning past the header cap.
   const repeatedHeaders = `${Array.from({ length: 1000 }, (_, i) => `X-Note: v${i}`).join("\r\n")}\r\nAuto-Submitted: auto-replied\r\n\r\n${"b".repeat(50_000)}`;
   assert.equal(inboundSinkholeReasonFromPayload(repeatedHeaders), "auto_reply");
+});
+
+test("bounces and auto-replies are known by their headers, with the subject as support", () => {
+  const reason = (headers) =>
+    inboundSinkholeReasonFromRaw(
+      `${Object.entries({ From: "Ann <ann@example.net>", ...headers })
+        .map(([name, value]) => `${name}: ${value}`)
+        .join("\r\n")}\r\n\r\nHi`,
+    );
+  const report = 'multipart/report; report-type=delivery-status; boundary="x"';
+  for (const [headers, expected] of [
+    [{ From: "MAILER-DAEMON@mx.example", Subject: "Undelivered Mail Returned to Sender" }, "bounce"],
+    [{ "Content-Type": report, Subject: "Undeliverable: Your order" }, "bounce"],
+    [{ Subject: "Mail delivery failed", "X-Failed-Recipients": "a@example.net" }, "bounce"],
+    [{ "Return-Path": "<>", Subject: "failure notice" }, "bounce"],
+    [{ "Return-Path": "<>", Subject: "Undeliverable: Your order" }, "bounce"],
+    [{ "Auto-Submitted": "auto-replied", Subject: "Re: Your order" }, "auto_reply"],
+    [{ Precedence: "bulk", Subject: "Out of office: back Monday" }, "auto_reply"],
+    [{ Subject: "Automatic reply: Your order", "X-Auto-Response-Suppress": "All" }, "auto_reply"],
+    [{ Subject: "Undeliverable: Your order" }, null],
+    [{ Subject: "Out of office: back Monday" }, null],
+    [{ Precedence: "bulk", Subject: "Vacation rental newsletter" }, null],
+    [{ "Return-Path": "<ann@example.net>", Subject: "failure notice" }, null],
+  ]) {
+    assert.equal(reason(headers), expected, JSON.stringify(headers));
+  }
+});
+
+test("without headers only the exact wording of mail systems counts", () => {
+  const reason = (subject) => inboundSinkholeReasonFromFields({ from: "ann@example.net", subject });
+  for (const subject of [
+    "Undeliverable: Invoice",
+    "Undelivered Mail Returned to Sender",
+    "Delivery Status Notification (Failure)",
+    "Mail delivery failed: returning message to sender",
+    "Returned mail: see transcript for details",
+    "failure notice",
+  ]) {
+    assert.equal(reason(subject), "bounce", subject);
+  }
+  for (const subject of ["Automatic reply: Hi", "Auto-Reply: Hi", "Out of Office: next week", "Vacation reply"]) {
+    assert.equal(reason(subject), "auto_reply", subject);
+  }
+  for (const subject of [
+    "My parcel was returned to sender",
+    "Re: Delivery failure on order 1043",
+    "Vacation rental enquiry",
+    "Failure notice from the council",
+    "Undeliverable address on my invoice",
+  ]) {
+    assert.equal(reason(subject), null, subject);
+  }
 });

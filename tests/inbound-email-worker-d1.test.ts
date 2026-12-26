@@ -441,6 +441,28 @@ test("ordinary mail that breaks the rules for sending is stored, not bounced", a
   expect(await local.db.select().from(receivedEmailAttachments)).toHaveLength(1);
 });
 
+test("a subject alone never discards mail that a person wrote", async () => {
+  const orgId = await seedOrg(local.db);
+  const domain = `${orgId}.example.net`;
+  await seedVerifiedDomain(local.db, orgId, domain);
+  const people = [
+    "My parcel was returned to sender",
+    "Re: Delivery failure on order 1043",
+    "Vacation rental enquiry",
+    "Undeliverable address on my invoice",
+    "OOO and need an extension",
+    "Failure notice from the council",
+    "Question about returned mail charges",
+    "Out of office next week, can someone else help?",
+  ];
+  for (const subject of people) {
+    const raw = mime(`help@${domain}`).replace("Subject: Hello", `Subject: ${subject}`);
+    await handleInboundEmail(fakeMessage(raw, `help@${domain}`).message);
+  }
+  const stored = await local.db.select().from(receivedEmails);
+  expect(stored.map(({ subject }) => subject).sort()).toEqual(people.toSorted());
+});
+
 test("the API and webhook give the bare address of any stored mailbox", () => {
   for (const [stored, address] of [
     ["ann@example.org", "ann@example.org"],
