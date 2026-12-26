@@ -7,12 +7,12 @@ Self-hosted transactional email. A cheaper Resend you run on your own box.
 ## Product tour
 
 PaperBoy uses a postal-stationery interface across the whole console, from live
-delivery reporting to provider operations. These screenshots were captured
-from the running homelab deployment using synthetic demonstration data. Account
-identity is redacted; no real recipients or credentials are shown.
+delivery reporting to provider operations. The people, mail, and credentials
+shown are made up: `scripts/capture-screenshots.mjs` takes these pictures from a
+local build.
 
 <p align="center">
-  <img src="docs/screenshots/overview-desktop.png" alt="PaperBoy overview with delivery metrics, activity chart, recent email, and sending-domain status" width="100%">
+  <img src="docs/screenshots/overview-desktop.png" alt="PaperBoy overview with delivery metrics, an activity chart, and recent email" width="100%">
 </p>
 
 | Compose and delivery | Templates and audiences |
@@ -26,14 +26,14 @@ identity is redacted; no real recipients or credentials are shown.
 
 | Frozen broadcast preview | Suppression operations |
 | --- | --- |
-| <img src="docs/screenshots/broadcast-preview-desktop.png" alt="PaperBoy scheduled broadcast HTML preview rendered from the frozen template snapshot" width="100%"> | <img src="docs/screenshots/suppressions-desktop.png" alt="PaperBoy suppression list creation, CSV import, search, and reason filtering" width="100%"> |
+| <img src="docs/screenshots/broadcast-preview-desktop.png" alt="PaperBoy scheduled broadcast workspace with its envelope, HTML source, and preview" width="100%"> | <img src="docs/screenshots/suppressions-desktop.png" alt="PaperBoy suppression list creation, CSV import, search, and reason filtering" width="100%"> |
 
 | API access | Provider operations |
 | --- | --- |
-| <img src="docs/screenshots/api-keys-desktop.png" alt="PaperBoy API key management with masked credential identifiers" width="100%"> | <img src="docs/screenshots/organization-desktop.png" alt="PaperBoy organization, send-rate limit, and outbound-provider operations" width="100%"> |
+| <img src="docs/screenshots/api-keys-desktop.png" alt="PaperBoy API key management with masked credentials, expiry, and an audit log" width="100%"> | <img src="docs/screenshots/organization-desktop.png" alt="PaperBoy organization, send-rate limit, and outbound-provider operations" width="100%"> |
 
 <p align="center">
-  <img src="docs/screenshots/settings-desktop.png" alt="PaperBoy account security, password change, MFA, passkeys, and fixed Australia Sydney timezone settings" width="100%">
+  <img src="docs/screenshots/settings-desktop.png" alt="PaperBoy timezone and account security settings" width="100%">
 </p>
 
 | Mobile overview | Mobile navigation |
