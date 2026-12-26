@@ -52,7 +52,7 @@ A capped single HTTP send returns status 429 and a delta-seconds `Retry-After` h
 
 The body and header use the same delay to the next UTC-minute boundary. MCP single-send errors report the same environment, limit, and retry delay. Batch items retain their input order: accepted neighbors remain queued, capped items contain `rate_limit_exceeded`, and the response carries `Retry-After`. Mixed results use 207; if every item is capped the response is 429.
 
-Broadcast recipients consume ordinary queue slots. When one reaches the cap, PaperBoy restores that recipient to pending and pauses the broadcast. Resume after the current window resets; the recipient is not counted as failed or lost.
+Broadcast recipients consume ordinary queue slots. When one reaches the cap, PaperBoy restores that recipient to pending and holds the broadcast, which carries on by itself when the current window resets; the recipient is not counted as failed or lost.
 
 ## SMTP and Cloudflare Email Sending
 

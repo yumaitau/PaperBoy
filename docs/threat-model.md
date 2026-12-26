@@ -9,7 +9,7 @@ This model covers the maintained repository implementation. It focuses on API ke
 Security invariants:
 
 - Tenant and `live`/`test` environment come from the authenticated session or API-key principal, never a caller-supplied organization ID. REST and MCP enforce the same boundary.
-- A live message requires a verified organization-owned domain and active DKIM state. A test key cannot select a live provider.
+- A live message requires a sender domain that PaperBoy verified for the organization, with active DKIM state, or that the organization's own provider account or the operator's Cloudflare settings report as verified. A test key cannot select a live provider.
 - Stored instants and REST/MCP timestamps are UTC. Calendar boundaries and console presentation default to `Australia/Sydney` and honor each user's persisted validated IANA timezone preference, while authorization, rate-limit, idempotency, and scheduling enforcement always use explicit UTC instants so process-local time cannot silently change behavior.
 - Raw API keys and webhook secrets are returned only at creation. API-key hashes and context-bound encrypted DKIM/webhook material are stored instead of plaintext secrets.
 - Cloudflare structured messages omit PaperBoy-owned `Date`, DKIM, and ARC headers. Cloudflare remains the signing authority. Self-hosted SMTP signs only in the self-hosted path.

@@ -233,9 +233,9 @@ paths:
       summary: Queue one email
       description: >-
         Validates and stores one provider-neutral message. Test keys always use
-        the isolated test sink. Live keys require a verified organization domain,
-        active DKIM state, and configured credentials for the resolved organization
-        default or domain override. Provider choice is snapshotted on the queued
+        the isolated test sink. Live keys require a sender domain verified by
+        PaperBoy or by the provider, and configured credentials for the resolved
+        organization default or domain override. Provider choice is snapshotted on the queued
         message. Cloudflare Email Service remains responsible for provider-owned
         DKIM and ARC signatures. Idempotency may be supplied in the header or JSON
         body and is active for 24 hours per API key. A future scheduled_at

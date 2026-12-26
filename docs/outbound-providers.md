@@ -4,7 +4,7 @@ PaperBoy keeps the public `POST /api/v1/emails` payload Resend-shaped while maki
 
 ## Routing and queue snapshots
 
-Each organisation has one default live provider. A sending domain may inherit it or override it. PaperBoy resolves the effective provider only after validating the live key, tenant-owned verified domain, active DKIM state, suppressions, and provider readiness. The resolved provider is stored on the message in the same queue transaction.
+Each organisation has one default live provider. A sending domain may inherit it or override it. PaperBoy resolves the effective provider only after validating the live key, a sender domain verified by PaperBoy or by the provider, suppressions, and provider readiness. The resolved provider is stored on the message in the same queue transaction.
 
 Changing a default or domain override affects future messages only. Existing queued messages retain their provider, PaperBoy message ID, event names, retry state, and webhook contract. PaperBoy never silently falls back to SMTP when another provider is unavailable.
 
