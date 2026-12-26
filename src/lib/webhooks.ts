@@ -1,4 +1,19 @@
-import { and, asc, desc, eq, exists, inArray, ne, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  exists,
+  gte,
+  inArray,
+  isNotNull,
+  max,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { db } from "@/db";
 import {
   events,
@@ -234,6 +249,8 @@ export type WebhookEventRecord = {
   id: string;
   lastAttemptAt: Date | null;
   lastErrorCode: string | null;
+  /** When a queued event is next tried. */
+  nextAttemptAt: Date;
   responseStatus: number | null;
   status: string;
   updatedAt: Date;
@@ -551,6 +568,7 @@ const deliverySelection = {
   id: webhookDeliveries.id,
   lastAttemptAt: webhookDeliveries.lastAttemptAt,
   lastErrorCode: webhookDeliveries.lastErrorCode,
+  nextAttemptAt: webhookDeliveries.nextAttemptAt,
   responseStatus: webhookDeliveries.responseStatus,
   status: webhookDeliveries.status,
   updatedAt: webhookDeliveries.updatedAt,
@@ -567,6 +585,8 @@ type DeliveryRow = {
   id: string;
   lastAttemptAt: Date | null;
   lastErrorCode: string | null;
+  /** When a queued event is next tried. */
+  nextAttemptAt: Date;
   responseStatus: number | null;
   status: string;
   updatedAt: Date;
@@ -590,12 +610,60 @@ function endpointByIdQuery(orgId: string, webhookId: string) {
     .limit(1);
 }
 
+const isRetrying = and(
+  inArray(webhookDeliveries.status, ["queued", "sending"]),
+  isNotNull(webhookDeliveries.failureReason),
+);
+const isRefused = or(eq(webhookDeliveries.status, "failed"), isRetrying);
+
+export type WebhookHealth = {
+  accepted: number;
+  failed: number;
+  lastAcceptedAt: Date | null;
+  retrying: number;
+};
+
+/** How events from the last 24 hours fared, by endpoint. Quiet endpoints are absent. */
+export async function getWebhookHealth(input: {
+  actorUserId: string | null;
+  now?: Date;
+  orgId: string;
+}): Promise<Map<string, WebhookHealth>> {
+  if (!input.actorUserId) {
+    throw new WebhookError("MEMBERSHIP_REQUIRED");
+  }
+  const since = new Date((input.now ?? new Date()).getTime() - 24 * 60 * 60 * 1000);
+  const [[membership], rows] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    db
+      .select({
+        accepted: count(webhookDeliveries.deliveredAt),
+        endpointId: webhookDeliveries.endpointId,
+        failed: count(webhookDeliveries.failedAt),
+        lastAcceptedAt: max(webhookDeliveries.deliveredAt),
+        retrying: sql<number>`count(case when ${isRetrying} then 1 end)`,
+      })
+      .from(webhookDeliveries)
+      .where(
+        and(
+          eq(webhookDeliveries.orgId, input.orgId),
+          gte(webhookDeliveries.createdAt, since),
+        ),
+      )
+      .groupBy(webhookDeliveries.endpointId),
+  ]);
+  assertWebhookPermission(membership, "webhooks.read");
+  return new Map(rows.map(({ endpointId, ...health }) => [endpointId, health]));
+}
+
 export async function listWebhookEvents(input: {
   actorUserId: string | null;
   /** The ID of the last event already received from this list. */
   after?: string;
   limit?: number;
   orgId: string;
+  /** Only events that failed, or were refused and are being retried. */
+  refusedOnly?: boolean;
   status?: string;
   webhookId: string;
 }): Promise<WebhookEventRecord[]> {
@@ -645,7 +713,12 @@ export async function listWebhookEvents(input: {
       .from(webhookDeliveries)
       .leftJoin(events, eq(events.id, webhookDeliveries.eventId))
       .where(
-        and(inScope, status ? eq(webhookDeliveries.status, status) : undefined, start),
+        and(
+          inScope,
+          status ? eq(webhookDeliveries.status, status) : undefined,
+          input.refusedOnly ? isRefused : undefined,
+          start,
+        ),
       )
       .orderBy(desc(webhookDeliveries.createdAt), desc(webhookDeliveries.id))
       .limit(limit),
@@ -667,6 +740,7 @@ export async function listWebhookEvents(input: {
         id: row.id,
         lastAttemptAt: row.lastAttemptAt,
         lastErrorCode: row.lastErrorCode,
+        nextAttemptAt: row.nextAttemptAt,
         responseStatus: row.responseStatus,
         status: row.status,
         updatedAt: row.updatedAt,
@@ -742,6 +816,7 @@ export async function getWebhookEvent(input: {
       id: row.id,
       lastAttemptAt: row.lastAttemptAt,
       lastErrorCode: row.lastErrorCode,
+      nextAttemptAt: row.nextAttemptAt,
       responseStatus: row.responseStatus,
       status: row.status,
       updatedAt: row.updatedAt,
@@ -909,6 +984,7 @@ export async function replayWebhookEvent(input: {
       id: requeued.id,
       lastAttemptAt: requeued.lastAttemptAt,
       lastErrorCode: requeued.lastErrorCode,
+      nextAttemptAt: requeued.nextAttemptAt,
       responseStatus: requeued.responseStatus,
       status: requeued.status,
       updatedAt: requeued.updatedAt,

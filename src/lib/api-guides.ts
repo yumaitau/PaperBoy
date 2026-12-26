@@ -210,7 +210,7 @@ export const API_GUIDES: ApiGuide[] = [
     title: "Suppressions and receiving",
   },
   {
-    body: "Webhooks sign every delivery with HMAC headers; verify before acting. Multiple endpoints can exist per organization, each with an enabled flag. Deliveries expose attempt counts and error codes, and replay requeues one delivery unless its endpoint is disabled.",
+    body: "Webhooks sign every delivery; verify the signature before acting. Join the webhook-id header, the webhook-timestamp header, and the raw request body with full stops, compute HMAC-SHA256 over that text with the Base64-decoded part of the signing secret after whsec_ as the key, and compare its Base64 form, in constant time, with the part of the webhook-signature header after \"v1,\". Refuse timestamps more than five minutes old. The same webhook-id again is a retry of the same event. Answer with any 2xx status to accept it. Multiple endpoints can exist per organization, each with an enabled flag. Deliveries expose attempt counts and error codes, and replay requeues one delivery unless its endpoint is disabled.",
     examples: [
       {
         body: JSON.stringify({ url: "https://example.com/hooks/paperboy" }),

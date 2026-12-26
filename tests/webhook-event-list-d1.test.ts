@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import type { LocalDatabase } from "../src/db/local";
-import { webhookEndpoints } from "../src/db/schema";
-import { listWebhookEvents } from "../src/lib/webhooks";
+import { webhookDeliveries, webhookEndpoints } from "../src/db/schema";
+import { getWebhookHealth, listWebhookEvents } from "../src/lib/webhooks";
 import { installD1TestDatabase, seedOrgUsers } from "./d1-test-helpers";
 
 const orgId = crypto.randomUUID();
@@ -84,4 +85,34 @@ test("a filter that cannot match is refused", async () => {
     list({ actorUserId: outsiderId, after: newest, orgId: otherOrgId }),
   ).rejects.toMatchObject({ code: "WEBHOOK_NOT_FOUND" });
   await expect(list({ actorUserId: outsiderId, after: newest })).rejects.toThrow();
+});
+
+test("an event being retried counts as a problem before it has failed for good", async () => {
+  // The newest event was accepted; make it one that the endpoint has just refused.
+  const [newest] = await list({ limit: 1 });
+  const nextAttemptAt = new Date(2_000_000);
+  await local.db
+    .update(webhookDeliveries)
+    .set({ deliveredAt: null, failureReason: "Webhook endpoint returned 503.", nextAttemptAt, status: "queued" })
+    .where(eq(webhookDeliveries.id, newest!.id));
+
+  const refused = await list({ refusedOnly: true });
+  expect(refused[0]).toMatchObject({ id: newest!.id, nextAttemptAt, status: "queued" });
+  expect(refused.slice(1).every((event) => event.status === "failed")).toBe(true);
+
+  // Events happened at 0 to 87 seconds; the window reaches back to second 80.
+  const now = new Date(80_000 + 24 * 60 * 60 * 1000);
+  const health = await getWebhookHealth({ actorUserId, now, orgId });
+  const recent = (await list()).filter((event) => event.createdAt.getTime() >= 80_000);
+  expect(health.get(webhookId)).toEqual({
+    accepted: recent.filter((event) => event.status === "delivered").length,
+    failed: recent.filter((event) => event.status === "failed").length,
+    lastAcceptedAt: new Date(1),
+    retrying: 1,
+  });
+  expect(health.has(otherWebhookId)).toBe(false);
+  expect(await getWebhookHealth({ actorUserId: outsiderId, orgId: otherOrgId })).toEqual(new Map());
+  await expect(getWebhookHealth({ actorUserId: outsiderId, orgId })).rejects.toMatchObject({
+    code: "MEMBERSHIP_REQUIRED",
+  });
 });

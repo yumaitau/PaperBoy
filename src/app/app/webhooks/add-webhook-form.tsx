@@ -12,12 +12,12 @@ export function AddWebhookForm() {
 
   return (
     <>
-      <form action={formAction} className="contact-search-form">
+      <form action={formAction} className="contact-search-form webhook-add-form">
         <div className="field">
           <label htmlFor="webhook-url">Endpoint address</label>
           <input
             autoComplete="off"
-            defaultValue={state.url}
+            defaultValue={state.error ? state.url : ""}
             id="webhook-url"
             maxLength={2048}
             name="url"
@@ -37,6 +37,7 @@ export function AddWebhookForm() {
       ) : null}
       {state.signingSecret ? (
         <SecretReveal
+          belongsTo={state.url}
           key={state.signingSecret}
           name="signing secret"
           secret={state.signingSecret}

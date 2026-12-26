@@ -3,7 +3,15 @@
 import { useEffect, useRef, useState } from "react";
 
 /** A secret shown once, straight after it is made, with a way to copy it. */
-export function SecretReveal({ name, secret }: { name: string; secret: string }) {
+export function SecretReveal({
+  belongsTo,
+  name,
+  secret,
+}: {
+  belongsTo?: string;
+  name: string;
+  secret: string;
+}) {
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
   const mountedRef = useRef(true);
 
@@ -28,7 +36,9 @@ export function SecretReveal({ name, secret }: { name: string; secret: string })
   return (
     <div className="key-secret" role="status">
       <p className="key-secret-title">Copy this {name} now</p>
-      <p>PaperBoy will not show it again.</p>
+      <p>
+        {belongsTo ? `It belongs to ${belongsTo}. ` : null}PaperBoy will not show it again.
+      </p>
       <code>{secret}</code>
       <div className="key-secret-actions">
         <button className="btn" onClick={copy} type="button">

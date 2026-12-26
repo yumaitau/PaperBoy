@@ -184,7 +184,7 @@ try {
     .run();
   await page.goto(`${baseURL}/app/webhooks`);
   assert.equal(await page.getByText(/whsec_/).count(), 0, "A signing secret is shown only once");
-  await page.getByRole("link", { name: "Show failed only" }).click();
+  await page.getByRole("link", { name: "Show problems only" }).click();
   await page.getByText("Webhook endpoint returned 404.").waitFor();
   await page.getByRole("button", { name: "Send again" }).click();
   await page.getByText("The event is on its way again.").waitFor();

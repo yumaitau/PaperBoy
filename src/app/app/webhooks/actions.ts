@@ -15,7 +15,7 @@ import {
 export type AddWebhookState = {
   error: string | null;
   signingSecret: string | null;
-  /** The refused address, which the form would otherwise clear. */
+  /** The address asked for. A refused one goes back in the form. */
   url: string;
 };
 
@@ -57,13 +57,13 @@ export async function addWebhookAction(
   const { organization, session } = await requireOrganization();
   const url = formString(formData, "url");
   try {
-    const { signingSecret } = await createWebhook({
+    const { endpoint, signingSecret } = await createWebhook({
       actorUserId: session.user.id,
       orgId: organization.id,
       payload: { url },
     });
     revalidatePath("/app/webhooks");
-    return { error: null, signingSecret, url: "" };
+    return { error: null, signingSecret, url: endpoint.url };
   } catch (error) {
     return { error: webhookErrorMessage(error), signingSecret: null, url };
   }
@@ -82,7 +82,7 @@ async function change(
   const { organization, session } = await requireOrganization();
   const webhookId = formString(formData, "webhookId");
   const query = new URLSearchParams(saved === "deleted" ? {} : { webhook: webhookId });
-  if (formString(formData, "status") === "failed") query.set("status", "failed");
+  if (formString(formData, "show") === "problems") query.set("show", "problems");
   try {
     await apply({ actorUserId: session.user.id, orgId: organization.id, webhookId });
     query.set("saved", saved);

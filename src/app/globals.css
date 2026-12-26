@@ -2319,7 +2319,35 @@ body:has(.broadcast-workspace) {
 }
 
 .webhook-card h2 {
+  border-bottom: 0;
   overflow-wrap: anywhere;
+  padding-bottom: 0;
+}
+
+.webhook-card .broadcast-actions {
+  flex-direction: row;
+}
+
+.broadcast-heading .webhook-trouble {
+  color: var(--error);
+}
+
+.webhook-add-form {
+  align-items: stretch;
+  margin-bottom: 0;
+}
+
+.webhook-add-form .btn {
+  align-self: end;
+  min-height: 43px;
+}
+
+.webhook-replay {
+  margin-top: 8px;
+}
+
+.table.webhook-events-table td:first-child {
+  width: 26%;
 }
 
 .webhook-events {
@@ -2332,10 +2360,6 @@ body:has(.broadcast-workspace) {
   color: var(--ink);
   font-size: 16px;
   margin: 0;
-}
-
-.webhook-events-table {
-  min-width: 640px;
 }
 
 .received-summary {
