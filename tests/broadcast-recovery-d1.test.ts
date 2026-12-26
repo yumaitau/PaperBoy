@@ -8,6 +8,7 @@ import {
   emailSuppressions,
   messages,
 } from "../src/db/schema";
+import { createAudience, createContact } from "../src/lib/audiences";
 import {
   cancelBroadcast,
   createBroadcast,
@@ -15,6 +16,7 @@ import {
   listBroadcasts,
   processBroadcastJob,
   resumeBroadcast,
+  updateScheduledBroadcast,
   type BroadcastQueue,
 } from "../src/lib/broadcasts";
 import { DomainError } from "../src/lib/domain-core";
@@ -461,6 +463,47 @@ test("narrowing an API key's scopes to remove broadcasts.create pauses an in-fli
 
   await f.process({ now: () => start });
   await f.assertComplete();
+});
+
+test("a broadcast that has reached anyone cannot be edited, or they would get it twice", async () => {
+  const f = await fixture(true);
+  await local.db
+    .insert(broadcastRecipients)
+    .values({ broadcastId: f.broadcastId, email: "second@example.net", position: 1 });
+  const { actorUserId } = f.principal;
+  const audience = await createAudience({ actorUserId, orgId: f.orgId, payload: { name: "Readers" } });
+  for (const email of ["reader@example.net", "second@example.net"]) {
+    await createContact({ actorUserId, audienceId: audience.id, orgId: f.orgId, payload: { email } });
+  }
+  const edit = () =>
+    updateScheduledBroadcast(
+      {
+        actorUserId,
+        broadcastId: f.broadcastId,
+        orgId: f.orgId,
+        payload: { audience_id: audience.id, subject: "Without the typo" },
+      },
+      { now: () => start, unsubscribeUrl: () => "https://paperboy.example/unsubscribe?token=t" },
+    );
+
+  // Between two windows of the rate limit a broadcast is "scheduled" again.
+  await f.process({
+    now: () => start,
+    queue: async (input) => {
+      if ((await f.queued()).length > 0) throw new RateLimitError("test", 1, 30);
+      return f.queueEmail(input);
+    },
+  });
+  expect(await f.status()).toBe("scheduled");
+  expect(await f.queued()).toHaveLength(1);
+  await expect(edit()).rejects.toMatchObject({ code: "INVALID_TRANSITION" });
+
+  await f.process({ now: () => new Date(start.getTime() + 60_000) });
+  expect(await f.status()).toBe("completed");
+  expect((await f.queued()).map((message) => message.to[0]).sort()).toEqual([
+    "reader@example.net",
+    "second@example.net",
+  ]);
 });
 
 test("a refused sender domain pauses the broadcast instead of failing everyone left", async () => {

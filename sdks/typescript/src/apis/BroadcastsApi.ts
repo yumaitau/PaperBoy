@@ -678,7 +678,7 @@ export class BroadcastsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Only a still-scheduled broadcast can change audience, template, subject, HTML, sender, or schedule. Changing audience or template replaces the frozen snapshot.
+     * Only a still-scheduled broadcast can change audience, template, subject, HTML, sender, or schedule, and only until it reaches its first recipient; after that it answers 409, even while it waits for a rate limit. Changing audience or template replaces the frozen snapshot.
      * Update a scheduled broadcast
      */
     async updateBroadcastRaw(requestParameters: UpdateBroadcastRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<BroadcastEnvelope>> {
@@ -689,7 +689,7 @@ export class BroadcastsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Only a still-scheduled broadcast can change audience, template, subject, HTML, sender, or schedule. Changing audience or template replaces the frozen snapshot.
+     * Only a still-scheduled broadcast can change audience, template, subject, HTML, sender, or schedule, and only until it reaches its first recipient; after that it answers 409, even while it waits for a rate limit. Changing audience or template replaces the frozen snapshot.
      * Update a scheduled broadcast
      */
     async updateBroadcast(requestParameters: UpdateBroadcastRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<BroadcastEnvelope> {

@@ -39,6 +39,7 @@ import {
   type OrgPermission,
 } from "@/lib/authorization";
 import {
+  BROADCAST_RECIPIENT_STATUSES,
   BroadcastError,
   parseCreateBroadcastInput,
   parseStrictRfc3339,
@@ -1077,6 +1078,16 @@ export async function createBroadcast(
   });
 }
 
+/**
+ * True until a broadcast has dealt with its first recipient. While it waits for
+ * a rate limit it is "scheduled" again, but some people already have it.
+ */
+const nobodyReached = (broadcastId: string) =>
+  sql`not exists (select 1 from ${broadcastRecipients} where ${eq(broadcastRecipients.broadcastId, broadcastId)} and ${inArray(
+    broadcastRecipients.status,
+    BROADCAST_RECIPIENT_STATUSES.filter((status) => status !== "pending"),
+  )})`;
+
 export async function updateScheduledBroadcast(
   input: {
     actorUserId: string | null;
@@ -1219,6 +1230,7 @@ export async function updateScheduledBroadcast(
             eq(broadcasts.orgId, input.orgId),
             eq(broadcasts.status, "scheduled"),
             eq(broadcasts.updatedAt, current.updatedAt),
+            nobodyReached(input.broadcastId),
             actorCanControl,
           ),
         )

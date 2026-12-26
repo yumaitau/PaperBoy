@@ -46,7 +46,8 @@ export default async function BroadcastPreviewPage({
     throw error;
   }
   const canControl = can(organization.role, "broadcasts.control");
-  const canEdit = canControl && broadcast.status === "scheduled";
+  const { pending, total } = broadcast.progress;
+  const canEdit = canControl && broadcast.status === "scheduled" && pending === total;
   const canSend = can(organization.role, "messages.send");
   const audiences = canEdit
     ? await listAudiences({

@@ -3935,8 +3935,9 @@ paths:
       summary: Update a scheduled broadcast
       description: >-
         Only a still-scheduled broadcast can change audience, template, subject,
-        HTML, sender, or schedule. Changing audience or template replaces the
-        frozen snapshot.
+        HTML, sender, or schedule, and only until it reaches its first
+        recipient; after that it answers 409, even while it waits for a rate
+        limit. Changing audience or template replaces the frozen snapshot.
       requestBody:
         required: true
         content:
