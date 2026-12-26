@@ -8,6 +8,7 @@ import {
   updateTopLevelContact,
 } from "../src/lib/segments";
 import { deleteExpiredRequestLogs } from "../src/lib/request-logs";
+import { deleteExpiredWebhookRecords } from "../src/lib/retention";
 import { listSuppressions } from "../src/lib/suppressions";
 import { seedMember, seedOrg } from "./helpers/d1-seed";
 
@@ -93,4 +94,16 @@ test("expiring request logs finds old rows by index", async () => {
     "SEARCH log USING INDEX request_logs_org_id_created_at_idx (org_id=? AND created_at<?)",
   );
   expect(plan).not.toContain("SCAN log");
+});
+
+test("expiring webhook records finds old rows by index", async () => {
+  const [plan] = await plansFor("webhook_deliveries", () =>
+    deleteExpiredWebhookRecords({
+      environment: { PAPERBOY_WEBHOOK_LOG_RETENTION_DAYS: "30" },
+    }),
+  );
+  expect(plan).toMatch(
+    /USING (COVERING )?INDEX webhook_deliveries_status_next_attempt_at_created_at_idx \(status=\? AND next_attempt_at<\?\)/,
+  );
+  expect(plan).not.toContain("SCAN webhook_deliveries");
 });

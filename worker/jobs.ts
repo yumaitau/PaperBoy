@@ -16,7 +16,7 @@ import { postgresAwsSesQuotaGuard } from "@/lib/postgres-aws-ses-quota-guard";
 import { postgresWebhookStore as webhookStore } from "@/lib/postgres-webhook-store";
 import { postgresWorkerStore as workerStore } from "@/lib/postgres-worker-store";
 import { deleteExpiredRequestLogs } from "@/lib/request-logs";
-import { clearExpiredEmailContent } from "@/lib/retention";
+import { clearExpiredEmailContent, deleteExpiredWebhookRecords } from "@/lib/retention";
 import { configuredWebhookEncryptionKey } from "@/lib/webhook-core";
 import { processNextWebhook } from "@/lib/webhook-worker-core";
 import { processNextMessage } from "@/lib/worker-core";
@@ -126,6 +126,9 @@ export async function reconcile(): Promise<void> {
     });
     await clearExpiredEmailContent().catch(() => {
       console.error("PaperBoy could not remove expired email content.");
+    });
+    await deleteExpiredWebhookRecords().catch(() => {
+      console.error("PaperBoy could not delete expired webhook records.");
     });
     await warnWhenNearlyFull().catch(() => undefined);
   } finally {
