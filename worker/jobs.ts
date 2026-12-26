@@ -1,5 +1,7 @@
 import { deleteExpiredAuthRateLimits } from "@/lib/auth-rate-limits";
 import { processBroadcastJob } from "@/lib/broadcasts";
+import { isCloudflareEmailEvent } from "@/lib/cloudflare-email-event-core";
+import { ingestCloudflareEmailEvent } from "@/lib/cloudflare-email-events";
 import {
   enqueuePendingMessage,
   enqueuePendingWebhook,
@@ -28,10 +30,17 @@ function workerId(kind: string): string {
   return `cf-${kind}-${crypto.randomUUID()}`.slice(0, 128);
 }
 
-/** Run one queue job. Throwing makes the consumer retry it with backoff. */
+/**
+ * Run one queue message: a job of ours, or an event from a Cloudflare Email
+ * Service subscription. Throwing makes the consumer retry it with backoff.
+ */
 export async function runJob(job: JobMessage): Promise<void> {
   if (!job || typeof job !== "object") return;
   try {
+    if (isCloudflareEmailEvent(job)) {
+      await ingestCloudflareEmailEvent(job);
+      return;
+    }
     switch (job.kind) {
       case "message": {
         if (!isUuid(job.messageId)) return;

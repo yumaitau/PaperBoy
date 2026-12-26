@@ -1168,6 +1168,10 @@ export const messages = sqliteTable(
       table.id,
     ),
     index("messages_domain_id_idx").on(table.domainId),
+    // Finds the message that a provider's bounce or complaint is about.
+    index("messages_provider_message_id_idx")
+      .on(table.providerMessageId)
+      .where(sql`${table.providerMessageId} is not null`),
     index("messages_created_at_idx").on(table.createdAt),
     index("messages_status_created_at_idx").on(table.status, table.createdAt),
     index("messages_status_next_attempt_at_created_at_idx").on(

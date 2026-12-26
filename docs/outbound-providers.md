@@ -51,6 +51,20 @@ The per-organisation form is:
 PAPERBOY_CLOUDFLARE_EMAIL_SMTP_URL_<NORMALIZED_ORGANIZATION_UUID>
 ```
 
+### Bounces and complaints
+
+Cloudflare reports what happens after it accepts a message through a [Queues event subscription](https://developers.cloudflare.com/queues/event-subscriptions/). The Worker already consumes `paperboy-jobs` and understands these events, but nothing arrives until you subscribe each sending domain:
+
+```sh
+wrangler queues subscription create paperboy-jobs \
+  --source email.sending --zone-id <zone-id> --domain mail.example.com \
+  --events message.bounced,message.complained,message.deferred,message.failed,message.rejected
+```
+
+Without it, mail that bounces after acceptance stays `delivered`, no webhook reports it, and the address is not suppressed. With it, PaperBoy records a `bounced`, `complained`, or `deferred` event, sends it to your webhooks, and suppresses the address after a hard bounce or a complaint. `message.failed` and `message.rejected` become `bounced` with an undetermined type, as the message did not arrive. PaperBoy records `delivered` itself, so `message.delivered` is ignored and not worth subscribing to.
+
+Events are matched by the ID that Cloudflare returned for the message, and repeated or unrelated ones are ignored. Cloudflare does not document that the two IDs are the same, so send to an address that bounces after subscribing, and check that the message shows it.
+
 Two limits of the binding differ from the other providers. It takes a single Reply-To address, so only the first `reply_to` is used. It also refuses a whole message over one [custom header it does not allow](https://developers.cloudflare.com/email-service/reference/headers/): names that begin with `X-` and a fixed list of others are accepted. Such a message ends as `failed` with `cloudflare_e_header_not_allowed`.
 
 For compatibility, an `SMTP_URL` whose exact host is `smtp.mx.cloudflare.net` also satisfies Cloudflare readiness. Explicit Cloudflare selection enforces the literal `api_token` username, implicit TLS, port 465, and the provider host. PaperBoy does not apply its self-hosted bounce address to that route. Cloudflare remains the final DKIM, ARC, return-path, and provider-suppression authority.

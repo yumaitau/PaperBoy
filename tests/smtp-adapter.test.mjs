@@ -156,37 +156,39 @@ test("Cloudflare Email maps structured lifecycle events without leaking message 
     ),
   );
   const receivedAt = new Date("2026-08-24T01:02:03.000Z");
-  const events = await adapter.mapEvent({ payload: providerEvent, receivedAt });
+  const bounce = {
+    ...providerEvent,
+    payload: {
+      ...providerEvent.payload,
+      bounce: { classification: "permanent_failure", reason: "550 private reply", type: "hard" },
+      delivery: { smtpEnhancedStatusCode: "5.1.1", smtpResponse: "550 private reply" },
+    },
+    type: "cf.email.sending.message.bounced",
+  };
+  const events = await adapter.mapEvent({ payload: bounce, receivedAt });
 
   assert.deepEqual(events, [
     {
       data: {
+        bounce_subtype: "permanent_failure",
+        bounce_type: "Permanent",
         provider: "cloudflare-email",
-        provider_event: "cf.email.sending.message.delivered",
+        provider_event: "cf.email.sending.message.bounced",
+        status: "5.1.1",
       },
-      messageId: "cloudflare-message-1",
-      occurredAt: receivedAt,
-      type: "delivered",
+      messageId: null,
+      occurredAt: new Date(providerEvent.metadata.eventTimestamp),
+      providerEventId: providerEvent.payload.eventId,
+      providerMessageId: "cloudflare-message-1",
+      suppressions: [{ email: "reader@example.net", reason: "bounced" }],
+      type: "bounced",
     },
   ]);
-  assert.equal(JSON.stringify(events).includes("reader@example.net"), false);
-  assert.equal(JSON.stringify(events).includes("Private subject"), false);
-  assert.deepEqual(
-    await adapter.mapEvent({
-      payload: { ...providerEvent, type: "toString" },
-      receivedAt,
-    }),
-    [],
-  );
-  for (const [providerType, expectedType] of [
-    ["cf.email.sending.message.bounced", "bounced"],
-    ["cf.email.sending.message.complained", "complained"],
-  ]) {
-    const [mapped] = await adapter.mapEvent({
-      payload: { ...providerEvent, type: providerType },
-      receivedAt,
-    });
-    assert.equal(mapped.type, expectedType);
+  const { data } = events[0];
+  assert.doesNotMatch(JSON.stringify(data), /reader@example\.net|Private subject|private reply/);
+  // PaperBoy records delivery itself, and later additions must not break the queue.
+  for (const type of [providerEvent.type, "toString", "cf.email.sending.message.opened"]) {
+    assert.deepEqual(await adapter.mapEvent({ payload: { ...providerEvent, type }, receivedAt }), []);
   }
 });
 

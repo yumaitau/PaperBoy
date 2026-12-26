@@ -62,7 +62,7 @@ bun test tests/feedback-core.test.mjs
 
 ## Cloudflare Email Service
 
-Cloudflare Email Sending replaces `Return-Path` with its provider-managed `cf-bounce` domain and performs its own bounce processing and suppression checks. Keep that boundary: do not point Cloudflare's `cf-bounce` MX records at this Postfix hook and do not replace its return path. Cloudflare SMTP submission remains compatible with PaperBoy's provider-neutral queue, message events, and signed webhooks. PaperBoy can ingest a standard report only when it is separately routed to the configured hook; this Postfix path does not claim to replace Cloudflare's provider analytics or suppression pipeline.
+Cloudflare Email Sending replaces `Return-Path` with its provider-managed `cf-bounce` domain and performs its own bounce processing and suppression checks. Keep that boundary: do not point Cloudflare's `cf-bounce` MX records at this Postfix hook and do not replace its return path. Cloudflare SMTP submission remains compatible with PaperBoy's provider-neutral queue, message events, and signed webhooks. Bounces and complaints about mail sent through Cloudflare reach PaperBoy through a [Queues event subscription](outbound-providers.md#bounces-and-complaints), not this Postfix hook.
 
 ## Amazon SES
 

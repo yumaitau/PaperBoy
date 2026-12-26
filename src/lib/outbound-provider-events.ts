@@ -144,13 +144,25 @@ function safeOccurredAt(occurredAt: Date, receivedAt: Date): Date {
     : receivedAt;
 }
 
+function receiptTime(now: Date | undefined): Date {
+  return now instanceof Date && Number.isFinite(now.getTime()) ? now : new Date();
+}
+
 async function ingest(input: IngestInput & { actorUserId?: string | null }) {
-  const receivedAt =
-    input.now instanceof Date && Number.isFinite(input.now.getTime())
-      ? input.now
-      : new Date();
+  const now = receiptTime(input.now);
+  return ingestMappedProviderEvents({ ...input, mapped: mappedEvents(input, now), now });
+}
+
+/**
+ * Store events that a trusted caller has already mapped and matched to an
+ * organization, such as the queue consumer for Cloudflare Email Service.
+ */
+export async function ingestMappedProviderEvents(
+  input: IngestInput & { actorUserId?: string | null; mapped: OutboundProviderEvent[] },
+): Promise<OutboundProviderEventIngestionResult[]> {
+  const { mapped } = input;
+  const receivedAt = receiptTime(input.now);
   const { payloadSha256 } = serializedPayload(input.payload);
-  const mapped = mappedEvents(input, receivedAt);
 
   // D1 has no interactive transactions or row locks: reads first, then each new
   // event (+ webhook fan-out), its suppressions and its ingestion row commit
@@ -168,7 +180,7 @@ async function ingestMapped(
   input: IngestInput & { actorUserId?: string | null },
   receivedAt: Date,
   payloadSha256: string,
-  mapped: ReturnType<typeof mappedEvents>,
+  mapped: OutboundProviderEvent[],
 ): Promise<OutboundProviderEventIngestionResult[]> {
   const statements: BatchStatement[] = [];
   const results: OutboundProviderEventIngestionResult[] = [];

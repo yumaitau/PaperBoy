@@ -182,7 +182,7 @@ try {
     assert.equal(await (await request(pathname + search)).text(), "hello");
   });
 
-  await check("a 250-recipient broadcast sends to everyone once and can be left in one click", async () => {
+  await check("a 250-recipient broadcast sends once each, can be left in one click, and handles a bounce", async () => {
     const template = await api("POST", "/api/v1/templates", {
       name: "News",
       subject: "Hi {{contact.name}}",
@@ -238,6 +238,28 @@ try {
     assert.equal(await suppressed(first), undefined);
     assert.equal(await leave(first), 200);
     assert.equal(await suppressed(first), "unsubscribed");
+    // What a Queues subscription to Email Service events delivers after a bounce.
+    const bouncedMail = await row(
+      `select id, provider_message_id, "to" from messages where tags like '%broadcast_id%' order by id desc limit 1`,
+    );
+    const [recipient] = JSON.parse(bouncedMail.to);
+    await (await mf.getQueueProducer("JOBS")).send({
+      metadata: { eventSchemaVersion: 1, eventTimestamp: new Date().toISOString() },
+      payload: {
+        bounce: { classification: "permanent_failure", type: "hard" },
+        eventId: randomUUID(),
+        messageId: bouncedMail.provider_message_id,
+        recipient,
+      },
+      source: { domain: SENDER_DOMAIN, type: "email.sending" },
+      type: "cf.email.sending.message.bounced",
+    });
+    await settle(
+      async () =>
+        (await row("select reason from email_suppressions where email = ?", recipient))?.reason ===
+        "bounced",
+      "Bounce handling",
+    );
     // Old mail must keep working after a tidy-up.
     await api("DELETE", `/api/v1/audiences/${audience.id}`);
     assert.equal(await leave(second), 200);

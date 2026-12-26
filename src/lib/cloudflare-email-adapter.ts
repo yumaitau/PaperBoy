@@ -4,7 +4,7 @@ import {
   type DeliveryMessage,
 } from "@/lib/email-delivery";
 import { parseMailbox } from "@/lib/email-core";
-import { cloudflareProviderEvent } from "@/lib/smtp-adapter";
+import { mapCloudflareEmailEvent } from "@/lib/cloudflare-email-event-core";
 import {
   defineOutboundProviderAdapter,
   OUTBOUND_PROVIDER_CATALOG,
@@ -189,7 +189,7 @@ export function createCloudflareEmailAdapter(input: {
   return defineOutboundProviderAdapter({
     capabilities: OUTBOUND_PROVIDER_CATALOG["cloudflare-email"].capabilities,
     async mapEvent({ payload, receivedAt }) {
-      return cloudflareProviderEvent({ payload, receivedAt });
+      return mapCloudflareEmailEvent({ payload, receivedAt });
     },
     provider: "cloudflare-email",
     async send(message) {

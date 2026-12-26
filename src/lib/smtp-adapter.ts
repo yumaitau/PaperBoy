@@ -1,5 +1,6 @@
 import nodemailer, { type SendMailOptions } from "nodemailer";
 import type SMTPTransport from "nodemailer/lib/smtp-transport";
+import { mapCloudflareEmailEvent } from "@/lib/cloudflare-email-event-core";
 import {
   buildSmtpMimeMessage,
   CLOUDFLARE_EMAIL_SMTP_MAX_BYTES,
@@ -251,67 +252,6 @@ function smtpError(error: unknown): OutboundDeliveryError {
   });
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
-/** Map one Cloudflare Email Service `email.sending` event (shared by both Cloudflare adapters). */
-export function cloudflareProviderEvent(input: {
-  payload: unknown;
-  receivedAt: Date;
-}) {
-  if (!isRecord(input.payload)) {
-    throw new TypeError("Cloudflare Email provider events must be JSON objects.");
-  }
-
-  const source = input.payload.source;
-  const body = input.payload.payload;
-  if (
-    !isRecord(source) ||
-    source.type !== "email.sending" ||
-    !isRecord(body)
-  ) {
-    throw new TypeError("Cloudflare Email provider event shape is invalid.");
-  }
-
-  const eventTypes = {
-    "cf.email.sending.message.bounced": "bounced",
-    "cf.email.sending.message.complained": "complained",
-    "cf.email.sending.message.delivered": "delivered",
-  } as const;
-  const providerType = input.payload.type;
-  if (
-    typeof providerType !== "string" ||
-    !Object.hasOwn(eventTypes, providerType)
-  ) {
-    return [];
-  }
-
-  const messageId = body.messageId;
-  if (
-    typeof messageId !== "string" ||
-    messageId.length === 0 ||
-    messageId.length > 1000 ||
-    /[\u0000-\u001f\u007f]/.test(messageId)
-  ) {
-    throw new TypeError("Cloudflare Email provider event message ID is invalid.");
-  }
-
-  return [
-    {
-      data: {
-        provider: "cloudflare-email",
-        provider_event: providerType,
-      },
-      messageId,
-      occurredAt: input.receivedAt,
-      type: eventTypes[providerType as keyof typeof eventTypes],
-    },
-  ];
-}
-
 /**
  * Create the SMTP or Cloudflare-over-SMTP adapter from explicit transport settings
  * (or process.env). Validate TLS/credentials before creating the transport; an
@@ -351,7 +291,7 @@ export function createSmtpAdapter(
     },
     async mapEvent({ payload, receivedAt }) {
       if (provider === "cloudflare-email") {
-        return cloudflareProviderEvent({ payload, receivedAt });
+        return mapCloudflareEmailEvent({ payload, receivedAt });
       }
       if (!Buffer.isBuffer(payload)) {
         throw new TypeError("SMTP provider events must be raw report bytes.");

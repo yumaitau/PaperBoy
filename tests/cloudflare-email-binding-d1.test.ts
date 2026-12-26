@@ -216,14 +216,12 @@ test("binding adapter keeps mapping Cloudflare email.sending events", async () =
   const adapter = createCloudflareEmailAdapter({ binding: fakeBinding().binding });
   const payload = JSON.parse(await readFile(new URL("fixtures/providers/cloudflare-email-event.json", import.meta.url), "utf8"));
   const receivedAt = new Date("2026-08-24T01:02:03.000Z");
-  expect(await adapter.mapEvent({ payload, receivedAt })).toEqual([{
-    data: { provider: "cloudflare-email", provider_event: "cf.email.sending.message.delivered" },
-    messageId: "cloudflare-message-1",
-    occurredAt: receivedAt,
-    type: "delivered",
-  }]);
-  const [bounced] = await adapter.mapEvent({ payload: { ...payload, type: "cf.email.sending.message.bounced" }, receivedAt });
-  expect(bounced.type).toBe("bounced");
+  expect(await adapter.mapEvent({ payload, receivedAt })).toEqual([]);
+  const [bounced] = await adapter.mapEvent({
+    payload: { ...payload, type: "cf.email.sending.message.bounced" },
+    receivedAt,
+  });
+  expect(bounced).toMatchObject({ providerMessageId: "cloudflare-message-1", type: "bounced" });
 });
 
 test("cloudflare-email is ready from the EMAIL binding alone and routes through it", async () => {
