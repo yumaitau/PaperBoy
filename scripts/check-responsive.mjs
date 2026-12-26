@@ -1,7 +1,8 @@
 /**
  * Opens every console page in Chromium at five widths, against the built Worker
- * on workerd, and fails on horizontal overflow or browser errors. Then checks
- * that a missing page and a failed one both leave the console usable.
+ * on workerd, and fails on horizontal overflow, words broken across lines, or
+ * browser errors. Then checks that a failed email can be sent again, and that a
+ * missing page and a failed one both leave the console usable.
  *
  *   bun run build:vinext && bun run test:responsive
  *
@@ -12,6 +13,24 @@ import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { chromium } from "playwright";
 import { startLocalWorker } from "./local-worker.mjs";
+
+/** Ordinary words split across two lines, as "Clos" and "e". Runs in the page. */
+function brokenWords() {
+  const broken = new Set();
+  const range = document.createRange();
+  const text = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let node = text.nextNode(); node; node = text.nextNode()) {
+    // Operation names in the API docs are long enough that some must break.
+    if (node.parentElement.closest("script, style, code")) continue;
+    for (const word of node.data.matchAll(/(?<!\S)[A-Za-z]{2,14}(?![^\s.,:;])/g)) {
+      range.setStart(node, word.index);
+      range.setEnd(node, word.index + word[0].length);
+      const lines = new Set([...range.getClientRects()].map((line) => Math.round(line.top)));
+      if (lines.size > 1) broken.add(word[0]);
+    }
+  }
+  return [...broken];
+}
 
 const { db, mf, origin: baseURL, output } = await startLocalWorker({
   port: Number(process.env.PAPERBOY_RESPONSIVE_PORT ?? 3491),
@@ -103,6 +122,22 @@ try {
   await openTemplate("Welcome");
   assert.equal(await page.locator(".template-card [name=html]").inputValue(), "<p>Hello</p>");
 
+  // A key and a failed email give those pages the rows and buttons they are for.
+  await page.goto(`${baseURL}/app/api-keys`);
+  await page.locator("#key-name").fill("Order confirmations");
+  await page.getByRole("button", { name: "Create API key" }).click();
+  await page.getByRole("button", { name: "Revoke" }).waitFor();
+  const { active_org_id: orgId } = await db.prepare("select active_org_id from users").first();
+  await db
+    .prepare(
+      `insert into messages (id, org_id, "from", "to", subject, text, environment, delivery_mode, outbound_provider,
+         status, attempt_count, failed_at, last_error_code, failure_reason)
+       values (?, ?, 'orders@example.com', '["reader@example.net"]', 'Your order', 'On its way.', 'test', 'test-sink',
+         'test-sink', 'failed', 5, ?, 'smtp_unavailable', 'The mail server did not answer.')`,
+    )
+    .bind(randomUUID(), orgId, Date.now())
+    .run();
+
   const routes = ["/app", "/app/api-keys", "/app/audiences", "/app/broadcasts", "/app/logs", "/app/organization", "/app/received", "/app/send", "/app/settings", "/app/suppressions", "/app/templates", "/app/docs"];
   let checks = 0;
   if (process.env.PAPERBOY_SCREENSHOT_DIR) await mkdir(process.env.PAPERBOY_SCREENSHOT_DIR, { recursive: true });
@@ -118,6 +153,7 @@ try {
         content: document.documentElement.scrollWidth,
       }));
       assert.ok(size.content <= size.viewport + 1, `${route} at ${width}px overflows: ${JSON.stringify(size)}`);
+      assert.deepEqual(await page.evaluate(brokenWords), [], `${route} at ${width}px breaks words`);
       if (process.env.PAPERBOY_SCREENSHOT_DIR && [390, 1440].includes(width)) {
         await page.screenshot({ path: `${process.env.PAPERBOY_SCREENSHOT_DIR}/${route.split("/").at(-1)}-${width}.png`, fullPage: true });
       }
@@ -125,6 +161,15 @@ try {
     }
   }
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${baseURL}/app/logs?status=failed`);
+  await page.getByRole("row", { name: "Open Your order" }).click();
+  await page.getByRole("button", { name: "Send again" }).waitFor();
+  assert.deepEqual(await page.evaluate(brokenWords), [], "The email drawer breaks words");
+  await page.getByRole("button", { name: "Send again" }).click();
+  // The list is empty now, which must not close the drawer that says so.
+  await page.getByText("No messages match these filters.").waitFor();
+  await page.getByRole("status").getByText("Queued to send again.").waitFor();
+
   await page.goto(`${baseURL}/app`);
   await page.getByRole("button", { name: "Open navigation" }).click();
   const dialog = page.getByRole("dialog");
@@ -162,7 +207,6 @@ try {
     <iframe src="${remote}/i"></iframe><object data="${remote}/j"></object><script src="${remote}/k.js"></script><meta http-equiv="refresh" content="0;url=${remote}/l">
     <a href="${remote}/link">Track my parcel</a></body>`;
   const receivedId = randomUUID();
-  const { active_org_id: orgId } = await db.prepare("select active_org_id from users").first();
   await db
     .prepare(
       `insert into received_emails (id, org_id, environment, "from", "to", subject, html, content_sha256)
@@ -183,7 +227,7 @@ try {
   await page.getByRole("link", { name: "Back to received mail" }).click();
   await page.waitForURL(`${baseURL}/app/received?q=stranger`);
   assert.ok(!elsewhere.has(`${remote}/k.js`), "Scripts must never load");
-  console.log(`${checks} responsive page checks passed; drawer closes on new and current routes; missing and failed pages keep the menu.`);
+  console.log(`${checks} responsive page checks passed; drawer closes on new and current routes; missing and failed pages keep the menu; a failed email sends again.`);
 } catch (error) {
   console.error(output().slice(-2_000));
   throw error;
