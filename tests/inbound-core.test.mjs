@@ -414,3 +414,17 @@ test("without headers only the exact wording of mail systems counts", () => {
     assert.equal(reason(subject), null, subject);
   }
 });
+
+test("an address header made to be slow to read is not", async () => {
+  // Anyone can send this. nodemailer 9 took 55 seconds over one such header, and
+  // four times as long for each doubling, up to the 2 MiB that is accepted.
+  const slow = "a-".repeat(100_000);
+  const started = performance.now();
+  for (const header of ["From", "To", "Cc", "Reply-To"]) {
+    const from = header === "From" ? "" : "From: a@example.net\r\n";
+    await parseInboundMime(`${from}${header}: ${slow}\r\nSubject: x\r\n\r\nhi`, ["b@example.org"]).catch(
+      (error) => assert.equal(error.code, "VALIDATION_ERROR"),
+    );
+  }
+  assert.ok(performance.now() - started < 3_000, `took ${Math.round(performance.now() - started)} ms`);
+});

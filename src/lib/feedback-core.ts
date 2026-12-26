@@ -4,6 +4,7 @@ import {
   type AddressObject,
   type ParsedMail,
   type SimpleParserOptions,
+  type StructuredHeader,
 } from "mailparser";
 import { normalizeEmailAddress } from "@/lib/email-core";
 
@@ -279,9 +280,10 @@ function contentType(mail: ParsedMail): {
     return { reportType: null, value: null };
   }
 
+  const { params, value } = header as StructuredHeader;
   return {
-    reportType: header.params["report-type"]?.toLowerCase() ?? null,
-    value: header.value.toLowerCase(),
+    reportType: params["report-type"]?.toLowerCase() ?? null,
+    value: value.toLowerCase(),
   };
 }
 
