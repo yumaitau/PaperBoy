@@ -1,6 +1,7 @@
 import vinext from "vinext/server/fetch-handler";
 import { bindWorkerEnv } from "@/db";
 import { runWithExecutionContext, type JobMessage } from "@/lib/job-queue";
+import { keepLogsPrivate, privateError } from "@/lib/private-logs";
 import { withContentSecurityPolicy, withSecurityHeaders } from "@/lib/security-headers";
 import { runWithRequestUrl } from "@/lib/sign-in-path";
 
@@ -19,6 +20,8 @@ type Env = Record<string, unknown> & {
   EMAIL?: SendEmail;
   ATTACHMENTS?: R2Bucket;
 };
+
+keepLogsPrivate();
 
 function bind(env: Env): void {
   bindWorkerEnv(env);
@@ -69,6 +72,8 @@ export default {
     await runWithExecutionContext(ctx, async () => {
       const { reconcile } = await import("./jobs");
       await reconcile();
+    }).catch((error: unknown) => {
+      throw privateError(error);
     });
   },
 
@@ -77,6 +82,8 @@ export default {
     await runWithExecutionContext(ctx, async () => {
       const { handleInboundEmail } = await import("./inbound-email");
       await handleInboundEmail(message);
+    }).catch((error: unknown) => {
+      throw privateError(error);
     });
   },
 } satisfies ExportedHandler<Env, JobMessage>;

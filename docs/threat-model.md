@@ -118,6 +118,10 @@ Suppressions, per-organization limits, domain verification, API-key environment 
 
 Subjects, names, and mail from strangers all reach console pages, which escape them. Should a script get into a page all the same, the page's Content-Security-Policy keeps it from running: scripts load only from PaperBoy, and one written into the page needs the code made for that one response. Pictures, styles, and fonts from elsewhere stay allowed, because the frames that preview emails inherit the policy.
 
+### Private data in logs
+
+PaperBoy's own log lines name what failed and leave out who it was about. The libraries under it are less careful: the database driver puts the values of a failed query in its error, and the sign-in and web libraries print such errors whole. A database fault could therefore have written a live session token or somebody's address to the Worker's logs, where more people can usually read them than can read the database. Everything the Worker logs or throws now has those values removed first, keeping the query, its cause, and where it happened. `bun run test:worker` breaks the database on purpose to check it.
+
 ### Open tracking and recipient privacy
 
 Open tracking is off by default and requires an owner or admin to enable the persisted organization flag through the same console, REST, and MCP authorization rules. Queue creation snapshots the flag and adds a message-bound HMAC-SHA256 first-party URL only to HTML. The public route compares canonical signatures in constant time, returns the same transparent GIF for valid and invalid input, stores no recipient, IP address, user agent, or provider payload, and deduplicates to one `opened` event per message with a database uniqueness constraint.

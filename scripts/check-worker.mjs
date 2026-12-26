@@ -327,6 +327,18 @@ try {
   assert.deepEqual([...new Set(blocked)], [], "The Worker called an unexpected host");
   const errors = output().split("\n").filter((line) => /PaperBoy .*(?:failed|could not)/i.test(line));
   assert.deepEqual(errors, [], "The Worker logged errors");
+
+  // Last, as it breaks the database on purpose.
+  await check("a database fault keeps private data out of the logs", async () => {
+    const { token } = (await rows("select token from sessions"))[0];
+    const before = output().length;
+    await db.prepare("alter table sessions rename to sessions_gone").run();
+    await request("/app", { headers: { cookie } });
+    await settle(() => output().slice(before).includes("no such table: sessions"), "Logging the fault");
+    const logged = output().slice(before);
+    assert.match(logged, /Failed query/, "Expected the log to say what failed");
+    assert.ok(!logged.includes(token), "A session token was logged");
+  });
   console.log(`${passed.length} Worker checks passed on workerd.`);
 } catch (error) {
   console.error(output().slice(-2_000));
