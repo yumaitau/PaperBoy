@@ -50,6 +50,7 @@ const { db, mf, origin: baseURL, output } = await startLocalWorker({
   port: Number(process.env.PAPERBOY_RESPONSIVE_PORT ?? 3491),
 });
 let browser;
+let page;
 try {
   browser = await chromium.launch({
     ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
@@ -72,7 +73,7 @@ try {
     },
   });
   assert.equal(response.status(), 200, "Test account signup failed");
-  const page = await context.newPage();
+  page = await context.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   // PaperBoy is self-hosted: opening it must not tell anyone else.
@@ -185,6 +186,8 @@ try {
   await page.goto(`${baseURL}/app/webhooks`);
   assert.equal(await page.getByText(/whsec_/).count(), 0, "A signing secret is shown only once");
   await page.getByRole("link", { name: "Show problems only" }).click();
+  // A click while that page is still loading can lose the confirmation below.
+  await page.getByRole("heading", { name: "Events with problems" }).waitFor();
   await page.getByText("Webhook endpoint returned 404.").waitFor();
   await page.getByRole("button", { name: "Send again" }).click();
   await page.getByText("The event is on its way again.").waitFor();
@@ -298,6 +301,10 @@ try {
   console.log(`${checks} responsive page checks passed; drawer closes on new and current routes; missing and failed pages keep the menu; a failed email sends again.`);
 } catch (error) {
   console.error(output().slice(-2_000));
+  if (page) {
+    const shown = await page.locator("main").innerText({ timeout: 1_000 }).catch(() => "nothing");
+    console.error(`Stopped at ${page.url()}, which showed:\n${shown.slice(0, 1_500)}`);
+  }
   throw error;
 } finally {
   await browser?.close();
