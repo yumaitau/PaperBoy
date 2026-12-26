@@ -156,7 +156,10 @@ export function VisualEmailEditor({ content, label, onChange }: VisualEmailEdito
       >
         <EmailEditor
           content={initialContent}
-          onReady={(ref) => setEditor(ref.editor)}
+          onReady={(ref) => {
+            ref.editor?.view.dom.setAttribute("aria-label", label);
+            setEditor(ref.editor);
+          }}
           onUpdate={async (ref) => {
             const version = ++exportVersion.current;
             try {

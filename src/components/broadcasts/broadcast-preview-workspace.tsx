@@ -295,7 +295,13 @@ export function BroadcastPreviewWorkspace({
             tone="envelope"
             zIndex={10 + zOrder.indexOf("envelope")}
           >
-            <div className="broadcast-render-summary">
+            {/* These scroll, so a keyboard needs to be able to reach them. */}
+            <div
+              aria-label="Envelope details"
+              className="broadcast-render-summary"
+              role="group"
+              tabIndex={0}
+            >
               {canEdit ? (
                 <div className="broadcast-locked-note">
                   <Pencil aria-hidden="true" strokeWidth={1.8} />
@@ -449,7 +455,12 @@ export function BroadcastPreviewWorkspace({
                 value={htmlValue}
               />
             ) : (
-              <pre aria-label="Broadcast HTML source" className="broadcast-source-code">
+              <pre
+                aria-label="Broadcast HTML source"
+                className="broadcast-source-code"
+                role="region"
+                tabIndex={0}
+              >
                 {sourceLines.map((line, index) => (
                   <span className="broadcast-source-line" key={index}>
                     <span aria-hidden="true" className="broadcast-source-number">{index + 1}</span>
