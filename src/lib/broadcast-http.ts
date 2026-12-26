@@ -17,6 +17,7 @@ import type {
   BroadcastRecipientView,
 } from "@/lib/broadcasts";
 import { TemplateError } from "@/lib/template-core";
+import { EmailError, normalizeIdempotencyKey } from "@/lib/email-core";
 import { UnsubscribeConfigurationError } from "@/lib/unsubscribe-core";
 
 export type BroadcastHttpServices = {
@@ -27,6 +28,7 @@ export type BroadcastHttpServices = {
   create: (
     principal: ApiKeyPrincipal,
     payload: unknown,
+    idempotencyKey?: string | null,
   ) => Promise<BroadcastRecord>;
   delete: (
     principal: ApiKeyPrincipal,
@@ -125,6 +127,10 @@ function failure(error: unknown): Response {
       code = "broadcast_not_found";
       message = "No broadcast with that ID exists in this organization.";
       status = 404;
+    } else if (error.code === "IDEMPOTENCY_CONFLICT") {
+      code = "idempotency_conflict";
+      message = "This Idempotency-Key was already used for a different broadcast.";
+      status = 409;
     } else if (error.code === "INVALID_TRANSITION") {
       code = "invalid_broadcast_transition";
       message = "This broadcast cannot make that state transition.";
@@ -135,6 +141,11 @@ function failure(error: unknown): Response {
       message = "Correct the invalid broadcast fields and try again.";
       status = 422;
     }
+  } else if (error instanceof EmailError) {
+    code = "validation_error";
+    fields = error.issues;
+    message = "Correct the Idempotency-Key and try again.";
+    status = 422;
   } else if (error instanceof TemplateError) {
     if (error.code === "TEMPLATE_NOT_FOUND") {
       code = "template_not_found";
@@ -248,7 +259,8 @@ export async function handleCreateBroadcastRequest(
   const payload = parsed.value;
 
   try {
-    const broadcast = await dependencies.services.create(principal, payload);
+    const idempotencyKey = normalizeIdempotencyKey(request.headers.get("Idempotency-Key"));
+    const broadcast = await dependencies.services.create(principal, payload, idempotencyKey);
     return json({ data: serializeBroadcast(broadcast) }, 201);
   } catch (error) {
     return failure(error);

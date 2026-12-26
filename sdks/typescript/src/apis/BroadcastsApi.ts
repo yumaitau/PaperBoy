@@ -31,6 +31,7 @@ export interface CancelBroadcastRequest {
 
 export interface CreateBroadcastRequest {
     broadcastCreateInput: BroadcastCreateInput;
+    idempotencyKey?: string;
 }
 
 export interface DeleteBroadcastRequest {
@@ -149,6 +150,10 @@ export class BroadcastsApi extends runtime.BaseAPI {
 
         headerParameters['Content-Type'] = 'application/json';
 
+        if (requestParameters['idempotencyKey'] != null) {
+            headerParameters['Idempotency-Key'] = String(requestParameters['idempotencyKey']);
+        }
+
         if (this.configuration && this.configuration.accessToken) {
             const token = this.configuration.accessToken;
             const tokenString = await token("bearerAuth", []);
@@ -170,7 +175,7 @@ export class BroadcastsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Snapshots one stored template and the audience\'s active contacts, then queues immediately or at scheduled_for. Responses never include contact addresses or rendered bodies.
+     * Snapshots one stored template and the audience\'s active contacts, then queues immediately or at scheduled_for. Responses never include contact addresses or rendered bodies. Send an Idempotency-Key, so that a retry after a lost connection cannot send the broadcast twice.
      * Create one broadcast
      */
     async createBroadcastRaw(requestParameters: CreateBroadcastRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<BroadcastEnvelope>> {
@@ -181,7 +186,7 @@ export class BroadcastsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Snapshots one stored template and the audience\'s active contacts, then queues immediately or at scheduled_for. Responses never include contact addresses or rendered bodies.
+     * Snapshots one stored template and the audience\'s active contacts, then queues immediately or at scheduled_for. Responses never include contact addresses or rendered bodies. Send an Idempotency-Key, so that a retry after a lost connection cannot send the broadcast twice.
      * Create one broadcast
      */
     async createBroadcast(requestParameters: CreateBroadcastRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<BroadcastEnvelope> {

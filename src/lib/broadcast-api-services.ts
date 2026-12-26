@@ -48,9 +48,9 @@ function controlContext(principal: ApiKeyPrincipal, broadcastId: string) {
 export const broadcastApiServices: BroadcastHttpServices = {
   cancel: (principal, broadcastId) =>
     cancelBroadcast(controlContext(principal, broadcastId)),
-  create: (principal, payload) => {
+  create: (principal, payload, idempotencyKey) => {
     requireKeyScope(principal.scopes, "broadcasts.create");
-    return createBroadcast({ payload, principal });
+    return createBroadcast({ idempotencyKey, payload, principal });
   },
   delete: (principal, broadcastId) =>
     deleteBroadcast({

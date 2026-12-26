@@ -465,6 +465,22 @@ test("audiences, templates, and broadcasts", async () => {
     });
   await create({ subject: "nope" }, 422);
   const tomorrow = new Date(Date.now() + 86_400_000).toISOString();
+  const retry = (key: string, name: string, status?: number) =>
+    call("POST", "/api/v1/broadcasts", {
+      body: {
+        audience_id: audience.id,
+        from: FROM,
+        name,
+        scheduled_for: tomorrow,
+        template_id: template.id,
+      },
+      headers: { "content-type": "application/json", "idempotency-key": key },
+      status,
+    });
+  const once = await retry("edition-1", "Once");
+  expect((await retry("edition-1", "Once")).data.id).toBe(once.data.id);
+  await retry("edition-1", "Another", 409);
+  await retry("not one word", "Once", 422);
   const { data: planned } = await create({ scheduled_for: tomorrow });
   await call("PATCH", `/api/v1/broadcasts/${planned.id}`, { body: { name: "Renamed" } });
   await call("POST", `/api/v1/broadcasts/${planned.id}/pause`, { status: 409 });

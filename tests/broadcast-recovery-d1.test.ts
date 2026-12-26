@@ -8,7 +8,7 @@ import {
   emailSuppressions,
   messages,
 } from "../src/db/schema";
-import { createAudience, createContact } from "../src/lib/audiences";
+import { createAudience, createContact, deleteContact } from "../src/lib/audiences";
 import {
   cancelBroadcast,
   createBroadcast,
@@ -30,6 +30,7 @@ import {
   type JobMessage,
 } from "../src/lib/job-queue";
 import { RateLimitConfigurationError, RateLimitError } from "../src/lib/rate-limit-core";
+import { createTemplate, publishTemplate } from "../src/lib/templates";
 import {
   installD1TestDatabase,
   leaseHonouringQueue,
@@ -508,6 +509,58 @@ test("a broadcast that has reached anyone cannot be edited, or they would get it
     "reader@example.net",
     "second@example.net",
   ]);
+});
+
+test("a retried create with the same key makes one broadcast, however the retry arrives", async () => {
+  const f = await fixture(true);
+  const { actorUserId } = f.principal;
+  const actor = { actorUserId, orgId: f.orgId };
+  const audience = await createAudience({ ...actor, payload: { name: "Readers" } });
+  const contact = await createContact({
+    ...actor,
+    audienceId: audience.id,
+    payload: { email: "only@example.net" },
+  });
+  const template = await createTemplate({ ...actor, payload: { name: "T", subject: "S", text: "Hi" } });
+  await publishTemplate({ ...actor, templateId: template.id });
+  const payload = {
+    audience_id: audience.id.toUpperCase(),
+    from: "news@example.org",
+    name: "Edition",
+    template_id: template.id,
+  };
+  const create = (idempotencyKey?: string, changes = {}, principal = f.principal) =>
+    createBroadcast(
+      { idempotencyKey, payload: { ...payload, ...changes }, principal },
+      { unsubscribeUrl: () => "https://paperboy.example/unsubscribe?token=t" },
+    );
+  const editions = () => local.db.select().from(broadcasts).where(eq(broadcasts.name, "Edition"));
+
+  const together = await Promise.all(Array.from({ length: 5 }, () => create("edition-1")));
+  expect(new Set(together.map(({ id }) => id)).size).toBe(1);
+  expect(await editions()).toHaveLength(1);
+  expect(await local.db.select().from(broadcastRecipients)).toHaveLength(2);
+
+  // Later on the audience may have emptied and the broadcast may be done.
+  await deleteContact({ ...actor, audienceId: audience.id, contactId: contact.id });
+  await processBroadcastJob(
+    { broadcastId: together[0]!.id, orgId: f.orgId },
+    { queue: f.queueEmail },
+  );
+  expect(await create("edition-1")).toMatchObject({ id: together[0]!.id, status: "completed" });
+
+  await expect(create("edition-1", { name: "Another" })).rejects.toMatchObject({
+    code: "IDEMPOTENCY_CONFLICT",
+  });
+  // Another key, another caller, or no key at all is another broadcast.
+  await createContact({ ...actor, audienceId: audience.id, payload: { email: "only@example.net" } });
+  const others = [
+    await create("edition-2"),
+    await create("edition-1", {}, { ...f.principal, apiKeyId: null }),
+    await create(),
+    await create(),
+  ];
+  expect(new Set([together[0]!.id, ...others.map(({ id }) => id)]).size).toBe(5);
 });
 
 test("a refused sender domain pauses the broadcast instead of failing everyone left", async () => {

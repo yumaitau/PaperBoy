@@ -1502,6 +1502,7 @@ test("initializes and publishes versioned tool schemas", async () => {
       paperboy_create_broadcast: [
         "audienceId",
         "from",
+        "idempotencyKey",
         "name",
         "scheduledFor",
         "templateId",

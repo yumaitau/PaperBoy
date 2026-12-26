@@ -503,15 +503,16 @@ class BroadcastsApi
      * Create one broadcast
      *
      * @param  \PaperBoy\OpenApi\Model\BroadcastCreateInput $broadcast_create_input broadcast_create_input (required)
+     * @param  string|null $idempotency_key A value of your own for this broadcast. While the broadcast exists, repeating the request with the same key, name, sender, audience, and template returns it as it now stands instead of creating another. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['createBroadcast'] to see the possible values for this operation
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
      * @return \PaperBoy\OpenApi\Model\BroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
-    public function createBroadcast($broadcast_create_input, string $contentType = self::contentTypes['createBroadcast'][0])
+    public function createBroadcast($broadcast_create_input, $idempotency_key = null, string $contentType = self::contentTypes['createBroadcast'][0])
     {
-        list($response) = $this->createBroadcastWithHttpInfo($broadcast_create_input, $contentType);
+        list($response) = $this->createBroadcastWithHttpInfo($broadcast_create_input, $idempotency_key, $contentType);
         return $response;
     }
 
@@ -521,15 +522,16 @@ class BroadcastsApi
      * Create one broadcast
      *
      * @param  \PaperBoy\OpenApi\Model\BroadcastCreateInput $broadcast_create_input (required)
+     * @param  string|null $idempotency_key A value of your own for this broadcast. While the broadcast exists, repeating the request with the same key, name, sender, audience, and template returns it as it now stands instead of creating another. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['createBroadcast'] to see the possible values for this operation
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
      * @return array of \PaperBoy\OpenApi\Model\BroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
-    public function createBroadcastWithHttpInfo($broadcast_create_input, string $contentType = self::contentTypes['createBroadcast'][0])
+    public function createBroadcastWithHttpInfo($broadcast_create_input, $idempotency_key = null, string $contentType = self::contentTypes['createBroadcast'][0])
     {
-        $request = $this->createBroadcastRequest($broadcast_create_input, $contentType);
+        $request = $this->createBroadcastRequest($broadcast_create_input, $idempotency_key, $contentType);
 
         try {
             $options = $this->createHttpClientOption();
@@ -732,14 +734,15 @@ class BroadcastsApi
      * Create one broadcast
      *
      * @param  \PaperBoy\OpenApi\Model\BroadcastCreateInput $broadcast_create_input (required)
+     * @param  string|null $idempotency_key A value of your own for this broadcast. While the broadcast exists, repeating the request with the same key, name, sender, audience, and template returns it as it now stands instead of creating another. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['createBroadcast'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Promise\PromiseInterface
      */
-    public function createBroadcastAsync($broadcast_create_input, string $contentType = self::contentTypes['createBroadcast'][0])
+    public function createBroadcastAsync($broadcast_create_input, $idempotency_key = null, string $contentType = self::contentTypes['createBroadcast'][0])
     {
-        return $this->createBroadcastAsyncWithHttpInfo($broadcast_create_input, $contentType)
+        return $this->createBroadcastAsyncWithHttpInfo($broadcast_create_input, $idempotency_key, $contentType)
             ->then(
                 function ($response) {
                     return $response[0];
@@ -753,15 +756,16 @@ class BroadcastsApi
      * Create one broadcast
      *
      * @param  \PaperBoy\OpenApi\Model\BroadcastCreateInput $broadcast_create_input (required)
+     * @param  string|null $idempotency_key A value of your own for this broadcast. While the broadcast exists, repeating the request with the same key, name, sender, audience, and template returns it as it now stands instead of creating another. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['createBroadcast'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Promise\PromiseInterface
      */
-    public function createBroadcastAsyncWithHttpInfo($broadcast_create_input, string $contentType = self::contentTypes['createBroadcast'][0])
+    public function createBroadcastAsyncWithHttpInfo($broadcast_create_input, $idempotency_key = null, string $contentType = self::contentTypes['createBroadcast'][0])
     {
         $returnType = '\PaperBoy\OpenApi\Model\BroadcastEnvelope';
-        $request = $this->createBroadcastRequest($broadcast_create_input, $contentType);
+        $request = $this->createBroadcastRequest($broadcast_create_input, $idempotency_key, $contentType);
 
         return $this->client
             ->sendAsync($request, $this->createHttpClientOption())
@@ -803,12 +807,13 @@ class BroadcastsApi
      * Create request for operation 'createBroadcast'
      *
      * @param  \PaperBoy\OpenApi\Model\BroadcastCreateInput $broadcast_create_input (required)
+     * @param  string|null $idempotency_key A value of your own for this broadcast. While the broadcast exists, repeating the request with the same key, name, sender, audience, and template returns it as it now stands instead of creating another. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['createBroadcast'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Psr7\Request
      */
-    public function createBroadcastRequest($broadcast_create_input, string $contentType = self::contentTypes['createBroadcast'][0])
+    public function createBroadcastRequest($broadcast_create_input, $idempotency_key = null, string $contentType = self::contentTypes['createBroadcast'][0])
     {
 
         // verify the required parameter 'broadcast_create_input' is set
@@ -818,6 +823,16 @@ class BroadcastsApi
             );
         }
 
+        if ($idempotency_key !== null && strlen($idempotency_key) > 256) {
+            throw new \InvalidArgumentException('invalid length for "$idempotency_key" when calling BroadcastsApi.createBroadcast, must be smaller than or equal to 256.');
+        }
+        if ($idempotency_key !== null && strlen($idempotency_key) < 1) {
+            throw new \InvalidArgumentException('invalid length for "$idempotency_key" when calling BroadcastsApi.createBroadcast, must be bigger than or equal to 1.');
+        }
+        if ($idempotency_key !== null && !preg_match("/^[!-~]+$/", $idempotency_key)) {
+            throw new \InvalidArgumentException("invalid value for \"idempotency_key\" when calling BroadcastsApi.createBroadcast, must conform to the pattern /^[!-~]+$/.");
+        }
+        
 
         $resourcePath = '/api/v1/broadcasts';
         $formParams = [];
@@ -827,6 +842,10 @@ class BroadcastsApi
         $multipart = false;
 
 
+        // header params
+        if ($idempotency_key !== null) {
+            $headerParams['Idempotency-Key'] = ObjectSerializer::toHeaderValue($idempotency_key);
+        }
 
 
 

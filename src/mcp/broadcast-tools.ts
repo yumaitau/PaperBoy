@@ -124,6 +124,7 @@ export type PaperBoyMcpBroadcastServices = {
   create: (
     principal: ApiKeyPrincipal,
     payload: unknown,
+    idempotencyKey?: string | null,
   ) => Promise<BroadcastRecord>;
   get: (
     principal: ApiKeyPrincipal,
@@ -173,6 +174,11 @@ const createBroadcastInputSchema = z
   .object({
     audienceId: z.string().uuid(),
     from: z.string().min(3).max(320),
+    idempotencyKey: z
+      .string()
+      .regex(/^[\x21-\x7e]{1,256}$/)
+      .describe("Make one up for each broadcast. A retry with it returns the first one instead of sending again.")
+      .optional(),
     name: z.string().min(1).max(MAX_BROADCAST_NAME_LENGTH),
     scheduledFor: z.iso.datetime({ offset: true }).optional(),
     templateId: z.string().uuid(),
@@ -401,6 +407,8 @@ function errorResult(error: unknown) {
       message = "Create a new API key from a current organization owner or admin.";
     } else if (error.code === "BROADCAST_NOT_FOUND") {
       message = "No broadcast with that ID exists in this organization.";
+    } else if (error.code === "IDEMPOTENCY_CONFLICT") {
+      message = "This idempotency key was already used for a different broadcast.";
     } else if (error.code === "INVALID_TRANSITION") {
       message = "This broadcast cannot make that state transition.";
     } else {
@@ -529,14 +537,15 @@ export function registerPaperBoyBroadcastTools(input: {
       title: "Create and send a PaperBoy broadcast",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
-    async ({ templateId, ...payload }) => {
+    async ({ idempotencyKey, templateId, ...payload }) => {
       try {
         const authenticated = await principal();
         if (!authenticated) return unauthorizedResult();
-        const record = await input.services.create(authenticated, {
-          ...payload,
-          templateId,
-        });
+        const record = await input.services.create(
+          authenticated,
+          { ...payload, templateId },
+          idempotencyKey,
+        );
         return successResult({ broadcast: serialize(record), ...metadata() });
       } catch (error) {
         return errorResult(error);

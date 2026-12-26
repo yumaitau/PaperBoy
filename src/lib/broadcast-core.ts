@@ -64,6 +64,7 @@ export type BroadcastValidationIssue = {
 
 export type BroadcastErrorCode =
   | "BROADCAST_NOT_FOUND"
+  | "IDEMPOTENCY_CONFLICT"
   | "INVALID_TRANSITION"
   | "MEMBERSHIP_REQUIRED"
   | "VALIDATION_ERROR";

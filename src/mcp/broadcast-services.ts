@@ -28,8 +28,8 @@ function servicePayload(payload: unknown): unknown {
 
 export const paperBoyMcpBroadcastServices: PaperBoyMcpBroadcastServices = {
   cancel: broadcastApiServices.cancel,
-  create: (principal: ApiKeyPrincipal, payload: unknown) =>
-    broadcastApiServices.create(principal, servicePayload(payload)),
+  create: (principal: ApiKeyPrincipal, payload: unknown, idempotencyKey?: string | null) =>
+    broadcastApiServices.create(principal, servicePayload(payload), idempotencyKey),
   delete: broadcastApiServices.delete,
   get: broadcastApiServices.get,
   list: broadcastApiServices.list,

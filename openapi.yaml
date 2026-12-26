@@ -3862,7 +3862,10 @@ paths:
       description: >-
         Snapshots one stored template and the audience's active contacts, then
         queues immediately or at scheduled_for. Responses never include contact
-        addresses or rendered bodies.
+        addresses or rendered bodies. Send an Idempotency-Key, so that a retry
+        after a lost connection cannot send the broadcast twice.
+      parameters:
+        - $ref: '#/components/parameters/BroadcastIdempotencyKey'
       requestBody:
         required: true
         content:
@@ -3888,7 +3891,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: The audience has nobody who can be mailed.
+          description: The audience has nobody who can be mailed, or the Idempotency-Key was used for a different broadcast.
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
@@ -4667,6 +4670,16 @@ components:
       schema:
         type: string
         format: uuid
+    BroadcastIdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: >-
+        A value of your own for this broadcast. While the broadcast exists,
+        repeating the request with the same key, name, sender, audience, and
+        template returns it as it now stands instead of creating another.
+      schema:
+        $ref: '#/components/schemas/IdempotencyKeyValue'
     IdempotencyKey:
       name: Idempotency-Key
       in: header

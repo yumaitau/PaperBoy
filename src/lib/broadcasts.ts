@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   and,
   asc,
@@ -61,6 +62,7 @@ import {
 import { containsInsensitive } from "@/lib/postgres-search";
 import { OpenTrackingConfigurationError } from "@/lib/open-tracking-core";
 import { OutboundProviderConfigurationError } from "@/lib/outbound-provider-configuration";
+import { isPostgresErrorCode } from "@/lib/postgres-errors";
 import { RateLimitConfigurationError, RateLimitError } from "@/lib/rate-limit-core";
 import { requestBroadcastJob } from "@/lib/job-queue";
 import { TemplateError, renderTemplateForSend } from "@/lib/template-core";
@@ -975,8 +977,57 @@ function recipientInsertStatements(
   );
 }
 
+/**
+ * The one broadcast that an idempotency key can create. Deriving its ID from the
+ * key means that a retry, even one racing the first request, finds it there.
+ */
+function idempotentBroadcastId(principal: BroadcastPrincipal, idempotencyKey: string): string {
+  const { actorUserId, apiKeyId, orgId } = principal;
+  const hash = createHash("sha256")
+    .update(JSON.stringify(["broadcast", orgId, apiKeyId ?? actorUserId, idempotencyKey]))
+    .digest();
+  // RFC 9562 version 8: a UUID with content of our own.
+  hash[6] = (hash[6]! & 0x0f) | 0x80;
+  hash[8] = (hash[8]! & 0x3f) | 0x80;
+  return hash
+    .toString("hex", 0, 16)
+    .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
+}
+
+/** What an earlier request with the same key created, or null if there is none. */
+async function replayedBroadcast(input: {
+  broadcastId: string;
+  definition: ReturnType<typeof parseCreateBroadcastInput>;
+  orgId: string;
+}): Promise<BroadcastRecord | null> {
+  const { broadcastId, definition, orgId } = input;
+  const record = await readBroadcastRecord({ broadcastId, orgId }).catch((error: unknown) => {
+    if (error instanceof BroadcastError && error.code === "BROADCAST_NOT_FOUND") return null;
+    throw error;
+  });
+  if (!record) return null;
+  // A deleted audience or template leaves null, which says nothing either way.
+  const sameRecord = (stored: string | null, asked: string) =>
+    stored === null || stored === asked.toLowerCase();
+  // The schedule is not compared: it moves while the broadcast waits for a limit.
+  if (
+    record.name !== definition.name ||
+    record.from !== definition.from ||
+    !sameRecord(record.sourceAudienceId, definition.audienceId) ||
+    !sameRecord(record.sourceTemplateId, definition.templateId)
+  ) {
+    throw new BroadcastError("IDEMPOTENCY_CONFLICT");
+  }
+  return record;
+}
+
 export async function createBroadcast(
-  input: { payload: unknown; principal: BroadcastPrincipal },
+  input: {
+    /** Already validated; a retry with the same key returns the first broadcast. */
+    idempotencyKey?: string | null;
+    payload: unknown;
+    principal: BroadcastPrincipal;
+  },
   dependencies: ProcessBroadcastDependencies = {},
 ): Promise<BroadcastRecord> {
   const actorUserId = await requireOrganizationPermission({
@@ -985,6 +1036,14 @@ export async function createBroadcast(
     permission: "broadcasts.create",
   });
   const definition = parseCreateBroadcastInput(input.payload);
+  const { orgId } = input.principal;
+  const broadcastId = input.idempotencyKey
+    ? idempotentBroadcastId(input.principal, input.idempotencyKey)
+    : crypto.randomUUID();
+  if (input.idempotencyKey) {
+    const earlier = await replayedBroadcast({ broadcastId, definition, orgId });
+    if (earlier) return earlier;
+  }
   const now = dependencies.now?.() ?? new Date();
   if (definition.scheduledFor && definition.scheduledFor <= now) {
     throw new BroadcastError("VALIDATION_ERROR", [
@@ -1016,7 +1075,6 @@ export async function createBroadcast(
     input.principal.orgId,
     dependencies.unsubscribeUrl,
   );
-  const broadcastId = crypto.randomUUID();
   const actorCanCreate = hasBroadcastPermissionSql(
     { actorUserId, orgId: input.principal.orgId },
     BROADCAST_CREATE_ROLES,
@@ -1027,7 +1085,7 @@ export async function createBroadcast(
     : "running";
   // Re-check actor permission, create the broadcast, and freeze its recipient
   // list in one atomic batch.
-  const [[writeMembership], [createdRow]] = await db.batch([
+  const create = db.batch([
     broadcastMembershipQuery({ actorUserId, orgId: input.principal.orgId }),
     db
       .insert(broadcasts)
@@ -1066,6 +1124,17 @@ export async function createBroadcast(
       .returning(),
     ...recipientInsertStatements(broadcastId, recipients, now, broadcastCreated),
   ]);
+  let created: Awaited<typeof create>;
+  try {
+    created = await create;
+  } catch (error) {
+    // Another request with the same key was first.
+    if (!input.idempotencyKey || !isPostgresErrorCode(error, "23505")) throw error;
+    const earlier = await replayedBroadcast({ broadcastId, definition, orgId });
+    if (!earlier) throw error;
+    return earlier;
+  }
+  const [[writeMembership], [createdRow]] = created;
   assertOrganizationRole(writeMembership, "broadcasts.create");
   if (!createdRow) {
     throw new BroadcastError("BROADCAST_NOT_FOUND");
