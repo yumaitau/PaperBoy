@@ -903,7 +903,8 @@ export async function removeOrganizationMember(input: {
     sql`exists (select 1 from ${orgMembers} where ${removable})`,
     actorCanRemove,
   )!;
-  const [[currentActor], , , , removed] = await db.batch([
+  const now = new Date();
+  const [[currentActor], , , , , removed] = await db.batch([
     db
       .select({ role: orgMembers.role })
       .from(orgMembers)
@@ -917,11 +918,25 @@ export async function removeOrganizationMember(input: {
     // Keys act for their creator; a removed member's keys must stop working.
     ...revokeMemberApiKeysStatements({
       actorUserId: input.actorUserId,
-      now: new Date(),
+      now,
       onlyIf: stillMemberAndAuthorized,
       orgId: target.orgId,
       userId: target.userId,
     }),
+    // So must their open invitations, or an admin could invite a second address
+    // of their own and return as one.
+    db
+      .update(orgInvites)
+      .set({ revokedAt: now, updatedAt: now })
+      .where(
+        and(
+          eq(orgInvites.orgId, target.orgId),
+          eq(orgInvites.invitedByUserId, target.userId),
+          isNull(orgInvites.acceptedAt),
+          isNull(orgInvites.revokedAt),
+          stillMemberAndAuthorized,
+        ),
+      ),
     db
       .update(users)
       .set({ activeOrgId: fallbackActiveOrgId })
