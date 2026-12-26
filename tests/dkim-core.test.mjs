@@ -101,6 +101,9 @@ test("a raw message verifies against its generated public key", async () => {
     "Subject: Signed edition",
     "Date: Sun, 23 Aug 2026 11:02:03 +1000",
     "Message-ID: <known-001@example.com>",
+    "Reply-To: help@example.com",
+    "List-Unsubscribe: <https://paperboy.example.com/unsubscribe/one-click?token=t>",
+    "List-Unsubscribe-Post: List-Unsubscribe=One-Click",
     "Content-Type: text/plain; charset=utf-8",
     "",
     "The body is covered by the DKIM body hash.",
@@ -122,25 +125,46 @@ test("a raw message verifies against its generated public key", async () => {
       ?.split(":")
       .map((header) => header.trim())
       .sort(),
-    ["date", "from", "subject"],
+    [
+      "content-type",
+      "date",
+      "from",
+      "list-unsubscribe",
+      "list-unsubscribe-post",
+      "message-id",
+      "reply-to",
+      "subject",
+      "to",
+    ],
   );
   assert.match(signedText, /\bbh=/);
   assert.equal(JSON.stringify(prepared).includes("PRIVATE KEY"), false);
 
-  const verification = await dkimVerify(signed, {
-    curTime: fixedNow,
-    resolver: async (hostname, type) => {
-      assert.equal(type, "TXT");
-      assert.equal(
-        hostname,
-        "pb20260823known001._domainkey.example.com",
-      );
-      return [[dkimDnsValue(prepared.publicKey)]];
-    },
-  });
+  const verify = (message) =>
+    dkimVerify(message, {
+      curTime: fixedNow,
+      resolver: async (hostname, type) => {
+        assert.equal(type, "TXT");
+        assert.equal(
+          hostname,
+          "pb20260823known001._domainkey.example.com",
+        );
+        return [[dkimDnsValue(prepared.publicKey)]];
+      },
+    });
+  const verification = await verify(signed);
 
   assert.equal(verification.results[0].status.result, "pass");
   assert.equal(verification.results[0].signingDomain, "example.com");
+
+  // Redirecting replies or the opt-out link breaks the signature.
+  for (const [from, to] of [
+    ["Reply-To: help@example.com", "Reply-To: help@attacker.example"],
+    ["paperboy.example.com/unsubscribe", "attacker.example/unsubscribe"],
+  ]) {
+    const tampered = await verify(Buffer.from(signedText.replace(from, to)));
+    assert.equal(tampered.results[0].status.result, "fail", to);
+  }
 });
 
 test("Cloudflare-managed sending receives unsigned raw MIME", () => {

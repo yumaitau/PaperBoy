@@ -10,7 +10,23 @@ import { dkimSign } from "mailauth/lib/dkim/sign.js";
 const ENCRYPTION_VERSION = "v1";
 const ENCRYPTION_ALGORITHM = "aes-256-gcm";
 const ENCRYPTION_AAD_PREFIX = "paperboy:dkim-private-key:v1";
+/** Every message must carry exactly one of each. */
 const PAPERBOY_SIGNED_HEADERS = ["from", "subject", "date"] as const;
+/**
+ * Signed when present. Unsigned, a relay could redirect replies or change how
+ * the body is read without breaking the signature. RFC 8058 also requires the
+ * unsubscribe headers to be signed before a mailbox provider offers the button.
+ */
+const PAPERBOY_OPTIONAL_SIGNED_HEADERS = [
+  "to",
+  "cc",
+  "reply-to",
+  "message-id",
+  "mime-version",
+  "content-type",
+  "list-unsubscribe",
+  "list-unsubscribe-post",
+] as const;
 
 export const DKIM_KEY_STATUSES = [
   "pending",
@@ -362,7 +378,10 @@ export async function signRawEmail(input: {
     result = await dkimSign(rawMessage, {
       ...signatureData,
       // mailauth 5 accepts a colon-separated runtime value despite its array type.
-      headerList: PAPERBOY_SIGNED_HEADERS.join(":") as unknown as string[],
+      headerList: [
+        ...PAPERBOY_SIGNED_HEADERS,
+        ...PAPERBOY_OPTIONAL_SIGNED_HEADERS,
+      ].join(":") as unknown as string[],
       signTime: input.now ?? new Date(),
       signatureData: [signatureData],
     });
