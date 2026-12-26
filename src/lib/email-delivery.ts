@@ -147,8 +147,6 @@ async function buildMimeMessage(
         ? undefined
         : rewriteMimeCidReferences(message.html, contentIds),
     messageId: message.messageId,
-    // RFC 5322 lines end in CRLF; bodies otherwise keep the caller's bare LFs.
-    newline: "windows",
     replyTo:
       message.replyTo && message.replyTo.length > 0
         ? message.replyTo.map(mimeAddress)
@@ -160,6 +158,8 @@ async function buildMimeMessage(
 
   const mime = composer.compile();
   mime.keepBcc = keepBcc;
+  // RFC 5322 lines end in CRLF; bodies otherwise keep the caller's bare LFs.
+  mime.newline = "windows";
   return mime.build();
 }
 
