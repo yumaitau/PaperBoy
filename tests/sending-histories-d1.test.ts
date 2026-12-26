@@ -37,7 +37,7 @@ import { installD1TestDatabase, leaseHonouringQueue, seedOrgUsers } from "./d1-t
  * PAPERBOY_HISTORY_SEED changes them.
  */
 setDefaultTimeout(300_000);
-const HISTORIES = Number(process.env.PAPERBOY_HISTORIES ?? 40);
+const HISTORIES = Number(process.env.PAPERBOY_HISTORIES ?? 80);
 let seed = Number(process.env.PAPERBOY_HISTORY_SEED ?? 20_261_226);
 
 function random(below: number): number {
@@ -74,8 +74,8 @@ function allowRefusal(error: { code?: string; message: string }): void {
 }
 
 const BROADCAST_STEPS = [
-  "process", "process", "process", "wait", "pause", "resume", "change audience",
-  "change subject", "send now", "reschedule", "opt out", "cancel",
+  "process", "process", "process", "wait", "wait", "pause", "resume", "change audience",
+  "change audience", "change subject", "send now", "reschedule", "opt out", "cancel",
 ] as const;
 
 test("whatever happens to a broadcast, each reader gets it at most once and none is missed", async () => {
@@ -112,8 +112,8 @@ test("whatever happens to a broadcast, each reader gets it at most once and none
     const broadcast = { ...actor, broadcastId: id };
     const accept = leaseHonouringQueue(local);
     const faulty: BroadcastQueue = async (input) => {
-      const fault = random(14);
-      if (fault === 0) throw new RateLimitError("test", 1, 30);
+      const fault = random(16);
+      if (fault === 0 || fault > 13) throw new RateLimitError("test", 1, 30);
       if (fault === 1) throw new DomainError("DOMAIN_NOT_VERIFIED");
       if (fault === 2) throw new RateLimitConfigurationError();
       if (fault === 3) throw new Error("worker died");
@@ -192,7 +192,7 @@ const EMAIL_STEPS = [
 ] as const;
 
 test("whatever happens to an email, the provider accepts it at most once and it never gets stuck", async () => {
-  for (let run = 0; run < HISTORIES * 2; run += 1) {
+  for (let run = 0; run < HISTORIES; run += 1) {
     const { local, principal } = await organisation();
     const history: string[] = [];
     let clock = Date.now();
