@@ -44,7 +44,7 @@ import {
   parseCreateBroadcastInput,
   parseStrictRfc3339,
   parseUpdateBroadcastInput,
-  type BroadcastPauseReason,
+  type BroadcastHoldReason,
   type BroadcastRecipientStatus,
   type BroadcastStatus,
 } from "@/lib/broadcast-core";
@@ -59,7 +59,9 @@ import {
   type QueuedMessageRecord,
 } from "@/lib/messages";
 import { containsInsensitive } from "@/lib/postgres-search";
-import { RateLimitError } from "@/lib/rate-limit-core";
+import { OpenTrackingConfigurationError } from "@/lib/open-tracking-core";
+import { OutboundProviderConfigurationError } from "@/lib/outbound-provider-configuration";
+import { RateLimitConfigurationError, RateLimitError } from "@/lib/rate-limit-core";
 import { requestBroadcastJob } from "@/lib/job-queue";
 import { TemplateError, renderTemplateForSend } from "@/lib/template-core";
 import { getTemplate, requirePublishedTemplate } from "@/lib/templates";
@@ -88,8 +90,8 @@ export type BroadcastRecord = {
   id: string;
   name: string;
   pausedAt: Date | null;
-  /** Set while PaperBoy, not a person, has paused it. */
-  pauseReason: BroadcastPauseReason | null;
+  /** Set while PaperBoy, not a person, is holding it back. */
+  holdReason: BroadcastHoldReason | null;
   progress: BroadcastProgress;
   scheduledFor: Date | null;
   sourceAudienceId: string | null;
@@ -153,6 +155,7 @@ const broadcastSelection = {
 };
 // A crashed worker leaves a reclaimable lease, not a permanent processing state.
 const RECIPIENT_LEASE_MS = 5 * 60 * 1000;
+const UNAVAILABLE_RETRY_MS = 5 * 60 * 1000;
 // One queue job handles a bounded slice, then re-dispatches itself, so a large
 // broadcast never runs into Worker/D1 time limits.
 const DEFAULT_RECIPIENTS_PER_RUN = 100;
@@ -282,7 +285,7 @@ async function requireOrganizationPermission(input: {
  * PaperBoy leaves its reason on the recipient that is next in line, which is
  * also the first to lose it once the broadcast is sending again.
  */
-function pauseReasonColumn() {
+function holdReasonColumn() {
   const next = db
     .select({ failureCode: broadcastRecipients.failureCode })
     .from(broadcastRecipients)
@@ -294,15 +297,15 @@ function pauseReasonColumn() {
     )
     .orderBy(asc(broadcastRecipients.position))
     .limit(1);
-  return sql<BroadcastPauseReason | null>`case when ${broadcasts.status} = 'paused' then ${next} end`.as(
-    "pause_reason",
+  return sql<BroadcastHoldReason | null>`case ${broadcasts.status} when 'paused' then nullif(${next}, 'sending_unavailable') when 'scheduled' then ${next} end`.as(
+    "hold_reason",
   );
 }
 
-type PausableRow = { pauseReason?: BroadcastPauseReason | null };
+type HoldableRow = { holdReason?: BroadcastHoldReason | null };
 
 function summaryFromRow(
-  row: Omit<typeof broadcasts.$inferSelect, "templateHtml" | "templateText"> & PausableRow,
+  row: Omit<typeof broadcasts.$inferSelect, "templateHtml" | "templateText"> & HoldableRow,
   progress: BroadcastProgress,
 ): BroadcastSummary {
   return {
@@ -314,7 +317,7 @@ function summaryFromRow(
     id: row.id,
     name: row.name,
     pausedAt: row.pausedAt,
-    pauseReason: row.pauseReason ?? null,
+    holdReason: row.holdReason ?? null,
     progress,
     scheduledFor: row.scheduledFor,
     sourceAudienceId: row.sourceAudienceId,
@@ -328,7 +331,7 @@ function summaryFromRow(
 }
 
 function recordFromRow(
-  row: typeof broadcasts.$inferSelect & PausableRow,
+  row: typeof broadcasts.$inferSelect & HoldableRow,
   progress: BroadcastProgress,
 ): BroadcastRecord {
   return {
@@ -345,7 +348,7 @@ async function readBroadcastRecord(input: {
   requireBroadcastId(input.broadcastId);
   const [[row], progressRows] = await db.batch([
     db
-      .select({ ...getTableColumns(broadcasts), pauseReason: pauseReasonColumn() })
+      .select({ ...getTableColumns(broadcasts), holdReason: holdReasonColumn() })
       .from(broadcasts)
       .where(
         and(
@@ -531,7 +534,7 @@ async function claimRecipient(input: {
     await db.batch([
       db
         .update(broadcastRecipients)
-        .set({ failureCode: "sender_not_allowed" satisfies BroadcastPauseReason })
+        .set({ failureCode: "sender_not_allowed" satisfies BroadcastHoldReason })
         .where(
           and(
             eq(broadcastRecipients.id, next?.id ?? ""),
@@ -703,7 +706,9 @@ function rateLimitEnds(now: Date, retryAfterSeconds: number): Date {
 async function stopRun(input: {
   claimedAt: Date;
   broadcastId: string;
-  next: { until: Date } | { pauseReason: BroadcastPauseReason };
+  next:
+    | { holdReason?: BroadcastHoldReason; until: Date }
+    | { holdReason: BroadcastHoldReason };
   now: Date;
   recipientId: string;
 }) {
@@ -715,7 +720,7 @@ async function stopRun(input: {
     db
       .update(broadcastRecipients)
       .set({
-        failureCode: "until" in next ? null : next.pauseReason,
+        failureCode: next.holdReason ?? null,
         processedAt: sql`case when ${cancelled} then ${input.now.getTime()} else null end`,
         status: sql`case when ${cancelled} then 'cancelled' else 'pending' end`,
         updatedAt: input.now,
@@ -865,7 +870,14 @@ export async function processBroadcast(
         });
       }
     } catch (error) {
-      if (error instanceof RateLimitError || error instanceof DomainError) {
+      const unavailable =
+        error instanceof OpenTrackingConfigurationError ||
+        error instanceof OutboundProviderConfigurationError ||
+        error instanceof RateLimitConfigurationError;
+      if (unavailable) {
+        console.error(`PaperBoy is holding broadcast ${broadcast.id}: ${error.name}.`);
+      }
+      if (unavailable || error instanceof RateLimitError || error instanceof DomainError) {
         const stoppedAt = now();
         await stopRun({
           broadcastId: broadcast.id,
@@ -873,7 +885,12 @@ export async function processBroadcast(
           next:
             error instanceof RateLimitError
               ? { until: rateLimitEnds(stoppedAt, error.retryAfterSeconds) }
-              : { pauseReason: "domain_not_verified" },
+              : unavailable
+                ? {
+                    holdReason: "sending_unavailable",
+                    until: new Date(stoppedAt.getTime() + UNAVAILABLE_RETRY_MS),
+                  }
+                : { holdReason: "domain_not_verified" },
           now: stoppedAt,
           recipientId: recipient.id,
         });
@@ -1399,7 +1416,7 @@ export async function listBroadcasts(input: {
       orgId: input.orgId,
     }),
     db
-      .select({ ...summaryColumns, pauseReason: pauseReasonColumn() })
+      .select({ ...summaryColumns, holdReason: holdReasonColumn() })
       .from(broadcasts)
       .where(eq(broadcasts.orgId, input.orgId))
       .orderBy(desc(broadcasts.createdAt), desc(broadcasts.id)),
@@ -1446,7 +1463,7 @@ export async function getBroadcast(input: {
       orgId: input.orgId,
     }),
     db
-      .select({ ...getTableColumns(broadcasts), pauseReason: pauseReasonColumn() })
+      .select({ ...getTableColumns(broadcasts), holdReason: holdReasonColumn() })
       .from(broadcasts)
       .where(
         and(
@@ -1532,8 +1549,12 @@ async function setBroadcastStatus(input: {
       return { progress: progressFromRows(currentProgressRows), row: current };
     }
 
+    // One that has begun is "scheduled" while it waits for the send limit, which
+    // is most of the time for a long list, and must still stop when asked.
+    const begun = currentProgressRows.some((entry) => entry.status !== "pending");
     const allowed =
-      (input.target === "paused" && current.status === "running") ||
+      (input.target === "paused" &&
+        (current.status === "running" || (current.status === "scheduled" && begun))) ||
       (input.target === "running" && current.status === "paused") ||
       (input.target === "cancelled" &&
         (current.status === "scheduled" ||

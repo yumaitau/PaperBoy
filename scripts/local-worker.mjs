@@ -110,10 +110,8 @@ export async function startLocalWorker({ port } = {}) {
       compatibilityFlags: config.compatibilityFlags,
       d1Databases: { DB: "paperboy-check" },
       email: { send_email: [{ name: "EMAIL" }] },
-      handleRuntimeStdio(stdout, stderr) {
-        for (const stream of [stdout, stderr]) {
-          stream.on("data", (chunk) => output.push(String(chunk)));
-        }
+      handleStructuredLogs({ level, message }) {
+        output.push(`${level}: ${message}\n`);
       },
       host: "127.0.0.1",
       modules,

@@ -17,18 +17,21 @@ export const BROADCAST_STATUSES = [
 ] as const;
 export type BroadcastStatus = (typeof BROADCAST_STATUSES)[number];
 
-/** Why PaperBoy paused a broadcast by itself, rather than a person. */
-export const BROADCAST_PAUSE_REASONS = [
+/** Why PaperBoy itself, rather than a person, is holding a broadcast back. */
+export const BROADCAST_HOLD_REASONS = [
   "domain_not_verified",
   "sender_not_allowed",
+  "sending_unavailable",
 ] as const;
-export type BroadcastPauseReason = (typeof BROADCAST_PAUSE_REASONS)[number];
+export type BroadcastHoldReason = (typeof BROADCAST_HOLD_REASONS)[number];
 
-export const BROADCAST_PAUSE_MESSAGES: Record<BroadcastPauseReason, string> = {
+export const BROADCAST_HOLD_MESSAGES: Record<BroadcastHoldReason, string> = {
   domain_not_verified:
     "PaperBoy paused this broadcast because its sender domain is no longer accepted for sending. Put the domain right, then resume to reach everyone still pending.",
   sender_not_allowed:
     "PaperBoy paused this broadcast because the member or API key that created it may no longer send broadcasts. Restore that access, then resume to reach everyone still pending.",
+  sending_unavailable:
+    "PaperBoy cannot send at the moment. Ask the operator to check the email provider, rate limits, and signing keys. It tries again every five minutes, and nobody is skipped.",
 };
 
 export const BROADCAST_RECIPIENT_STATUSES = [
@@ -41,6 +44,18 @@ export const BROADCAST_RECIPIENT_STATUSES = [
 ] as const;
 export type BroadcastRecipientStatus =
   (typeof BROADCAST_RECIPIENT_STATUSES)[number];
+
+/**
+ * The status to show people. A broadcast that has begun is "scheduled" again
+ * whenever it waits, most often for the next minute of the send limit.
+ */
+export function shownBroadcastStatus(broadcast: {
+  progress: { pending: number; total: number };
+  status: BroadcastStatus;
+}): BroadcastStatus {
+  const begun = broadcast.progress.pending < broadcast.progress.total;
+  return begun && broadcast.status === "scheduled" ? "running" : broadcast.status;
+}
 
 export type BroadcastValidationIssue = {
   field: string;

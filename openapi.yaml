@@ -6939,7 +6939,7 @@ components:
         - from
         - id
         - name
-        - pause_reason
+        - hold_reason
         - paused_at
         - progress
         - scheduled_at
@@ -6966,14 +6966,17 @@ components:
           format: uuid
         name:
           type: string
-        pause_reason:
+        hold_reason:
           type: [string, 'null']
           description: >-
-            Why PaperBoy paused the broadcast by itself: the sender's domain is
-            no longer accepted, or the member or key that created it may no
-            longer send. Null when a person paused it. Put it right, then
-            resume; nobody still pending has been skipped.
-          enum: [domain_not_verified, sender_not_allowed, null]
+            Why PaperBoy itself is holding the broadcast back, or null. It
+            pauses when the sender's domain is no longer accepted
+            (`domain_not_verified`) or the member or key that created it may no
+            longer send (`sender_not_allowed`); put that right, then resume.
+            While the provider or PaperBoy's own settings prevent sending
+            (`sending_unavailable`) it tries again every five minutes. Nobody
+            still pending is skipped.
+          enum: [domain_not_verified, sender_not_allowed, sending_unavailable, null]
         paused_at:
           $ref: '#/components/schemas/NullableUtcDateTime'
         progress:
@@ -6988,6 +6991,9 @@ components:
           format: uuid
         status:
           type: string
+          description: >-
+            A broadcast that has begun is `scheduled` again while it waits for
+            the send rate limit; `progress` shows who it has reached.
           enum: [scheduled, running, paused, completed, cancelled]
         subject:
           type: string

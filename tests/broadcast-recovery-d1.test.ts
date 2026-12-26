@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import type { LocalDatabase } from "../src/db/local";
 import {
@@ -14,18 +14,22 @@ import {
   createBroadcast,
   getBroadcast,
   listBroadcasts,
+  pauseBroadcast,
   processBroadcastJob,
   resumeBroadcast,
   updateScheduledBroadcast,
   type BroadcastQueue,
 } from "../src/lib/broadcasts";
+import { shownBroadcastStatus } from "../src/lib/broadcast-core";
 import { DomainError } from "../src/lib/domain-core";
+import { OpenTrackingConfigurationError } from "../src/lib/open-tracking-core";
+import { OutboundProviderConfigurationError } from "../src/lib/outbound-provider-configuration";
 import {
   flushJobDispatches,
   setJobQueueProducer,
   type JobMessage,
 } from "../src/lib/job-queue";
-import { RateLimitError } from "../src/lib/rate-limit-core";
+import { RateLimitConfigurationError, RateLimitError } from "../src/lib/rate-limit-core";
 import {
   installD1TestDatabase,
   leaseHonouringQueue,
@@ -449,7 +453,7 @@ test("narrowing an API key's scopes to remove broadcasts.create pauses an in-fli
   expect(await f.queued()).toHaveLength(0);
   const { actorUserId } = f.principal;
   const seen = { actorUserId, broadcastId: f.broadcastId, orgId: f.orgId };
-  expect((await getBroadcast(seen)).pauseReason).toBe("sender_not_allowed");
+  expect((await getBroadcast(seen)).holdReason).toBe("sender_not_allowed");
 
   // Restoring broadcasts.create scope and resuming allows completion.
   await local.db
@@ -529,26 +533,94 @@ test("a refused sender domain pauses the broadcast instead of failing everyone l
   await f.process({ now: () => start, queue: domainRefused });
   expect(refused).toBe(1);
   expect(await getBroadcast(seen)).toMatchObject({
-    pauseReason: "domain_not_verified",
+    holdReason: "domain_not_verified",
     pausedAt: start,
     progress: { failed: 0, pending: 3, queued: 1 },
     status: "paused",
   });
-  expect((await listBroadcasts(seen))[0]!.pauseReason).toBe("domain_not_verified");
+  expect((await listBroadcasts(seen))[0]!.holdReason).toBe("domain_not_verified");
   // Nothing sends it again until somebody resumes it.
   await f.process({ now: () => expired });
   expect(await f.queued()).toHaveLength(1);
 
   // Resumed too early it pauses again; resumed once fixed it reaches the rest once each.
   await resumeBroadcast(seen, { now: () => start, queue: domainRefused });
-  expect((await getBroadcast(seen)).pauseReason).toBe("domain_not_verified");
+  expect((await getBroadcast(seen)).holdReason).toBe("domain_not_verified");
   const done = await resumeBroadcast(seen, { now: () => start, queue: f.queueEmail });
   expect(done).toMatchObject({
-    pauseReason: null,
+    holdReason: null,
     progress: { failed: 0, pending: 0, queued: 4 },
     status: "completed",
   });
   expect(await f.queued()).toHaveLength(4);
+});
+
+test("a broadcast that has begun can be paused while it waits for the rate limit", async () => {
+  const f = await fixture(true);
+  await local.db
+    .insert(broadcastRecipients)
+    .values({ broadcastId: f.broadcastId, email: "second@example.net", position: 1 });
+  const { actorUserId } = f.principal;
+  const seen = { actorUserId, broadcastId: f.broadcastId, orgId: f.orgId };
+  // Before it reaches anyone a scheduled broadcast can be edited or cancelled instead.
+  await local.db
+    .update(broadcasts)
+    .set({ scheduledFor: start, status: "scheduled" })
+    .where(eq(broadcasts.id, f.broadcastId));
+  await expect(pauseBroadcast(seen)).rejects.toMatchObject({ code: "INVALID_TRANSITION" });
+
+  await f.process({
+    now: () => start,
+    queue: async (input) => {
+      if ((await f.queued()).length > 0) throw new RateLimitError("test", 1, 30);
+      return f.queueEmail(input);
+    },
+  });
+  const waiting = await getBroadcast(seen);
+  expect(waiting).toMatchObject({ holdReason: null, status: "scheduled" });
+  expect(shownBroadcastStatus(waiting)).toBe("running");
+
+  expect((await pauseBroadcast(seen)).status).toBe("paused");
+  await f.process({ now: () => expired });
+  expect(await f.queued()).toHaveLength(1);
+  const done = await resumeBroadcast(seen, { now: () => expired, queue: f.queueEmail });
+  expect(done).toMatchObject({ progress: { queued: 2 }, status: "completed" });
+  expect(await f.queued()).toHaveLength(2);
+});
+
+test("a fault in PaperBoy's own setup holds the broadcast, says so, and passes by itself", async () => {
+  const log = spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    for (const fault of [
+      new RateLimitConfigurationError(),
+      new OpenTrackingConfigurationError(),
+      new OutboundProviderConfigurationError("CREDENTIALS_MISSING", "aws-ses"),
+      new OutboundProviderConfigurationError("CONNECTION_FAILED", "aws-ses"),
+    ]) {
+      const f = await fixture(true);
+      const { actorUserId } = f.principal;
+      const seen = { actorUserId, broadcastId: f.broadcastId, orgId: f.orgId };
+      await f.process({
+        now: () => start,
+        queue: async () => {
+          throw fault;
+        },
+      });
+      const until = new Date(start.getTime() + 5 * 60_000);
+      expect(await getBroadcast(seen)).toMatchObject({
+        holdReason: "sending_unavailable",
+        progress: { failed: 0, pending: 1 },
+        scheduledFor: until,
+        status: "scheduled",
+      });
+      expect(log.mock.lastCall?.[0]).toContain(fault.name);
+      await f.process({ now: () => until });
+      await f.assertComplete();
+      expect((await getBroadcast(seen)).holdReason).toBeNull();
+    }
+  } finally {
+    log.mockRestore();
+  }
 });
 
 test("a cancel while the domain is being refused stays cancelled", async () => {

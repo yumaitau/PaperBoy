@@ -248,7 +248,7 @@ const firstBroadcast = {
   id: "99999999-9999-4999-8999-999999999999",
   name: "Morning edition",
   pausedAt: null,
-  pauseReason: null,
+  holdReason: null,
   progress: {
     cancelled: 0,
     failed: 1,

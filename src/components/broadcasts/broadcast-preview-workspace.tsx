@@ -42,7 +42,7 @@ type BroadcastPreviewWorkspaceProps = {
   from: string;
   html: string | null;
   name: string;
-  pauseMessage?: string;
+  holdMessage?: string;
   scheduledLabel: string;
   scheduleInput: string;
   sourceAudienceId: string | null;
@@ -86,7 +86,7 @@ export function BroadcastPreviewWorkspace({
   from,
   html,
   name,
-  pauseMessage,
+  holdMessage,
   referenceTime,
   scheduledLabel,
   scheduleInput,
@@ -241,8 +241,8 @@ export function BroadcastPreviewWorkspace({
             </form>
           ) : null}
         </div>
-        {pauseMessage ? (
-          <p className="form-error broadcast-test-status">{pauseMessage}</p>
+        {holdMessage ? (
+          <p className="form-error broadcast-test-status">{holdMessage}</p>
         ) : null}
         {testState.error ? (
           <p className="form-error broadcast-test-status" role="alert">

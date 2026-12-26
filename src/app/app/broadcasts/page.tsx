@@ -19,8 +19,9 @@ import { requireOrganization } from "@/lib/session";
 import { listTemplateSummaries } from "@/lib/templates";
 import { formatDateTime } from "@/lib/time";
 import {
-  BROADCAST_PAUSE_MESSAGES,
+  BROADCAST_HOLD_MESSAGES,
   BROADCAST_STATUSES,
+  shownBroadcastStatus,
   type BroadcastStatus,
 } from "@/lib/broadcast-core";
 
@@ -121,7 +122,7 @@ export default async function BroadcastsPage({
     : "all";
   const visibleRecords = selectedStatus === "all"
     ? records
-    : records.filter((record) => record.status === selectedStatus);
+    : records.filter((record) => shownBroadcastStatus(record) === selectedStatus);
 
   const errorKey = firstSearchParam(status.error);
   const successKey = firstSearchParam(status.success);
@@ -294,6 +295,9 @@ export default async function BroadcastsPage({
               (complete / Math.max(record.progress.total, 1)) * 100,
             );
 
+            const shown = shownBroadcastStatus(record);
+            const waiting = shown !== record.status;
+
             return (
               <article className="card broadcast-card" key={record.id}>
                 <div className="broadcast-heading">
@@ -304,13 +308,13 @@ export default async function BroadcastsPage({
                     </p>
                   </div>
                   <span
-                    className={`pill ${record.status === "completed" ? "pill-accent" : "pill-muted"}`}
+                    className={`pill ${shown === "completed" ? "pill-accent" : "pill-muted"}`}
                   >
-                    {record.status}
+                    {shown}
                   </span>
                 </div>
 
-                {record.status === "scheduled" ? null : (
+                {shown === "scheduled" ? null : (
                   <div
                     aria-label={`${complete} of ${record.progress.total} recipients complete`}
                     aria-valuemax={record.progress.total}
@@ -323,9 +327,9 @@ export default async function BroadcastsPage({
                   </div>
                 )}
 
-                {record.pauseReason ? (
+                {record.holdReason ? (
                   <p className="form-error">
-                    {BROADCAST_PAUSE_MESSAGES[record.pauseReason]}
+                    {BROADCAST_HOLD_MESSAGES[record.holdReason]}
                   </p>
                 ) : null}
 
@@ -340,7 +344,13 @@ export default async function BroadcastsPage({
 
                 <p className="template-meta">
                   {record.scheduledFor
-                    ? `Scheduled ${formatDateTime(record.scheduledFor, session.user.timezone)}`
+                    ? `${
+                        record.holdReason === "sending_unavailable"
+                          ? "Tries again"
+                          : waiting
+                            ? "Waiting for the send limit; continues"
+                            : "Scheduled"
+                      } ${formatDateTime(record.scheduledFor, session.user.timezone)}`
                     : `Started ${formatDateTime(record.createdAt, session.user.timezone)}`} · updated{" "}
                   {formatDateTime(record.updatedAt, session.user.timezone)}
                 </p>
@@ -357,7 +367,7 @@ export default async function BroadcastsPage({
                     record.status === "running" ||
                     record.status === "paused") ? (
                     <>
-                    {record.status === "running" ? (
+                    {shown === "running" ? (
                       <form action={pauseBroadcastAction}>
                         <input name="broadcastId" type="hidden" value={record.id} />
                         <button className="btn btn-compact" type="submit">Pause</button>
@@ -381,9 +391,7 @@ export default async function BroadcastsPage({
                   ) : null}
                 </div>
                 {canDelete &&
-                (record.status === "scheduled" ||
-                  record.status === "completed" ||
-                  record.status === "cancelled") ? (
+                (shown === "scheduled" || shown === "completed" || shown === "cancelled") ? (
                   <details className="template-delete">
                     <summary>Delete broadcast</summary>
                     <form action={deleteBroadcastAction}>

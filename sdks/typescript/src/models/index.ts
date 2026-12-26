@@ -759,11 +759,11 @@ export interface Broadcast {
      */
     name: string;
     /**
-     * Why PaperBoy paused the broadcast by itself: the sender's domain is no longer accepted, or the member or key that created it may no longer send. Null when a person paused it. Put it right, then resume; nobody still pending has been skipped.
-     * @type {BroadcastPauseReasonEnum}
+     * Why PaperBoy itself is holding the broadcast back, or null. It pauses when the sender's domain is no longer accepted (`domain_not_verified`) or the member or key that created it may no longer send (`sender_not_allowed`); put that right, then resume. While the provider or PaperBoy's own settings prevent sending (`sending_unavailable`) it tries again every five minutes. Nobody still pending is skipped.
+     * @type {BroadcastHoldReasonEnum}
      * @memberof Broadcast
      */
-    pause_reason: BroadcastPauseReasonEnum | null;
+    hold_reason: BroadcastHoldReasonEnum | null;
     /**
      * 
      * @type {any}
@@ -795,7 +795,7 @@ export interface Broadcast {
      */
     source_template_id: string | null;
     /**
-     * 
+     * A broadcast that has begun is `scheduled` again while it waits for the send rate limit; `progress` shows who it has reached.
      * @type {BroadcastStatusEnum}
      * @memberof Broadcast
      */
@@ -833,11 +833,12 @@ export type BroadcastEnvironmentEnum = typeof BroadcastEnvironmentEnum[keyof typ
 /**
  * @export
  */
-export const BroadcastPauseReasonEnum = {
+export const BroadcastHoldReasonEnum = {
     domain_not_verified: 'domain_not_verified',
-    sender_not_allowed: 'sender_not_allowed'
+    sender_not_allowed: 'sender_not_allowed',
+    sending_unavailable: 'sending_unavailable'
 } as const;
-export type BroadcastPauseReasonEnum = typeof BroadcastPauseReasonEnum[keyof typeof BroadcastPauseReasonEnum];
+export type BroadcastHoldReasonEnum = typeof BroadcastHoldReasonEnum[keyof typeof BroadcastHoldReasonEnum];
 
 /**
  * @export
