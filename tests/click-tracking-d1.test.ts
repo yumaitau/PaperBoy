@@ -15,7 +15,7 @@ import {
   createUnsubscribeUrl,
   parseUnsubscribeSigningKey,
   UnsubscribeConfigurationError,
-  verifyUnsubscribeToken,
+  readUnsubscribeToken,
 } from "../src/lib/unsubscribe-core";
 import { seedMember, seedOrg, seedVerifiedDomain } from "./helpers/d1-seed";
 
@@ -166,10 +166,11 @@ test("enabling domain click tracking requires signing key and public URL configu
 test("unsubscribe tokens reject trailing dots and extra segments", () => {
   const key = Buffer.alloc(32, 8);
   const contactId = crypto.randomUUID();
-  const token = createUnsubscribeToken({ contactId, key });
-  expect(verifyUnsubscribeToken({ key, token })).toBe(contactId);
-  expect(verifyUnsubscribeToken({ key, token: `${token}.` })).toBeNull();
-  expect(verifyUnsubscribeToken({ key, token: `${token}.extra` })).toBeNull();
+  const recipient = { contactId, email: "reader@example.net", orgId: crypto.randomUUID() };
+  const token = createUnsubscribeToken({ ...recipient, key });
+  expect(readUnsubscribeToken({ key, token })?.contactId).toBe(contactId);
+  expect(readUnsubscribeToken({ key, token: `${token}.` })).toBeNull();
+  expect(readUnsubscribeToken({ key, token: `${token}.extra` })).toBeNull();
   expect(() => parseUnsubscribeSigningKey("A".repeat(65))).toThrow(
     UnsubscribeConfigurationError,
   );
@@ -179,7 +180,7 @@ test("unsubscribe tokens reject trailing dots and extra segments", () => {
     "https://paperboy.example\t/x",
   ]) {
     expect(() =>
-      createUnsubscribeUrl({ baseUrl: badUrl, contactId, key }),
+      createUnsubscribeUrl({ baseUrl: badUrl, ...recipient, key }),
     ).toThrow(UnsubscribeConfigurationError);
   }
 });

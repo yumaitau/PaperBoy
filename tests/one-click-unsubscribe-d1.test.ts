@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { GET, POST } from "../src/app/unsubscribe/one-click/route";
 import { installTestDatabase, type LocalDatabase } from "../src/db/local";
 import { contacts, emailSuppressions, messages } from "../src/db/schema";
-import { createAudience, createContact } from "../src/lib/audiences";
+import { createAudience, createContact, deleteAudience } from "../src/lib/audiences";
 import { createBroadcast, processBroadcastJob } from "../src/lib/broadcasts";
 import { createTemplate, publishTemplate } from "../src/lib/templates";
 import { handleOneClickUnsubscribeRequest } from "../src/lib/unsubscribe-http";
@@ -56,7 +56,13 @@ async function broadcastLink() {
   });
   await processBroadcastJob({ broadcastId: broadcast.id, orgId });
   const [message] = await local.db.select().from(messages);
-  return { contactId: contact.id, headers: message.headers as Record<string, string>, orgId };
+  return {
+    actorUserId,
+    audienceId: audience.id,
+    contactId: contact.id,
+    headers: message.headers as Record<string, string>,
+    orgId,
+  };
 }
 
 function oneClick(link: string, body: BodyInit = new URLSearchParams({ "List-Unsubscribe": "One-Click" })) {
@@ -90,6 +96,47 @@ test("broadcast mail carries a one-click link that opts the recipient out", asyn
   expect(await local.db.select().from(emailSuppressions)).toHaveLength(1);
 });
 
+test("the link still opts the recipient out once their contact or audience is gone", async () => {
+  const { actorUserId, audienceId, headers, orgId } = await broadcastLink();
+  const link = headers["List-Unsubscribe"].slice(1, -1);
+  await deleteAudience({ actorUserId, audienceId, orgId });
+  expect(await local.db.select().from(contacts)).toHaveLength(0);
+
+  expect((await oneClick(link)).status).toBe(200);
+  expect((await oneClick(link)).status).toBe(200);
+  expect(await local.db.select().from(emailSuppressions)).toMatchObject([
+    { email: "reader@example.net", orgId, reason: "unsubscribed" },
+  ]);
+
+  // Importing the address again does not undo the opt-out.
+  const audience = await createAudience({ actorUserId, orgId, payload: { name: "Readers" } });
+  const contact = await createContact({
+    actorUserId,
+    audienceId: audience.id,
+    orgId,
+    payload: { email: "reader@example.net" },
+  });
+  expect(contact.unsubscribedAt).toBeInstanceOf(Date);
+});
+
+test("the link opts out the mailed address and the contact's newer one", async () => {
+  const { contactId, headers, orgId } = await broadcastLink();
+  await local.db
+    .update(contacts)
+    .set({ email: "new-address@example.net" })
+    .where(eq(contacts.id, contactId));
+
+  expect((await oneClick(headers["List-Unsubscribe"].slice(1, -1))).status).toBe(200);
+  const suppressed = await local.db.select().from(emailSuppressions);
+  expect(suppressed.map((row) => row.email).sort()).toEqual([
+    "new-address@example.net",
+    "reader@example.net",
+  ]);
+  expect(suppressed.every((row) => row.orgId === orgId)).toBe(true);
+  const [contact] = await local.db.select().from(contacts);
+  expect(contact.unsubscribedAt).toBeInstanceOf(Date);
+});
+
 test("requests without the one-click field or a valid token change nothing", async () => {
   const { headers } = await broadcastLink();
   const link = headers["List-Unsubscribe"].slice(1, -1);
@@ -102,7 +149,11 @@ test("requests without the one-click field or a valid token change nothing", asy
 });
 
 test("a storage failure asks the provider to retry instead of losing the opt-out", async () => {
-  const link = oneClickUnsubscribeHeaders(createUnsubscribeUrl({ contactId: crypto.randomUUID() }))![
+  const link = oneClickUnsubscribeHeaders(createUnsubscribeUrl({
+      contactId: crypto.randomUUID(),
+      email: "reader@example.net",
+      orgId: crypto.randomUUID(),
+    }))![
     "List-Unsubscribe"
   ].slice(1, -1);
   const response = await handleOneClickUnsubscribeRequest(

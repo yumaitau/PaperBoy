@@ -92,8 +92,14 @@ test("audiences unsubscribe atomically before SMTP or Cloudflare queueing", asyn
     name: "Audience integration",
     orgId: firstOrgId,
   });
-  const unsubscribeUrl = (contactId: string) =>
-    createUnsubscribeUrl({ baseUrl: "https://paperboy.example", contactId, key: signingKey });
+  const unsubscribeUrl = (contactId: string, email: string) =>
+    createUnsubscribeUrl({
+      baseUrl: "https://paperboy.example",
+      contactId,
+      email,
+      key: signingKey,
+      orgId: firstOrgId,
+    });
 
   const weekly = await createAudience({
     actorUserId: adminId,
@@ -223,7 +229,12 @@ test("audiences unsubscribe atomically before SMTP or Cloudflare queueing", asyn
     ),
   ).toBe(true);
 
-  const token = createUnsubscribeToken({ contactId: reader.id, key: signingKey });
+  const token = createUnsubscribeToken({
+    contactId: reader.id,
+    email: reader.email,
+    key: signingKey,
+    orgId: firstOrgId,
+  });
   const signatureCharacter = token.at(-1);
   await expect(
     unsubscribe({

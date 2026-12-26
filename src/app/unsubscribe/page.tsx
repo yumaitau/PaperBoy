@@ -3,8 +3,8 @@ import { unsubscribeAction } from "./actions";
 import { PaperboyLogo } from "@/components/brand/paperboy-logo";
 import { firstSearchParam } from "@/lib/console-flash";
 import {
+  readUnsubscribeToken,
   UnsubscribeConfigurationError,
-  verifyUnsubscribeToken,
 } from "@/lib/unsubscribe-core";
 
 export const metadata: Metadata = {
@@ -25,7 +25,7 @@ export default async function UnsubscribePage({ searchParams }: Props) {
   const token = firstSearchParam(params.token) ?? "";
   let valid = false;
   try {
-    valid = Boolean(token && verifyUnsubscribeToken({ token }));
+    valid = Boolean(token && readUnsubscribeToken({ token }));
   } catch (error) {
     if (!(error instanceof UnsubscribeConfigurationError)) throw error;
   }

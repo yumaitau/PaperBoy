@@ -1,7 +1,19 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHmac,
+  randomBytes,
+  timingSafeEqual,
+} from "node:crypto";
 
-const TOKEN_PREFIX = "pbunsub_v1";
-const TOKEN_CONTEXT = "paperboy:unsubscribe:v1";
+const TOKEN_PREFIX = "pbunsub_v2";
+const TOKEN_CONTEXT = "paperboy:unsubscribe:v2";
+const ENCRYPTION_ALGORITHM = "aes-256-gcm";
+const IV_BYTES = 12;
+const TAG_BYTES = 16;
+const UUID_BYTES = 16;
+const LEGACY_TOKEN_PREFIX = "pbunsub_v1";
+const LEGACY_TOKEN_CONTEXT = "paperboy:unsubscribe:v1";
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -31,39 +43,112 @@ export function parseUnsubscribeSigningKey(
   throw new UnsubscribeConfigurationError();
 }
 
-function signature(payload: string, key: Buffer): Buffer {
+/** Who a link was sent to. Links from before version 2 only name the contact. */
+export type UnsubscribeLink = {
+  contactId: string;
+  mailed: { email: string; orgId: string } | null;
+};
+
+function uuidBytes(value: string, name: string): Buffer {
+  if (!UUID_PATTERN.test(value)) {
+    throw new TypeError(`A valid ${name} UUID is required.`);
+  }
+  return Buffer.from(value.replaceAll("-", ""), "hex");
+}
+
+function uuidText(bytes: Buffer): string {
+  return bytes
+    .toString("hex")
+    .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
+}
+
+function encryptionKey(key: Buffer): Buffer {
+  return createHmac("sha256", key).update(TOKEN_CONTEXT, "utf8").digest();
+}
+
+/**
+ * The token names the mailed address, so an opt-out still works after the
+ * contact, its audience, or the broadcast is deleted. It is encrypted because
+ * links end up in browser histories and access logs.
+ */
+export function createUnsubscribeToken(input: {
+  contactId: string;
+  email: string;
+  key?: Buffer;
+  orgId: string;
+}): string {
+  if (!input.email) throw new TypeError("An email address is required.");
+  const iv = randomBytes(IV_BYTES);
+  const cipher = createCipheriv(
+    ENCRYPTION_ALGORITHM,
+    encryptionKey(input.key ?? parseUnsubscribeSigningKey()),
+    iv,
+  );
+  const ciphertext = Buffer.concat([
+    cipher.update(uuidBytes(input.orgId, "organization")),
+    cipher.update(uuidBytes(input.contactId, "contact")),
+    cipher.update(input.email, "utf8"),
+    cipher.final(),
+  ]);
+  return `${TOKEN_PREFIX}.${Buffer.concat([iv, cipher.getAuthTag(), ciphertext]).toString("base64url")}`;
+}
+
+export function readUnsubscribeToken(input: {
+  key?: Buffer;
+  token: string;
+}): UnsubscribeLink | null {
+  if (typeof input.token !== "string" || input.token.length > 512) return null;
+  if (!input.token.startsWith(`${TOKEN_PREFIX}.`)) {
+    const contactId = readLegacyToken(input);
+    return contactId ? { contactId, mailed: null } : null;
+  }
+
+  const encoded = input.token.slice(TOKEN_PREFIX.length + 1);
+  const bytes = Buffer.from(encoded, "base64url");
+  const headerBytes = IV_BYTES + TAG_BYTES;
+  if (
+    bytes.toString("base64url") !== encoded ||
+    bytes.length <= headerBytes + 2 * UUID_BYTES
+  ) {
+    return null;
+  }
+  const decipher = createDecipheriv(
+    ENCRYPTION_ALGORITHM,
+    encryptionKey(input.key ?? parseUnsubscribeSigningKey()),
+    bytes.subarray(0, IV_BYTES),
+  );
+  decipher.setAuthTag(bytes.subarray(IV_BYTES, headerBytes));
+  let content: Buffer;
+  try {
+    content = Buffer.concat([
+      decipher.update(bytes.subarray(headerBytes)),
+      decipher.final(),
+    ]);
+  } catch {
+    return null;
+  }
+  return {
+    contactId: uuidText(content.subarray(UUID_BYTES, 2 * UUID_BYTES)),
+    mailed: {
+      email: content.subarray(2 * UUID_BYTES).toString("utf8"),
+      orgId: uuidText(content.subarray(0, UUID_BYTES)),
+    },
+  };
+}
+
+function legacySignature(payload: string, key: Buffer): Buffer {
   return createHmac("sha256", key)
-    .update(`${TOKEN_CONTEXT}.${payload}`, "utf8")
+    .update(`${LEGACY_TOKEN_CONTEXT}.${payload}`, "utf8")
     .digest();
 }
 
-export function createUnsubscribeToken(input: {
-  contactId: string;
-  key?: Buffer;
-}): string {
-  if (!UUID_PATTERN.test(input.contactId)) {
-    throw new TypeError("A valid contact UUID is required.");
-  }
-  const payload = Buffer.from(
-    JSON.stringify({ contact_id: input.contactId, v: 1 }),
-    "utf8",
-  ).toString("base64url");
-  return `${TOKEN_PREFIX}.${payload}.${signature(
-    payload,
-    input.key ?? parseUnsubscribeSigningKey(),
-  ).toString("base64url")}`;
-}
-
-export function verifyUnsubscribeToken(input: {
-  key?: Buffer;
-  token: string;
-}): string | null {
-  if (typeof input.token !== "string" || input.token.length > 512) return null;
+/** Mail sent before version 2 still carries these links, and they never expire. */
+function readLegacyToken(input: { key?: Buffer; token: string }): string | null {
   const parts = input.token.split(".");
   if (parts.length !== 3) return null;
   const [prefix, payload, encodedSignature] = parts;
   if (
-    prefix !== TOKEN_PREFIX ||
+    prefix !== LEGACY_TOKEN_PREFIX ||
     !payload ||
     !encodedSignature ||
     !/^[A-Za-z0-9_-]+$/.test(payload) ||
@@ -79,7 +164,7 @@ export function verifyUnsubscribeToken(input: {
     return null;
   }
   if (actual.toString("base64url") !== encodedSignature) return null;
-  const expected = signature(payload, input.key ?? parseUnsubscribeSigningKey());
+  const expected = legacySignature(payload, input.key ?? parseUnsubscribeSigningKey());
   if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
     return null;
   }
@@ -101,7 +186,9 @@ export function verifyUnsubscribeToken(input: {
 export function createUnsubscribeUrl(input: {
   baseUrl?: string;
   contactId: string;
+  email: string;
   key?: Buffer;
+  orgId: string;
 }): string {
   const baseUrl =
     input.baseUrl ?? process.env.PAPERBOY_PUBLIC_URL ?? process.env.BETTER_AUTH_URL;
@@ -136,10 +223,7 @@ export function createUnsubscribeUrl(input: {
   ) {
     throw new UnsubscribeConfigurationError();
   }
-  url.searchParams.set(
-    "token",
-    createUnsubscribeToken({ contactId: input.contactId, key: input.key }),
-  );
+  url.searchParams.set("token", createUnsubscribeToken(input));
   return url.toString();
 }
 

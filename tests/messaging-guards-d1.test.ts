@@ -311,7 +311,7 @@ describe("unsubscribe", () => {
       { audienceId: audienceA.id, email: "reader@example.net", id: contactId, orgId },
       { audienceId: audienceB.id, email: "reader@example.net", id: twinId, orgId },
     ] as never);
-    const token = createUnsubscribeToken({ contactId, key });
+    const token = createUnsubscribeToken({ contactId, email: "reader@example.net", key, orgId });
     const first = await unsubscribe({ key, now: new Date("2026-01-01T00:00:00Z"), token });
     expect(first).toEqual({ replayed: false, unsubscribedAt: new Date("2026-01-01T00:00:00Z") });
     const second = await unsubscribe({ key, now: new Date("2026-02-01T00:00:00Z"), token });

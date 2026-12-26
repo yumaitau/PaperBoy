@@ -235,7 +235,7 @@ test("unsubscribe preserves stronger suppression reasons and timestamps on D1", 
     updatedAt: complainedAt,
   });
 
-  const token = createUnsubscribeToken({ contactId, key });
+  const token = createUnsubscribeToken({ contactId, email: "reader@example.net", key, orgId });
   const result = await unsubscribe({ key, now: unsubscribedAt, token });
   expect(result.replayed).toBe(false);
 

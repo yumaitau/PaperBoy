@@ -26,7 +26,7 @@ import {
 } from "@/db/schema";
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { AudienceError } from "@/lib/audience-core";
-import { getActiveAudienceContacts } from "@/lib/audiences";
+import { getActiveAudienceContacts, type AudienceRecipient } from "@/lib/audiences";
 import {
   can,
   isKeyScopeGranted,
@@ -109,12 +109,14 @@ export type BroadcastQueue = (input: {
   principal: MessageQueuePrincipal;
 }) => Promise<QueuedMessageRecord>;
 
+type UnsubscribeUrl = (contactId: string, email: string) => string;
+
 type ProcessBroadcastDependencies = {
   /** Recipients handled per invocation before re-dispatching the job (default 100). */
   maxRecipientsPerRun?: number;
   now?: () => Date;
   queue?: BroadcastQueue;
-  unsubscribeUrl?: (contactId: string) => string;
+  unsubscribeUrl?: UnsubscribeUrl;
 };
 
 const broadcastSelection = {
@@ -842,6 +844,25 @@ type RecipientSnapshot = {
   position: number;
 };
 
+function recipientSnapshots(
+  audience: AudienceRecipient[],
+  orgId: string,
+  unsubscribeUrl: UnsubscribeUrl = (contactId, email) =>
+    createUnsubscribeUrl({ contactId, email, orgId }),
+): RecipientSnapshot[] {
+  return audience.map((contact) => ({
+    contactId: contact.id,
+    data: {
+      contact: { email: contact.email, name: contact.name ?? "" },
+      email: contact.email,
+      name: contact.name ?? "",
+      unsubscribe_url: unsubscribeUrl(contact.id, contact.email),
+    },
+    email: contact.email,
+    position: contact.position,
+  }));
+}
+
 /**
  * Insert recipients with one JSON parameter per chunk (D1 allows at most 100
  * bound parameters per statement). `onlyIf` guards every chunk, so a batch
@@ -906,24 +927,15 @@ export async function createBroadcast(
   ]);
   requirePublishedTemplate(template);
   if (audience.length === 0) throw new AudienceError("AUDIENCE_EMPTY");
-  const unsubscribeUrl =
-    dependencies.unsubscribeUrl ??
-    ((contactId: string) => createUnsubscribeUrl({ contactId }));
   const templateBodies = withUnsubscribeFooter({
     html: template.html,
     text: template.text,
   });
-  const recipients = audience.map((contact) => ({
-    contactId: contact.id,
-    data: {
-      contact: { email: contact.email, name: contact.name ?? "" },
-      email: contact.email,
-      name: contact.name ?? "",
-      unsubscribe_url: unsubscribeUrl(contact.id),
-    },
-    email: contact.email,
-    position: contact.position,
-  }));
+  const recipients = recipientSnapshots(
+    audience,
+    input.principal.orgId,
+    dependencies.unsubscribeUrl,
+  );
   const broadcastId = crypto.randomUUID();
   const actorCanCreate = hasBroadcastPermissionSql(
     { actorUserId, orgId: input.principal.orgId },
@@ -1063,20 +1075,8 @@ export async function updateScheduledBroadcast(
   if (audience && audience.length === 0) throw new AudienceError("AUDIENCE_EMPTY");
   if (template) requirePublishedTemplate(template);
 
-  const unsubscribeUrl =
-    dependencies.unsubscribeUrl ??
-    ((contactId: string) => createUnsubscribeUrl({ contactId }));
-  const recipients = audience?.map((contact) => ({
-    contactId: contact.id,
-    data: {
-      contact: { email: contact.email, name: contact.name ?? "" },
-      email: contact.email,
-      name: contact.name ?? "",
-      unsubscribe_url: unsubscribeUrl(contact.id),
-    },
-    email: contact.email,
-    position: contact.position,
-  }));
+  const recipients =
+    audience && recipientSnapshots(audience, input.orgId, dependencies.unsubscribeUrl);
   const templateBodies = template
     ? withUnsubscribeFooter({ html: template.html, text: template.text })
     : null;
