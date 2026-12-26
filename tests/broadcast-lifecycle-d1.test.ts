@@ -200,7 +200,19 @@ test("broadcast lifecycle covers same-ms updates, status transitions, accurate r
   const carol = recipientsBeforeEvents.find((r) => r.email === "carol@example.net")!;
 
   // Suppressed recipient has null sentAt and reports unsubscribed=true despite complained suppression.
-  expect(alice.sentAt).toBeInstanceOf(Date);
+  // Alice's email is only queued so far.
+  expect(alice.sentAt).toBeNull();
+  await local.db
+    .update(messages)
+    .set({ sentAt: fixedNow, status: "sent" })
+    .where(eq(messages.id, alice.messageId!));
+  const [onceSent] = await listBroadcastRecipients({
+    actorUserId: adminId,
+    broadcastId: broadcast.id,
+    email: "alice",
+    orgId,
+  });
+  expect(onceSent.sentAt).toEqual(fixedNow);
   expect(carol.sentAt).toBeNull();
   expect(carol.unsubscribed).toBe(true);
 

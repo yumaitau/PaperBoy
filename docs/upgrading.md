@@ -68,6 +68,9 @@ Beyond that:
   too. A `completed` broadcast can be cancelled for as long as some of them wait.
 - **Changing a planned broadcast's HTML** drops the text part written with it, and
   PaperBoy makes one from the new HTML. It used to keep saying the old thing.
+- **`sent_at` of a broadcast's recipient** is when the provider accepted their email,
+  as it is for the email itself. It used to be when the email was queued, also if it
+  failed or still waits. `type=sent` lists the same recipients.
 - **Test keys** can no longer change live broadcasts (`404`) or report bounces of
   live mail.
 - **Received mail** that repeats a `Message-ID` with different content is stored,

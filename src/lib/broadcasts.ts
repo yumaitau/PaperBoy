@@ -2070,10 +2070,7 @@ function recipientEventCondition(
 ): SQL | undefined {
   switch (type) {
     case "sent":
-      return or(
-        isNotNull(broadcastRecipients.messageId),
-        inArray(broadcastRecipients.status, ["queued", "processing"]),
-      );
+      return isNotNull(messages.sentAt);
     case "suppressed":
       return eq(broadcastRecipients.status, "suppressed");
     case "unsubscribed":
@@ -2246,10 +2243,11 @@ export async function listBroadcastRecipients(input: {
       email: broadcastRecipients.email,
       messageId: broadcastRecipients.messageId,
       position: broadcastRecipients.position,
-      processedAt: broadcastRecipients.processedAt,
+      sentAt: messages.sentAt,
       status: broadcastRecipients.status,
     })
     .from(broadcastRecipients)
+    .leftJoin(messages, eq(messages.id, broadcastRecipients.messageId))
     .where(
       and(
         eq(broadcastRecipients.broadcastId, input.broadcastId),
@@ -2351,7 +2349,8 @@ export async function listBroadcastRecipients(input: {
       messageId: row.messageId,
       openedAt: times?.get("opened") ?? null,
       position: row.position,
-      sentAt: row.messageId || row.status === "queued" ? row.processedAt : null,
+      // Being queued is not being sent: it may wait for a limit, or fail.
+      sentAt: row.sentAt,
       status: row.status,
       unsubscribed: unsubscribedEmails.has(row.email),
     };

@@ -4199,6 +4199,9 @@ paths:
         - name: type
           in: query
           required: false
+          description: >-
+            `sent` lists the recipients whose email the provider has accepted.
+            One that is still queued, or failed, is not among them.
           schema:
             type: string
             enum: [sent, delivered, opened, clicked, bounced, complained, unsubscribed, suppressed]

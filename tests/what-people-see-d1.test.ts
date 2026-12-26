@@ -6,6 +6,7 @@ import { eq } from "drizzle-orm";
 import type { LocalDatabase } from "../src/db/local";
 import { broadcasts, contacts, events, messages, orgs, users } from "../src/db/schema";
 import { createAudience, getActiveAudienceContacts, importContacts, listSendableAudiences } from "../src/lib/audiences";
+import { updateScheduledBroadcast } from "../src/lib/broadcasts";
 import { getEmailMetrics } from "../src/lib/email-metrics";
 import { setJobQueueProducer } from "../src/lib/job-queue";
 import { createContactImport } from "../src/lib/segments";
@@ -106,6 +107,43 @@ test("an edited broadcast says the same in its text part as in its HTML", async 
     expect(await edit(html, subject)).toContain("error=template-variables");
   }
   expect((await stored()).templateHtml).toContain("Monday");
+});
+
+test("a planned broadcast can move to another template, whole or with other HTML", async () => {
+  await create({ delivery: "scheduled", scheduledLocal: "2090-03-01T09:00" });
+  const { id: broadcastId } = await stored();
+  const other = await template({
+    html: "<p>New {{contact.name}}</p>",
+    name: "Other",
+    required_variables: ["contact.name"],
+    subject: "Other",
+    text: "New text",
+  });
+  const update = (payload: Record<string, unknown>) =>
+    updateScheduledBroadcast({ ...actor, broadcastId, payload });
+  await update({ template_id: other });
+  expect(await stored()).toMatchObject({
+    sourceTemplateId: other,
+    templateHtml: expect.stringContaining("New {{contact.name}}"),
+    templateName: "Other",
+    templateSubject: "Other",
+    templateText: expect.stringContaining("New text"),
+  });
+  // The text of the template was not written for this HTML.
+  await update({ html: "<p>Mine</p>", subject: "Mine", template_id: other });
+  expect(await stored()).toMatchObject({
+    templateHtml: expect.stringContaining("Mine"),
+    templateName: "Other",
+    templateSubject: "Mine",
+    templateText: null,
+  });
+  // It was written for its own HTML, also when that is sent along.
+  await update({ html: "<p>New {{contact.name}}</p>", template_id: other });
+  expect((await stored()).templateText).toContain("New text");
+  const draft = await createTemplate({ ...actor, payload: { name: "Draft", subject: "Draft", text: "Draft" } });
+  const before = await stored();
+  await expect(update({ template_id: draft.id })).rejects.toMatchObject({ code: "TEMPLATE_NOT_PUBLISHED" });
+  expect(await stored()).toEqual(before);
 });
 
 test("a test of an edited broadcast says what the broadcast will", async () => {

@@ -1917,7 +1917,7 @@ class BroadcastsApi
      * List one broadcast&#39;s recipients
      *
      * @param  string $broadcast_id broadcast_id (required)
-     * @param  string|null $type type (optional)
+     * @param  string|null $type &#x60;sent&#x60; lists the recipients whose email the provider has accepted. One that is still queued, or failed, is not among them. (optional)
      * @param  string|null $email email (optional)
      * @param  string|null $bounce_type bounce_type (optional)
      * @param  int|null $limit limit (optional, default to 100)
@@ -1940,7 +1940,7 @@ class BroadcastsApi
      * List one broadcast&#39;s recipients
      *
      * @param  string $broadcast_id (required)
-     * @param  string|null $type (optional)
+     * @param  string|null $type &#x60;sent&#x60; lists the recipients whose email the provider has accepted. One that is still queued, or failed, is not among them. (optional)
      * @param  string|null $email (optional)
      * @param  string|null $bounce_type (optional)
      * @param  int|null $limit (optional, default to 100)
@@ -2100,7 +2100,7 @@ class BroadcastsApi
      * List one broadcast&#39;s recipients
      *
      * @param  string $broadcast_id (required)
-     * @param  string|null $type (optional)
+     * @param  string|null $type &#x60;sent&#x60; lists the recipients whose email the provider has accepted. One that is still queued, or failed, is not among them. (optional)
      * @param  string|null $email (optional)
      * @param  string|null $bounce_type (optional)
      * @param  int|null $limit (optional, default to 100)
@@ -2126,7 +2126,7 @@ class BroadcastsApi
      * List one broadcast&#39;s recipients
      *
      * @param  string $broadcast_id (required)
-     * @param  string|null $type (optional)
+     * @param  string|null $type &#x60;sent&#x60; lists the recipients whose email the provider has accepted. One that is still queued, or failed, is not among them. (optional)
      * @param  string|null $email (optional)
      * @param  string|null $bounce_type (optional)
      * @param  int|null $limit (optional, default to 100)
@@ -2181,7 +2181,7 @@ class BroadcastsApi
      * Create request for operation 'listBroadcastRecipients'
      *
      * @param  string $broadcast_id (required)
-     * @param  string|null $type (optional)
+     * @param  string|null $type &#x60;sent&#x60; lists the recipients whose email the provider has accepted. One that is still queued, or failed, is not among them. (optional)
      * @param  string|null $email (optional)
      * @param  string|null $bounce_type (optional)
      * @param  int|null $limit (optional, default to 100)

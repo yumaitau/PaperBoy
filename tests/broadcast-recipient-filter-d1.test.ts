@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { LocalDatabase } from "../src/db/local";
-import { broadcasts } from "../src/db/schema";
+import {
+  broadcastRecipients,
+  broadcasts,
+  contacts,
+  emailSuppressions,
+  events,
+  messages,
+} from "../src/db/schema";
 import { listBroadcastRecipients } from "../src/lib/broadcasts";
 import { installD1TestDatabase, seedOrgUsers } from "./d1-test-helpers";
 
@@ -85,5 +92,85 @@ test("a position that is not one is refused, not treated as the first page", asy
       code: "VALIDATION_ERROR",
       issues: [{ field: "after" }],
     });
+  }
+});
+
+test("each filter lists exactly the recipients it is true of", async () => {
+  local.sqlite.exec(`delete from broadcast_recipients; delete from events; delete from messages`);
+  const kinds = ["delivered", "opened", "clicked", "bounced", "complained"] as const;
+  const states = ["none", "queued", "sending", "sent", "failed", "cancelled"] as const;
+  /** What is true of each address, kept apart from the database. */
+  const truth = new Map<string, Set<string>>();
+  let position = 0;
+  let mixed = 7;
+  const chance = (outOf: number) => (mixed = (mixed * 1_103_515_245 + 12_345) % 2_147_483_648) % outOf === 0;
+  for (const state of states) {
+    for (let copy = 0; copy < 12; copy += 1) {
+      const email = `${state}${copy}@example.net`;
+      const facts = new Set<string>();
+      let messageId: string | null = null;
+      if (state !== "none") {
+        const at = new Date(1_000);
+        const [message] = await local.db
+          .insert(messages)
+          .values({
+            environment: "test",
+            from: "news@example.com",
+            orgId,
+            status: state,
+            subject: "News",
+            textBody: "News",
+            to: [email],
+            ...(state === "sent" && { sentAt: at }),
+            ...(state === "failed" && { failedAt: at, failureReason: "No" }),
+            ...(state === "cancelled" && { cancelledAt: at }),
+            ...(state === "sending" && { attemptCount: 1, lastAttemptAt: at, leaseExpiresAt: at, workerId: "w" }),
+          })
+          .returning();
+        messageId = message.id;
+        if (state === "sent") facts.add("sent");
+        for (const [sequence, type] of kinds.entries()) {
+          if (!chance(2)) continue;
+          await local.db.insert(events).values({ data: {}, messageId, sequence, type });
+          facts.add(type);
+        }
+      } else if (chance(2)) facts.add("suppressed");
+      if (chance(3)) {
+        await local.db.insert(emailSuppressions).values({ email, orgId, reason: "unsubscribed" });
+        facts.add("unsubscribed");
+      } else if (chance(3)) {
+        await local.db.insert(contacts).values({ email, orgId, unsubscribedAt: new Date(1_000) });
+        facts.add("unsubscribed");
+      } else if (chance(3)) {
+        await local.db.insert(emailSuppressions).values({ email, orgId, reason: "bounced" });
+      }
+      await local.db.insert(broadcastRecipients).values({
+        broadcastId,
+        email,
+        messageId,
+        position: (position += 1),
+        processedAt: new Date(1_000),
+        status: messageId ? "queued" : facts.has("suppressed") ? "suppressed" : "failed",
+      });
+      truth.set(email, facts);
+    }
+  }
+  const everybody = await list();
+  expect(everybody).toHaveLength(states.length * 12);
+  const shows = {
+    bounced: (row: (typeof everybody)[number]) => row.bouncedAt !== null,
+    clicked: (row: (typeof everybody)[number]) => row.clickedAt !== null,
+    complained: (row: (typeof everybody)[number]) => row.complainedAt !== null,
+    delivered: (row: (typeof everybody)[number]) => row.deliveredAt !== null,
+    opened: (row: (typeof everybody)[number]) => row.openedAt !== null,
+    sent: (row: (typeof everybody)[number]) => row.sentAt !== null,
+    suppressed: (row: (typeof everybody)[number]) => row.status === "suppressed",
+    unsubscribed: (row: (typeof everybody)[number]) => row.unsubscribed,
+  };
+  for (const [type, shown] of Object.entries(shows)) {
+    const expected = [...truth].filter(([, facts]) => facts.has(type)).map(([email]) => email);
+    expect(expected.length, type).toBeGreaterThan(2);
+    expect((await list({ type })).map(({ email }) => email), `${type}, filtered`).toEqual(expected);
+    expect(everybody.filter(shown).map(({ email }) => email), `${type}, shown`).toEqual(expected);
   }
 });
