@@ -426,5 +426,19 @@ test("an address header made to be slow to read is not", async () => {
       (error) => assert.equal(error.code, "VALIDATION_ERROR"),
     );
   }
+  // A name is cut before it is cleaned, which took 18 seconds the other way round.
+  const spaces = " ".repeat(200_000);
+  const { from } = await parseInboundMime(
+    `From: "Ann ${spaces}<b> Lee${spaces}" <ann@example.net>\r\nTo: b@example.org\r\n\r\nhi`,
+  );
+  assert.equal(from, "Ann <ann@example.net>");
   assert.ok(performance.now() - started < 3_000, `took ${Math.round(performance.now() - started)} ms`);
+});
+
+test("a sender's name is stored on one line without angle brackets or runs of spaces", async () => {
+  const nameOf = async (name) =>
+    (await parseInboundMime(`From: "${name}" <ann@example.net>\r\nTo: b@example.org\r\n\r\nhi`)).from;
+  assert.equal(await nameOf("Ann   <Sales>  Lee"), "Ann Sales Lee <ann@example.net>");
+  assert.equal(await nameOf("<<>>"), "ann@example.net");
+  assert.equal(await nameOf(`${"x".repeat(199)}👩`), `${"x".repeat(199)} <ann@example.net>`);
 });

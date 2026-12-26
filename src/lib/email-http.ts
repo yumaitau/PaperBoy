@@ -392,7 +392,8 @@ export async function handleSendEmailRequest(
 function unexpectedErrorSummary(error: unknown): string {
   const describe = (value: unknown): string => {
     if (!(value instanceof Error)) return typeof value;
-    const firstLine = value.message.split(/\r?\n/, 1)[0] ?? "";
+    // A database error can quote a whole email, so cut it before searching it.
+    const firstLine = value.message.slice(0, 2_000).split(/\r?\n/, 1)[0] ?? "";
     const scrubbed = firstLine
       .replace(/[\u0000-\u001f\u007f]+/g, " ")
       .replace(/[^\s@<>"']+@[^\s@<>"']+/g, "<address>")

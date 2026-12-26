@@ -48,8 +48,9 @@ function receivedMailbox(entry: { address?: string; name?: string }): string | n
   const given = singleLine((entry.address ?? "").replace(/[<>]/g, ""), MAX_INBOUND_ADDRESS_LENGTH + 1);
   if (!given.includes("@") || given.length > MAX_INBOUND_ADDRESS_LENGTH) return null;
   const address = parseEmailAddressField(given)?.address ?? given;
+  // Cut first: the sender chooses the length, and cleaning takes time.
   const name = singleLine(
-    (entry.name ?? "").replace(/\s*[<>]+\s*/g, " "),
+    (entry.name ?? "").slice(0, 5 * MAX_INBOUND_NAME_LENGTH).replace(/[\s<>]+/g, " "),
     MAX_INBOUND_NAME_LENGTH,
   );
   if (!name) return address;

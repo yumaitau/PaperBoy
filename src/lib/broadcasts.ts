@@ -2257,7 +2257,8 @@ function extractLinks(html: string | null, text: string | null): string[] {
 
   if (text) {
     for (const match of text.matchAll(/https?:\/\/[^\s<>"')]+/gi)) {
-      const candidate = match[0].replace(/[.,;!?]+$/, "");
+      // Twice as long as a link may be, so that trimming is quick for any text.
+      const candidate = match[0].slice(0, 4_096).replace(/[.,;!?]+$/, "");
       if (isTrackableUrl(candidate)) {
         links.add(candidate);
       }
