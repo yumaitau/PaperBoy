@@ -202,6 +202,7 @@ export function serializeBroadcast(record: BroadcastSummary) {
     from: record.from,
     id: record.id,
     name: record.name,
+    pause_reason: record.pauseReason ?? null,
     paused_at: record.pausedAt?.toISOString() ?? null,
     progress: record.progress,
     scheduled_at: record.scheduledFor?.toISOString() ?? null,

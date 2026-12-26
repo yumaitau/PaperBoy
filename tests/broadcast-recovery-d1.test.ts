@@ -9,11 +9,20 @@ import {
   messages,
 } from "../src/db/schema";
 import {
+  cancelBroadcast,
   createBroadcast,
+  getBroadcast,
+  listBroadcasts,
   processBroadcastJob,
+  resumeBroadcast,
   type BroadcastQueue,
 } from "../src/lib/broadcasts";
-import { setJobQueueProducer, type JobMessage } from "../src/lib/job-queue";
+import { DomainError } from "../src/lib/domain-core";
+import {
+  flushJobDispatches,
+  setJobQueueProducer,
+  type JobMessage,
+} from "../src/lib/job-queue";
 import { RateLimitError } from "../src/lib/rate-limit-core";
 import {
   installD1TestDatabase,
@@ -332,8 +341,10 @@ test("broadcast message creation rolls back if its durable recipient link cannot
 
 test("a rate-limited recipient reschedules the running broadcast", async () => {
   const f = await fixture(false);
+  // Work due within a day goes straight to the queue.
+  const begun = new Date();
   await f.process({
-    now: () => start,
+    now: () => begun,
     queue: async () => {
       throw new RateLimitError("test", 1, 30);
     },
@@ -341,7 +352,9 @@ test("a rate-limited recipient reschedules the running broadcast", async () => {
   expect((await f.read()).status).toBe("pending");
   expect(await f.status()).toBe("scheduled");
   const [row] = await local.db.select().from(broadcasts).where(eq(broadcasts.id, f.broadcastId));
-  expect(row!.scheduledFor?.getTime()).toBe(start.getTime() + 30_000);
+  expect(row!.scheduledFor?.getTime()).toBe(begun.getTime() + 30_000);
+  await flushJobDispatches();
+  expect(dispatched).toContainEqual(expect.objectContaining({ broadcastId: f.broadcastId }));
 });
 
 test("large broadcasts insert in D1-sized chunks and process in bounded, re-dispatched slices", async () => {
@@ -432,6 +445,9 @@ test("narrowing an API key's scopes to remove broadcasts.create pauses an in-fli
   expect(await f.status()).toBe("paused");
   expect((await f.read()).status).toBe("pending");
   expect(await f.queued()).toHaveLength(0);
+  const { actorUserId } = f.principal;
+  const seen = { actorUserId, broadcastId: f.broadcastId, orgId: f.orgId };
+  expect((await getBroadcast(seen)).pauseReason).toBe("sender_not_allowed");
 
   // Restoring broadcasts.create scope and resuming allows completion.
   await local.db
@@ -445,6 +461,65 @@ test("narrowing an API key's scopes to remove broadcasts.create pauses an in-fli
 
   await f.process({ now: () => start });
   await f.assertComplete();
+});
+
+test("a refused sender domain pauses the broadcast instead of failing everyone left", async () => {
+  const f = await fixture(true);
+  await local.db.insert(broadcastRecipients).values(
+    [1, 2, 3].map((position) => ({
+      broadcastId: f.broadcastId,
+      email: `later-${position}@example.net`,
+      position,
+    })),
+  );
+  const { actorUserId } = f.principal;
+  const seen = { actorUserId, broadcastId: f.broadcastId, orgId: f.orgId };
+  let refused = 0;
+  const domainRefused: BroadcastQueue = async (input) => {
+    if ((input.payload as { to: string[] }).to[0] === "later-1@example.net") {
+      refused += 1;
+      throw new DomainError("DOMAIN_NOT_VERIFIED");
+    }
+    return f.queueEmail(input);
+  };
+
+  await f.process({ now: () => start, queue: domainRefused });
+  expect(refused).toBe(1);
+  expect(await getBroadcast(seen)).toMatchObject({
+    pauseReason: "domain_not_verified",
+    pausedAt: start,
+    progress: { failed: 0, pending: 3, queued: 1 },
+    status: "paused",
+  });
+  expect((await listBroadcasts(seen))[0]!.pauseReason).toBe("domain_not_verified");
+  // Nothing sends it again until somebody resumes it.
+  await f.process({ now: () => expired });
+  expect(await f.queued()).toHaveLength(1);
+
+  // Resumed too early it pauses again; resumed once fixed it reaches the rest once each.
+  await resumeBroadcast(seen, { now: () => start, queue: domainRefused });
+  expect((await getBroadcast(seen)).pauseReason).toBe("domain_not_verified");
+  const done = await resumeBroadcast(seen, { now: () => start, queue: f.queueEmail });
+  expect(done).toMatchObject({
+    pauseReason: null,
+    progress: { failed: 0, pending: 0, queued: 4 },
+    status: "completed",
+  });
+  expect(await f.queued()).toHaveLength(4);
+});
+
+test("a cancel while the domain is being refused stays cancelled", async () => {
+  const f = await fixture(true);
+  const { actorUserId } = f.principal;
+  await f.process({
+    now: () => start,
+    queue: async () => {
+      await cancelBroadcast({ actorUserId, broadcastId: f.broadcastId, orgId: f.orgId });
+      throw new DomainError("DOMAIN_NOT_VERIFIED");
+    },
+  });
+  expect(await f.status()).toBe("cancelled");
+  expect((await f.read()).status).toBe("cancelled");
 });
 
 test("claiming a recipient stays indexed and cheap however many were already sent", async () => {

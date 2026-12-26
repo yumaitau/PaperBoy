@@ -64,6 +64,7 @@ class Broadcast implements ModelInterface, ArrayAccess, \JsonSerializable
         'from' => 'string',
         'id' => 'string',
         'name' => 'string',
+        'pause_reason' => 'string',
         'paused_at' => 'mixed',
         'progress' => '\PaperBoy\OpenApi\Model\BroadcastProgress',
         'scheduled_at' => 'mixed',
@@ -90,6 +91,7 @@ class Broadcast implements ModelInterface, ArrayAccess, \JsonSerializable
         'from' => null,
         'id' => 'uuid',
         'name' => null,
+        'pause_reason' => null,
         'paused_at' => null,
         'progress' => null,
         'scheduled_at' => null,
@@ -114,6 +116,7 @@ class Broadcast implements ModelInterface, ArrayAccess, \JsonSerializable
         'from' => false,
         'id' => false,
         'name' => false,
+        'pause_reason' => true,
         'paused_at' => true,
         'progress' => false,
         'scheduled_at' => true,
@@ -218,6 +221,7 @@ class Broadcast implements ModelInterface, ArrayAccess, \JsonSerializable
         'from' => 'from',
         'id' => 'id',
         'name' => 'name',
+        'pause_reason' => 'pause_reason',
         'paused_at' => 'paused_at',
         'progress' => 'progress',
         'scheduled_at' => 'scheduled_at',
@@ -242,6 +246,7 @@ class Broadcast implements ModelInterface, ArrayAccess, \JsonSerializable
         'from' => 'setFrom',
         'id' => 'setId',
         'name' => 'setName',
+        'pause_reason' => 'setPauseReason',
         'paused_at' => 'setPausedAt',
         'progress' => 'setProgress',
         'scheduled_at' => 'setScheduledAt',
@@ -266,6 +271,7 @@ class Broadcast implements ModelInterface, ArrayAccess, \JsonSerializable
         'from' => 'getFrom',
         'id' => 'getId',
         'name' => 'getName',
+        'pause_reason' => 'getPauseReason',
         'paused_at' => 'getPausedAt',
         'progress' => 'getProgress',
         'scheduled_at' => 'getScheduledAt',
@@ -320,6 +326,8 @@ class Broadcast implements ModelInterface, ArrayAccess, \JsonSerializable
 
     public const ENVIRONMENT_LIVE = 'live';
     public const ENVIRONMENT_TEST = 'test';
+    public const PAUSE_REASON_DOMAIN_NOT_VERIFIED = 'domain_not_verified';
+    public const PAUSE_REASON_SENDER_NOT_ALLOWED = 'sender_not_allowed';
     public const STATUS_SCHEDULED = 'scheduled';
     public const STATUS_RUNNING = 'running';
     public const STATUS_PAUSED = 'paused';
@@ -336,6 +344,19 @@ class Broadcast implements ModelInterface, ArrayAccess, \JsonSerializable
         return [
             self::ENVIRONMENT_LIVE,
             self::ENVIRONMENT_TEST,
+        ];
+    }
+
+    /**
+     * Gets allowable values of the enum
+     *
+     * @return string[]
+     */
+    public function getPauseReasonAllowableValues()
+    {
+        return [
+            self::PAUSE_REASON_DOMAIN_NOT_VERIFIED,
+            self::PAUSE_REASON_SENDER_NOT_ALLOWED,
         ];
     }
 
@@ -377,6 +398,7 @@ class Broadcast implements ModelInterface, ArrayAccess, \JsonSerializable
         $this->setIfExists('from', $data ?? [], null);
         $this->setIfExists('id', $data ?? [], null);
         $this->setIfExists('name', $data ?? [], null);
+        $this->setIfExists('pause_reason', $data ?? [], null);
         $this->setIfExists('paused_at', $data ?? [], null);
         $this->setIfExists('progress', $data ?? [], null);
         $this->setIfExists('scheduled_at', $data ?? [], null);
@@ -445,6 +467,18 @@ class Broadcast implements ModelInterface, ArrayAccess, \JsonSerializable
         if ($this->container['name'] === null) {
             $invalidProperties[] = "'name' can't be null";
         }
+        if ($this->container['pause_reason'] === null && !$this->isNullableSetToNull('pause_reason')) {
+            $invalidProperties[] = "'pause_reason' is required";
+        }
+        $allowedValues = $this->getPauseReasonAllowableValues();
+        if (!is_null($this->container['pause_reason']) && !in_array($this->container['pause_reason'], $allowedValues, true)) {
+            $invalidProperties[] = sprintf(
+                "invalid value '%s' for 'pause_reason', must be one of '%s'",
+                $this->container['pause_reason'],
+                implode("', '", $allowedValues)
+            );
+        }
+
         if ($this->container['paused_at'] === null && !$this->isNullableSetToNull('paused_at')) {
             $invalidProperties[] = "'paused_at' is required";
         }
@@ -705,6 +739,50 @@ class Broadcast implements ModelInterface, ArrayAccess, \JsonSerializable
             throw new \InvalidArgumentException('non-nullable name cannot be null');
         }
         $this->container['name'] = $name;
+
+        return $this;
+    }
+
+    /**
+     * Gets pause_reason
+     *
+     * @return string|null
+     */
+    public function getPauseReason()
+    {
+        return $this->container['pause_reason'];
+    }
+
+    /**
+     * Sets pause_reason
+     *
+     * @param string|null $pause_reason Why PaperBoy paused the broadcast by itself: the sender's domain is no longer accepted, or the member or key that created it may no longer send. Null when a person paused it. Put it right, then resume; nobody still pending has been skipped.
+     *
+     * @return self
+     */
+    public function setPauseReason($pause_reason)
+    {
+        if (is_null($pause_reason)) {
+            array_push($this->openAPINullablesSetToNull, 'pause_reason');
+        } else {
+            $nullablesSetToNull = $this->getOpenAPINullablesSetToNull();
+            $index = array_search('pause_reason', $nullablesSetToNull);
+            if ($index !== FALSE) {
+                unset($nullablesSetToNull[$index]);
+                $this->setOpenAPINullablesSetToNull($nullablesSetToNull);
+            }
+        }
+        $allowedValues = $this->getPauseReasonAllowableValues();
+        if (!is_null($pause_reason) && !in_array($pause_reason, $allowedValues, true)) {
+            throw new \InvalidArgumentException(
+                sprintf(
+                    "Invalid value '%s' for 'pause_reason', must be one of '%s'",
+                    $pause_reason,
+                    implode("', '", $allowedValues)
+                )
+            );
+        }
+        $this->container['pause_reason'] = $pause_reason;
 
         return $this;
     }

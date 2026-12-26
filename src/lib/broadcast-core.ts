@@ -17,6 +17,20 @@ export const BROADCAST_STATUSES = [
 ] as const;
 export type BroadcastStatus = (typeof BROADCAST_STATUSES)[number];
 
+/** Why PaperBoy paused a broadcast by itself, rather than a person. */
+export const BROADCAST_PAUSE_REASONS = [
+  "domain_not_verified",
+  "sender_not_allowed",
+] as const;
+export type BroadcastPauseReason = (typeof BROADCAST_PAUSE_REASONS)[number];
+
+export const BROADCAST_PAUSE_MESSAGES: Record<BroadcastPauseReason, string> = {
+  domain_not_verified:
+    "PaperBoy paused this broadcast because its sender domain is no longer accepted for sending. Put the domain right, then resume to reach everyone still pending.",
+  sender_not_allowed:
+    "PaperBoy paused this broadcast because the member or API key that created it may no longer send broadcasts. Restore that access, then resume to reach everyone still pending.",
+};
+
 export const BROADCAST_RECIPIENT_STATUSES = [
   "pending",
   "processing",

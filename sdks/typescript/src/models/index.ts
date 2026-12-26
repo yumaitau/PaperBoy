@@ -759,6 +759,12 @@ export interface Broadcast {
      */
     name: string;
     /**
+     * Why PaperBoy paused the broadcast by itself: the sender's domain is no longer accepted, or the member or key that created it may no longer send. Null when a person paused it. Put it right, then resume; nobody still pending has been skipped.
+     * @type {BroadcastPauseReasonEnum}
+     * @memberof Broadcast
+     */
+    pause_reason: BroadcastPauseReasonEnum | null;
+    /**
      * 
      * @type {any}
      * @memberof Broadcast
@@ -823,6 +829,15 @@ export const BroadcastEnvironmentEnum = {
     test: 'test'
 } as const;
 export type BroadcastEnvironmentEnum = typeof BroadcastEnvironmentEnum[keyof typeof BroadcastEnvironmentEnum];
+
+/**
+ * @export
+ */
+export const BroadcastPauseReasonEnum = {
+    domain_not_verified: 'domain_not_verified',
+    sender_not_allowed: 'sender_not_allowed'
+} as const;
+export type BroadcastPauseReasonEnum = typeof BroadcastPauseReasonEnum[keyof typeof BroadcastPauseReasonEnum];
 
 /**
  * @export

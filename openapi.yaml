@@ -6938,6 +6938,7 @@ components:
         - from
         - id
         - name
+        - pause_reason
         - paused_at
         - progress
         - scheduled_at
@@ -6964,6 +6965,14 @@ components:
           format: uuid
         name:
           type: string
+        pause_reason:
+          type: [string, 'null']
+          description: >-
+            Why PaperBoy paused the broadcast by itself: the sender's domain is
+            no longer accepted, or the member or key that created it may no
+            longer send. Null when a person paused it. Put it right, then
+            resume; nobody still pending has been skipped.
+          enum: [domain_not_verified, sender_not_allowed, null]
         paused_at:
           $ref: '#/components/schemas/NullableUtcDateTime'
         progress:

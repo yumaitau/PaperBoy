@@ -18,7 +18,11 @@ import { readySenderDomains } from "@/lib/provider-sender-identities";
 import { requireOrganization } from "@/lib/session";
 import { listTemplateSummaries } from "@/lib/templates";
 import { formatDateTime } from "@/lib/time";
-import { BROADCAST_STATUSES, type BroadcastStatus } from "@/lib/broadcast-core";
+import {
+  BROADCAST_PAUSE_MESSAGES,
+  BROADCAST_STATUSES,
+  type BroadcastStatus,
+} from "@/lib/broadcast-core";
 
 type BroadcastsPageProps = {
   searchParams: Promise<{
@@ -319,9 +323,16 @@ export default async function BroadcastsPage({
                   </div>
                 )}
 
+                {record.pauseReason ? (
+                  <p className="form-error">
+                    {BROADCAST_PAUSE_MESSAGES[record.pauseReason]}
+                  </p>
+                ) : null}
+
                 <dl className="broadcast-counts">
                   <div><dt>Total</dt><dd>{record.progress.total}</dd></div>
                   <div><dt>Passed to delivery</dt><dd>{record.progress.queued}</dd></div>
+                  <div><dt>Pending</dt><dd>{record.progress.pending + record.progress.processing}</dd></div>
                   <div><dt>Suppressed</dt><dd>{record.progress.suppressed}</dd></div>
                   <div><dt>Failed</dt><dd>{record.progress.failed}</dd></div>
                   <div><dt>Cancelled</dt><dd>{record.progress.cancelled}</dd></div>

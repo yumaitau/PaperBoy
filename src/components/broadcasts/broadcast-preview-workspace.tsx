@@ -18,6 +18,7 @@ import { ConfirmForm } from "@/components/ui/confirm-form";
 import { KeepFormInput, useRestoredInput } from "@/components/ui/keep-form-input";
 import {
   cancelBroadcastAction,
+  resumeBroadcastAction,
   sendBroadcastTestEmailAction,
   updateBroadcastAction,
 } from "@/app/app/broadcasts/actions";
@@ -41,6 +42,7 @@ type BroadcastPreviewWorkspaceProps = {
   from: string;
   html: string | null;
   name: string;
+  pauseMessage?: string;
   scheduledLabel: string;
   scheduleInput: string;
   sourceAudienceId: string | null;
@@ -84,6 +86,7 @@ export function BroadcastPreviewWorkspace({
   from,
   html,
   name,
+  pauseMessage,
   referenceTime,
   scheduledLabel,
   scheduleInput,
@@ -238,6 +241,9 @@ export function BroadcastPreviewWorkspace({
             </form>
           ) : null}
         </div>
+        {pauseMessage ? (
+          <p className="form-error broadcast-test-status">{pauseMessage}</p>
+        ) : null}
         {testState.error ? (
           <p className="form-error broadcast-test-status" role="alert">
             {testState.error}
@@ -413,6 +419,14 @@ export function BroadcastPreviewWorkspace({
                     <div><dt>When</dt><dd>{scheduledLabel}</dd></div>
                     <div><dt>Subject</dt><dd>{subject}</dd></div>
                   </dl>
+                  {canCancel && status === "paused" ? (
+                    <form action={resumeBroadcastAction} className="broadcast-preview-cancel">
+                      <input name="broadcastId" type="hidden" value={broadcastId} />
+                      <button className="btn btn-compact" type="submit">
+                        Resume broadcast
+                      </button>
+                    </form>
+                  ) : null}
                   {canCancel ? (
                     <ConfirmForm
                       action={cancelBroadcastAction}

@@ -3,7 +3,7 @@ import { BroadcastPreviewWorkspace } from "@/components/broadcasts/broadcast-pre
 import { AuthorizationError, can } from "@/lib/authorization";
 import { firstSearchParam } from "@/lib/console-flash";
 import { getAudience, listAudiences } from "@/lib/audiences";
-import { BroadcastError } from "@/lib/broadcast-core";
+import { BROADCAST_PAUSE_MESSAGES, BroadcastError } from "@/lib/broadcast-core";
 import { getBroadcast } from "@/lib/broadcasts";
 import { naturalLanguageScheduleInput } from "@/lib/natural-language-schedule";
 import { requireOrganization } from "@/lib/session";
@@ -86,6 +86,11 @@ export default async function BroadcastPreviewPage({
       from={broadcast.from}
       html={broadcast.templateHtml}
       name={broadcast.name}
+      pauseMessage={
+        broadcast.pauseReason
+          ? BROADCAST_PAUSE_MESSAGES[broadcast.pauseReason]
+          : undefined
+      }
       scheduledLabel={scheduledLabel}
       status={broadcast.status}
       subject={broadcast.templateSubject}

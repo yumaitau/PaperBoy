@@ -738,6 +738,7 @@ async function persistQueuedMessage(input: {
       db
         .update(broadcastRecipients)
         .set({
+          failureCode: null,
           messageId,
           // Commit completion too, so even deleting the message later cannot
           // turn an interrupted acknowledgement into another send.

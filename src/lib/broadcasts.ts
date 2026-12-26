@@ -43,6 +43,7 @@ import {
   parseCreateBroadcastInput,
   parseStrictRfc3339,
   parseUpdateBroadcastInput,
+  type BroadcastPauseReason,
   type BroadcastRecipientStatus,
   type BroadcastStatus,
 } from "@/lib/broadcast-core";
@@ -86,6 +87,8 @@ export type BroadcastRecord = {
   id: string;
   name: string;
   pausedAt: Date | null;
+  /** Set while PaperBoy, not a person, has paused it. */
+  pauseReason: BroadcastPauseReason | null;
   progress: BroadcastProgress;
   scheduledFor: Date | null;
   sourceAudienceId: string | null;
@@ -274,8 +277,31 @@ async function requireOrganizationPermission(input: {
   return input.actorUserId;
 }
 
+/**
+ * PaperBoy leaves its reason on the recipient that is next in line, which is
+ * also the first to lose it once the broadcast is sending again.
+ */
+function pauseReasonColumn() {
+  const next = db
+    .select({ failureCode: broadcastRecipients.failureCode })
+    .from(broadcastRecipients)
+    .where(
+      and(
+        eq(broadcastRecipients.broadcastId, broadcasts.id),
+        eq(broadcastRecipients.status, "pending"),
+      ),
+    )
+    .orderBy(asc(broadcastRecipients.position))
+    .limit(1);
+  return sql<BroadcastPauseReason | null>`case when ${broadcasts.status} = 'paused' then ${next} end`.as(
+    "pause_reason",
+  );
+}
+
+type PausableRow = { pauseReason?: BroadcastPauseReason | null };
+
 function summaryFromRow(
-  row: Omit<typeof broadcasts.$inferSelect, "templateHtml" | "templateText">,
+  row: Omit<typeof broadcasts.$inferSelect, "templateHtml" | "templateText"> & PausableRow,
   progress: BroadcastProgress,
 ): BroadcastSummary {
   return {
@@ -287,6 +313,7 @@ function summaryFromRow(
     id: row.id,
     name: row.name,
     pausedAt: row.pausedAt,
+    pauseReason: row.pauseReason ?? null,
     progress,
     scheduledFor: row.scheduledFor,
     sourceAudienceId: row.sourceAudienceId,
@@ -300,7 +327,7 @@ function summaryFromRow(
 }
 
 function recordFromRow(
-  row: typeof broadcasts.$inferSelect,
+  row: typeof broadcasts.$inferSelect & PausableRow,
   progress: BroadcastProgress,
 ): BroadcastRecord {
   return {
@@ -317,7 +344,7 @@ async function readBroadcastRecord(input: {
   requireBroadcastId(input.broadcastId);
   const [[row], progressRows] = await db.batch([
     db
-      .select()
+      .select({ ...getTableColumns(broadcasts), pauseReason: pauseReasonColumn() })
       .from(broadcasts)
       .where(
         and(
@@ -347,12 +374,6 @@ function failureCode(error: unknown): string {
     return error.code === "RECIPIENT_SUPPRESSED"
       ? "recipient_suppressed"
       : "email_validation_error";
-  }
-
-  if (error instanceof DomainError) {
-    return error.code === "INVALID_DOMAIN"
-      ? "invalid_from_domain"
-      : "domain_not_verified";
   }
 
   return "queue_error";
@@ -505,12 +526,25 @@ async function claimRecipient(input: {
   }
 
   if (!senderMaySend(broadcast, sender, input.now)) {
-    await db
-      .update(broadcasts)
-      .set({ pausedAt: input.now, status: "paused", updatedAt: input.now })
-      .where(
-        and(eq(broadcasts.id, broadcast.id), eq(broadcasts.status, "running")),
-      );
+    const [[next]] = candidates;
+    await db.batch([
+      db
+        .update(broadcastRecipients)
+        .set({ failureCode: "sender_not_allowed" satisfies BroadcastPauseReason })
+        .where(
+          and(
+            eq(broadcastRecipients.id, next?.id ?? ""),
+            eq(broadcastRecipients.status, "pending"),
+            runningBroadcast(broadcast.id),
+          ),
+        ),
+      db
+        .update(broadcasts)
+        .set({ pausedAt: input.now, status: "paused", updatedAt: input.now })
+        .where(
+          and(eq(broadcasts.id, broadcast.id), eq(broadcasts.status, "running")),
+        ),
+    ]);
     return null;
   }
 
@@ -652,17 +686,27 @@ async function finishRecipient(input: {
   ]);
 }
 
-async function deferRateLimitedBroadcast(input: {
+/** When a rate limit allows the next recipient. */
+function rateLimitEnds(now: Date, retryAfterSeconds: number): Date {
+  const delaySeconds = Number.isFinite(retryAfterSeconds)
+    ? Math.max(1, Math.ceil(retryAfterSeconds))
+    : 60;
+  return new Date(now.getTime() + delaySeconds * 1000);
+}
+
+/**
+ * Give a leased recipient back and stop the run, because whatever refused this
+ * recipient would refuse all the others: until `until`, or until a person
+ * resumes the broadcast.
+ */
+async function stopRun(input: {
   claimedAt: Date;
   broadcastId: string;
+  next: { until: Date } | { pauseReason: BroadcastPauseReason };
   now: Date;
   recipientId: string;
-  retryAfterSeconds: number;
 }) {
-  const delaySeconds = Number.isFinite(input.retryAfterSeconds)
-    ? Math.max(1, Math.ceil(input.retryAfterSeconds))
-    : 60;
-  const runAt = new Date(input.now.getTime() + delaySeconds * 1000);
+  const { next } = input;
   // A pause or cancel may commit while queueEmail runs; never overwrite it.
   // The broadcast status is read inside each statement, not before the batch.
   const cancelled = sql`(select ${broadcasts.status} from ${broadcasts} where ${eq(broadcasts.id, input.broadcastId)}) = 'cancelled'`;
@@ -670,7 +714,7 @@ async function deferRateLimitedBroadcast(input: {
     db
       .update(broadcastRecipients)
       .set({
-        failureCode: null,
+        failureCode: "until" in next ? null : next.pauseReason,
         processedAt: sql`case when ${cancelled} then ${input.now.getTime()} else null end`,
         status: sql`case when ${cancelled} then 'cancelled' else 'pending' end`,
         updatedAt: input.now,
@@ -682,14 +726,14 @@ async function deferRateLimitedBroadcast(input: {
           eq(broadcastRecipients.updatedAt, input.claimedAt),
         ),
       ),
-    // Reschedule only if this worker still owned the lease (now released to
+    // Change it only if this worker still owned the lease (now released to
     // pending) and the broadcast is still running.
     db
       .update(broadcasts)
       .set({
-        pausedAt: null,
-        scheduledFor: runAt,
-        status: "scheduled",
+        ...("until" in next
+          ? { pausedAt: null, scheduledFor: next.until, status: "scheduled" as const }
+          : { pausedAt: input.now, status: "paused" as const }),
         updatedAt: input.now,
       })
       .where(
@@ -701,12 +745,12 @@ async function deferRateLimitedBroadcast(input: {
       )
       .returning({ id: broadcasts.id, orgId: broadcasts.orgId }),
   ]);
-  const [rescheduled] = updated;
-  if (rescheduled) {
+  const [stopped] = updated;
+  if (stopped && "until" in next) {
     requestBroadcastJob({
-      broadcastId: rescheduled.id,
-      orgId: rescheduled.orgId,
-      runAt,
+      broadcastId: stopped.id,
+      orgId: stopped.orgId,
+      runAt: next.until,
     });
   }
 }
@@ -820,19 +864,23 @@ export async function processBroadcast(
         });
       }
     } catch (error) {
-      if (error instanceof RateLimitError) {
-        await deferRateLimitedBroadcast({
+      if (error instanceof RateLimitError || error instanceof DomainError) {
+        const stoppedAt = now();
+        await stopRun({
           broadcastId: broadcast.id,
           claimedAt,
-          now: now(),
+          next:
+            error instanceof RateLimitError
+              ? { until: rateLimitEnds(stoppedAt, error.retryAfterSeconds) }
+              : { pauseReason: "domain_not_verified" },
+          now: stoppedAt,
           recipientId: recipient.id,
-          retryAfterSeconds: error.retryAfterSeconds,
         });
         return;
       }
       // Unexpected persistence/provider failures may occur after commit. Leave
       // the lease recoverable instead of reporting a terminal failed recipient.
-      if (!(error instanceof TemplateError || error instanceof EmailError || error instanceof DomainError)) {
+      if (!(error instanceof TemplateError || error instanceof EmailError)) {
         throw error;
       }
       await finishRecipient({
@@ -1339,7 +1387,7 @@ export async function listBroadcasts(input: {
       orgId: input.orgId,
     }),
     db
-      .select(summaryColumns)
+      .select({ ...summaryColumns, pauseReason: pauseReasonColumn() })
       .from(broadcasts)
       .where(eq(broadcasts.orgId, input.orgId))
       .orderBy(desc(broadcasts.createdAt), desc(broadcasts.id)),
@@ -1386,7 +1434,7 @@ export async function getBroadcast(input: {
       orgId: input.orgId,
     }),
     db
-      .select()
+      .select({ ...getTableColumns(broadcasts), pauseReason: pauseReasonColumn() })
       .from(broadcasts)
       .where(
         and(

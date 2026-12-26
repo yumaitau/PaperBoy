@@ -4,6 +4,7 @@ import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { AudienceError } from "@/lib/audience-core";
 import { AuthorizationError } from "@/lib/authorization";
 import {
+  BROADCAST_PAUSE_REASONS,
   BroadcastError,
   MAX_BROADCAST_NAME_LENGTH,
 } from "@/lib/broadcast-core";
@@ -232,6 +233,7 @@ const broadcastSchema = z.object({
   id: z.string().uuid(),
   name: z.string(),
   pausedAt: z.iso.datetime({ offset: true }).nullable(),
+  pauseReason: z.enum(BROADCAST_PAUSE_REASONS).nullable(),
   progress: progressSchema,
   scheduledFor: z.iso.datetime({ offset: true }).nullable(),
   sourceAudienceId: z.string().uuid().nullable(),
@@ -363,6 +365,7 @@ function serialize(record: BroadcastSummary) {
     id: record.id,
     name: record.name,
     pausedAt: record.pausedAt ? protocolTimestamp(record.pausedAt) : null,
+    pauseReason: record.pauseReason ?? null,
     progress: record.progress,
     scheduledFor: record.scheduledFor
       ? protocolTimestamp(record.scheduledFor)
