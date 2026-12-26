@@ -5,12 +5,8 @@ import {
   randomBytes,
   timingSafeEqual,
 } from "node:crypto";
-import { parseEmailAddressField } from "@/lib/email-core";
+import { mailboxAddress } from "@/lib/email-core";
 import type { MessageEventType } from "@/lib/message-event-core";
-
-function webhookAddress(value: string): string {
-  return parseEmailAddressField(value)?.address ?? value;
-}
 
 const ENCRYPTION_ALGORITHM = "aes-256-gcm";
 const ENCRYPTION_VERSION = "v1";
@@ -460,10 +456,10 @@ export function receivedEmailWebhookBody(input: {
     data: {
       email_id: input.receivedEmailId,
       environment: input.environment,
-      from: webhookAddress(input.from),
+      from: mailboxAddress(input.from),
       message_id: input.messageId,
       subject: input.subject,
-      to: input.to.map(webhookAddress),
+      to: input.to.map(mailboxAddress),
     },
     type: "email.received",
   });

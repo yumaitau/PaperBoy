@@ -209,6 +209,14 @@ export function parseMailbox(
   return { address: parsed.address, name: name || null };
 }
 
+/**
+ * The bare address of a stored `Name <address>`. Received mail may come from an
+ * address that the rules for sending refuse, so this never fails.
+ */
+export function mailboxAddress(value: string): string {
+  return parseAddress(value)?.address ?? /<([^<>]+)>$/.exec(value)?.[1] ?? value;
+}
+
 function parseAddressList(
   value: unknown,
   field: string,

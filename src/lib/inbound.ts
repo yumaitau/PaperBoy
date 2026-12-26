@@ -324,7 +324,7 @@ export async function receiveInboundEmail(input: {
     throw new AuthorizationError("feedback.ingest");
   }
 
-  const email = await parseInboundEmailInput(input.payload);
+  const email = await parseInboundEmailInput(input.payload, input.envelopeRecipients);
   const domain = await authorizeInboundRecipient({
     environment: input.principal.environment,
     orgId: input.principal.orgId,

@@ -22,6 +22,8 @@ PaperBoy writes that address to the MIME `Reply-To` header on SMTP, Amazon SES, 
 
 On Cloudflare Workers, PaperBoy receives inbound mail directly through Cloudflare Email Routing (`worker/inbound-email.ts`): the Worker's `email` handler parses the raw RFC 822 message, stores it for the unique live organization that owns the envelope recipient domain, and rejects unknown recipients.
 
+Mail is stored as it arrives, whatever PaperBoy's own rules for sending would say. A blank subject is stored as `""`, and a message with only an attachment has `text: ""`. Any sender address is kept, including forms PaperBoy will not send to. `to`, `cc`, and `bcc` are what the headers say; when there is no `To` address at all, `to` is the address that received the mail. Only a message without a sender, or one over 2 MiB, is refused.
+
 A forwarder or external integration can also post to PaperBoy with an API key:
 
 ```sh

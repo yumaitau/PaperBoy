@@ -11,6 +11,7 @@ import {
   webhookDeliveries,
   webhookEndpoints,
 } from "../src/db/schema";
+import { mailboxAddress } from "../src/lib/email-core";
 import { MAX_INBOUND_RAW_BYTES } from "../src/lib/inbound-core";
 import { setJobQueueProducer, type JobMessage } from "../src/lib/job-queue";
 import {
@@ -41,6 +42,28 @@ afterEach(() => {
   restoreSmtp();
   local.close();
 });
+
+/** Runs with attachments stored in a temporary directory. */
+async function withAttachmentStorage(run: () => Promise<void>) {
+  const directory = await mkdtemp(join(tmpdir(), "paperboy-inbound-"));
+  const previous = {
+    PAPERBOY_ATTACHMENT_STORAGE_DRIVER: process.env.PAPERBOY_ATTACHMENT_STORAGE_DRIVER,
+    PAPERBOY_ATTACHMENT_STORAGE_PATH: process.env.PAPERBOY_ATTACHMENT_STORAGE_PATH,
+  };
+  Object.assign(process.env, {
+    PAPERBOY_ATTACHMENT_STORAGE_DRIVER: "local",
+    PAPERBOY_ATTACHMENT_STORAGE_PATH: directory,
+  });
+  try {
+    await run();
+  } finally {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    await rm(directory, { force: true, recursive: true });
+  }
+}
 
 /** A stand-in for the Workers ForwardableEmailMessage. */
 function fakeMessage(raw: string | Uint8Array, to: string, rawSize?: number) {
@@ -182,7 +205,7 @@ test("permanently malformed mail is rejected instead of throwing a 4xx retry", a
   const domain = `${orgId}.example.net`;
   await seedVerifiedDomain(local.db, orgId, domain);
   const { message, rejections } = fakeMessage(
-    "From: sender@example.org\r\nTo: in@" + domain + "\r\n\r\n",
+    "To: in@" + domain + "\r\nSubject: No sender\r\n\r\nHi",
     `<in@${domain}>`,
   );
 
@@ -292,15 +315,6 @@ test("8-bit mail keeps its charset and binary attachments keep their bytes", asy
   const orgId = await seedOrg(local.db);
   const domain = `${orgId}.example.net`;
   await seedVerifiedDomain(local.db, orgId, domain);
-  const directory = await mkdtemp(join(tmpdir(), "paperboy-inbound-"));
-  const previous = {
-    PAPERBOY_ATTACHMENT_STORAGE_DRIVER: process.env.PAPERBOY_ATTACHMENT_STORAGE_DRIVER,
-    PAPERBOY_ATTACHMENT_STORAGE_PATH: process.env.PAPERBOY_ATTACHMENT_STORAGE_PATH,
-  };
-  Object.assign(process.env, {
-    PAPERBOY_ATTACHMENT_STORAGE_DRIVER: "local",
-    PAPERBOY_ATTACHMENT_STORAGE_PATH: directory,
-  });
   // No byte here is valid UTF-8 on its own.
   const binary = Buffer.from([0xff, 0xd8, 0xfe, 0x80, 0xc3, 0x28]);
   const raw = Buffer.concat([
@@ -329,7 +343,7 @@ test("8-bit mail keeps its charset and binary attachments keep their bytes", asy
     binary,
     Buffer.from("\r\n--b--\r\n", "latin1"),
   ]);
-  try {
+  await withAttachmentStorage(async () => {
     const { message, rejections } = fakeMessage(raw, `in@${domain}`);
     await handleInboundEmail(message);
     expect(rejections).toEqual([]);
@@ -339,13 +353,7 @@ test("8-bit mail keeps its charset and binary attachments keep their bytes", asy
     expect(attachment.contentSha256).toBe(
       createHash("sha256").update(binary).digest("hex"),
     );
-  } finally {
-    for (const [name, value] of Object.entries(previous)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-    await rm(directory, { force: true, recursive: true });
-  }
+  });
 });
 
 test("a database fault while finding the owner asks for a retry instead of bouncing", async () => {
@@ -369,4 +377,76 @@ test("a database fault while finding the owner asks for a retry instead of bounc
   await handleInboundEmail(retried.message);
   expect(retried.rejections).toEqual([]);
   expect(await local.db.select().from(receivedEmails)).toHaveLength(1);
+});
+
+test("ordinary mail that breaks the rules for sending is stored, not bounced", async () => {
+  const orgId = await seedOrg(local.db);
+  const domain = `${orgId}.example.net`;
+  await seedVerifiedDomain(local.db, orgId, domain);
+  const recipient = `reply+ticket@${domain}`;
+  const plain = { From: "Ann <ann@example.org>", Subject: "Hello", To: recipient };
+  const samples: [headers: Record<string, string>, body: string, stored: object][] = [
+    [
+      { ...plain, From: '"Doe, Jane" <jane@example.org>', To: `"Desk, Help" <${recipient}>` },
+      "Hi",
+      { from: '"Doe, Jane" <jane@example.org>', to: [`"Desk, Help" <${recipient}>`] },
+    ],
+    [
+      { ...plain, From: "=?utf-8?Q?=22Z=22_Doe=2C_Zo=C3=AB?= <zoe@example.org>" },
+      "Hi",
+      { from: '"\\"Z\\" Doe, Zoë" <zoe@example.org>' },
+    ],
+    [{ ...plain, From: '"Bot <no-reply>" <bot@example.org>' }, "Hi", { from: "Bot no-reply <bot@example.org>" }],
+    [{ ...plain, From: "ann.@docomo.example.jp" }, "Hi", { from: "ann.@docomo.example.jp" }],
+    [{ ...plain, From: "Zoë <zoë@my_host.example.org>" }, "Hi", { from: "Zoë <zoë@my_host.example.org>" }],
+    [{ ...plain, Subject: "" }, "Hi", { subject: "" }],
+    [{ From: plain.From, To: recipient }, "Hi", { subject: "" }],
+    [{ ...plain, Subject: "=?utf-8?Q?One=0ATwo?=" }, "Hi", { subject: "One Two" }],
+    [plain, "", { text: "" }],
+    [
+      {
+        ...plain,
+        "Content-Disposition": 'attachment; filename="scan.pdf"',
+        "Content-Transfer-Encoding": "base64",
+        "Content-Type": "application/pdf",
+      },
+      "JVBERi0=",
+      { html: null, text: "" },
+    ],
+    [{ ...plain, To: "undisclosed-recipients:;" }, "Hi", { bcc: [], to: [recipient] }],
+    [{ From: plain.From, Subject: "Hello" }, "Hi", { bcc: [], to: [recipient] }],
+  ];
+  const receive = async ([headers, body, stored]: (typeof samples)[number]) => {
+    const messageId = crypto.randomUUID();
+    const raw = [
+      ...Object.entries({ ...headers, "Message-ID": `<${messageId}>` }).map(
+        ([name, value]) => `${name}: ${value}`,
+      ),
+      "",
+      body,
+    ].join("\r\n");
+    const { message, rejections } = fakeMessage(raw, recipient);
+    await handleInboundEmail(message);
+    expect(rejections, raw).toEqual([]);
+    const [row] = await local.db
+      .select()
+      .from(receivedEmails)
+      .where(eq(receivedEmails.rfc822MessageId, messageId));
+    expect({ ...row, text: row?.textBody }, raw).toMatchObject(stored);
+  };
+  await withAttachmentStorage(async () => {
+    for (const sample of samples) await receive(sample);
+  });
+  expect(await local.db.select().from(receivedEmailAttachments)).toHaveLength(1);
+});
+
+test("the API and webhook give the bare address of any stored mailbox", () => {
+  for (const [stored, address] of [
+    ["ann@example.org", "ann@example.org"],
+    ['"Doe, Jane" <jane@example.org>', "jane@example.org"],
+    ["Zoë <zoë@my_host.example.org>", "zoë@my_host.example.org"],
+    ["ann.@docomo.example.jp", "ann.@docomo.example.jp"],
+  ]) {
+    expect(mailboxAddress(stored)).toBe(address);
+  }
 });

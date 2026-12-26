@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { simpleParser, type AddressObject, type Attachment } from "mailparser";
 import {
   EmailError,
+  mailboxAddress,
   parseEmailAddressField,
   type EmailAttachment,
   type EmailValidationIssue,
@@ -29,6 +30,33 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export const MAX_INBOUND_MIME_RECIPIENTS = 500;
+const MAX_INBOUND_NAME_LENGTH = 200;
+const MAX_INBOUND_ADDRESS_LENGTH = 320;
+
+/** One line without control characters, cut without splitting a character. */
+function singleLine(value: string, maxLength: number): string {
+  const line = value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, maxLength);
+  return /[\ud800-\udbff]$/.test(line) ? line.slice(0, -1) : line;
+}
+
+/**
+ * How a received address is stored. The rules for sending must not decide which
+ * mail is accepted: "Doe, Jane" and `ann.@example.jp` are both in real use, and
+ * refusing them bounces the message.
+ */
+function receivedMailbox(entry: { address?: string; name?: string }): string | null {
+  const given = singleLine((entry.address ?? "").replace(/[<>]/g, ""), MAX_INBOUND_ADDRESS_LENGTH + 1);
+  if (!given.includes("@") || given.length > MAX_INBOUND_ADDRESS_LENGTH) return null;
+  const address = parseEmailAddressField(given)?.address ?? given;
+  const name = singleLine(
+    (entry.name ?? "").replace(/\s*[<>]+\s*/g, " "),
+    MAX_INBOUND_NAME_LENGTH,
+  );
+  if (!name) return address;
+  return /[,;@]/.test(name)
+    ? `"${name.replace(/["\\]/g, "\\$&")}" <${address}>`
+    : `${name} <${address}>`;
+}
 
 function formattedAddresses(
   value: AddressObject | AddressObject[] | undefined,
@@ -39,11 +67,8 @@ function formattedAddresses(
   for (const group of groups) {
     for (const entry of group.value ?? []) {
       if (formatted.length >= maxCount) return formatted;
-      if (!entry.address) continue;
-      const parsed = parseEmailAddressField(
-        entry.name ? `${entry.name} <${entry.address}>` : entry.address,
-      );
-      if (parsed) formatted.push(parsed.formatted);
+      const mailbox = receivedMailbox(entry);
+      if (mailbox) formatted.push(mailbox);
     }
   }
   return formatted;
@@ -122,6 +147,7 @@ export function inboundEmailHash(
 
 export async function parseInboundEmailInput(
   value: unknown,
+  envelopeRecipients: string[] = [],
 ): Promise<InboundEmailInput> {
   if (!isRecord(value)) {
     throw new EmailError("VALIDATION_ERROR", [
@@ -131,7 +157,7 @@ export async function parseInboundEmailInput(
 
   // The mail Worker passes the original bytes; JSON callers can only send text.
   if (typeof value.email === "string" || value.email instanceof Uint8Array) {
-    return parseInboundMime(value.email);
+    return parseInboundMime(value.email, envelopeRecipients);
   }
 
   const issues: EmailValidationIssue[] = [];
@@ -202,9 +228,14 @@ export async function parseInboundEmailInput(
 /**
  * Parse one RFC 822 message. Pass bytes whenever they are available: 8-bit mail
  * may use any charset, and decoding it to a string first destroys the content.
+ *
+ * Mail without a subject, a body, or a To header is ordinary: a reply that is
+ * only a photo, scanner output, a Bcc. Only a missing sender is refused.
+ * `envelopeRecipients` stand in when no To header names anyone.
  */
 export async function parseInboundMime(
   raw: string | Uint8Array,
+  envelopeRecipients: string[] = [],
 ): Promise<InboundEmailInput> {
   const bytes =
     typeof raw === "string"
@@ -236,17 +267,9 @@ export async function parseInboundMime(
   }
 
   const from = formattedAddresses(mail.from, 1)[0];
-  const to = formattedAddresses(mail.to);
-  const rawSubject =
-    typeof mail.subject === "string" &&
-    mail.subject.trim().length > 0 &&
-    !/[\u0000-\u001f\u007f]/.test(mail.subject)
-      ? mail.subject.trim()
-      : null;
-  let subject = rawSubject ? rawSubject.slice(0, 998) : null;
-  if (subject && /[\ud800-\udbff]$/.test(subject)) {
-    subject = subject.slice(0, -1) || null;
-  }
+  const visibleTo = formattedAddresses(mail.to);
+  const to = visibleTo.length > 0 ? visibleTo : envelopeRecipients;
+  const subject = singleLine(mail.subject ?? "", 998);
   const html = boundedBody(typeof mail.html === "string" ? mail.html : null);
   const text = boundedBody(typeof mail.text === "string" ? mail.text : null);
   const issues: EmailValidationIssue[] = [];
@@ -257,17 +280,8 @@ export async function parseInboundMime(
   if (to.length === 0) {
     issues.push({ field: "to", message: "The message is missing a To address." });
   }
-  if (!subject) {
-    issues.push({ field: "subject", message: "The message is missing a subject." });
-  }
-  if (!(html && html.length > 0) && !(text && text.length > 0)) {
-    issues.push({
-      field: "body",
-      message: "The message needs html or text content.",
-    });
-  }
 
-  if (issues.length > 0 || !from || !subject) {
+  if (issues.length > 0 || !from) {
     throw new EmailError("VALIDATION_ERROR", issues.slice(0, 100));
   }
 
@@ -279,7 +293,7 @@ export async function parseInboundMime(
     html,
     rfc822MessageId: normalizeMessageId(mail.messageId),
     subject,
-    text,
+    text: html === null ? (text ?? "") : text,
     to,
   };
 
@@ -380,16 +394,14 @@ export function inboundEmailApiBody(record: {
     bcc: record.bcc,
     cc: record.cc,
     created_at: record.createdAt.toISOString(),
-    from: parseEmailAddressField(record.from)?.address ?? record.from,
+    from: mailboxAddress(record.from),
     html: record.html,
     id: record.id,
     message_id: record.messageId,
     object: "email" as const,
     subject: record.subject,
     text: record.text,
-    to: record.to.map(
-      (address) => parseEmailAddressField(address)?.address ?? address,
-    ),
+    to: record.to.map(mailboxAddress),
   };
 }
 
