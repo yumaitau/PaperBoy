@@ -143,6 +143,26 @@ export function createUnsubscribeUrl(input: {
   return url.toString();
 }
 
+/**
+ * One-click unsubscribe headers (RFC 8058) for a recipient's signed link.
+ * Gmail, Yahoo, and Outlook require them from bulk senders. The header must be
+ * HTTPS, so local runs over plain HTTP go without.
+ */
+export function oneClickUnsubscribeHeaders(
+  unsubscribeUrl: unknown,
+): Record<string, string> | undefined {
+  if (typeof unsubscribeUrl !== "string" || !URL.canParse(unsubscribeUrl)) return undefined;
+  const page = new URL(unsubscribeUrl);
+  const token = page.searchParams.get("token");
+  if (page.protocol !== "https:" || !token) return undefined;
+  const endpoint = new URL("/unsubscribe/one-click", page.origin);
+  endpoint.searchParams.set("token", token);
+  return {
+    "List-Unsubscribe": `<${endpoint}>`,
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+  };
+}
+
 export function withUnsubscribeFooter(input: {
   html: string | null;
   text: string | null;

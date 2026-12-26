@@ -46,6 +46,8 @@ Tokens contain a version and contact UUID protected by HMAC-SHA256. They intenti
 
 Opening `/unsubscribe?token=...` verifies enough to show a confirmation page but performs no mutation. This prevents link scanners from silently opting recipients out. Confirmation verifies the token again, sets `unsubscribed_at` for the same address across all audiences in that organization, and upserts an organization-wide `unsubscribed` suppression in one atomic D1 batch. Replays are safe. A modified payload or signature does not touch the database.
 
+Every broadcast message also carries `List-Unsubscribe` and `List-Unsubscribe-Post` headers (RFC 8058), which Gmail, Yahoo, and Outlook require from bulk senders. The mailbox provider's unsubscribe button posts `List-Unsubscribe=One-Click` to `/unsubscribe/one-click?token=...`, which opts the recipient out without a confirmation page. A `GET` of the same link only redirects to that page. A failed save answers 503 so the provider retries. The headers need an HTTPS `PAPERBOY_PUBLIC_URL`, and self-hosted DKIM signs both.
+
 The suppression gate stops future transactional, batch, broadcast, REST, MCP, SMTP, and Cloudflare-bound queue insertion. A stronger permanent-bounce or complaint reason is not downgraded by unsubscribe.
 
 ## MCP and timezones

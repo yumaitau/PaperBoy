@@ -47,6 +47,7 @@ import { TemplateError, renderTemplateForSend } from "@/lib/template-core";
 import { getTemplate, requirePublishedTemplate } from "@/lib/templates";
 import {
   createUnsubscribeUrl,
+  oneClickUnsubscribeHeaders,
   withUnsubscribeFooter,
 } from "@/lib/unsubscribe-core";
 
@@ -733,6 +734,7 @@ export async function processBroadcast(
         },
         recipient.data,
       );
+      const headers = oneClickUnsubscribeHeaders(recipient.data.unsubscribe_url);
       const message = await queue({
         allowAttachments: false,
         broadcastRecipient: {
@@ -742,6 +744,7 @@ export async function processBroadcast(
         },
         payload: {
           from: broadcast.from,
+          ...(headers ? { headers } : {}),
           ...(rendered.html === null ? {} : { html: rendered.html }),
           subject: rendered.subject,
           tags: [{ name: "broadcast_id", value: broadcast.id }],

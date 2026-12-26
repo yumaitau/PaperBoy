@@ -180,7 +180,7 @@ try {
     assert.equal(await (await request(pathname + search)).text(), "hello");
   });
 
-  await check("a 250-recipient broadcast sends to everyone once", async () => {
+  await check("a 250-recipient broadcast sends to everyone once and can be left in one click", async () => {
     const template = await api("POST", "/api/v1/templates", {
       name: "News",
       subject: "Hi {{contact.name}}",
@@ -215,6 +215,23 @@ try {
     );
     assert.deepEqual(sent, { total: 250, unique_recipients: 250 });
     await api("GET", `${path}/recipients?email=${encodeURIComponent(LONG_EMAIL)}`);
+
+    // The button Gmail and Yahoo show for bulk mail (RFC 8058).
+    const { headers, to } = await row(
+      `select headers, "to" from messages where tags like '%broadcast_id%' limit 1`,
+    );
+    const link = new URL(JSON.parse(headers)["List-Unsubscribe"].slice(1, -1));
+    const unsubscribed = await request(link.pathname + link.search, {
+      body: "List-Unsubscribe=One-Click",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      method: "POST",
+    });
+    assert.equal(unsubscribed.status, 200, await unsubscribed.text());
+    const suppression = await row(
+      "select reason from email_suppressions where email = ?",
+      JSON.parse(to)[0],
+    );
+    assert.equal(suppression?.reason, "unsubscribed");
   });
 
   await check("inbound mail keeps its charset", async () => {
