@@ -18,6 +18,7 @@ import {
 } from "@/lib/outbound-providers";
 import { protocolTimestamp } from "@/lib/time";
 import { PAPERBOY_MCP_SCHEMA_VERSION } from "@/mcp/contract";
+import { issueText } from "@/mcp/issue-text";
 
 export const PAPERBOY_OUTBOUND_PROVIDER_MCP_TOOL_NAMES = [
   "paperboy_get_outbound_providers",
@@ -155,7 +156,7 @@ function errorResult(error: unknown) {
         ? "Create a new API key from a current organization member."
         : error.code === "DOMAIN_NOT_FOUND"
           ? "Choose a sending domain from this organization."
-          : error.issues[0]?.message ?? "Check the outbound-provider settings.";
+          : issueText(error.issues, "Check the outbound-provider settings.");
   } else if (error instanceof OutboundProviderConfigurationError) {
     message = providerConfigurationErrorMessage(error);
   } else if (error instanceof OutboundProviderEventError) {

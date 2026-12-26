@@ -6,6 +6,7 @@ import { RequestLogError } from "@/lib/request-logs";
 import type { RequestLogRecord } from "@/lib/request-logs";
 import { protocolTimestamp } from "@/lib/time";
 import { PAPERBOY_MCP_SCHEMA_VERSION } from "@/mcp/contract";
+import { issueText } from "@/mcp/issue-text";
 
 export const PAPERBOY_LOG_MCP_TOOL_NAMES = [
   "paperboy_list_logs",
@@ -98,7 +99,7 @@ function errorResult(error: unknown) {
         message = "No log with that ID exists in this organization.";
         break;
       default:
-        message = error.issues[0]?.message ?? "Check the log fields.";
+        message = issueText(error.issues, "Check the log fields.");
     }
   } else {
     console.error("PaperBoy MCP log operation failed.");

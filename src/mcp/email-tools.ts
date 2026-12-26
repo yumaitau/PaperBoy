@@ -34,6 +34,7 @@ import { ShareConfigurationError } from "@/lib/share-links";
 import { TemplateError } from "@/lib/template-core";
 import { protocolTimestamp } from "@/lib/time";
 import { PAPERBOY_MCP_SCHEMA_VERSION } from "@/mcp/contract";
+import { issueText } from "@/mcp/issue-text";
 
 export const PAPERBOY_EMAIL_MCP_TOOL_NAMES = [
   "paperboy_send_email",
@@ -593,9 +594,7 @@ function errorDetails(error: unknown) {
         : {
             code: "validation_error",
             fields: Array.isArray(metricsError.issues) ? metricsError.issues : [],
-            message:
-              metricsError.issues?.[0]?.message ??
-              "Check the email metrics query parameters and try again.",
+            message: "Correct the invalid metrics fields and try again.",
           };
   } else if (error instanceof AuthorizationError) {
     details = {
@@ -616,7 +615,12 @@ function errorResult(error: unknown) {
   const details = errorDetails(error);
 
   return {
-    content: [{ text: details.message, type: "text" as const }],
+    content: [
+      {
+        text: [details.message, issueText(details.fields, "")].filter(Boolean).join("\n"),
+        type: "text" as const,
+      },
+    ],
     isError: true,
   };
 }

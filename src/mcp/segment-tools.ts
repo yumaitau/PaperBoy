@@ -12,6 +12,7 @@ import type {
 } from "@/lib/segments";
 import { protocolTimestamp } from "@/lib/time";
 import { PAPERBOY_MCP_SCHEMA_VERSION } from "@/mcp/contract";
+import { issueText } from "@/mcp/issue-text";
 
 export const PAPERBOY_SEGMENT_MCP_TOOL_NAMES = [
   "paperboy_list_segments",
@@ -654,7 +655,7 @@ function errorMessage(error: unknown): string {
       case "CSV_TOO_LARGE":
         return "Contact CSV files must not exceed 1 MiB.";
       default:
-        return error.issues[0]?.message ?? "Check the contact fields.";
+        return issueText(error.issues, "Check the contact fields.");
     }
   }
 

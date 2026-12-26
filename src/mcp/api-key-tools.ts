@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
-import { AuthorizationError } from "@/lib/authorization";
+import { AuthorizationError, ORG_PERMISSIONS } from "@/lib/authorization";
 import { ApiKeyError } from "@/lib/api-keys";
 import { protocolTimestamp } from "@/lib/time";
 import { PAPERBOY_MCP_SCHEMA_VERSION } from "@/mcp/contract";
@@ -166,7 +166,7 @@ const createApiKeyInputSchema = z
     environment: z.enum(["live", "test"]).optional(),
     expiresAt: z.iso.datetime({ offset: true }).optional(),
     name: z.string().min(1).max(80),
-    scopes: z.array(z.string().min(1).max(64)).max(100).nullable().optional(),
+    scopes: z.array(z.enum(ORG_PERMISSIONS)).max(100).nullable().optional(),
   })
   .strict();
 
@@ -174,7 +174,7 @@ const updateApiKeyInputSchema = z
   .object({
     apiKeyId: z.string().uuid(),
     name: z.string().min(1).max(80).optional(),
-    scopes: z.array(z.string().min(1).max(64)).max(100).nullable().optional(),
+    scopes: z.array(z.enum(ORG_PERMISSIONS)).max(100).nullable().optional(),
   })
   .strict()
   .refine((value) => value.name !== undefined || value.scopes !== undefined, {

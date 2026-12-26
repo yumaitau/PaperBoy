@@ -13,6 +13,7 @@ import {
 } from "@/lib/template-core";
 import { protocolTimestamp } from "@/lib/time";
 import { PAPERBOY_MCP_SCHEMA_VERSION } from "@/mcp/contract";
+import { issueText } from "@/mcp/issue-text";
 
 export const PAPERBOY_TEMPLATE_MCP_TOOL_NAMES = [
   "paperboy_list_templates",
@@ -281,9 +282,9 @@ function templateErrorMessage(error: unknown): string {
       case "TEMPLATE_NOT_PUBLISHED":
         return "Publish the template before sending with it. Draft templates cannot send.";
       case "MISSING_REQUIRED_VARIABLES":
-        return error.issues[0]?.message ?? "Provide every required template variable.";
+        return issueText(error.issues, "Provide every required template variable.");
       default:
-        return error.issues[0]?.message ?? "Check the template fields.";
+        return issueText(error.issues, "Check the template fields.");
     }
   }
 

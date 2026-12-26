@@ -11,6 +11,7 @@ import {
 import type { SuppressionImportResult } from "@/lib/suppressions";
 import { protocolTimestamp } from "@/lib/time";
 import { PAPERBOY_MCP_SCHEMA_VERSION } from "@/mcp/contract";
+import { issueText } from "@/mcp/issue-text";
 
 export const PAPERBOY_SUPPRESSION_MCP_TOOL_NAMES = [
   "paperboy_list_suppressions",
@@ -177,7 +178,7 @@ function errorMessage(error: unknown): string {
       case "CSV_TOO_MANY_ROWS":
         return "Suppression CSV files must not exceed 5,000 data rows.";
       default:
-        return error.issues[0]?.message ?? "Check the suppression input.";
+        return issueText(error.issues, "Check the suppression input.");
     }
   }
 

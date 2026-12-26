@@ -9,6 +9,7 @@ import type {
 } from "@/lib/custom-events";
 import { protocolTimestamp } from "@/lib/time";
 import { PAPERBOY_MCP_SCHEMA_VERSION } from "@/mcp/contract";
+import { issueText } from "@/mcp/issue-text";
 
 export const PAPERBOY_EVENT_MCP_TOOL_NAMES = [
   "paperboy_list_events",
@@ -199,7 +200,7 @@ function errorResult(error: unknown) {
         message = "An event with that name already exists in this organization.";
         break;
       default:
-        message = error.issues[0]?.message ?? "Check the event fields.";
+        message = issueText(error.issues, "Check the event fields.");
     }
   } else {
     console.error("PaperBoy MCP event operation failed.");

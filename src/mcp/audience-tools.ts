@@ -12,6 +12,7 @@ import type { ContactImportResult } from "@/lib/audiences";
 import { AuthorizationError } from "@/lib/authorization";
 import { protocolTimestamp } from "@/lib/time";
 import { PAPERBOY_MCP_SCHEMA_VERSION } from "@/mcp/contract";
+import { issueText } from "@/mcp/issue-text";
 
 export const PAPERBOY_AUDIENCE_MCP_TOOL_NAMES = [
   "paperboy_list_audiences",
@@ -176,7 +177,7 @@ function errorResult(error: unknown) {
       CONTACT_NOT_FOUND: "No contact with that ID exists in this audience.",
       CSV_TOO_LARGE: "Contact CSV files must not exceed 1 MiB.",
       MEMBERSHIP_REQUIRED: "Create a new API key from a current organization member.",
-      VALIDATION_ERROR: error.issues[0]?.message ?? "Check the audience fields.",
+      VALIDATION_ERROR: issueText(error.issues, "Check the audience fields."),
     };
     message = messages[error.code] ?? message;
   } else console.error("PaperBoy MCP audience operation failed.");

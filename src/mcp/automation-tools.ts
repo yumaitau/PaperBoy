@@ -9,6 +9,7 @@ import type {
 } from "@/lib/automations";
 import { protocolTimestamp } from "@/lib/time";
 import { PAPERBOY_MCP_SCHEMA_VERSION } from "@/mcp/contract";
+import { issueText } from "@/mcp/issue-text";
 
 export const PAPERBOY_AUTOMATION_MCP_TOOL_NAMES = [
   "paperboy_list_automations",
@@ -239,7 +240,7 @@ function errorResult(error: unknown) {
         message = "An automation with that name already exists in this organization.";
         break;
       default:
-        message = error.issues[0]?.message ?? "Check the automation fields.";
+        message = issueText(error.issues, "Check the automation fields.");
     }
   } else {
     console.error("PaperBoy MCP automation operation failed.");

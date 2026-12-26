@@ -20,6 +20,7 @@ import {
 } from "@/lib/template-core";
 import { UnsubscribeConfigurationError } from "@/lib/unsubscribe-core";
 import { PAPERBOY_MCP_SCHEMA_VERSION } from "@/mcp/contract";
+import { issueText } from "@/mcp/issue-text";
 
 export const PAPERBOY_BROADCAST_MCP_TOOL_NAMES = [
   "paperboy_list_broadcasts",
@@ -392,7 +393,7 @@ function errorResult(error: unknown) {
     } else if (error.code === "INVALID_TRANSITION") {
       message = "This broadcast cannot make that state transition.";
     } else {
-      message = error.issues[0]?.message ?? "Check the broadcast fields.";
+      message = issueText(error.issues, "Check the broadcast fields.");
     }
   } else if (error instanceof TemplateError) {
     message =
@@ -402,7 +403,7 @@ function errorResult(error: unknown) {
           ? "Publish the template before broadcasting with it."
           : error.code === "MEMBERSHIP_REQUIRED"
             ? "Create a new API key from a current organization owner or admin."
-            : error.issues[0]?.message ?? "Check the template fields.";
+            : issueText(error.issues, "Check the template fields.");
   } else if (error instanceof AudienceError) {
     message =
       error.code === "AUDIENCE_NOT_FOUND"
@@ -411,7 +412,7 @@ function errorResult(error: unknown) {
           ? "Create a new API key from a current organization owner or admin."
           : error.code === "AUDIENCE_EMPTY"
             ? "The audience has no active subscribed contacts."
-            : error.issues[0]?.message ?? "Check the audience fields.";
+            : issueText(error.issues, "Check the audience fields.");
   } else if (error instanceof UnsubscribeConfigurationError) {
     message = "The operator must configure PAPERBOY_UNSUBSCRIBE_SIGNING_KEY before sending broadcasts.";
   } else {
