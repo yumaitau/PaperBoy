@@ -390,3 +390,26 @@ test("unescaped query parameters that look like entities keep their names", () =
   assert.deepEqual(targets, [`https://shop.example/p?${query}`, "https://shop.example/?x=1&copy;=2"]);
   assert.deepEqual(extractHtmlLinks(html), targets);
 });
+
+test("links are found where a browser finds them, and nothing else changes", () => {
+  const link = (url) => `https://t.example/?u=${encodeURIComponent(url)}`;
+  const one = "https://example.com/1";
+  const two = "https://example.com/2";
+  for (const [html, expected] of [
+    // Minified HTML leaves the quotes out.
+    [`<a class=x href=${one}>go</a>`, `<a class=x href="${link(one)}">go</a>`],
+    // A quote too many is part of a name, and does not hide what follows.
+    [`<td width="100""><a href="${one}">go</a>`, `<td width="100""><a href="${link(one)}">go</a>`],
+    [`<a href="${one}"">go</a> "<a href="${two}">`, `<a href="${link(one)}"">go</a> "<a href="${link(two)}">`],
+    // These comments have ended, whatever they look like.
+    [`<!--><a href="${one}">go</a><!-- x --!><a href='${two}'>`, `<!--><a href="${link(one)}">go</a><!-- x --!><a href='${link(two)}'>`],
+    // Text that shows how to write a link.
+    [`<textarea><a href="${one}"></textarea><a HREF = "${two}">`, `<textarea><a href="${one}"></textarea><a HREF = "${link(two)}">`],
+    // The first of two counts.
+    [`<a href="${one}" href="${two}">`, `<a href="${link(one)}" href="${two}">`],
+    // Places are counted right after line ends and characters of two units.
+    [`🎉\r\n<p>\r🎉</p>\r\n<a\r\n href="${one}"\r\n>🎉</a>`, `🎉\r\n<p>\r🎉</p>\r\n<a\r\n href="${link(one)}"\r\n>🎉</a>`],
+  ]) {
+    assert.equal(rewriteHtmlLinks({ html, rewrite: link }).html, expected);
+  }
+});

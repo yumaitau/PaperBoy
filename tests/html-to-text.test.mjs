@@ -51,6 +51,34 @@ test("links show their address only when it adds something", () => {
   assert.equal(htmlToText('<a href="#top">Top</a> <a href="javascript:x()">Run</a>'), "Top Run");
 });
 
+test("words that stand apart in the HTML stand apart in the text", () => {
+  for (const [html, text] of [
+    ["Hello&nbsp;<b>Ada</b>", "Hello Ada"],
+    ["<b>Total:</b>&emsp;$5&nbsp;&nbsp;|&nbsp;&nbsp;<i>paid</i>", "Total: $5 | paid"],
+    ["<center>One</center><center>Two</center>", "One\nTwo"],
+    ['<span style="display:block">One</span><a style="color:red; display: block">Two</a>', "One\nTwo"],
+    ["<table><caption>Sizes</caption><tr><td>S</td><td>M</td></tr></table>", "Sizes\nS M"],
+    ['<img src="a" alt="One"><img src="b" alt="Two">', "One Two"],
+    ['<a href="https://a.example/1"><img src="a"></a><a href="https://a.example/2"><img src="b"></a>', "https://a.example/1 https://a.example/2"],
+    ['<a href="https://a.example/1">One</a><b>two</b>', "One (https://a.example/1) two"],
+    // Parts of one word, and a full stop after a link, stay together.
+    ["<b>W</b>elcome<sup>2</sup>", "Welcome2"],
+    ['Read <a href="https://a.example/1">this</a>.', "Read this (https://a.example/1)."],
+  ]) {
+    assert.equal(htmlToText(html), text, html);
+  }
+});
+
+test("a list item starts on the line of its bullet, however the editor wrote it", () => {
+  assert.equal(
+    htmlToText("<ul><li><p>One</p></li><li><p>Two</p></li></ul><ol><li><div>A</div></li><li></li><li>C</li></ol>"),
+    "- One\n\n- Two\n\n1. A\n3. C",
+  );
+  assert.equal(htmlToText("<ul><li></li><li><ul><li>In</li></ul></li></ul>After"), "- In\n\nAfter");
+  assert.equal(htmlToText("<ul><li>One</li><li></li></ul>After"), "- One\n\nAfter");
+  assert.equal(htmlToText('<ul><li><a href="https://example.com/">example.com</a></li></ul>'), "- example.com");
+});
+
 test("preformatted text keeps its layout, and empty mail has no text", () => {
   assert.equal(htmlToText("<p>Code:</p><pre>a\n  b</pre>"), "Code:\n\na\n  b");
   for (const html of ["", "<p> </p>", '<img src="x">', "<style>a{}</style>"]) {

@@ -24,7 +24,10 @@ running PaperBoy to a newer version. Newest first.
 2. **Apply migrations `0001` to `0003`:**
    `cf d1 migrations apply <database id> --dir migrations`. They replace some
    indexes, add one small table, and change no data. The earlier version keeps working on the
-   migrated database, so you can migrate first and go back if you need to.
+   migrated database, so you can migrate first and go back if you need to. Mail and
+   broadcasts that one version has begun, the other finishes. Only opt-out links do not
+   survive going back: the earlier version refuses those in mail that the newer one has
+   sent, until you upgrade again. Upgrade again soon, or record such requests yourself.
 3. **Build and deploy** as usual. No new secret is needed, and API keys,
    sessions, webhook secrets, and links in mail already sent all keep working.
 4. **Optional: subscribe to Cloudflare's bounces and complaints.** Without it
@@ -73,6 +76,8 @@ Beyond that:
   failed or still waits. `type=sent` lists the same recipients.
 - **CSV files** may use semicolons or tabs, may have unnamed blank columns, and may
   end a row before its empty cells, as Excel does. Such files used to be refused.
+- **Click tracking** also covers links written without quotes, as in minified HTML,
+  and links that come after a stray quote mark.
 - **Test keys** can no longer change live broadcasts (`404`) or report bounces of
   live mail.
 - **Received mail** that repeats a `Message-ID` with different content is stored,

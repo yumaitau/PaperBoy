@@ -171,3 +171,16 @@ test("letters that change length when lower-cased do not shift the pixel", () =>
   });
   assert.match(html, /^<html><body><p>İstanbul İİİ<\/p><img [^>]+>\n<\/BODY><\/html>$/);
 });
+
+test("the pixel goes before the end of the body, also after a stray quote or in capitals", () => {
+  const url = "https://mail.example.com/o/x.gif";
+  for (const [before, after] of [
+    ['<body><td width="1"">It\'s</td>', "</body></html>"],
+    ["<BODY><!-- </body> --><textarea></body></textarea>", "</BODY\n></HTML>"],
+    ["<body>a</body><p>b", "</body>"],
+  ]) {
+    const html = appendOpenTrackingPixel({ html: before + after, url });
+    assert.ok(html.startsWith(`${before}<img src="${url}"`), html);
+    assert.ok(html.endsWith(`/>\n${after}`), html);
+  }
+});

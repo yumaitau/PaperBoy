@@ -8,12 +8,13 @@ const SKIPPED = new Set([
 ]);
 /** Set apart by a blank line. */
 const PARAGRAPHS = new Set([
-  "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "ol", "p", "pre", "table", "ul",
+  "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "menu", "ol", "p", "pre", "table", "ul",
 ]);
 /** Started on their own line. */
 const LINES = new Set([
-  "address", "article", "aside", "dd", "div", "dl", "dt", "fieldset", "figcaption",
-  "figure", "footer", "form", "header", "li", "main", "nav", "section", "tr",
+  "address", "article", "aside", "caption", "center", "dd", "details", "div", "dl", "dt",
+  "fieldset", "figcaption", "figure", "footer", "form", "header", "hgroup", "legend",
+  "li", "main", "nav", "section", "summary", "tr",
 ]);
 
 function attribute(element: Element, name: string): string {
@@ -25,11 +26,18 @@ function isHidden(element: Element): boolean {
   return /display\s*:\s*none/i.test(attribute(element, "style"));
 }
 
+/** Email often makes a block of a <span> or <a> this way. */
+function isBlock(element: Element): boolean {
+  return /display\s*:\s*(?:block|flex|grid|list-item|table)\b/i.test(attribute(element, "style"));
+}
+
 /** Collects text, deciding on whitespace only once the next text arrives. */
 class TextWriter {
   private output = "";
   private newlines = 0;
   private space = false;
+  private afterAddress = false;
+  private bullet = "";
 
   get length(): number {
     return this.output.length;
@@ -48,20 +56,48 @@ class TextWriter {
     this.newlines = Math.min(2, this.newlines + 1);
   }
 
+  /** The bullet waits for the first text, which may be in a paragraph of its own. */
+  startItem(bullet: string): void {
+    this.bullet = bullet;
+  }
+
+  endItem(): void {
+    this.bullet = "";
+  }
+
+  writeBullet(): void {
+    const { bullet } = this;
+    this.bullet = "";
+    this.write(bullet);
+    if (bullet) this.space = true;
+  }
+
   write(value: string): void {
     if (!value) return;
+    if (this.bullet) this.writeBullet();
     if (this.output) {
       if (this.newlines > 0) this.output += "\n".repeat(this.newlines);
-      else if (this.space) this.output += " ";
+      else if (this.space || (this.afterAddress && /^[\p{L}\p{N}(]/u.test(value))) this.output += " ";
     }
     this.newlines = 0;
     this.space = false;
+    this.afterAddress = false;
     this.output += value;
   }
 
-  /** Text as a browser would lay it out: runs of whitespace are one space. */
+  /** The address of a link. A word after it stays apart, a full stop does not. */
+  writeAddress(value: string): void {
+    this.space = true;
+    this.write(value);
+    this.afterAddress = true;
+  }
+
+  /**
+   * Text as a browser would lay it out: runs of whitespace are one space. So are
+   * the wider and unbreakable spaces, which would only look odd here.
+   */
   writeCollapsed(value: string): void {
-    const collapsed = value.replace(/[\t\n\f\r ]+/g, " ");
+    const collapsed = value.replace(/\s+/g, " ");
     if (collapsed.startsWith(" ")) this.space = true;
     this.write(collapsed.trim());
     if (collapsed.endsWith(" ")) this.space = true;
@@ -118,9 +154,9 @@ export function htmlToText(html: string): string | null {
 
       if (tagName === "br") writer.addLine();
       else if (tagName === "hr") writer.breakLine(2);
-      else if (tagName === "img") writer.writeCollapsed(attribute(item, "alt"));
+      else if (tagName === "img") writer.writeCollapsed(` ${attribute(item, "alt")} `);
 
-      const breaks = PARAGRAPHS.has(tagName) ? 2 : LINES.has(tagName) ? 1 : 0;
+      const breaks = PARAGRAPHS.has(tagName) ? 2 : LINES.has(tagName) || isBlock(item) ? 1 : 0;
       if (breaks > 0) {
         writer.breakLine(breaks);
         stack.push(() => writer.breakLine(breaks));
@@ -134,16 +170,16 @@ export function htmlToText(html: string): string | null {
         const list = item.parentNode;
         const position = (listCounts.get(list) ?? 0) + 1;
         listCounts.set(list, position);
-        writer.write(list?.nodeName === "ol" ? `${position}.` : "-");
-        writer.separate();
+        writer.startItem(list?.nodeName === "ol" ? `${position}.` : "-");
+        stack.push(() => writer.endItem());
       } else if (tagName === "a") {
+        // The bullet is no part of the text of the link.
+        writer.writeBullet();
         const start = writer.length;
         stack.push(() => {
           const text = writer.since(start);
           const target = linkTarget(item, text);
-          if (!target) return;
-          if (text) writer.separate();
-          writer.write(text ? `(${target})` : target);
+          if (target) writer.writeAddress(text ? `(${target})` : target);
         });
       }
     }
