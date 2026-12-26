@@ -854,6 +854,20 @@ export function normalizeIdempotencyKey(
   return value;
 }
 
+/** Separate the `idempotency_key` that a send may carry in JSON from the email. */
+export function takeIdempotencyKey(payload: unknown): {
+  idempotencyKey: string | null;
+  payload: unknown;
+} {
+  if (!isRecord(payload) || !Object.hasOwn(payload, "idempotency_key")) {
+    return { idempotencyKey: null, payload };
+  }
+  const { idempotency_key: raw, ...email } = payload;
+  // Null here is a mistake in the caller's code, not a wish to go without.
+  const idempotencyKey = normalizeIdempotencyKey(raw ?? "", "idempotency_key");
+  return { idempotencyKey, payload: email };
+}
+
 function canonicalEmailRequest(input: SendEmailInput): string {
   return JSON.stringify({
     from: input.from,

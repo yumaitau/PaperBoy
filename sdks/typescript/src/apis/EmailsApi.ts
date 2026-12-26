@@ -116,6 +116,7 @@ export interface SendEmailRequest {
 
 export interface SendEmailBatchRequest {
     sendEmailInput: Array<SendEmailInput>;
+    idempotencyKey?: string;
 }
 
 export interface ShareEmailRequest {
@@ -1070,6 +1071,10 @@ export class EmailsApi extends runtime.BaseAPI {
 
         headerParameters['Content-Type'] = 'application/json';
 
+        if (requestParameters['idempotencyKey'] != null) {
+            headerParameters['Idempotency-Key'] = String(requestParameters['idempotencyKey']);
+        }
+
         if (this.configuration && this.configuration.accessToken) {
             const token = this.configuration.accessToken;
             const tokenString = await token("bearerAuth", []);
@@ -1091,7 +1096,7 @@ export class EmailsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Accepts a JSON array of 1 to 100 send objects. Each item is validated independently. A fully valid batch returns 200. Mixed success returns 207 and keeps accepted neighbors. An entirely rate-limited batch returns 429. Attachments and Idempotency-Key are not supported on this route.
+     * Accepts a JSON array of 1 to 100 send objects. Each item is validated independently. A fully valid batch returns 200. Mixed success returns 207 and keeps accepted neighbors. An entirely rate-limited batch returns 429. Attachments are not supported on this route. Send an Idempotency-Key, so that the same array can be sent again after a lost connection or a partial failure.
      * Queue one to 100 emails
      */
     async sendEmailBatchRaw(requestParameters: SendEmailBatchRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<EmailBatchEnvelope>> {
@@ -1102,7 +1107,7 @@ export class EmailsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Accepts a JSON array of 1 to 100 send objects. Each item is validated independently. A fully valid batch returns 200. Mixed success returns 207 and keeps accepted neighbors. An entirely rate-limited batch returns 429. Attachments and Idempotency-Key are not supported on this route.
+     * Accepts a JSON array of 1 to 100 send objects. Each item is validated independently. A fully valid batch returns 200. Mixed success returns 207 and keeps accepted neighbors. An entirely rate-limited batch returns 429. Attachments are not supported on this route. Send an Idempotency-Key, so that the same array can be sent again after a lost connection or a partial failure.
      * Queue one to 100 emails
      */
     async sendEmailBatch(requestParameters: SendEmailBatchRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<EmailBatchEnvelope> {

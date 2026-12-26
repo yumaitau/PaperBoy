@@ -1561,7 +1561,11 @@ paths:
         Accepts a JSON array of 1 to 100 send objects. Each item is validated
         independently. A fully valid batch returns 200. Mixed success returns
         207 and keeps accepted neighbors. An entirely rate-limited batch returns
-        429. Attachments and Idempotency-Key are not supported on this route.
+        429. Attachments are not supported on this route. Send an
+        Idempotency-Key, so that the same array can be sent again after a lost
+        connection or a partial failure.
+      parameters:
+        - $ref: '#/components/parameters/BatchIdempotencyKey'
       requestBody:
         required: true
         content:
@@ -4670,6 +4674,18 @@ components:
       schema:
         type: string
         format: uuid
+    BatchIdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: >-
+        A value of your own for this array. For 24 hours, sending the same array
+        again with it returns the IDs of the emails that were accepted and
+        queues only those that were not. A different email in the same place is
+        refused with `idempotency_conflict`. An email's own `idempotency_key`
+        takes precedence for that email.
+      schema:
+        $ref: '#/components/schemas/IdempotencyKeyValue'
     BroadcastIdempotencyKey:
       name: Idempotency-Key
       in: header

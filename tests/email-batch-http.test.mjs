@@ -170,19 +170,24 @@ test("invalid JSON and an invalid bearer key fail before queueing", async () => 
   assert.equal(context.batchCalls, 0);
 });
 
-test("batch idempotency fails explicitly instead of being silently ignored", async () => {
+test("the batch's Idempotency-Key reaches the queue, and an unusable one is refused", async () => {
   const context = testDependencies();
-  const response = await handleSendEmailBatchRequest(
-    request([email(0)], { headers: { "Idempotency-Key": "batch-123" } }),
-    context.dependencies,
-  );
+  const { queueBatch } = context.dependencies;
+  const keys = [];
+  context.dependencies.queueBatch = ({ idempotencyKey, ...input }) => {
+    keys.push(idempotencyKey);
+    return queueBatch(input);
+  };
+  const send = (headers) =>
+    handleSendEmailBatchRequest(request([email(0)], { headers }), context.dependencies);
+  assert.equal((await send({ "Idempotency-Key": "batch-123" })).status, 200);
+  assert.equal((await send({})).status, 200);
+  assert.deepEqual(keys, ["batch-123", null]);
 
-  assert.equal(response.status, 422);
-  assert.equal(
-    (await response.json()).error.code,
-    "batch_idempotency_not_supported",
-  );
-  assert.equal(context.batchCalls, 0);
+  const refused = await send({ "Idempotency-Key": "two words" });
+  assert.equal(refused.status, 422);
+  assert.equal((await refused.json()).error.fields[0].field, "Idempotency-Key");
+  assert.equal(keys.length, 2);
 });
 
 test("batch rate limits preserve accepted neighbors and expose retry timing", async () => {
@@ -259,7 +264,7 @@ test("batch rate limits preserve accepted neighbors and expose retry timing", as
   );
   assert.equal(batch401.isCancelled(), true);
 
-  const batch422 = makeStreamReq({ "Idempotency-Key": "batch-cancel" });
+  const batch422 = makeStreamReq({ "Idempotency-Key": "two words" });
   assert.equal(
     (await handleSendEmailBatchRequest(batch422.request, {
       authenticate: async () => ({ ...context.principal, scopes: ["messages.send"] }),

@@ -4,6 +4,7 @@ import {
   MAX_EMAIL_BATCH_JSON_BYTES,
   readBoundedJsonOrResponse,
 } from "@/lib/request-json";
+import { normalizeIdempotencyKey } from "@/lib/email-core";
 import {
   describeEmailFailure,
   emailJson,
@@ -15,6 +16,7 @@ export const MAX_BATCH_EMAILS = 100;
 type EmailBatchHttpDependencies = {
   authenticate: (request: Request) => Promise<ApiKeyPrincipal | null>;
   queueBatch: (input: {
+    idempotencyKey: string | null;
     payloads: unknown[];
     principal: ApiKeyPrincipal;
   }) => Promise<QueuedMessageBatchItem[]>;
@@ -67,18 +69,13 @@ export async function handleSendEmailBatchRequest(
     );
   }
 
-  if (request.headers.has("Idempotency-Key")) {
+  let idempotencyKey: string | null;
+  try {
+    idempotencyKey = normalizeIdempotencyKey(request.headers.get("Idempotency-Key"));
+  } catch (error) {
     await request.body?.cancel().catch(() => undefined);
-    return emailJson(
-      {
-        error: {
-          code: "batch_idempotency_not_supported",
-          message:
-            "Batch Idempotency-Key support is not available in this API version.",
-        },
-      },
-      422,
-    );
+    const failure = describeEmailFailure(error);
+    return emailJson(failure.body, failure.status, failure.headers);
   }
 
   const parsed = await readBoundedJsonOrResponse(request, {
@@ -102,6 +99,7 @@ export async function handleSendEmailBatchRequest(
   let queued: QueuedMessageBatchItem[];
   try {
     queued = await dependencies.queueBatch({
+      idempotencyKey,
       payloads: payload,
       principal,
     });

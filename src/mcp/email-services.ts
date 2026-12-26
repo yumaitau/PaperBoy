@@ -17,9 +17,13 @@ export const paperBoyMcpEmailServices: PaperBoyMcpEmailServices = {
     requireSendScope(principal);
     return queueEmail({ idempotencyKey, payload, principal });
   },
-  queueBatch: (principal: ApiKeyPrincipal, payloads: unknown[]) => {
+  queueBatch: (
+    principal: ApiKeyPrincipal,
+    payloads: unknown[],
+    idempotencyKey?: unknown,
+  ) => {
     requireSendScope(principal);
-    return queueEmailBatch({ payloads, principal });
+    return queueEmailBatch({ idempotencyKey, payloads, principal });
   },
   share: messageApiServices.share,
   listAttachments: messageApiServices.listAttachments,

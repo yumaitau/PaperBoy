@@ -97,6 +97,7 @@ export type PaperBoyMcpEmailServices = {
   queueBatch: (
     principal: ApiKeyPrincipal,
     payloads: unknown[],
+    idempotencyKey?: unknown,
   ) => Promise<QueuedMessageBatchItem[]>;
   share: (
     principal: ApiKeyPrincipal,
@@ -353,6 +354,13 @@ const sendEmailInputSchema = z
 const sendEmailBatchInputSchema = z
   .object({
     emails: z.array(sendEmailPayloadSchema).min(1).max(100),
+    idempotencyKey: z
+      .string()
+      .regex(/^[\x21-\x7e]{1,256}$/)
+      .describe(
+        "API-key-scoped for 24 hours. Sending the same list again with it returns what was accepted and queues only what was not.",
+      )
+      .optional(),
   })
   .strict();
 
@@ -703,13 +711,13 @@ export function registerPaperBoyEmailTools(input: {
       title: "Queue a PaperBoy email batch",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
-    async ({ emails }) => {
+    async ({ emails, idempotencyKey }) => {
       try {
         const principal = await input.authorize();
         if (!principal) {
           return unauthorizedResult();
         }
-        const batch = await input.services.queueBatch(principal, emails);
+        const batch = await input.services.queueBatch(principal, emails, idempotencyKey);
         const output = {
           data: batch.map((item, index) =>
             item.ok

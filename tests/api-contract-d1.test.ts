@@ -268,14 +268,20 @@ test("sending, delivery, events, attachments, sharing, and metrics", async () =>
   expect(replay.id).toBe(first.id);
   await send({ subject: "Different" }, { headers, status: 409 });
 
-  await call("POST", "/api/v1/emails/batch", {
-    body: ["a", "b"].map((name) => ({
-      from: FROM,
-      subject: name,
-      text: name,
-      to: `${name}@example.net`,
-    })),
-  });
+  const batch = (key?: string) =>
+    call("POST", "/api/v1/emails/batch", {
+      body: ["a", "b"].map((name) => ({
+        from: FROM,
+        subject: name,
+        text: name,
+        to: `${name}@example.net`,
+      })),
+      headers: { "content-type": "application/json", ...(key ? { "idempotency-key": key } : {}) },
+      status: key?.includes(" ") ? 422 : undefined,
+    });
+  await batch();
+  expect((await batch("batch-1")).data).toEqual((await batch("batch-1")).data);
+  await batch("two words");
 
   const soon = new Date(Date.now() + 3_600_000).toISOString();
   const later = new Date(Date.now() + 7_200_000).toISOString();

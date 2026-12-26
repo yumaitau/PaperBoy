@@ -2,7 +2,11 @@ import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { AttachmentStorageError } from "@/lib/attachment-storage";
 import { AuthorizationError, isKeyScopeGranted } from "@/lib/authorization";
 import { DomainError } from "@/lib/domain-core";
-import { EmailError, normalizeIdempotencyKey } from "@/lib/email-core";
+import {
+  EmailError,
+  normalizeIdempotencyKey,
+  takeIdempotencyKey,
+} from "@/lib/email-core";
 import type { QueuedMessageRecord } from "@/lib/messages";
 import { OpenTrackingConfigurationError } from "@/lib/open-tracking-core";
 import {
@@ -312,40 +316,10 @@ function errorResponse(error: unknown): Response {
   return emailJson(failure.body, failure.status, failure.headers);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
-function sendRequestInput(request: Request, payload: unknown): {
-  idempotencyKey: string | null;
-  payload: unknown;
-} {
-  const headerKey = request.headers.has("Idempotency-Key")
-    ? normalizeIdempotencyKey(request.headers.get("Idempotency-Key"))
-    : null;
-
-  if (
-    !isRecord(payload) ||
-    !Object.prototype.hasOwnProperty.call(payload, "idempotency_key")
-  ) {
-    return { idempotencyKey: headerKey, payload };
-  }
-
-  const { idempotency_key: rawBodyKey, ...emailPayload } = payload;
-  const bodyKey = normalizeIdempotencyKey(rawBodyKey, "idempotency_key");
-
-  if (!bodyKey) {
-    throw new EmailError("VALIDATION_ERROR", [
-      {
-        field: "idempotency_key",
-        message: "Use 1-256 visible ASCII characters without spaces.",
-      },
-    ]);
-  }
-
-  if (headerKey && headerKey !== bodyKey) {
+function sendRequestInput(request: Request, payload: unknown) {
+  const headerKey = normalizeIdempotencyKey(request.headers.get("Idempotency-Key"));
+  const taken = takeIdempotencyKey(payload);
+  if (headerKey && taken.idempotencyKey && headerKey !== taken.idempotencyKey) {
     throw new EmailError("VALIDATION_ERROR", [
       {
         field: "idempotency_key",
@@ -353,8 +327,7 @@ function sendRequestInput(request: Request, payload: unknown): {
       },
     ]);
   }
-
-  return { idempotencyKey: bodyKey, payload: emailPayload };
+  return { ...taken, idempotencyKey: taken.idempotencyKey ?? headerKey };
 }
 
 export async function handleSendEmailRequest(

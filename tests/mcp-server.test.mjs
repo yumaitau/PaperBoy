@@ -1589,7 +1589,7 @@ test("initializes and publishes versioned tool schemas", async () => {
         "text",
         "to",
       ],
-      paperboy_send_email_batch: ["emails"],
+      paperboy_send_email_batch: ["emails", "idempotencyKey"],
       paperboy_share_email: ["expiresIn", "messageId"],
       paperboy_list_email_attachments: ["messageId"],
       paperboy_get_email_attachment: ["attachmentId", "messageId"],
@@ -1714,6 +1714,7 @@ test("initializes and publishes versioned tool schemas", async () => {
       paperboy_verify_domain: ["domainId"],
     };
     const requiredInputSchemaSnapshots = {
+      paperboy_send_email_batch: ["emails"],
       paperboy_list_automation_runs: ["automationId"],
       paperboy_list_automations: [],
       paperboy_list_org_contacts: [],

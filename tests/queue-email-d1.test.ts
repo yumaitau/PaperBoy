@@ -4,6 +4,7 @@ import type { LocalDatabase } from "../src/db/local";
 import {
   apiKeys,
   domains,
+  emailSuppressions,
   events,
   messageAttachments,
   messages,
@@ -364,6 +365,52 @@ test("queueEmailBatch authorizes API-key creator once up front and fails fast fo
     principal,
   });
   expect(ok.every((item) => item.ok)).toBe(true);
+});
+
+test("a batch sent again with its key returns what was accepted and queues only the rest", async () => {
+  const { orgId, principal } = await seedPrincipal("test");
+  const email = (name: string, changes = {}) => ({
+    from: "sender@example.com",
+    subject: name,
+    text: "Hi",
+    to: `${name}@example.net`,
+    ...changes,
+  });
+  const list = [email("ann"), email("blocked"), email("cy")];
+  const send = (payloads: unknown[], idempotencyKey?: string) =>
+    queueEmailBatch({ idempotencyKey, payloads, principal });
+  const ids = (batch: Awaited<ReturnType<typeof send>>) =>
+    batch.map((item) => (item.ok ? item.message.id : (item.error as { code: string }).code));
+  const stored = async () =>
+    (await local.db.select({ subject: messages.subject }).from(messages)).map(({ subject }) => subject).sort();
+
+  await local.db.insert(emailSuppressions).values({ email: "blocked@example.net", orgId, reason: "manual" });
+  const first = ids(await send(list, "monday"));
+  expect(first).toEqual([expect.any(String), "RECIPIENT_SUPPRESSED", expect.any(String)]);
+  expect(await stored()).toEqual(["ann", "cy"]);
+
+  // The refused address is allowed again, and the client sends its list again, twice at once.
+  await local.db.delete(emailSuppressions);
+  const [again, together] = (await Promise.all([send(list, "monday"), send(list, "monday")])).map(ids);
+  expect(again).toEqual(together);
+  expect([again![0], again![2]]).toEqual([first[0], first[2]]);
+  expect(await stored()).toEqual(["ann", "blocked", "cy"]);
+
+  // Another email in a used place is refused, not mistaken for the first one.
+  expect(ids(await send([email("dee"), list[1], list[2]], "monday"))).toEqual([
+    "IDEMPOTENCY_CONFLICT",
+    again![1],
+    again![2],
+  ]);
+  // An email's own key counts wherever it stands in a list, and in a single send.
+  const own = email("eve", { idempotency_key: "eve-1" });
+  const [one] = ids(await send([own], "tuesday"));
+  expect(ids(await send([email("fay"), own], "wednesday"))[1]).toBe(one!);
+  expect((await queueEmail({ idempotencyKey: "eve-1", payload: email("eve"), principal })).id).toBe(one!);
+  // Without a key every list is new.
+  await send([email("gus")]);
+  await send([email("gus")]);
+  expect(await stored()).toEqual(["ann", "blocked", "cy", "eve", "fay", "gus", "gus"]);
 });
 
 test("queueEmail fails closed and cleans up attachments on concurrent API key revocation or creator demotion", async () => {

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   and,
   eq,
@@ -47,6 +47,7 @@ import {
   matchesEmailRequestHash,
   normalizeEmailAddress,
   normalizeIdempotencyKey,
+  takeIdempotencyKey,
   parseSendEmailInput,
   type MessageDeliveryMode,
   type MessageStatus,
@@ -1009,19 +1010,30 @@ async function queueAuthorizedEmail(input: {
   }
 }
 
+/**
+ * Queue up to 100 emails, each accepted or refused by itself. With an idempotency
+ * key, sending the same list again returns what was accepted the first time and
+ * queues only what was not: every place in the list has a key of its own, unless
+ * the email there carries one.
+ */
 export async function queueEmailBatch(input: {
+  idempotencyKey?: unknown;
   payloads: unknown[];
   principal: MessageQueuePrincipal;
   providerEnvironment?: Readonly<Record<string, string | undefined>>;
   rateLimitNow?: Date;
 }): Promise<QueuedMessageBatchItem[]> {
+  const batchKey = normalizeIdempotencyKey(input.idempotencyKey);
+  const batchHash = batchKey && createHash("sha256").update(batchKey).digest("hex");
   await requireApiKeyCreatorCanSend(input.principal);
   return Promise.all(
-    input.payloads.map(async (payload) => {
+    input.payloads.map(async (item, index) => {
       try {
+        const { idempotencyKey, payload } = takeIdempotencyKey(item);
         return {
           message: await queueAuthorizedEmail({
             allowAttachments: false,
+            idempotencyKey: idempotencyKey ?? (batchHash && `batch:${batchHash}:${index}`),
             payload,
             principal: input.principal,
             providerEnvironment: input.providerEnvironment,

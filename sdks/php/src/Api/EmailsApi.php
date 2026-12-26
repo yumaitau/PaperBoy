@@ -5832,15 +5832,16 @@ class EmailsApi
      * Queue one to 100 emails
      *
      * @param  \PaperBoy\OpenApi\Model\SendEmailInput[] $send_email_input send_email_input (required)
+     * @param  string|null $idempotency_key A value of your own for this array. For 24 hours, sending the same array again with it returns the IDs of the emails that were accepted and queues only those that were not. A different email in the same place is refused with &#x60;idempotency_conflict&#x60;. An email&#39;s own &#x60;idempotency_key&#x60; takes precedence for that email. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['sendEmailBatch'] to see the possible values for this operation
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
      * @return \PaperBoy\OpenApi\Model\EmailBatchEnvelope|\PaperBoy\OpenApi\Model\EmailBatchEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\EmailBatchEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
-    public function sendEmailBatch($send_email_input, string $contentType = self::contentTypes['sendEmailBatch'][0])
+    public function sendEmailBatch($send_email_input, $idempotency_key = null, string $contentType = self::contentTypes['sendEmailBatch'][0])
     {
-        list($response) = $this->sendEmailBatchWithHttpInfo($send_email_input, $contentType);
+        list($response) = $this->sendEmailBatchWithHttpInfo($send_email_input, $idempotency_key, $contentType);
         return $response;
     }
 
@@ -5850,15 +5851,16 @@ class EmailsApi
      * Queue one to 100 emails
      *
      * @param  \PaperBoy\OpenApi\Model\SendEmailInput[] $send_email_input (required)
+     * @param  string|null $idempotency_key A value of your own for this array. For 24 hours, sending the same array again with it returns the IDs of the emails that were accepted and queues only those that were not. A different email in the same place is refused with &#x60;idempotency_conflict&#x60;. An email&#39;s own &#x60;idempotency_key&#x60; takes precedence for that email. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['sendEmailBatch'] to see the possible values for this operation
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
      * @return array of \PaperBoy\OpenApi\Model\EmailBatchEnvelope|\PaperBoy\OpenApi\Model\EmailBatchEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\EmailBatchEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
-    public function sendEmailBatchWithHttpInfo($send_email_input, string $contentType = self::contentTypes['sendEmailBatch'][0])
+    public function sendEmailBatchWithHttpInfo($send_email_input, $idempotency_key = null, string $contentType = self::contentTypes['sendEmailBatch'][0])
     {
-        $request = $this->sendEmailBatchRequest($send_email_input, $contentType);
+        $request = $this->sendEmailBatchRequest($send_email_input, $idempotency_key, $contentType);
 
         try {
             $options = $this->createHttpClientOption();
@@ -6047,14 +6049,15 @@ class EmailsApi
      * Queue one to 100 emails
      *
      * @param  \PaperBoy\OpenApi\Model\SendEmailInput[] $send_email_input (required)
+     * @param  string|null $idempotency_key A value of your own for this array. For 24 hours, sending the same array again with it returns the IDs of the emails that were accepted and queues only those that were not. A different email in the same place is refused with &#x60;idempotency_conflict&#x60;. An email&#39;s own &#x60;idempotency_key&#x60; takes precedence for that email. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['sendEmailBatch'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Promise\PromiseInterface
      */
-    public function sendEmailBatchAsync($send_email_input, string $contentType = self::contentTypes['sendEmailBatch'][0])
+    public function sendEmailBatchAsync($send_email_input, $idempotency_key = null, string $contentType = self::contentTypes['sendEmailBatch'][0])
     {
-        return $this->sendEmailBatchAsyncWithHttpInfo($send_email_input, $contentType)
+        return $this->sendEmailBatchAsyncWithHttpInfo($send_email_input, $idempotency_key, $contentType)
             ->then(
                 function ($response) {
                     return $response[0];
@@ -6068,15 +6071,16 @@ class EmailsApi
      * Queue one to 100 emails
      *
      * @param  \PaperBoy\OpenApi\Model\SendEmailInput[] $send_email_input (required)
+     * @param  string|null $idempotency_key A value of your own for this array. For 24 hours, sending the same array again with it returns the IDs of the emails that were accepted and queues only those that were not. A different email in the same place is refused with &#x60;idempotency_conflict&#x60;. An email&#39;s own &#x60;idempotency_key&#x60; takes precedence for that email. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['sendEmailBatch'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Promise\PromiseInterface
      */
-    public function sendEmailBatchAsyncWithHttpInfo($send_email_input, string $contentType = self::contentTypes['sendEmailBatch'][0])
+    public function sendEmailBatchAsyncWithHttpInfo($send_email_input, $idempotency_key = null, string $contentType = self::contentTypes['sendEmailBatch'][0])
     {
         $returnType = '\PaperBoy\OpenApi\Model\EmailBatchEnvelope';
-        $request = $this->sendEmailBatchRequest($send_email_input, $contentType);
+        $request = $this->sendEmailBatchRequest($send_email_input, $idempotency_key, $contentType);
 
         return $this->client
             ->sendAsync($request, $this->createHttpClientOption())
@@ -6118,12 +6122,13 @@ class EmailsApi
      * Create request for operation 'sendEmailBatch'
      *
      * @param  \PaperBoy\OpenApi\Model\SendEmailInput[] $send_email_input (required)
+     * @param  string|null $idempotency_key A value of your own for this array. For 24 hours, sending the same array again with it returns the IDs of the emails that were accepted and queues only those that were not. A different email in the same place is refused with &#x60;idempotency_conflict&#x60;. An email&#39;s own &#x60;idempotency_key&#x60; takes precedence for that email. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['sendEmailBatch'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Psr7\Request
      */
-    public function sendEmailBatchRequest($send_email_input, string $contentType = self::contentTypes['sendEmailBatch'][0])
+    public function sendEmailBatchRequest($send_email_input, $idempotency_key = null, string $contentType = self::contentTypes['sendEmailBatch'][0])
     {
 
         // verify the required parameter 'send_email_input' is set
@@ -6139,6 +6144,16 @@ class EmailsApi
             throw new \InvalidArgumentException('invalid value for "$send_email_input" when calling EmailsApi.sendEmailBatch, number of items must be greater than or equal to 1.');
         }
         
+        if ($idempotency_key !== null && strlen($idempotency_key) > 256) {
+            throw new \InvalidArgumentException('invalid length for "$idempotency_key" when calling EmailsApi.sendEmailBatch, must be smaller than or equal to 256.');
+        }
+        if ($idempotency_key !== null && strlen($idempotency_key) < 1) {
+            throw new \InvalidArgumentException('invalid length for "$idempotency_key" when calling EmailsApi.sendEmailBatch, must be bigger than or equal to 1.');
+        }
+        if ($idempotency_key !== null && !preg_match("/^[!-~]+$/", $idempotency_key)) {
+            throw new \InvalidArgumentException("invalid value for \"idempotency_key\" when calling EmailsApi.sendEmailBatch, must conform to the pattern /^[!-~]+$/.");
+        }
+        
 
         $resourcePath = '/api/v1/emails/batch';
         $formParams = [];
@@ -6148,6 +6163,10 @@ class EmailsApi
         $multipart = false;
 
 
+        // header params
+        if ($idempotency_key !== null) {
+            $headerParams['Idempotency-Key'] = ObjectSerializer::toHeaderValue($idempotency_key);
+        }
 
 
 
