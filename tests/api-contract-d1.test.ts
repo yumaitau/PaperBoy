@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { installTestDatabase, type LocalDatabase } from "../src/db/local";
 import { apiKeys, messages, orgMembers, orgs } from "../src/db/schema";
+import { API_GUIDES } from "../src/lib/api-guides";
 import { generateApiKey } from "../src/lib/api-key-crypto";
 import {
   flushJobDispatches,
@@ -543,6 +544,45 @@ test("request logs", async () => {
   const logs = await call("GET", "/api/v1/logs");
   await call("GET", `/api/v1/logs/${logs.data[0].id}`);
   await call("GET", `/api/v1/logs/${randomUUID()}`, { status: 404 });
+  expectContract();
+});
+
+test("every example in the API guides works as written", async () => {
+  // Real records stand in for the sample IDs that the examples use.
+  const ids: Record<string, string> = {};
+  let broadcastBody = "";
+  const { id: audienceId } = await call("POST", "/api/v1/audiences", { body: { name: "Guide" } });
+  await call("POST", `/api/v1/audiences/${audienceId}/contacts`, {
+    body: { email: "reader@example.net" },
+  });
+  ids.audience_id = audienceId;
+
+  for (const { body, method, operationId, path } of API_GUIDES.flatMap(({ examples }) => examples)) {
+    const withIds = body?.replace(
+      /"(audience_id|template_id|id)":"[0-9a-f-]{36}"/g,
+      (_, field: string) => `"${field}":"${ids[field === "id" ? "topicId" : field]}"`,
+    );
+    // Live sends need a verified domain, which the guides cannot assume.
+    const key = operationId === "createApiKey" ? undefined : testKey;
+    if (operationId === "sendBroadcast") {
+      const scheduled = await call("POST", "/api/v1/broadcasts", {
+        body: { ...JSON.parse(broadcastBody), scheduled_for: "2099-01-01T00:00:00Z" },
+        key,
+      });
+      ids.broadcastId = scheduled.data.id;
+    }
+    if (operationId === "createBroadcast") broadcastBody = withIds!;
+    const target = path.replace(/\{(\w+)\}/g, (_, name: string) => ids[name]);
+    const result = await call(method, target, {
+      body: withIds,
+      headers: withIds ? { "content-type": "application/json" } : {},
+      key,
+    });
+    if (client.problems.length) client.problems.unshift(`${operationId}: ${withIds ?? target}`);
+    if (operationId === "createTemplate") ids.templateId = ids.template_id = result.id;
+    if (operationId === "createTopic") ids.topicId = result.data?.id ?? result.id;
+    if (operationId === "sendEmail") ids.emailId = result.id;
+  }
   expectContract();
 });
 

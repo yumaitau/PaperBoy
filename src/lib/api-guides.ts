@@ -156,7 +156,7 @@ export const API_GUIDES: ApiGuide[] = [
         title: "Create a broadcast",
       },
       {
-        body: JSON.stringify({ scheduled_at: "2026-09-06T01:30:00Z" }),
+        body: JSON.stringify({ scheduled_at: "2030-06-03T09:00:00+10:00" }),
         method: "POST",
         operationId: "sendBroadcast",
         path: "/api/v1/broadcasts/{broadcastId}/send",
