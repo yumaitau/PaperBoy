@@ -14,7 +14,7 @@ import { receivedEmailWebhookBody } from "../src/lib/webhook-core.ts";
 
 const raw = [
   "From: Jane <jane@example.com>",
-  "To: Acme <reply+abc123@mail.snagspot.test>",
+  "To: Acme <reply+abc123@mail.desk.test>",
   "Subject: Re: My ticket",
   "Message-ID: <orig@example.com>",
   "MIME-Version: 1.0",
@@ -27,11 +27,11 @@ const raw = [
 test("inbound MIME keeps the plus-address used by support desks", async () => {
   const parsed = await parseInboundMime(raw);
   assert.equal(parsed.from, "Jane <jane@example.com>");
-  assert.deepEqual(parsed.to, ["Acme <reply+abc123@mail.snagspot.test>"]);
+  assert.deepEqual(parsed.to, ["Acme <reply+abc123@mail.desk.test>"]);
   assert.equal(parsed.subject, "Re: My ticket");
   assert.equal(parsed.text?.includes("printer"), true);
   assert.equal(parsed.rfc822MessageId, "orig@example.com");
-  assert.deepEqual(inboundRecipientDomains(parsed.to), ["mail.snagspot.test"]);
+  assert.deepEqual(inboundRecipientDomains(parsed.to), ["mail.desk.test"]);
 });
 
 test("inbound JSON accepts the same Resend-shaped receive fields", async () => {
@@ -41,11 +41,11 @@ test("inbound JSON accepts the same Resend-shaped receive fields", async () => {
     message_id: "<orig@example.com>",
     subject: "Re: My ticket",
     text: "Still broken",
-    to: ["reply+abc123@mail.snagspot.test"],
+    to: ["reply+abc123@mail.desk.test"],
   });
 
   assert.equal(parsed.from, "jane@example.com");
-  assert.deepEqual(parsed.to, ["reply+abc123@mail.snagspot.test"]);
+  assert.deepEqual(parsed.to, ["reply+abc123@mail.desk.test"]);
   assert.equal(parsed.rfc822MessageId, "orig@example.com");
 });
 
@@ -67,11 +67,11 @@ test("email.received webhook includes routing addresses but not the body", () =>
     messageId: "orig@example.com",
     receivedEmailId: "11111111-1111-4111-8111-111111111111",
     subject: "Re: My ticket",
-    to: ["reply+abc123@mail.snagspot.test"],
+    to: ["reply+abc123@mail.desk.test"],
   });
   const parsed = JSON.parse(body);
   assert.equal(parsed.type, "email.received");
-  assert.deepEqual(parsed.data.to, ["reply+abc123@mail.snagspot.test"]);
+  assert.deepEqual(parsed.data.to, ["reply+abc123@mail.desk.test"]);
   assert.equal(parsed.data.email_id, "11111111-1111-4111-8111-111111111111");
   assert.equal("text" in parsed.data, false);
   assert.equal("html" in parsed.data, false);
@@ -84,7 +84,7 @@ test("returned auto-replies and bounce reports fall into the inbound sinkhole", 
   );
   const outOfOffice = [
     "From: Jane <jane@example.com>",
-    "To: hello@mail.snagspot.test",
+    "To: hello@mail.desk.test",
     "Subject: Automatic reply: Re: Your ticket",
     "Auto-Submitted: auto-replied",
     "MIME-Version: 1.0",
@@ -101,7 +101,7 @@ test("returned auto-replies and bounce reports fall into the inbound sinkhole", 
       from: "MAILER-DAEMON@example.net",
       subject: "Undeliverable: Invoice",
       text: "The following message to <dead@example.net> was undeliverable.",
-      to: "hello@mail.snagspot.test",
+      to: "hello@mail.desk.test",
     }),
     "bounce",
   );
@@ -110,7 +110,7 @@ test("returned auto-replies and bounce reports fall into the inbound sinkhole", 
       from: "jane@example.com",
       subject: "Out of Office: next week",
       text: "I am away.",
-      to: "hello@mail.snagspot.test",
+      to: "hello@mail.desk.test",
     }),
     "auto_reply",
   );
@@ -120,7 +120,7 @@ test("returned auto-replies and bounce reports fall into the inbound sinkhole", 
       from: "jane@example.com",
       subject: "Re: My ticket",
       text: "The printer is still jammed.",
-      to: "reply+abc123@mail.snagspot.test",
+      to: "reply+abc123@mail.desk.test",
     }),
     null,
   );
@@ -141,13 +141,13 @@ test("email.received webhook strips display names so plus-address matching works
   );
 
   assert.equal(body.data.from, "jane@example.com");
-  assert.deepEqual(body.data.to, ["reply+abc123@mail.snagspot.test"]);
+  assert.deepEqual(body.data.to, ["reply+abc123@mail.desk.test"]);
 });
 
 test("inbound attachment parsing skips empty parts and sanitizes filename and content type", async () => {
   const mime = [
     "From: Jane <jane@example.com>",
-    "To: reply@mail.snagspot.test",
+    "To: reply@mail.desk.test",
     "Subject: Attachments",
     "MIME-Version: 1.0",
     'Content-Type: multipart/mixed; boundary="b1"',
@@ -182,7 +182,7 @@ test("inbound attachment filenames strip path traversal and preserve valid UTF-1
   const boundaryName = `${"a".repeat(254)}${emoji}.txt`;
   const mime = [
     "From: Jane <jane@example.com>",
-    "To: reply@mail.snagspot.test",
+    "To: reply@mail.desk.test",
     "Subject: Traversal",
     "MIME-Version: 1.0",
     'Content-Type: multipart/mixed; boundary="b2"',
@@ -235,14 +235,14 @@ test("inbound parsing rejects control-char subjects, bounds MIME subjects, and r
         from: "jane@example.com",
         subject: "Hi\u0000there",
         text: "Body",
-        to: ["reply@mail.snagspot.test"],
+        to: ["reply@mail.desk.test"],
       }),
     EmailError,
   );
 
   const longSubjectMime = [
     "From: Jane <jane@example.com>",
-    "To: reply@mail.snagspot.test",
+    "To: reply@mail.desk.test",
     `Subject: ${"x".repeat(997)}😀`,
     "MIME-Version: 1.0",
     "Content-Type: text/plain; charset=utf-8",
@@ -255,7 +255,7 @@ test("inbound parsing rejects control-char subjects, bounds MIME subjects, and r
 
   const parameterizedAutoReply = [
     "From: Jane <jane@example.com>",
-    "To: hello@mail.snagspot.test",
+    "To: hello@mail.desk.test",
     "Subject: Re: Ticket",
     "Auto-Submitted: auto-replied; owner-email=postmaster@example.com",
     "MIME-Version: 1.0",

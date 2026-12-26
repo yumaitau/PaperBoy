@@ -178,13 +178,13 @@ test("SES connection tests surface regional sandbox state without credentials", 
           : {
               EmailIdentities: [
                 {
-                  IdentityName: "YUMAIT.AU.",
+                  IdentityName: "NEWS.EXAMPLE.COM.",
                   IdentityType: "DOMAIN",
                   SendingEnabled: true,
                   VerificationStatus: "SUCCESS",
                 },
                 {
-                  IdentityName: "rangeros.com.au",
+                  IdentityName: "mail.example.com",
                   IdentityType: "DOMAIN",
                   SendingEnabled: true,
                   VerificationStatus: "SUCCESS",
@@ -211,7 +211,7 @@ test("SES connection tests surface regional sandbox state without credentials", 
     accountMode: "sandbox",
     region: "us-east-1",
     sendingEnabled: true,
-    verifiedDomains: ["rangeros.com.au", "yumait.au"],
+    verifiedDomains: ["mail.example.com", "news.example.com"],
   });
   assert.ok(commands[0] instanceof GetAccountCommand);
   assert.ok(commands[1] instanceof ListEmailIdentitiesCommand);
@@ -234,7 +234,7 @@ test("SES connection tests paginate every verified sending domain", async () => 
           ? {
               EmailIdentities: [
                 {
-                  IdentityName: "yumait.au",
+                  IdentityName: "news.example.com",
                   IdentityType: "DOMAIN",
                   SendingEnabled: true,
                   VerificationStatus: "SUCCESS",
@@ -244,7 +244,7 @@ test("SES connection tests paginate every verified sending domain", async () => 
           : {
               EmailIdentities: [
                 {
-                  IdentityName: "rangeros.com.au",
+                  IdentityName: "mail.example.com",
                   IdentityType: "DOMAIN",
                   SendingEnabled: true,
                   VerificationStatus: "SUCCESS",
@@ -261,7 +261,7 @@ test("SES connection tests paginate every verified sending domain", async () => 
     accountMode: "production",
     region: "us-east-1",
     sendingEnabled: true,
-    verifiedDomains: ["rangeros.com.au", "yumait.au"],
+    verifiedDomains: ["mail.example.com", "news.example.com"],
   });
   const identityCommands = commands.filter(
     (command) => command instanceof ListEmailIdentitiesCommand,

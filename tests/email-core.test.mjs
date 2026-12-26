@@ -227,14 +227,14 @@ test("scheduled request hashes remain stable across the grace window and due tim
 
 test("reply_to accepts a plus-address used by support desks", () => {
   const parsed = parseSendEmailInput({
-    from: "Acme <hello@snagspot.app>",
-    reply_to: "reply+abc123@mail.snagspot.test",
+    from: "Acme <hello@inbound.example.com>",
+    reply_to: "reply+abc123@mail.desk.test",
     subject: "Re: ticket",
     text: "We are looking into it.",
     to: "jane@example.com",
   });
 
-  assert.deepEqual(parsed.replyTo, ["reply+abc123@mail.snagspot.test"]);
+  assert.deepEqual(parsed.replyTo, ["reply+abc123@mail.desk.test"]);
 });
 
 test("cc, bcc, and custom headers are accepted with a combined recipient cap", () => {

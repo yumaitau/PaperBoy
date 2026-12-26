@@ -55,7 +55,7 @@ function dependencies() {
         replayed: false,
         subject: "Re: My ticket",
         text: "The printer is still jammed.",
-        to: ["reply+abc123@mail.snagspot.test"],
+        to: ["reply+abc123@mail.desk.test"],
       }),
     },
   };
@@ -69,7 +69,7 @@ test("inbound receive accepts a support-desk reply payload", async () => {
         from: "jane@example.com",
         subject: "Re: My ticket",
         text: "Still broken",
-        to: "reply+abc123@mail.snagspot.test",
+        to: "reply+abc123@mail.desk.test",
       }),
       headers: {
         Authorization: `Bearer ${generated.rawKey}`,
@@ -84,7 +84,7 @@ test("inbound receive accepts a support-desk reply payload", async () => {
   const body = await response.json();
   assert.equal(body.object, "email");
   assert.equal(typeof body.id, "string");
-  assert.deepEqual(received[0].to, ["reply+abc123@mail.snagspot.test"]);
+  assert.deepEqual(received[0].to, ["reply+abc123@mail.desk.test"]);
 });
 
 test("inbound get returns the fields a support desk fetches after email.received", async () => {
@@ -110,7 +110,7 @@ test("inbound get returns the fields a support desk fetches after email.received
     object: "email",
     subject: "Re: My ticket",
     text: "The printer is still jammed.",
-    to: ["reply+abc123@mail.snagspot.test"],
+    to: ["reply+abc123@mail.desk.test"],
   });
 });
 
@@ -123,7 +123,7 @@ test("inbound receive discards returned auto-replies without storing them", asyn
         from: "jane@example.com",
         subject: "Automatic reply: Re: My ticket",
         text: "I am out of the office.",
-        to: "hello@mail.snagspot.test",
+        to: "hello@mail.desk.test",
       }),
       headers: {
         Authorization: `Bearer ${generated.rawKey}`,
@@ -154,7 +154,7 @@ test("inbound receive maps DomainError MEMBERSHIP_REQUIRED to 403 membership_req
         from: "jane@example.com",
         subject: "Re: My ticket",
         text: "Still broken",
-        to: "reply+abc123@mail.snagspot.test",
+        to: "reply+abc123@mail.desk.test",
       }),
       headers: {
         Authorization: `Bearer ${generated.rawKey}`,

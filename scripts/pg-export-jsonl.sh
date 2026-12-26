@@ -1,9 +1,10 @@
 #!/bin/sh
-# Runs ON the EC2 host via SSM. Read-only: exports every PaperBoy table as JSON
-# lines (one file per table) into a private temp dir, then tars + gzips it.
+# Runs on the host of the Postgres container. Read-only: exports every PaperBoy
+# table as JSON lines (one file per table) into a private temp dir, then tars +
+# gzips it. Usage: POSTGRES_CONTAINER=<container> sh scripts/pg-export-jsonl.sh
 # Output path is printed; nothing in production is modified.
 set -eu
-P=postgres-okly7zliqycgdxrgrlhb2xba
+P=${POSTGRES_CONTAINER:?Set POSTGRES_CONTAINER to the name of the Postgres container.}
 OUT=/tmp/paperboy-export
 rm -rf "$OUT" && mkdir -m 700 "$OUT"
 TABLES=$(docker exec "$P" sh -c 'psql -U "${POSTGRES_USER:-postgres}" -d paperboy -Atc "select tablename from pg_tables where schemaname = '\''public'\'' order by 1"')

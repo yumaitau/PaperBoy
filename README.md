@@ -53,15 +53,22 @@ identity is redacted; no real recipients or credentials are shown.
 
 ## Deployment
 
-PaperBoy runs on Cloudflare Workers in the Yuma IT account, deployed with the `cf` CLI from `cloudflare.config.ts` (production: Worker `paperboy` on `paperboy.yumait.au`; preview: `paperboy-preview`):
+PaperBoy runs on Cloudflare Workers and deploys with the `cf` CLI from `cloudflare.config.ts`. Where it runs is yours to set and never committed: put these in the environment, or in `.env.deploy`, which Git ignores.
 
 ```sh
-bun run build:vinext
-cf deploy --prebuilt                 # production
-cf deploy --prebuilt --mode preview  # preview
+PAPERBOY_PRODUCTION_URL=https://paperboy.example.com
+PAPERBOY_PRODUCTION_D1_ID=<database id>
+PAPERBOY_PRODUCTION_SENDER_DOMAINS=mail.example.com   # onboarded in Cloudflare Email Sending, comma-separated
 ```
 
-Secrets (`BETTER_AUTH_SECRET`, `PAPERBOY_*_KEY`) are Worker secrets. Sender domains onboarded in Cloudflare Email Sending are listed in `senderDomains` per environment. See [`docs/cloudflare-cutover.md`](docs/cloudflare-cutover.md) and [`docs/d1-port-guide.md`](docs/d1-port-guide.md). Local MCP clients can use `bun run mcp:stdio`. Each signed-in user can choose their IANA timezone in Settings; stored instants and public protocol timestamps remain UTC.
+`PAPERBOY_PREVIEW_URL`, `PAPERBOY_PREVIEW_D1_ID`, and `PAPERBOY_PREVIEW_SENDER_DOMAINS` do the same for a separate `paperboy-preview` Worker. The settings are fixed at build time:
+
+```sh
+bun run build:vinext && cf deploy --prebuilt                                # production
+bun run build:vinext --mode preview && cf deploy --prebuilt --mode preview  # preview
+```
+
+A build without them is for testing only. Secrets (`BETTER_AUTH_SECRET`, `PAPERBOY_*_KEY`) are Worker secrets. See [moving from AWS](docs/cloudflare-cutover.md) and the [D1 port guide](docs/d1-port-guide.md). Local MCP clients can use `bun run mcp:stdio`. Each signed-in user can choose their IANA timezone in Settings; stored instants and public protocol timestamps remain UTC.
 
 ## Security
 

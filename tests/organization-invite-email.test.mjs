@@ -18,40 +18,40 @@ const orgId = "11111111-1111-4111-8111-111111111111";
 test("invite email prefers a verified domain that matches the recipient", () => {
   assert.equal(
     selectInviteSendingDomain(
-      ["grick.au", "rangeros.com.au"],
-      "justin@rangeros.com.au",
+      ["first.example.com", "mail.example.com"],
+      "ada@mail.example.com",
     ),
-    "rangeros.com.au",
+    "mail.example.com",
   );
   assert.equal(
-    selectInviteSendingDomain(["grick.au"], "justin@yumait.com.au"),
-    "grick.au",
+    selectInviteSendingDomain(["first.example.com"], "ada@example.net"),
+    "first.example.com",
   );
-  assert.equal(selectInviteSendingDomain([], "justin@yumait.com.au"), null);
+  assert.equal(selectInviteSendingDomain([], "ada@example.net"), null);
   assert.equal(
     selectInviteSendingDomain(
-      ["grick.au", "rangeros.com.au"],
-      '"ops@team"@rangeros.com.au',
+      ["first.example.com", "mail.example.com"],
+      '"ops@team"@mail.example.com',
     ),
-    "rangeros.com.au",
+    "mail.example.com",
   );
 });
 
 test("invite message is a live PaperBoy letter the recipient can accept", () => {
   const message = organizationInviteMessage({
     acceptUrl: `https://paperboy.example/invite/${invitationId}`,
-    from: organizationInviteFromAddress("rangeros.com.au"),
+    from: organizationInviteFromAddress("mail.example.com"),
     invitationId,
-    orgName: "RangerOS",
+    orgName: "Harbour Press",
     role: "admin",
-    to: "justin@yumait.com.au",
+    to: "ada@example.net",
   });
 
-  assert.equal(message.from, "PaperBoy <invites@rangeros.com.au>");
-  assert.equal(message.to, "justin@yumait.com.au");
-  assert.equal(message.subject, "You're invited to RangerOS");
+  assert.equal(message.from, "PaperBoy <invites@mail.example.com>");
+  assert.equal(message.to, "ada@example.net");
+  assert.equal(message.subject, "You're invited to Harbour Press");
   assert.match(message.text, new RegExp(`/invite/${invitationId}`));
-  assert.match(message.html, /RangerOS/);
+  assert.match(message.html, /Harbour Press/);
   assert.deepEqual(message.tags, [
     { name: "invitation_id", value: invitationId },
     { name: "organization_invite", value: "1" },
@@ -106,11 +106,11 @@ test("invite accept URL is a public invitation link", () => {
   }
   const quoted = organizationInviteMessage({
     acceptUrl: `https://paperboy.example/invite/${invitationId}`,
-    from: organizationInviteFromAddress("rangeros.com.au"),
+    from: organizationInviteFromAddress("mail.example.com"),
     invitationId,
     orgName: "O'Brien's <Lab>",
     role: "admin",
-    to: "justin@yumait.com.au",
+    to: "ada@example.net",
   });
   assert.match(quoted.html, /O&#39;Brien&#39;s &lt;Lab&gt;/);
   assert.throws(
@@ -124,11 +124,11 @@ test("queueing an invite email uses a ready sender and live principal", async ()
   const result = await queueOrganizationInviteEmail(
     {
       actorUserId: "user-one",
-      email: "justin@yumait.com.au",
+      email: "ada@example.net",
       invitationId,
       invitationToken,
       orgId,
-      orgName: "RangerOS",
+      orgName: "Harbour Press",
       role: "member",
     },
     {
@@ -137,13 +137,13 @@ test("queueing an invite email uses a ready sender and live principal", async ()
         queued.push(input);
         return { id: "message-1" };
       },
-      readyDomains: async () => ["rangeros.com.au"],
+      readyDomains: async () => ["mail.example.com"],
     },
   );
 
   assert.equal(result.id, "message-1");
   assert.equal(queued.length, 1);
-  assert.equal(queued[0].payload.from, "PaperBoy <invites@rangeros.com.au>");
+  assert.equal(queued[0].payload.from, "PaperBoy <invites@mail.example.com>");
   assert.equal(
     queued[0].payload.text.includes(`/invite/${invitationToken}`),
     true,
@@ -186,10 +186,10 @@ test("invite email cannot queue without a ready sender", async () => {
       queueOrganizationInviteEmail(
         {
           actorUserId: "user-one",
-          email: "justin@yumait.com.au",
+          email: "ada@example.net",
           invitationId,
           orgId,
-          orgName: "RangerOS",
+          orgName: "Harbour Press",
           role: "member",
         },
         {

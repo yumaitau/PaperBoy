@@ -31,7 +31,7 @@ contract for porting the remaining modules. Reference implementations:
    when atomicity with the caller is not required. Delete the
    `type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0]` aliases.
 7. **Keep public behaviour identical.** API responses, error codes and status
-   transitions must not change. The REST contract is used by RangerOS and others.
+   transitions must not change. Other applications depend on the REST contract.
 
 ## SQL dialect replacements
 

@@ -4,7 +4,7 @@ import { queueBroadcastTestEmail } from "../src/lib/broadcast-test-send.ts";
 
 const broadcastId = "99999999-9999-4999-8999-999999999999";
 const orgId = "11111111-1111-4111-8111-111111111111";
-const recipient = "justin@example.net";
+const recipient = "ada@example.net";
 
 const broadcast = {
   cancelledAt: null,

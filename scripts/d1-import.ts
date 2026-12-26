@@ -3,10 +3,10 @@
  * (init -> upload to presigned R2 URL -> ingest -> poll). The `cf` CLI has no
  * file import, and per-statement queries would be far too slow for ~120k rows.
  *
- * Requires CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in the environment
- * (run through `cf-vault`). The token is only sent in Authorization headers.
+ * Requires CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in the environment.
+ * The token is only sent in Authorization headers.
  *
- * Usage: cf-vault bun scripts/d1-import.ts <database-id> <file.sql>
+ * Usage: bun scripts/d1-import.ts <database-id> <file.sql>
  * Note: D1 blocks the database for the duration of an import.
  */
 import { createHash } from "node:crypto";
@@ -30,7 +30,7 @@ if (
   !isCleanValue(account) ||
   !ACCOUNT_ID_PATTERN.test(account)
 ) {
-  console.error("usage: cf-vault bun scripts/d1-import.ts <database-id> <file.sql>");
+  console.error("usage: bun scripts/d1-import.ts <database-id> <file.sql>");
   process.exit(64);
 }
 let isRegularFile = false;

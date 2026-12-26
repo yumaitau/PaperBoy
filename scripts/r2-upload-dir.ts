@@ -4,8 +4,8 @@
  * the S3 attachments bucket maps 1:1 onto R2). Verifies each upload by size and
  * MD5 (R2's ETag for single-part uploads).
  *
- * Requires CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (run via `cf-vault`).
- * Usage: cf-vault bun scripts/r2-upload-dir.ts <bucket> <local-dir>
+ * Requires CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
+ * Usage: bun scripts/r2-upload-dir.ts <bucket> <local-dir>
  */
 import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
@@ -28,7 +28,7 @@ if (
   !isCleanValue(account) ||
   !ACCOUNT_ID_PATTERN.test(account)
 ) {
-  console.error("usage: cf-vault bun scripts/r2-upload-dir.ts <bucket> <local-dir>");
+  console.error("usage: bun scripts/r2-upload-dir.ts <bucket> <local-dir>");
   process.exit(64);
 }
 let isDirectory = false;

@@ -16,13 +16,13 @@ afterEach(() => {
 test("cloudflare-email org receives for an onboarded domain with no PaperBoy domain row", async () => {
   const [org] = await local.db
     .insert(orgs)
-    .values({ name: "Yuma IT", outboundProvider: "cloudflare-email" })
+    .values({ name: "Acme", outboundProvider: "cloudflare-email" })
     .returning();
   (globalThis as { __PAPERBOY_ENV__?: unknown }).__PAPERBOY_ENV__ = {
     EMAIL: { send: async () => ({ messageId: "x" }) },
   };
-  process.env.PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS = "snagspot.app,yumait.au";
-  expect(await findLiveOrgForInboundRecipients(["hi@snagspot.app"])).toBe(org.id);
+  process.env.PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS = "inbound.example.com,news.example.com";
+  expect(await findLiveOrgForInboundRecipients(["hi@inbound.example.com"])).toBe(org.id);
   expect(await findLiveOrgForInboundRecipients(["hi@unknown.example"])).toBeNull();
 });
 
@@ -34,7 +34,7 @@ test("two provider-managed orgs make an unowned recipient domain ambiguous (reje
   (globalThis as { __PAPERBOY_ENV__?: unknown }).__PAPERBOY_ENV__ = {
     EMAIL: { send: async () => ({ messageId: "x" }) },
   };
-  process.env.PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS = "snagspot.app";
+  process.env.PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS = "inbound.example.com";
   // Same behaviour as SES: never guess which tenant owns the mail.
-  expect(await findLiveOrgForInboundRecipients(["hi@snagspot.app"])).toBeNull();
+  expect(await findLiveOrgForInboundRecipients(["hi@inbound.example.com"])).toBeNull();
 });

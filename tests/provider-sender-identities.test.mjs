@@ -16,12 +16,12 @@ test("SES sender identities come from sending-enabled verified provider domains"
         accountMode: "production",
         region: "ap-southeast-2",
         sendingEnabled: true,
-        verifiedDomains: ["YUMAIT.AU", "rangeros.com.au", "yumait.au", "invalid"],
+        verifiedDomains: ["NEWS.EXAMPLE.COM", "mail.example.com", "news.example.com", "invalid"],
       };
     },
   });
 
-  assert.deepEqual(domains, ["rangeros.com.au", "yumait.au"]);
+  assert.deepEqual(domains, ["mail.example.com", "news.example.com"]);
 });
 
 test("disabled provider account exposes no sender identities", async () => {
@@ -33,7 +33,7 @@ test("disabled provider account exposes no sender identities", async () => {
         accountMode: "sandbox",
         region: "ap-southeast-2",
         sendingEnabled: false,
-        verifiedDomains: ["yumait.au"],
+        verifiedDomains: ["news.example.com"],
       };
     },
   });
@@ -52,12 +52,12 @@ test("SES provider identities are ready without PaperBoy DNS records", async () 
         accountMode: "production",
         region: "ap-southeast-2",
         sendingEnabled: true,
-        verifiedDomains: ["rangeros.com.au", "yumait.au"],
+        verifiedDomains: ["mail.example.com", "news.example.com"],
       };
     },
   });
 
-  assert.deepEqual(domains, ["rangeros.com.au", "yumait.au"]);
+  assert.deepEqual(domains, ["mail.example.com", "news.example.com"]);
 });
 
 test("SES overrides expose only matching local identities", async () => {
@@ -67,7 +67,7 @@ test("SES overrides expose only matching local identities", async () => {
       {
         dkimKeys: [{ status: "active" }],
         id: "ses-domain",
-        name: "yumait.au",
+        name: "news.example.com",
         status: "verified",
       },
     ],
@@ -80,12 +80,12 @@ test("SES overrides expose only matching local identities", async () => {
         accountMode: "production",
         region: "ap-southeast-2",
         sendingEnabled: true,
-        verifiedDomains: ["rangeros.com.au", "yumait.au"],
+        verifiedDomains: ["mail.example.com", "news.example.com"],
       };
     },
   });
 
-  assert.deepEqual(domains, ["yumait.au"]);
+  assert.deepEqual(domains, ["news.example.com"]);
 });
 
 test("failing override provider does not hide healthy domains from other providers", async () => {

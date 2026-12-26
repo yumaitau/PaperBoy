@@ -326,7 +326,7 @@ test("SMTP adapter hands one complete MIME message to the configured MTA", async
   await adapter.verify();
   await adapter.send(
     message({
-      replyTo: ["Acme Corp <reply+abc123@mail.snagspot.test>"],
+      replyTo: ["Acme Corp <reply+abc123@mail.desk.test>"],
     }),
   );
   adapter.close();
@@ -349,7 +349,7 @@ test("SMTP adapter hands one complete MIME message to the configured MTA", async
   assert.equal(parsed.subject, "Morning edition");
   assert.equal(
     parsed.replyTo?.value[0].address,
-    "reply+abc123@mail.snagspot.test",
+    "reply+abc123@mail.desk.test",
   );
   assert.equal(parsed.messageId, "<11111111-1111-4111-8111-111111111111@example.com>");
   assert.equal(

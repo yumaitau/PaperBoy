@@ -74,7 +74,7 @@ test("SES quota scope and attempt reservations are deterministic hashes", () => 
     attachments: [],
     deliveryMode: "live",
     environment: "live",
-    from: "paperboy@yumait.au",
+    from: "paperboy@news.example.com",
     html: null,
     id: "11111111-1111-4111-8111-111111111111",
     orgId: "22222222-2222-4222-8222-222222222222",
