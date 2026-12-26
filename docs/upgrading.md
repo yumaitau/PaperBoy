@@ -10,6 +10,9 @@ running PaperBoy to a newer version. Newest first.
 > Until you have upgraded, do not edit a broadcast that has begun to send, click
 > "Send" on one more than once, or repeat a broadcast request that lost its
 > connection.
+>
+> This version also has fixes for published security flaws in the libraries that
+> read incoming mail. If you receive mail with PaperBoy, upgrade soon.
 
 ### Before you deploy
 
