@@ -53,7 +53,7 @@ const errorMessages: Record<string, string> = {
 };
 
 const successMessages: Record<string, string> = {
-  cancel: "Broadcast cancelled. Pending recipients will not be queued.",
+  cancel: "Broadcast cancelled. Nobody else will get it.",
   created: "Broadcast created and queued.",
   delete: "Broadcast deleted. Delivered messages remain in Delivery logs.",
   pause: "Broadcast paused after its current recipient.",
@@ -383,7 +383,7 @@ export default async function BroadcastsPage({
                     ) : null}
                     <ConfirmForm
                       action={cancelBroadcastAction}
-                      message={`Permanently cancel "${record.name}"? Pending recipients will never be queued.`}
+                      message={`Permanently cancel "${record.name}"? Nobody else will get it.`}
                     >
                       <input name="broadcastId" type="hidden" value={record.id} />
                       <ActionButton className="btn btn-danger btn-compact">

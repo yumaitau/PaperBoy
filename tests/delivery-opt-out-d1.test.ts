@@ -7,6 +7,7 @@ import {
   broadcasts,
   contacts,
   emailSuppressions,
+  events,
   messages,
 } from "../src/db/schema";
 import { queueEmail } from "../src/lib/messages";
@@ -136,4 +137,33 @@ test("a contact marked as unsubscribed misses its broadcasts, and nothing else",
       status: expected,
     });
   }
+});
+
+test("an email of a broadcast that is cancelled is cancelled too, and says so once", async () => {
+  const id = await queued({ to: "reader@example.net" });
+  const [broadcast] = await local.db
+    .insert(broadcasts)
+    .values({
+      environment: "test",
+      from: "a@shop.example.com",
+      name: "News",
+      orgId,
+      status: "paused",
+      templateName: "News",
+      templateSubject: "Hello",
+      templateText: "Hello",
+    })
+    .returning();
+  await local.db.insert(broadcastRecipients).values({
+    broadcastId: broadcast.id,
+    email: "reader@example.net",
+    messageId: id,
+    position: 0,
+    status: "queued",
+  });
+  await local.db.update(broadcasts).set({ status: "cancelled" });
+  expect(await deliver(id)).toEqual({ code: null, reason: null, sent: 0, status: "cancelled" });
+  expect(await deliver(id)).toMatchObject({ sent: 0, status: "cancelled" });
+  const recorded = await local.db.select({ type: events.type }).from(events).where(eq(events.messageId, id));
+  expect(recorded.map(({ type }) => type).toSorted()).toEqual(["cancelled", "queued"]);
 });

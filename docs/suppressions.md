@@ -43,4 +43,4 @@ PaperBoy suppressions run before provider selection, so they protect Cloudflare 
 
 ## Amazon SES
 
-Signed SNS or authenticated EventBridge feedback passes through the same tenant service. A permanent SES bounce adds `bounced`; a complaint adds `complained`; transient bounces and delivery delays do not suppress. The event recipient must already belong to the correlated organization message, and the stored SES message ID must match. SES may also enforce its independent account-level suppression list, so deleting a PaperBoy record does not guarantee SES will accept a later recipient.
+Signed SNS or authenticated EventBridge feedback passes through the same tenant service. A permanent SES bounce adds `bounced`; a complaint adds `complained`; transient bounces and delivery delays do not suppress. The event must name a message of the organization, by the tag PaperBoy gives each one or by its SES message ID, and the recipient must be one of its recipients. SES may also enforce its independent account-level suppression list, so deleting a PaperBoy record does not guarantee SES will accept a later recipient.

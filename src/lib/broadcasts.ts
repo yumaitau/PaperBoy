@@ -600,6 +600,8 @@ async function claimRecipient(input: {
             eq(messages.orgId, broadcast.orgId),
             eq(messages.environment, broadcast.environment),
             sql`exists (select 1 from json_each(${messages.tags}) where json_extract(value, '$.name') = 'broadcast_id' and json_extract(value, '$.value') = ${broadcast.id})`,
+            // A test email has the tag of its broadcast too.
+            sql`not exists (select 1 from json_each(${messages.tags}) where json_extract(value, '$.name') = 'broadcast_test')`,
             sql`json(${messages.to}) = json_array(${recipient.email})`,
           ),
         )

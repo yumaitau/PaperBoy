@@ -428,6 +428,16 @@ export async function processNextWebhook(input: {
 
   let responseStatus: number;
   try {
+    // Only workers that vanished leave this many attempts, and they may have
+    // delivered it. Trying for ever would post the same event for ever.
+    if (claim.attemptCount > MAX_DELIVERY_ATTEMPTS) {
+      throw new WebhookDeliveryError({
+        code: "webhook_delivery_unconfirmed",
+        reason: `Nothing confirmed this event in ${MAX_DELIVERY_ATTEMPTS} attempts. It may have been delivered.`,
+        responseStatus: null,
+        retryable: false,
+      });
+    }
     responseStatus = await postWebhook({
       claim,
       encryptionKey: input.encryptionKey,

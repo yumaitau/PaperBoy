@@ -63,6 +63,9 @@ export default defineConfig(({ mode }) => {
         triggers.queue({
           name: queue,
           maxBatchSize: 10,
+          // The cron makes up for a lost job, but nothing does for a bounce or a
+          // complaint, so go on for hours. The default is three tries in a row.
+          maxRetries: 100,
           deadLetterQueue: `${queue}-dlq`,
         }),
         // Reconcile due messages, scheduled broadcasts, webhook retries and

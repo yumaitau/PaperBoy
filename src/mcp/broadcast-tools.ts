@@ -74,7 +74,7 @@ export const PAPERBOY_BROADCAST_MCP_TOOL_DEFINITIONS = [
   },
   {
     description:
-      "Permanently cancel a broadcast so pending recipients are never queued.",
+      "Permanently cancel a broadcast. Nobody who has not been sent it yet will get it.",
     mutating: true,
     name: PAPERBOY_BROADCAST_MCP_TOOL_NAMES[5],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,

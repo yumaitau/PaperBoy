@@ -388,10 +388,14 @@ async function ingestMapped(
     ) {
       throw new OutboundProviderEventError("MESSAGE_DELIVERY_PENDING");
     }
+    // A signed event that names our own message is about it whatever the provider's
+    // ID. If an answer was lost, the message was sent twice, and only the ID of the
+    // second copy is known, but people complain about either.
     if (
       candidates.length !== 1 ||
       !providerEvent.providerMessageId ||
-      candidates[0].providerMessageId !== providerEvent.providerMessageId
+      (!providerEvent.messageId &&
+        candidates[0].providerMessageId !== providerEvent.providerMessageId)
     ) {
       throw new OutboundProviderEventError("NO_MATCHING_MESSAGE");
     }

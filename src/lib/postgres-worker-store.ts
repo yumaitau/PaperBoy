@@ -1,6 +1,13 @@
 import { and, asc, eq, inArray, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { broadcastRecipients, contacts, emailSuppressions, events, messages } from "@/db/schema";
+import {
+  broadcastRecipients,
+  broadcasts,
+  contacts,
+  emailSuppressions,
+  events,
+  messages,
+} from "@/db/schema";
 import { jsonValues } from "@/lib/d1-bulk";
 import { normalizeEmailAddress, type MessageDeliveryMode } from "@/lib/email-core";
 import { requestEventWebhookJobs } from "@/lib/job-queue";
@@ -8,7 +15,11 @@ import { messageEventStatements } from "@/lib/message-events";
 import { isOutboundProvider } from "@/lib/outbound-provider-core";
 import { loadMessageAttachments } from "@/lib/stored-message-attachments";
 import { suppressionMessage, type SuppressionReason } from "@/lib/suppression-core";
-import { OutboundDeliveryError, type WorkerStore } from "@/lib/worker-core";
+import {
+  OutboundDeliveryError,
+  type DeliveryRefusal,
+  type WorkerStore,
+} from "@/lib/worker-core";
 
 function validWorkerId(workerId: string): boolean {
   return (
@@ -27,9 +38,9 @@ function outboundProvider(value: string) {
 }
 
 /**
- * Why this email must not go out after all, or null. Its recipients were checked
- * when it was queued, but it may have waited since: for its schedule, or for a
- * limit of the provider. Marking a contact as unsubscribed only stops broadcasts:
+ * Why this email must not go out after all, or null. It was checked when it was
+ * queued, but it may have waited since: for its schedule, or for a limit of the
+ * provider. Its broadcast may have been cancelled, or its recipient have left. Marking a contact as unsubscribed only stops broadcasts:
  * those to its audience, or all of them if it is the organisation's own contact.
  */
 async function deliveryRefusal(message: {
@@ -38,13 +49,17 @@ async function deliveryRefusal(message: {
   id: string;
   orgId: string;
   to: string[];
-}): Promise<string | null> {
+}): Promise<DeliveryRefusal | null> {
   const recipients = jsonValues(
     [...message.to, ...message.cc, ...message.bcc].flatMap(
       (recipient) => normalizeEmailAddress(recipient) ?? [],
     ),
   );
-  const [refused] = await db.all<{ reason: SuppressionReason }>(sql`
+  const [refused] = await db.all<{ reason: SuppressionReason | "cancelled" }>(sql`
+    select 'cancelled' as reason from ${broadcastRecipients} as recipient
+    join ${broadcasts} as broadcast on broadcast.id = recipient.broadcast_id
+    where recipient.message_id = ${message.id} and broadcast.status = 'cancelled'
+    union all
     select reason from ${emailSuppressions}
     where org_id = ${message.orgId} and email in ${recipients}
     union all
@@ -59,7 +74,10 @@ async function deliveryRefusal(message: {
       and contact.audience_id is null
     limit 1
   `);
-  return refused ? suppressionMessage(refused.reason) : null;
+  if (!refused) return null;
+  return refused.reason === "cancelled"
+    ? "broadcast-cancelled"
+    : { suppressed: suppressionMessage(refused.reason) };
 }
 
 async function markOwnedMessage(
@@ -179,6 +197,45 @@ export const postgresWorkerStore: WorkerStore = {
     }));
   },
 
+  async markCancelled(input) {
+    const event = messageEventStatements({
+      createdAt: input.now,
+      data: {},
+      messageId: input.messageId,
+      onlyIf: and(
+        eq(messages.status, "cancelled"),
+        eq(messages.cancelledAt, input.now),
+        eq(messages.attemptCount, input.attemptCount),
+        sql`not exists (select 1 from ${events} where ${events.messageId} = ${input.messageId} and ${events.type} = 'cancelled')`,
+      ),
+      type: "cancelled",
+    });
+    const [updated] = await db.batch([
+      db
+        .update(messages)
+        .set({
+          cancelledAt: input.now,
+          leaseExpiresAt: null,
+          status: "cancelled",
+          updatedAt: input.now,
+          workerId: null,
+        })
+        .where(
+          and(
+            eq(messages.id, input.messageId),
+            eq(messages.attemptCount, input.attemptCount),
+            eq(messages.status, "sending"),
+            eq(messages.workerId, input.workerId),
+          ),
+        )
+        .returning({ id: messages.id }),
+      ...event.statements,
+    ]);
+    if (updated.length !== 1) return false;
+    requestEventWebhookJobs([event.eventId]);
+    return true;
+  },
+
   markFailed(input) {
     return markOwnedMessage(input, {
       failedAt: input.now,
@@ -257,10 +314,10 @@ export const postgresWorkerStore: WorkerStore = {
         })
         .where(owned)
         .returning({ id: messages.id }),
-      ...event.statements,
+      ...(input.withoutEvent ? [] : event.statements),
     ]);
     if (updated.length === 1) {
-      requestEventWebhookJobs([event.eventId]);
+      if (!input.withoutEvent) requestEventWebhookJobs([event.eventId]);
       return true;
     }
     return false;

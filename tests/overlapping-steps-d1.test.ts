@@ -263,6 +263,9 @@ function problems(result: Awaited<ReturnType<typeof overlap>>): string[] {
   const after = mailed.slice(result.during);
   if (succeeded("unsubscribe ann") && after.some(({ to }) => to === "ann@example.net")) found.push("ann got mail after leaving");
   if (succeeded("suppress bob") && after.some(({ to }) => to === "bob@example.net")) found.push("bob got mail after complaining");
+  if (succeeded("cancel running") && after.some(({ subject }) => subject === "Running")) {
+    found.push("Running went on after it was cancelled");
+  }
   // Cat never did anything that would keep a broadcast from arriving.
   const reaches = { Paused: succeeded("resume paused"), Planned: !succeeded("cancel planned"), Running: !succeeded("cancel running") && !succeeded("pause running") };
   if (succeeded("create broadcast") && count("News", "cat@example.net") !== 1) {

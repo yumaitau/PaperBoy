@@ -412,25 +412,34 @@ test("SES rolling quota defers without consuming delivery attempts", async () =>
 
 test("SES HTTP and bulk quota throttles defer without consuming attempts", async () => {
   const retryBase = new Date("2026-08-24T01:00:00.000Z");
-  const httpAdapter = createAwsSesAdapter({
-    client: {
-      async send() {
-        const error = new Error("provider detail must not escape");
-        error.$metadata = { httpStatusCode: 429 };
-        throw error;
+  for (const { name, status } of [
+    { name: "Error", status: 429 },
+    { name: "ThrottlingException", status: 400 },
+    { name: "TooManyRequestsException", status: 400 },
+    { name: "LimitExceededException", status: 400 },
+  ]) {
+    const httpAdapter = createAwsSesAdapter({
+      client: {
+        async send() {
+          const error = new Error("provider detail must not escape");
+          error.name = name;
+          error.$metadata = { httpStatusCode: status };
+          throw error;
+        },
       },
-    },
-    configuration,
-    now: () => retryBase,
-  });
-  await assert.rejects(
-    httpAdapter.send(message()),
-    (error) =>
-      error instanceof OutboundDeliveryError &&
-      error.code === "aws_ses_quota_throttled" &&
-      error.consumeAttempt === false &&
-      error.retryAt?.getTime() === retryBase.getTime() + 60_000,
-  );
+      configuration,
+      now: () => retryBase,
+    });
+    await assert.rejects(
+      httpAdapter.send(message()),
+      (error) =>
+        error instanceof OutboundDeliveryError &&
+        error.code === "aws_ses_quota_throttled" &&
+        error.consumeAttempt === false &&
+        error.retryAt?.getTime() === retryBase.getTime() + 60_000,
+      name,
+    );
+  }
 
   const bulkAdapter = createAwsSesAdapter({
     client: {

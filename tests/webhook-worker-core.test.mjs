@@ -475,3 +475,23 @@ test("processNextWebhook rejects an invalid clock Date before claiming", async (
     RangeError,
   );
 });
+
+test("an event is not posted for ever when nothing confirms it", async () => {
+  const { calls, store } = fakeStore({ id: "stranded" });
+  const claim = store.claim;
+  let posted = 0;
+  const attempt = (attemptCount) =>
+    processNextWebhook({
+      fetch: async () => {
+        posted += 1;
+        return new Response(null, { status: 204 });
+      },
+      now: () => firstAttemptAt,
+      store: { ...store, claim: async (input) => ({ ...(await claim(input)), attemptCount }) },
+      workerId: "worker",
+    });
+  // Five workers have vanished with it already.
+  assert.deepEqual(await attempt(6), { deliveryId: "stranded", state: "failed" });
+  assert.equal(posted, 0);
+  assert.equal(calls.at(-1)[1].code, "webhook_delivery_unconfirmed");
+});

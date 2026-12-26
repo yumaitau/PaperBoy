@@ -4105,7 +4105,10 @@ paths:
       operationId: cancelBroadcast
       tags: [Broadcasts]
       summary: Cancel a broadcast
-      description: Pending recipients are marked cancelled and cannot be claimed.
+      description: >-
+        Pending recipients are marked cancelled and cannot be claimed. Emails of
+        this broadcast that are queued but not sent yet, for example because of
+        the provider's daily limit, are cancelled when they are due.
       responses:
         '200':
           description: Broadcast cancelled.

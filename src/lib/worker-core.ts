@@ -32,6 +32,9 @@ export type OutboundAdapter = {
   ) => Promise<OutboundSendResult | void>;
 };
 
+/** Why an email that was queued must not go out after all. */
+export type DeliveryRefusal = "broadcast-cancelled" | { suppressed: string };
+
 export type WorkerStore = {
   claim: (input: {
     deliveryModes: MessageDeliveryMode[];
@@ -39,8 +42,14 @@ export type WorkerStore = {
     messageId?: string;
     now: Date;
     workerId: string;
-  }) => Promise<(WorkerClaim & { refusal?: string | null }) | null>;
+  }) => Promise<(WorkerClaim & { refusal?: DeliveryRefusal | null }) | null>;
   loadAttachments: (messageId: string) => Promise<DeliveryAttachment[]>;
+  markCancelled: (input: {
+    attemptCount: number;
+    messageId: string;
+    now: Date;
+    workerId: string;
+  }) => Promise<boolean>;
   markFailed: (input: {
     attemptCount: number;
     code: string;
@@ -65,6 +74,8 @@ export type WorkerStore = {
     now: Date;
     providerMessageId: string | null;
     workerId: string;
+    /** Change the message alone. */
+    withoutEvent?: boolean;
   }) => Promise<boolean>;
 };
 
@@ -72,7 +83,7 @@ export type WorkerResult =
   | { state: "idle" }
   | {
       messageId: string;
-      state: "failed" | "lease-lost" | "retry" | "sent";
+      state: "cancelled" | "failed" | "lease-lost" | "retry" | "sent";
     };
 
 type DeliveryFailure = {
@@ -284,6 +295,11 @@ export async function recordAccepted(input: {
   sleep?: (delayMs: number) => Promise<void>;
   what: string;
   write: () => Promise<boolean>;
+  /**
+   * Record no more than that it was accepted. A full database refuses new rows,
+   * such as an event, but still changes the ones it has.
+   */
+  writeLess?: () => Promise<boolean>;
 }): Promise<boolean> {
   const sleep = input.sleep ?? wait;
   for (const delayMs of RECORD_DELAYS_MS) {
@@ -296,6 +312,11 @@ export async function recordAccepted(input: {
   try {
     return await input.write();
   } catch (error) {
+    const written = await input.writeLess?.().catch(() => undefined);
+    if (written !== undefined) {
+      console.error(`PaperBoy recorded ${input.what} as accepted, but not the event for it.`);
+      return written;
+    }
     console.error(
       `PaperBoy could not record ${input.what} as accepted. It may be sent again when its lease ends.`,
     );
@@ -329,12 +350,31 @@ export async function processNextMessage(input: {
     return { state: "idle" };
   }
 
+  if (claim.refusal === "broadcast-cancelled") {
+    const updated = await input.store.markCancelled({
+      attemptCount: claim.attemptCount,
+      messageId: claim.id,
+      now: now(),
+      workerId: input.workerId,
+    });
+    return { messageId: claim.id, state: updated ? "cancelled" : "lease-lost" };
+  }
+
   let delivery: Awaited<ReturnType<OutboundAdapter["send"]>>;
   try {
+    // Only a worker that vanished leaves an email with this many attempts, and it
+    // may have sent it. Trying for ever would mail the same person for ever.
+    if (claim.attemptCount > MAX_DELIVERY_ATTEMPTS) {
+      throw new OutboundDeliveryError({
+        code: "delivery_unconfirmed",
+        reason: `Nothing confirmed this email in ${MAX_DELIVERY_ATTEMPTS} attempts. It may have been delivered, so check before you send it again.`,
+        retryable: false,
+      });
+    }
     if (claim.refusal) {
       throw new OutboundDeliveryError({
         code: "recipient_suppressed",
-        reason: claim.refusal,
+        reason: claim.refusal.suppressed,
         retryable: false,
       });
     }
@@ -399,6 +439,7 @@ export async function processNextMessage(input: {
     sleep: input.sleep,
     what: `message ${claim.id}`,
     write: () => input.store.markSent(receipt),
+    writeLess: () => input.store.markSent({ ...receipt, withoutEvent: true }),
   });
   return {
     messageId: claim.id,

@@ -114,7 +114,7 @@ export class BroadcastsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Pending recipients are marked cancelled and cannot be claimed.
+     * Pending recipients are marked cancelled and cannot be claimed. Emails of this broadcast that are queued but not sent yet, for example because of the provider\'s daily limit, are cancelled when they are due.
      * Cancel a broadcast
      */
     async cancelBroadcastRaw(requestParameters: CancelBroadcastRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<BroadcastEnvelope>> {
@@ -125,7 +125,7 @@ export class BroadcastsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Pending recipients are marked cancelled and cannot be claimed.
+     * Pending recipients are marked cancelled and cannot be claimed. Emails of this broadcast that are queued but not sent yet, for example because of the provider\'s daily limit, are cancelled when they are due.
      * Cancel a broadcast
      */
     async cancelBroadcast(requestParameters: CancelBroadcastRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<BroadcastEnvelope> {

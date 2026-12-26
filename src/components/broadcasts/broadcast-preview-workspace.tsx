@@ -402,7 +402,7 @@ export function BroadcastPreviewWorkspace({
                     <ConfirmForm
                       action={cancelBroadcastAction}
                       className="broadcast-preview-cancel"
-                      message={`Permanently cancel "${name}"? Pending recipients will never be queued.`}
+                      message={`Permanently cancel "${name}"? Nobody else will get it.`}
                     >
                       <input name="broadcastId" type="hidden" value={broadcastId} />
                       <ActionButton className="btn btn-danger btn-compact">
@@ -432,7 +432,7 @@ export function BroadcastPreviewWorkspace({
                     <ConfirmForm
                       action={cancelBroadcastAction}
                       className="broadcast-preview-cancel"
-                      message={`Permanently cancel "${name}"? Pending recipients will never be queued.`}
+                      message={`Permanently cancel "${name}"? Nobody else will get it.`}
                     >
                       <input name="broadcastId" type="hidden" value={broadcastId} />
                       <ActionButton className="btn btn-danger btn-compact">

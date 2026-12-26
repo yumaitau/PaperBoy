@@ -175,7 +175,9 @@ function sesError(error: unknown, now: Date): OutboundDeliveryError {
     const status = candidate.$metadata?.httpStatusCode;
     const name = typeof candidate.name === "string" ? candidate.name : "";
     const hasHttpStatus = typeof status === "number" && Number.isInteger(status);
+    // A limit that was reached is never about the email itself.
     const quotaThrottled =
+      name === "LimitExceededException" ||
       name === "ThrottlingException" ||
       name === "TooManyRequestsException" ||
       status === 429;

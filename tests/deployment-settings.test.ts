@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import config from "../cloudflare.config";
 import { deploymentSettings } from "../scripts/deployment-settings";
 
 const D1_ID = "0b7e1c52-3a54-4c1e-9d2f-6a1f0c9e8d7b";
@@ -52,4 +53,12 @@ test("incomplete or malformed settings stop the build", () => {
   expect(() =>
     deploymentSettings("production", { ...production, PAPERBOY_PRODUCTION_D1_ID: "paperboy" }),
   ).toThrow("PAPERBOY_PRODUCTION_D1_ID");
+});
+
+test("a bounce or complaint is tried again for hours, not three times in a row", async () => {
+  const { worker } = await (config as unknown as (input: { mode: string }) => Promise<{
+    worker: { triggers: { maxRetries?: number; type: string }[] };
+  }>)({ mode: "production" });
+  // The consumer waits up to five minutes between tries. See worker/index.ts.
+  expect(worker.triggers.find(({ type }) => type === "queue")?.maxRetries).toBeGreaterThanOrEqual(50);
 });
