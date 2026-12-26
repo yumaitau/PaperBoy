@@ -1,8 +1,13 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { isOrganizationInvitationId } from "@/lib/organization-invite-access";
+import { auth } from "@/lib/auth";
+import {
+  isOrganizationInvitationId,
+  organizationInvitePath,
+} from "@/lib/organization-invite-access";
 import {
   acceptOrganizationInvitation,
   OrganizationError,
@@ -35,4 +40,15 @@ export async function acceptInvitationFromLinkAction(formData: FormData) {
 
   revalidatePath("/app", "layout");
   redirect("/app/organization?saved=accepted");
+}
+
+/** Sign out of the wrong account and open the same invitation again. */
+export async function switchInvitationAccountAction(formData: FormData) {
+  const invitationToken = formData.get("invitationToken");
+  await auth.api.signOut({ headers: await headers() });
+  redirect(
+    isOrganizationInvitationId(invitationToken)
+      ? organizationInvitePath(invitationToken)
+      : "/sign-in",
+  );
 }

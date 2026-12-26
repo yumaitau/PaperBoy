@@ -6,7 +6,10 @@ import { firstSearchParam } from "@/lib/console-flash";
 import { findOrganizationInvitationForLink } from "@/lib/organizations";
 import { organizationInvitePath } from "@/lib/organization-invite-access";
 import { getSession } from "@/lib/session";
-import { acceptInvitationFromLinkAction } from "./actions";
+import {
+  acceptInvitationFromLinkAction,
+  switchInvitationAccountAction,
+} from "./actions";
 
 export const metadata: Metadata = {
   robots: { follow: false, index: false },
@@ -118,9 +121,15 @@ export default async function InvitePage({
         <p className="auth-kicker">Invitation</p>
         <h1>Wrong account</h1>
         <p className="auth-intro">
-          This invitation was sent to {invitedEmail}. Sign out, then open the
-          link again with that address.
+          You are signed in as {session.user.email}, but this invitation was
+          sent to {invitedEmail}.
         </p>
+        <form action={switchInvitationAccountAction}>
+          <input name="invitationToken" type="hidden" value={invitationId} />
+          <button className="btn btn-primary auth-submit" type="submit">
+            Sign out and continue
+          </button>
+        </form>
       </section>
     );
   }

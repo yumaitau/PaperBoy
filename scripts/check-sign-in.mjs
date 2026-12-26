@@ -141,11 +141,15 @@ try {
 
   await check("a code finishes sign-in at the page asked for", async () => {
     const page = await device();
-    await signInToSecondStep(page, "/sign-in?callbackURL=%2Fapp%2Flogs");
+    await signInToSecondStep(page, "/app/logs?status=sent");
     await answer(page, "000000");
     assert.match(await error(page).innerText(), /invalid or expired/);
     await answer(page, totp(setup));
-    await reaches(page, "/app/logs");
+    await reaches(page, "/app/logs?status=sent");
+    // The same when the session ends while the console is open.
+    await page.context().clearCookies();
+    await page.getByRole("link", { name: "Templates" }).first().click();
+    await page.waitForURL(`${origin}/sign-in?callbackURL=%2Fapp%2Ftemplates`);
   });
 
   await check("a password alone does not open the console", async () => {
@@ -280,6 +284,14 @@ try {
 
     const cy = await invite("cy@example.com");
     await cy.locator("#password").waitFor();
+    const link = cy.url();
+    await signIn(cy);
+    await reaches(cy, "/app");
+    await cy.goto(link);
+    await cy.getByRole("heading", { name: "Wrong account" }).waitFor();
+    await cy.getByRole("button", { name: "Sign out and continue" }).click();
+    await cy.locator("#email").waitFor();
+    assert.equal(await cy.locator("#email").inputValue(), "cy@example.com");
     main.once("dialog", (dialog) => dialog.accept());
     await main.goto(`${origin}/app/organization`);
     await main
