@@ -33,6 +33,9 @@ running PaperBoy to a newer version. Newest first.
 
 `bun run jobs` is gone. The Worker's queue and cron had already replaced it.
 
+People who have the console open need do nothing. Their page goes on working, and
+moves to the new version with the next thing they do.
+
 ### What API clients will notice
 
 Most clients need no change. Of 28,560 generated requests sent to both the old

@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import type { LocalDatabase } from "../src/db/local";
 import { orgs, users } from "../src/db/schema";
 import { installD1TestDatabase } from "./d1-test-helpers";
+import { frameworkRequest } from "./support/framework-request";
 
 /** The forms limit what can be typed, but anybody can post to these addresses. */
 setDefaultTimeout(60_000);
@@ -14,20 +15,11 @@ beforeAll(() => {
 });
 afterAll(() => local.close());
 
-/** What a route gets on Workers: the framework's wrapper, which cannot be copied whole. */
-const wrapped = (request: Request) =>
-  new Proxy(request, {
-    get(target, name) {
-      const value = Reflect.get(target, name, target);
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
-
 async function post(path: string, body: object, cookie = "") {
   const { POST } = await import("../src/app/api/auth/[...all]/route");
   const origin = new URL(process.env.BETTER_AUTH_URL!).origin;
   const response = await POST(
-    wrapped(
+    frameworkRequest(
       new Request(`${origin}/api/auth${path}`, {
         body: JSON.stringify(body),
         headers: {
