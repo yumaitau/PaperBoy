@@ -10,6 +10,7 @@ import {
   notExists,
   or,
   sql,
+  type SQL,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { db } from "@/db";
@@ -17,6 +18,7 @@ import { audiences, contacts, emailSuppressions, orgMembers } from "@/db/schema"
 import {
   AudienceError,
   CONTACT_PAGE_SIZE,
+  MAX_CONTACT_LIST_LIMIT,
   parseContactCsv,
   parseCreateAudienceInput,
   parseCreateContactInput,
@@ -346,15 +348,53 @@ function contactFilter(input: { audienceId: string; search?: string | null }) {
   );
 }
 
+/** An audience's contacts by address: all of them, or up to `limit` after one. */
 export async function listContacts(input: {
   actorUserId: string;
+  /** The ID of the last contact already received. */
+  after?: string | null;
   audienceId: string;
+  limit?: number;
   orgId: string;
   search?: string | null;
 }): Promise<ContactRecord[]> {
   if (!UUID_PATTERN.test(input.audienceId)) {
     await requireOrganizationPermission({ ...input, permission: "audiences.read" });
     throw new AudienceError("AUDIENCE_NOT_FOUND");
+  }
+  const { limit } = input;
+  if (
+    limit !== undefined &&
+    !(Number.isInteger(limit) && limit >= 1 && limit <= MAX_CONTACT_LIST_LIMIT)
+  ) {
+    await requireOrganizationPermission({ ...input, permission: "audiences.read" });
+    throw new AudienceError("VALIDATION_ERROR", [
+      { field: "limit", message: `Must be a whole number from 1 to ${MAX_CONTACT_LIST_LIMIT}.` },
+    ]);
+  }
+  let start: SQL | undefined;
+  if (input.after) {
+    const [[membership], [last]] = await db.batch([
+      audienceMembershipQuery(input),
+      db
+        .select({ email: contacts.email, id: contacts.id })
+        .from(contacts)
+        .where(
+          and(
+            eq(contacts.id, input.after),
+            eq(contacts.audienceId, input.audienceId),
+            eq(contacts.orgId, input.orgId),
+          ),
+        )
+        .limit(1),
+    ]);
+    assertAudiencePermission(membership, "audiences.read");
+    if (!last) {
+      throw new AudienceError("VALIDATION_ERROR", [
+        { field: "after", message: "Use the ID of the last contact you received." },
+      ]);
+    }
+    start = sql`(${contacts.email}, ${contacts.id}) > (${last.email}, ${last.id})`;
   }
   const [[membership], [audience], rows] = await db.batch([
     audienceMembershipQuery(input),
@@ -368,8 +408,10 @@ export async function listContacts(input: {
     db
       .select(contactSelection)
       .from(contacts)
-      .where(contactFilter(input))
-      .orderBy(asc(contacts.email), asc(contacts.id)),
+      .where(and(contactFilter(input), start))
+      .orderBy(asc(contacts.email), asc(contacts.id))
+      // SQLite reads a negative limit as none.
+      .limit(limit ?? -1),
   ]);
   assertAudiencePermission(membership, "audiences.read");
   if (!audience) throw new AudienceError("AUDIENCE_NOT_FOUND");

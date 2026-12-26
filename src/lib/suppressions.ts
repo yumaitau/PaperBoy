@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lt, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { contacts, emailSuppressions, orgMembers } from "@/db/schema";
 import {
@@ -112,6 +112,8 @@ function reasonRank(reason: SuppressionReason): number {
 export async function listSuppressions(input: {
   actorUserId: string;
   filter?: {
+    /** The ID of the last suppression already received. */
+    after?: string | null;
     limit?: unknown;
     query?: unknown;
     reason?: unknown;
@@ -138,6 +140,36 @@ export async function listSuppressions(input: {
   if (filter.query) {
     conditions.push(
       containsInsensitive(emailSuppressions.email, filter.query),
+    );
+  }
+
+  if (input.filter?.after) {
+    const [[membership], [last]] = await db.batch([
+      suppressionMembershipQuery(input),
+      db
+        .select({
+          email: emailSuppressions.email,
+          id: emailSuppressions.id,
+          updatedAt: emailSuppressions.updatedAt,
+        })
+        .from(emailSuppressions)
+        .where(
+          and(
+            eq(emailSuppressions.id, input.filter.after),
+            eq(emailSuppressions.orgId, input.orgId),
+          ),
+        )
+        .limit(1),
+    ]);
+    assertSuppressionPermission(membership, "suppressions.read");
+    if (!last) {
+      throw new SuppressionError("VALIDATION_ERROR", [
+        { field: "after", message: "Use the ID of the last suppression you received." },
+      ]);
+    }
+    conditions.push(
+      sql`(${lt(emailSuppressions.updatedAt, last.updatedAt)} or (${eq(emailSuppressions.updatedAt, last.updatedAt)}
+        and (${emailSuppressions.email}, ${emailSuppressions.id}) > (${last.email}, ${last.id})))`,
     );
   }
 

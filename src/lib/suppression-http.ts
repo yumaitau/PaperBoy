@@ -31,7 +31,7 @@ export type SuppressionHttpServices = {
   ) => Promise<SuppressionImportResult>;
   list: (
     principal: ApiKeyPrincipal,
-    filter: { limit?: unknown; query?: unknown; reason?: unknown },
+    filter: { after?: string; limit?: unknown; query?: unknown; reason?: unknown },
   ) => Promise<SuppressionRecord[]>;
   update: (
     principal: ApiKeyPrincipal,
@@ -235,6 +235,7 @@ export async function handleListSuppressionsRequest(
     requireKeyScope(principal.scopes, "suppressions.read");
     const query = new URL(request.url).searchParams;
     const suppressions = await dependencies.services.list(principal, {
+      ...(query.get("after") ? { after: query.get("after") as string } : {}),
       limit: query.get("limit") ?? undefined,
       query: query.get("query") ?? undefined,
       reason: query.get("reason") ?? undefined,

@@ -138,7 +138,7 @@ export const PAPERBOY_SEGMENT_MCP_TOOL_DEFINITIONS = [
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
   },
   {
-    description: "List organization contacts, optionally filtered to one segment.",
+    description: "List organization contacts, optionally filtered to one segment. Returns up to 100; pass the last ID as after for more.",
     mutating: false,
     name: PAPERBOY_SEGMENT_MCP_TOOL_NAMES[15],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
@@ -919,6 +919,7 @@ export function registerPaperBoySegmentTools(input: {
     { destructive: false, readOnly: true },
     z
       .object({
+        after: z.string().uuid().optional(),
         limit: z.number().int().min(1).max(100).optional(),
         segmentId: z.string().uuid().optional(),
       })

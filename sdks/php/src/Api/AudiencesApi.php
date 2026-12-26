@@ -2982,15 +2982,17 @@ class AudiencesApi
      * List audience contacts
      *
      * @param  string $audience_id audience_id (required)
+     * @param  int|null $limit limit (optional)
+     * @param  string|null $after The ID of the last contact you received, to continue from there. The last page has fewer contacts than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listContacts'] to see the possible values for this operation
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return \PaperBoy\OpenApi\Model\ContactListEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     * @return \PaperBoy\OpenApi\Model\ContactListEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
-    public function listContacts($audience_id, string $contentType = self::contentTypes['listContacts'][0])
+    public function listContacts($audience_id, $limit = null, $after = null, string $contentType = self::contentTypes['listContacts'][0])
     {
-        list($response) = $this->listContactsWithHttpInfo($audience_id, $contentType);
+        list($response) = $this->listContactsWithHttpInfo($audience_id, $limit, $after, $contentType);
         return $response;
     }
 
@@ -3000,15 +3002,17 @@ class AudiencesApi
      * List audience contacts
      *
      * @param  string $audience_id (required)
+     * @param  int|null $limit (optional)
+     * @param  string|null $after The ID of the last contact you received, to continue from there. The last page has fewer contacts than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listContacts'] to see the possible values for this operation
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return array of \PaperBoy\OpenApi\Model\ContactListEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     * @return array of \PaperBoy\OpenApi\Model\ContactListEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
-    public function listContactsWithHttpInfo($audience_id, string $contentType = self::contentTypes['listContacts'][0])
+    public function listContactsWithHttpInfo($audience_id, $limit = null, $after = null, string $contentType = self::contentTypes['listContacts'][0])
     {
-        $request = $this->listContactsRequest($audience_id, $contentType);
+        $request = $this->listContactsRequest($audience_id, $limit, $after, $contentType);
 
         try {
             $options = $this->createHttpClientOption();
@@ -3053,6 +3057,12 @@ class AudiencesApi
                         $response,
                     );
                 case 404:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 422:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -3120,6 +3130,14 @@ class AudiencesApi
                     );
                     $e->setResponseObject($data);
                     throw $e;
+                case 422:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
                 case 500:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
@@ -3141,14 +3159,16 @@ class AudiencesApi
      * List audience contacts
      *
      * @param  string $audience_id (required)
+     * @param  int|null $limit (optional)
+     * @param  string|null $after The ID of the last contact you received, to continue from there. The last page has fewer contacts than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listContacts'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Promise\PromiseInterface
      */
-    public function listContactsAsync($audience_id, string $contentType = self::contentTypes['listContacts'][0])
+    public function listContactsAsync($audience_id, $limit = null, $after = null, string $contentType = self::contentTypes['listContacts'][0])
     {
-        return $this->listContactsAsyncWithHttpInfo($audience_id, $contentType)
+        return $this->listContactsAsyncWithHttpInfo($audience_id, $limit, $after, $contentType)
             ->then(
                 function ($response) {
                     return $response[0];
@@ -3162,15 +3182,17 @@ class AudiencesApi
      * List audience contacts
      *
      * @param  string $audience_id (required)
+     * @param  int|null $limit (optional)
+     * @param  string|null $after The ID of the last contact you received, to continue from there. The last page has fewer contacts than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listContacts'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Promise\PromiseInterface
      */
-    public function listContactsAsyncWithHttpInfo($audience_id, string $contentType = self::contentTypes['listContacts'][0])
+    public function listContactsAsyncWithHttpInfo($audience_id, $limit = null, $after = null, string $contentType = self::contentTypes['listContacts'][0])
     {
         $returnType = '\PaperBoy\OpenApi\Model\ContactListEnvelope';
-        $request = $this->listContactsRequest($audience_id, $contentType);
+        $request = $this->listContactsRequest($audience_id, $limit, $after, $contentType);
 
         return $this->client
             ->sendAsync($request, $this->createHttpClientOption())
@@ -3212,12 +3234,14 @@ class AudiencesApi
      * Create request for operation 'listContacts'
      *
      * @param  string $audience_id (required)
+     * @param  int|null $limit (optional)
+     * @param  string|null $after The ID of the last contact you received, to continue from there. The last page has fewer contacts than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listContacts'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Psr7\Request
      */
-    public function listContactsRequest($audience_id, string $contentType = self::contentTypes['listContacts'][0])
+    public function listContactsRequest($audience_id, $limit = null, $after = null, string $contentType = self::contentTypes['listContacts'][0])
     {
 
         // verify the required parameter 'audience_id' is set
@@ -3227,6 +3251,14 @@ class AudiencesApi
             );
         }
 
+        if ($limit !== null && $limit > 500) {
+            throw new \InvalidArgumentException('invalid value for "$limit" when calling AudiencesApi.listContacts, must be smaller than or equal to 500.');
+        }
+        if ($limit !== null && $limit < 1) {
+            throw new \InvalidArgumentException('invalid value for "$limit" when calling AudiencesApi.listContacts, must be bigger than or equal to 1.');
+        }
+        
+
 
         $resourcePath = '/api/v1/audiences/{audienceId}/contacts';
         $formParams = [];
@@ -3235,6 +3267,24 @@ class AudiencesApi
         $httpBody = '';
         $multipart = false;
 
+        // query params
+        $queryParams = array_merge($queryParams, ObjectSerializer::toQueryValue(
+            $limit,
+            'limit', // param base name
+            'integer', // openApiType
+            'form', // style
+            true, // explode
+            false // required
+        ) ?? []);
+        // query params
+        $queryParams = array_merge($queryParams, ObjectSerializer::toQueryValue(
+            $after,
+            'after', // param base name
+            'string', // openApiType
+            'form', // style
+            true, // explode
+            false // required
+        ) ?? []);
 
 
         // path params

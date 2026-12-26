@@ -58,6 +58,8 @@ export interface ImportContactsRequest {
 
 export interface ListContactsRequest {
     audienceId: string;
+    limit?: number;
+    after?: string;
 }
 
 export interface UpdateAudienceRequest {
@@ -545,6 +547,14 @@ export class AudiencesApi extends runtime.BaseAPI {
 
         const queryParameters: any = {};
 
+        if (requestParameters['limit'] != null) {
+            queryParameters['limit'] = requestParameters['limit'];
+        }
+
+        if (requestParameters['after'] != null) {
+            queryParameters['after'] = requestParameters['after'];
+        }
+
         const headerParameters: runtime.HTTPHeaders = {};
 
         if (this.configuration && this.configuration.accessToken) {
@@ -568,6 +578,7 @@ export class AudiencesApi extends runtime.BaseAPI {
     }
 
     /**
+     * Returns every contact unless `limit` is given. Ask for a large audience in pages.
      * List audience contacts
      */
     async listContactsRaw(requestParameters: ListContactsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<ContactListEnvelope>> {
@@ -578,6 +589,7 @@ export class AudiencesApi extends runtime.BaseAPI {
     }
 
     /**
+     * Returns every contact unless `limit` is given. Ask for a large audience in pages.
      * List audience contacts
      */
     async listContacts(requestParameters: ListContactsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<ContactListEnvelope> {

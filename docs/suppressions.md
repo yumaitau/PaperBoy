@@ -6,7 +6,7 @@ Owners and admins can create, update, delete, and import suppressions. Current o
 
 ## REST API
 
-- `GET /api/v1/suppressions?query=example.net&reason=bounced&limit=100`
+- `GET /api/v1/suppressions?query=example.net&reason=bounced&limit=100`, up to 500 at a time. Pass the last ID you received as `after` for the next page
 - `POST /api/v1/suppressions` with `{"email":"reader@example.net","reason":"manual"}`
 - `GET /api/v1/suppressions/:suppressionId`
 - `PATCH /api/v1/suppressions/:suppressionId` with `email`, `reason`, or both

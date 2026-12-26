@@ -110,7 +110,7 @@ export type SegmentHttpServices = {
   ) => Promise<ContactPropertyRecord[]>;
   listContacts: (
     principal: ApiKeyPrincipal,
-    filter: { limit?: number; segmentId?: string },
+    filter: { after?: string; limit?: number; segmentId?: string },
   ) => Promise<SegmentContactRecord[]>;
   listSegments: (principal: ApiKeyPrincipal) => Promise<SegmentRecord[]>;
   listTopics: (principal: ApiKeyPrincipal) => Promise<TopicRecord[]>;
@@ -598,6 +598,7 @@ export const segmentApiServices: SegmentHttpServices = {
   listContacts: (principal, filter) =>
     listTopLevelContacts({
       actorUserId: scoped(principal, "audiences.read"),
+      after: filter.after,
       limit: filter.limit,
       orgId: principal.orgId,
       segmentId: filter.segmentId,
@@ -678,13 +679,18 @@ async function authenticated(
   return (await dependencies.authenticate(request)) ?? unauthorized();
 }
 
-function contactFilter(url: string): { limit?: number; segmentId?: string } {
+function contactFilter(url: string): {
+  after?: string;
+  limit?: number;
+  segmentId?: string;
+} {
   const query = new URL(url).searchParams;
   const rawLimit = query.get("limit")?.trim() ?? "";
   const limit = /^\d+$/.test(rawLimit) ? Number(rawLimit) : Number.NaN;
   const segmentId = query.get("segment_id") ?? undefined;
 
   return {
+    ...(query.get("after") ? { after: query.get("after") as string } : {}),
     ...(Number.isSafeInteger(limit) && limit >= 1
       ? { limit: Math.min(limit, 100) }
       : {}),

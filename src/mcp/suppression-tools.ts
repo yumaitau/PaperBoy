@@ -25,7 +25,7 @@ export const PAPERBOY_SUPPRESSION_MCP_TOOL_NAMES = [
 export const PAPERBOY_SUPPRESSION_MCP_TOOL_DEFINITIONS = [
   {
     description:
-      "List bounced, complained, and manual suppressions for the authenticated organization.",
+      "List bounced, complained, and manual suppressions for the authenticated organization. Returns up to 100 unless limit is given; pass the last ID as after for more.",
     mutating: false,
     name: PAPERBOY_SUPPRESSION_MCP_TOOL_NAMES[0],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
@@ -86,7 +86,7 @@ export type PaperBoyMcpSuppressionServices = {
   ) => Promise<SuppressionImportResult>;
   list: (
     principal: ApiKeyPrincipal,
-    filter: { limit?: unknown; query?: unknown; reason?: unknown },
+    filter: { after?: string; limit?: unknown; query?: unknown; reason?: unknown },
   ) => Promise<SuppressionRecord[]>;
   update: (
     principal: ApiKeyPrincipal,
@@ -227,6 +227,7 @@ export function registerPaperBoySuppressionTools(input: {
       description: PAPERBOY_SUPPRESSION_MCP_TOOL_DEFINITIONS[0].description,
       inputSchema: z
         .object({
+          after: suppressionIdSchema.optional(),
           limit: z.number().int().min(1).max(MAX_SUPPRESSION_LIST_LIMIT).optional(),
           query: z.string().min(1).max(254).optional(),
           reason: suppressionReasonSchema.optional(),

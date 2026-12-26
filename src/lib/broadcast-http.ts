@@ -483,8 +483,8 @@ export async function handleListBroadcastRecipientsRequest(
       {
         // Passed on even when it is not a number, so that a typo is an error and
         // not the first page again.
-        ...(query.has("after")
-          ? { after: /^\d+$/.test(query.get("after") ?? "") ? Number(query.get("after")) : Number.NaN }
+        ...(query.get("after")
+          ? { after: /^\d+$/.test(query.get("after") as string) ? Number(query.get("after")) : Number.NaN }
           : {}),
         ...(query.get("bounce_type") ? { bounceType: query.get("bounce_type") as string } : {}),
         ...(query.get("email") ? { email: query.get("email") as string } : {}),

@@ -22,7 +22,7 @@ export type AudienceHttpServices = {
   getContact: (principal: ApiKeyPrincipal, audienceId: string, contactId: string) => Promise<ContactRecord>;
   importContacts: (principal: ApiKeyPrincipal, audienceId: string, csv: string) => Promise<ContactImportResult>;
   listAudiences: (principal: ApiKeyPrincipal) => Promise<AudienceRecord[]>;
-  listContacts: (principal: ApiKeyPrincipal, audienceId: string) => Promise<ContactRecord[]>;
+  listContacts: (principal: ApiKeyPrincipal, audienceId: string, filter: { after?: string; limit?: number }) => Promise<ContactRecord[]>;
   updateAudience: (principal: ApiKeyPrincipal, audienceId: string, payload: unknown) => Promise<AudienceRecord>;
   updateContact: (principal: ApiKeyPrincipal, audienceId: string, contactId: string, payload: unknown) => Promise<ContactRecord>;
 };
@@ -243,7 +243,13 @@ export async function handleListContactsRequest(request: Request, audienceId: st
   if (principal instanceof Response) return principal;
   try {
     requireKeyScope(principal.scopes, "audiences.read");
-    const records = await dependencies.services.listContacts(principal, audienceId);
+    const query = new URL(request.url).searchParams;
+    const after = query.get("after");
+    const limit = query.get("limit");
+    const records = await dependencies.services.listContacts(principal, audienceId, {
+      ...(after ? { after } : {}),
+      ...(limit ? { limit: /^\d+$/.test(limit) ? Number(limit) : Number.NaN } : {}),
+    });
     return json({ data: records.map(serializeContact), protocol_time_zone: "UTC" }, 200);
   } catch (error) { return failure(error); }
 }

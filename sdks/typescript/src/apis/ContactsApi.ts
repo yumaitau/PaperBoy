@@ -64,6 +64,7 @@ export interface ListContactTopicsRequest {
 export interface ListOrgContactsRequest {
     segmentId?: string;
     limit?: number;
+    after?: string;
 }
 
 export interface RemoveContactFromSegmentRequest {
@@ -579,6 +580,10 @@ export class ContactsApi extends runtime.BaseAPI {
 
         if (requestParameters['limit'] != null) {
             queryParameters['limit'] = requestParameters['limit'];
+        }
+
+        if (requestParameters['after'] != null) {
+            queryParameters['after'] = requestParameters['after'];
         }
 
         const headerParameters: runtime.HTTPHeaders = {};

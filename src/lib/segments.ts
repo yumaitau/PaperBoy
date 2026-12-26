@@ -1231,6 +1231,8 @@ export async function createTopLevelContact(input: {
 
 export async function listTopLevelContacts(input: {
   actorUserId: string;
+  /** The ID of the last contact already received. */
+  after?: string | null;
   limit?: number;
   orgId: string;
   segmentId?: string | null;
@@ -1248,6 +1250,25 @@ export async function listTopLevelContacts(input: {
     throw new SegmentError("SEGMENT_NOT_FOUND");
   }
 
+  let start: SQL | undefined;
+  if (input.after) {
+    const [[membership], [last]] = await db.batch([
+      segmentMembershipQuery(input),
+      db
+        .select({ email: contacts.email, id: contacts.id })
+        .from(contacts)
+        .where(and(eq(contacts.id, input.after), eq(contacts.orgId, input.orgId)))
+        .limit(1),
+    ]);
+    assertSegmentPermission(membership, "audiences.read");
+    if (!last) {
+      throw new SegmentError("VALIDATION_ERROR", [
+        { field: "after", message: "Use the ID of the last contact you received." },
+      ]);
+    }
+    start = sql`(${contacts.email}, ${contacts.id}) > (${last.email}, ${last.id})`;
+  }
+
   const rowsQuery = input.segmentId
     ? db
         .select(contactSelection)
@@ -1260,6 +1281,7 @@ export async function listTopLevelContacts(input: {
           and(
             eq(contacts.orgId, input.orgId),
             eq(contactSegments.segmentId, input.segmentId),
+            start,
           ),
         )
         .orderBy(asc(contacts.email), asc(contacts.id))
@@ -1267,7 +1289,7 @@ export async function listTopLevelContacts(input: {
     : db
         .select(contactSelection)
         .from(contacts)
-        .where(eq(contacts.orgId, input.orgId))
+        .where(and(eq(contacts.orgId, input.orgId), start))
         .orderBy(asc(contacts.email), asc(contacts.id))
         .limit(limit);
 

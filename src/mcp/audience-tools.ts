@@ -4,6 +4,7 @@ import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import {
   AudienceError,
   MAX_AUDIENCE_NAME_LENGTH,
+  MAX_CONTACT_LIST_LIMIT,
   MAX_CONTACT_NAME_LENGTH,
   type AudienceRecord,
   type ContactRecord,
@@ -35,7 +36,7 @@ export const PAPERBOY_AUDIENCE_MCP_TOOL_DEFINITIONS = [
   ["Create a permission-based contact audience in the authenticated organization.", true],
   ["Rename one audience in the authenticated organization.", true],
   ["Delete one audience and all of its contacts after explicit confirmation.", true],
-  ["List the contacts and unsubscribe state in one organization audience.", false],
+  ["List the contacts and unsubscribe state in one organization audience. Returns all of them unless limit is given; pass the last ID as after for more.", false],
   ["Read one contact in one organization audience.", false],
   ["Add one permission-based contact to an organization audience.", true],
   ["Update one contact's email or name without clearing unsubscribe state.", true],
@@ -59,12 +60,17 @@ export type PaperBoyMcpAudienceServices = {
   getContact: (principal: ApiKeyPrincipal, audienceId: string, contactId: string) => Promise<ContactRecord>;
   importContacts: (principal: ApiKeyPrincipal, audienceId: string, csv: string) => Promise<ContactImportResult>;
   listAudiences: (principal: ApiKeyPrincipal) => Promise<AudienceRecord[]>;
-  listContacts: (principal: ApiKeyPrincipal, audienceId: string) => Promise<ContactRecord[]>;
+  listContacts: (principal: ApiKeyPrincipal, audienceId: string, filter: { after?: string; limit?: number }) => Promise<ContactRecord[]>;
   updateAudience: (principal: ApiKeyPrincipal, audienceId: string, payload: unknown) => Promise<AudienceRecord>;
   updateContact: (principal: ApiKeyPrincipal, audienceId: string, contactId: string, payload: unknown) => Promise<ContactRecord>;
 };
 
 const audienceIdSchema = z.object({ audienceId: z.string().uuid() }).strict();
+const listContactsSchema = z.object({
+  after: z.string().uuid().optional(),
+  audienceId: z.string().uuid(),
+  limit: z.number().int().min(1).max(MAX_CONTACT_LIST_LIMIT).optional(),
+}).strict();
 const contactIdSchema = z.object({ audienceId: z.string().uuid(), contactId: z.string().uuid() }).strict();
 const createAudienceSchema = z.object({ name: z.string().min(1).max(MAX_AUDIENCE_NAME_LENGTH) }).strict();
 const updateAudienceSchema = z.object({ audienceId: z.string().uuid(), name: z.string().min(1).max(MAX_AUDIENCE_NAME_LENGTH) }).strict();
@@ -252,10 +258,10 @@ export function registerPaperBoyAudienceTools(input: {
     catch (error) { return errorResult(error); }
   });
 
-  input.server.registerTool(PAPERBOY_AUDIENCE_MCP_TOOL_NAMES[5], { ...config(5, "List PaperBoy contacts", contactsOutputSchema, readAnnotations), inputSchema: audienceIdSchema }, async ({ audienceId }) => {
+  input.server.registerTool(PAPERBOY_AUDIENCE_MCP_TOOL_NAMES[5], { ...config(5, "List PaperBoy contacts", contactsOutputSchema, readAnnotations), inputSchema: listContactsSchema }, async ({ audienceId, ...filter }) => {
     try {
       const principal = await input.authorize(); if (!principal) return unauthorizedResult();
-      const records = await input.services.listContacts(principal, audienceId); return successResult({ contacts: records.map(serializeContact), ...metadata() }); }
+      const records = await input.services.listContacts(principal, audienceId, filter); return successResult({ contacts: records.map(serializeContact), ...metadata() }); }
     catch (error) { return errorResult(error); }
   });
 

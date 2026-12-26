@@ -2415,9 +2415,16 @@ paths:
             minimum: 1
             maximum: 100
             default: 100
+        - name: after
+          in: query
+          required: false
+          description: The ID of the last contact you received, to continue from there. The last page has fewer contacts than `limit`.
+          schema:
+            type: string
+            format: uuid
       responses:
         '200':
-          description: Organization contacts.
+          description: Organization contacts, by email address.
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
@@ -2431,6 +2438,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
         '500':
           $ref: '#/components/responses/InternalError'
     post:
@@ -3459,9 +3468,25 @@ paths:
       operationId: listContacts
       tags: [Audiences]
       summary: List audience contacts
+      description: Returns every contact unless `limit` is given. Ask for a large audience in pages.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+        - name: after
+          in: query
+          required: false
+          description: The ID of the last contact you received, to continue from there. The last page has fewer contacts than `limit`.
+          schema:
+            type: string
+            format: uuid
       responses:
         '200':
-          description: Contacts in the audience.
+          description: Contacts in the audience, by email address.
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
@@ -3475,6 +3500,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
         '500':
           $ref: '#/components/responses/InternalError'
     post:
@@ -4105,9 +4132,17 @@ paths:
             type: integer
             minimum: 1
             maximum: 500
+            default: 100
+        - name: after
+          in: query
+          required: false
+          description: The ID of the last suppression you received, to continue from there. The last page has fewer suppressions than `limit`.
+          schema:
+            type: string
+            format: uuid
       responses:
         '200':
-          description: Matching suppressions.
+          description: Matching suppressions, most recently changed first.
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'

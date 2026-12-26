@@ -30,8 +30,9 @@ contacts, and contact imports.
   /api/v1/topics/{topicId}`
 - `GET`/`POST /api/v1/contact-properties`, `GET`/`PATCH`/`DELETE
   /api/v1/contact-properties/{propertyId}`
-- `GET`/`POST /api/v1/contacts` with optional `segment_id` and `limit`
-  query parameters
+- `GET`/`POST /api/v1/contacts` with optional `segment_id`, `limit` (up to
+  100), and `after` query parameters. To read every contact, pass the last
+  ID you received as `after` until a page has fewer than `limit`
 - `GET`/`PATCH`/`DELETE /api/v1/contacts/{contactId}` where the ID is a
   UUID or a URI-encoded email address
 - `GET /api/v1/contacts/{contactId}/segments`,
