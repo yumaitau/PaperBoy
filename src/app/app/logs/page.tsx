@@ -4,6 +4,7 @@ import {
   MessageLogTable,
   type MessageLogRow,
 } from "./message-log-table";
+import { Pager } from "@/components/ui/pager";
 import { can } from "@/lib/authorization";
 import { firstSearchParam, safeNonNegativeIntParam } from "@/lib/console-flash";
 import { listDomains } from "@/lib/domains";
@@ -269,28 +270,14 @@ export default async function Logs({ searchParams }: LogsPageProps) {
     ]),
   ) as Record<MessageLogSort, string>;
 
-  const pager = (label: string) =>
-    overview.total > MESSAGE_LOG_PAGE_SIZE ? (
-      <nav aria-label={label} className="message-log-pager">
-        {page > 1 ? (
-          <Link href={logsHref({ ...currentFilters, page: page - 1 })}>
-            Previous
-          </Link>
-        ) : (
-          <span>Previous</span>
-        )}
-        <span>
-          Page {page} of {totalPages}
-        </span>
-        {page < totalPages ? (
-          <Link href={logsHref({ ...currentFilters, page: page + 1 })}>
-            Next
-          </Link>
-        ) : (
-          <span>Next</span>
-        )}
-      </nav>
-    ) : null;
+  const pager = (label: string) => (
+    <Pager
+      href={(target) => logsHref({ ...currentFilters, page: target })}
+      label={label}
+      page={page}
+      totalPages={totalPages}
+    />
+  );
 
   const dispatchedCount = integerParam(query.dispatched);
   const remainingCount = integerParam(query.remaining) ?? 0;
@@ -457,7 +444,7 @@ export default async function Logs({ searchParams }: LogsPageProps) {
         sortLinks={sortLinks}
       />
       {overview.total > MESSAGE_LOG_PAGE_SIZE ? (
-        <div className="message-log-toolbar message-log-pager-after">
+        <div className="message-log-toolbar pager-after">
           {pager("Delivery pages (end)")}
         </div>
       ) : null}

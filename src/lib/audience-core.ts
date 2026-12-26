@@ -2,6 +2,8 @@ import { normalizeEmailAddress } from "@/lib/email-core";
 
 export const MAX_AUDIENCE_NAME_LENGTH = 120;
 export const MAX_CONTACT_NAME_LENGTH = 200;
+/** Contacts per page in the console. Each row holds two forms. */
+export const CONTACT_PAGE_SIZE = 100;
 export const MAX_CONTACT_CSV_BYTES = 1024 * 1024;
 export const MAX_AUDIENCE_SEARCH_LENGTH = 254;
 

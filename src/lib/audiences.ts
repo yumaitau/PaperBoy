@@ -16,6 +16,7 @@ import { db } from "@/db";
 import { audiences, contacts, emailSuppressions, orgMembers } from "@/db/schema";
 import {
   AudienceError,
+  CONTACT_PAGE_SIZE,
   parseContactCsv,
   parseCreateAudienceInput,
   parseCreateContactInput,
@@ -332,6 +333,19 @@ export async function deleteAudience(input: {
   if (deleted.length !== 1) throw new AudienceError("AUDIENCE_NOT_FOUND");
 }
 
+function contactFilter(input: { audienceId: string; search?: string | null }) {
+  const search = safeConsoleSearchQuery(input.search);
+  return and(
+    eq(contacts.audienceId, input.audienceId),
+    search
+      ? or(
+          containsInsensitive(contacts.email, search),
+          containsInsensitive(contacts.name, search),
+        )
+      : undefined,
+  );
+}
+
 export async function listContacts(input: {
   actorUserId: string;
   audienceId: string;
@@ -342,7 +356,6 @@ export async function listContacts(input: {
     await requireOrganizationPermission({ ...input, permission: "audiences.read" });
     throw new AudienceError("AUDIENCE_NOT_FOUND");
   }
-  const search = safeConsoleSearchQuery(input.search);
   const [[membership], [audience], rows] = await db.batch([
     audienceMembershipQuery(input),
     db
@@ -355,22 +368,51 @@ export async function listContacts(input: {
     db
       .select(contactSelection)
       .from(contacts)
-      .where(
-        and(
-          eq(contacts.audienceId, input.audienceId),
-          search
-            ? or(
-                containsInsensitive(contacts.email, search),
-                containsInsensitive(contacts.name, search),
-              )
-            : undefined,
-        ),
-      )
+      .where(contactFilter(input))
       .orderBy(asc(contacts.email), asc(contacts.id)),
   ]);
   assertAudiencePermission(membership, "audiences.read");
   if (!audience) throw new AudienceError("AUDIENCE_NOT_FOUND");
   return rows;
+}
+
+/** One page of an audience's contacts, by address, and how many match in all. */
+export async function listContactPage(input: {
+  actorUserId: string;
+  audienceId: string;
+  orgId: string;
+  /** From 1. A page past the end gives the last one. */
+  page: number;
+  search?: string | null;
+}): Promise<{ contacts: ContactRecord[]; page: number; total: number; totalPages: number }> {
+  requireId(input.audienceId, "AUDIENCE_NOT_FOUND");
+  const read = async (page: number) => {
+    const [[membership], [audience], rows, [matching]] = await db.batch([
+      audienceMembershipQuery(input),
+      audienceExistsQuery(input),
+      db
+        .select(contactSelection)
+        .from(contacts)
+        .where(contactFilter(input))
+        .orderBy(asc(contacts.email), asc(contacts.id))
+        .limit(CONTACT_PAGE_SIZE)
+        .offset((page - 1) * CONTACT_PAGE_SIZE),
+      db.select({ total: count() }).from(contacts).where(contactFilter(input)),
+    ]);
+    assertAudiencePermission(membership, "audiences.read");
+    if (!audience) throw new AudienceError("AUDIENCE_NOT_FOUND");
+    const total = Number(matching?.total ?? 0);
+    return {
+      contacts: rows,
+      page,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / CONTACT_PAGE_SIZE)),
+    };
+  };
+
+  const requested = Number.isSafeInteger(input.page) && input.page > 0 ? input.page : 1;
+  const found = await read(Math.min(requested, 1_000_000));
+  return found.page > found.totalPages ? read(found.totalPages) : found;
 }
 
 export async function getContact(input: {

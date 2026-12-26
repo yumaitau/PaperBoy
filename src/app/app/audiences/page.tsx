@@ -1,3 +1,4 @@
+import { Pager } from "@/components/ui/pager";
 import { TableScroll } from "@/components/ui/table-scroll";
 import { TableTime } from "@/components/ui/table-time";
 import { KeepFormInput } from "@/components/ui/keep-form-input";
@@ -19,7 +20,7 @@ import {
   MAX_AUDIENCE_SEARCH_LENGTH,
   parseAudienceSearch,
 } from "@/lib/audience-core";
-import { getAudience, listAudiences, listContacts } from "@/lib/audiences";
+import { getAudience, listAudiences, listContactPage } from "@/lib/audiences";
 import { can } from "@/lib/authorization";
 import {
   firstSearchParam,
@@ -37,6 +38,7 @@ type Props = {
   searchParams: Promise<{
     audience?: string | string[];
     audienceQuery?: string | string[];
+    contactPage?: string | string[];
     contactQuery?: string | string[];
     created?: string | string[];
     deleted?: string | string[];
@@ -54,12 +56,16 @@ function count(value: unknown) {
 function audiencesHref(params: {
   audience?: string;
   audienceQuery?: string | null;
+  contactPage?: number;
   contactQuery?: string | null;
 }): string {
   const search = new URLSearchParams();
   if (params.audience) search.set("audience", params.audience);
   if (params.audienceQuery) search.set("audienceQuery", params.audienceQuery);
   if (params.contactQuery) search.set("contactQuery", params.contactQuery);
+  if (params.contactPage && params.contactPage > 1) {
+    search.set("contactPage", String(params.contactPage));
+  }
   const query = search.toString();
   return query ? `/app/audiences?${query}` : "/app/audiences";
 }
@@ -127,14 +133,31 @@ export default async function AudiencesPage({ searchParams }: Props) {
       : null)
     ?? records[0]
     ?? null;
-  const contacts = selected
-    ? await listContacts({
+  const contactPage = selected
+    ? await listContactPage({
         actorUserId: session.user.id,
         audienceId: selected.id,
         orgId: organization.id,
+        page: count(status.contactPage) || 1,
         search: contactQuery,
       })
-    : [];
+    : { contacts: [], page: 1, total: 0, totalPages: 1 };
+  const { contacts } = contactPage;
+  const contactPager = (label: string) => (
+    <Pager
+      href={(target) =>
+        audiencesHref({
+          audience: selected?.id,
+          audienceQuery,
+          contactPage: target,
+          contactQuery,
+        })
+      }
+      label={label}
+      page={contactPage.page}
+      totalPages={contactPage.totalPages}
+    />
+  );
   // Counted from the audience itself, never from the filtered rows above: this
   // number labels the bulk delete, which always removes every unsubscribed
   // contact in the audience regardless of any search.
@@ -307,7 +330,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
                       <h2>Contacts</h2>
                       <p>
                         {contactQuery
-                          ? `${contacts.length} of ${selected.contactCount} shown · ${unsubscribedCount} unsubscribed in this audience`
+                          ? `${contactPage.total} of ${selected.contactCount} match · ${unsubscribedCount} unsubscribed in this audience`
                           : `${unsubscribedCount} unsubscribed`}
                       </p>
                     </div>
@@ -376,6 +399,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
                       ) : null}
                     </div>
                   </form>
+                  {contactPager("Contact pages")}
                   <TableScroll label="Contacts">
                     <table className="table contact-table">
                       <thead><tr><th scope="col">Email</th><th scope="col">Name</th><th scope="col">Status</th><th scope="col">Updated</th>{canMutate ? <th scope="col">Manage</th> : null}</tr></thead>
@@ -399,6 +423,8 @@ export default async function AudiencesPage({ searchParams }: Props) {
                                     <form action={updateContactAction} id={`contact-${contact.id}`}>
                                       <input name="audienceId" type="hidden" value={selected.id} />
                                       <input name="contactId" type="hidden" value={contact.id} />
+                                      <input name="contactPage" type="hidden" value={contactPage.page} />
+                                      <input name="contactQuery" type="hidden" value={contactQuery ?? ""} />
                                       <button className="btn btn-compact" type="submit">Save</button>
                                     </form>
                                   ) : null}
@@ -408,6 +434,8 @@ export default async function AudiencesPage({ searchParams }: Props) {
                                       <form action={deleteContactAction} className="contact-delete-form">
                                         <input name="audienceId" type="hidden" value={selected.id} />
                                         <input name="contactId" type="hidden" value={contact.id} />
+                                        <input name="contactPage" type="hidden" value={contactPage.page} />
+                                        <input name="contactQuery" type="hidden" value={contactQuery ?? ""} />
                                         <label className="confirmation-control"><input name="confirm" required type="checkbox" value="yes" /> Remove {contact.email}</label>
                                         <button className="btn btn-danger btn-compact" type="submit">Remove contact</button>
                                       </form>
@@ -421,6 +449,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
                       </tbody>
                     </table>
                   </TableScroll>
+                  {contactPager("Contact pages (end)")}
                 </div>
               </>
             ) : (

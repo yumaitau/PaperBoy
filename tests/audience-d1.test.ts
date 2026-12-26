@@ -22,6 +22,7 @@ import {
   getAudience,
   importContacts,
   listAudiences,
+  listContactPage,
   listContacts,
   updateContact,
 } from "../src/lib/audiences";
@@ -550,6 +551,56 @@ test("audience and contact search filters in the database without rescoping audi
   const removed = await deleteUnsubscribedContacts({ actorUserId: adminId, audienceId: weekly.id, orgId });
   expect(removed.deleted).toBe(2);
   expect(await listContacts(principal)).toHaveLength(4);
+});
+
+test("the console reads contacts a page at a time", async () => {
+  const orgId = crypto.randomUUID();
+  const adminId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [{ orgId, role: "admin", userId: adminId }],
+    orgs: [orgId],
+  });
+  const audience = await createAudience({ actorUserId: adminId, orgId, payload: { name: "Large" } });
+  const rows = Array.from({ length: 250 }, (_, index) => {
+    const number = String(index).padStart(3, "0");
+    return `reader${number}@example.net,${index % 2 ? "Odd" : "Even"}`;
+  });
+  await importContacts({
+    actorUserId: adminId,
+    audienceId: audience.id,
+    csv: ["email,name", ...rows].join("\n"),
+    orgId,
+  });
+  const read = async (page: number, search?: string) => {
+    const { contacts: found, ...rest } = await listContactPage({
+      actorUserId: adminId,
+      audienceId: audience.id,
+      orgId,
+      page,
+      search,
+    });
+    return { first: found[0]?.email, length: found.length, ...rest };
+  };
+  expect(await read(1)).toEqual({
+    first: "reader000@example.net",
+    length: 100,
+    page: 1,
+    total: 250,
+    totalPages: 3,
+  });
+  const last = { first: "reader200@example.net", length: 50, page: 3, total: 250, totalPages: 3 };
+  expect(await read(3)).toEqual(last);
+  // Deleting the last contact of the last page must not leave an empty one.
+  for (const beyond of [4, 1_000, Number.MAX_SAFE_INTEGER]) expect(await read(beyond)).toEqual(last);
+  for (const invalid of [0, -1, 1.5, Number.NaN]) expect((await read(invalid)).page).toBe(1);
+  expect(await read(2, "odd")).toEqual({
+    first: "reader201@example.net",
+    length: 25,
+    page: 2,
+    total: 125,
+    totalPages: 2,
+  });
+  expect(await read(1, "nobody")).toMatchObject({ length: 0, page: 1, total: 0, totalPages: 1 });
 });
 
 test("createContact and updateContact commit in a single guarded D1 batch", async () => {

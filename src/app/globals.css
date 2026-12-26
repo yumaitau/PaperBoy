@@ -2614,7 +2614,7 @@ body:has(.broadcast-workspace) {
   margin: 0;
 }
 
-.message-log-pager {
+.pager {
   align-items: center;
   color: var(--ink-soft);
   display: flex;
@@ -2623,8 +2623,8 @@ body:has(.broadcast-workspace) {
   margin: 0;
 }
 
-.message-log-pager span:first-child,
-.message-log-pager span:last-child {
+.pager span:first-child,
+.pager span:last-child {
   opacity: 0.45;
 }
 
@@ -2633,7 +2633,7 @@ body:has(.broadcast-workspace) {
   margin-top: 0;
 }
 
-.message-log-pager-after {
+.pager-after {
   justify-content: flex-end;
   margin-top: 12px;
 }

@@ -68,8 +68,22 @@ function destination(audienceId: string | null, values: Record<string, string>) 
   return `/app/audiences?${query}`;
 }
 
-function errorRedirect(error: unknown, audienceId: string | null): never {
-  redirect(destination(audienceId, { error: message(error) }));
+function errorRedirect(
+  error: unknown,
+  audienceId: string | null,
+  place: Record<string, string> = {},
+): never {
+  redirect(destination(audienceId, { ...place, error: message(error) }));
+}
+
+/** The search and page a contact row was on, so that saving it does not lose them. */
+function contactPlace(formData: FormData): Record<string, string> {
+  const search = parseAudienceSearch(formData.get("contactQuery"));
+  const page = formString(formData, "contactPage");
+  return {
+    ...(search ? { contactQuery: search } : {}),
+    ...(/^[1-9]\d{0,6}$/.test(page) && page !== "1" ? { contactPage: page } : {}),
+  };
 }
 
 async function context() {
@@ -146,6 +160,7 @@ export async function createContactAction(formData: FormData) {
 export async function updateContactAction(formData: FormData) {
   const actor = await context();
   const audienceId = formString(formData, "audienceId");
+  const place = contactPlace(formData);
   try {
     await updateContact({
       ...actor,
@@ -153,20 +168,21 @@ export async function updateContactAction(formData: FormData) {
       contactId: formString(formData, "contactId"),
       payload: { email: formData.get("email"), name: formData.get("name") },
     });
-  } catch (error) { errorRedirect(error, audienceId); }
+  } catch (error) { errorRedirect(error, audienceId, place); }
   revalidatePath("/app/audiences");
   revalidatePath("/app/broadcasts");
-  redirect(destination(audienceId, { saved: "contact-updated" }));
+  redirect(destination(audienceId, { ...place, saved: "contact-updated" }));
 }
 
 export async function deleteContactAction(formData: FormData) {
   const actor = await context();
   const audienceId = formString(formData, "audienceId");
+  const place = contactPlace(formData);
   if (!can(actor.role, "audiences.delete")) {
-    errorRedirect(new AuthorizationError("audiences.delete"), audienceId);
+    errorRedirect(new AuthorizationError("audiences.delete"), audienceId, place);
   }
   if (formData.get("confirm") !== "yes") {
-    redirect(destination(audienceId, { error: "Confirm contact deletion." }));
+    redirect(destination(audienceId, { ...place, error: "Confirm contact deletion." }));
   }
   try {
     await deleteContact({
@@ -174,10 +190,10 @@ export async function deleteContactAction(formData: FormData) {
       audienceId,
       contactId: formString(formData, "contactId"),
     });
-  } catch (error) { errorRedirect(error, audienceId); }
+  } catch (error) { errorRedirect(error, audienceId, place); }
   revalidatePath("/app/audiences");
   revalidatePath("/app/broadcasts");
-  redirect(destination(audienceId, { saved: "contact-deleted" }));
+  redirect(destination(audienceId, { ...place, saved: "contact-deleted" }));
 }
 
 export async function deleteUnsubscribedContactsAction(formData: FormData) {
