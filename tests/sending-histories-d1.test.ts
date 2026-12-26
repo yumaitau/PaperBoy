@@ -293,6 +293,9 @@ const CONTACT_STEPS = [
   "delete list", "remove unsubscribed", "unsubscribe",
 ] as const;
 
+// The suppression list is consulted when an audience is read, when a recipient's
+// turn comes, and when a contact is added again. Any one of them is enough here,
+// so this fails only once all three are gone or the link stops writing the list.
 test("whatever happens to their contact, nobody who unsubscribed is sent a broadcast", async () => {
   const key = randomBytes(32);
   let kept = 0;
