@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { AuthorizationError, ORG_PERMISSIONS } from "@/lib/authorization";
-import { ApiKeyError } from "@/lib/api-keys";
+import { ApiKeyError, apiKeyIssue } from "@/lib/api-keys";
 import { protocolTimestamp } from "@/lib/time";
 import { PAPERBOY_MCP_SCHEMA_VERSION } from "@/mcp/contract";
 
@@ -242,9 +242,10 @@ function errorResult(error: unknown) {
         message =
           "Cancel broadcasts sent with this API key before deleting it.";
         break;
-      default:
-        message =
-          "Provide a key name of 1-80 characters, a live or test environment, and scopes within your role.";
+      default: {
+        const issue = apiKeyIssue(error.code);
+        message = issue ? `${issue.field}: ${issue.message}` : "Check the API key fields.";
+      }
     }
   } else {
     console.error("PaperBoy MCP API key operation failed.");

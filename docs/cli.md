@@ -34,6 +34,7 @@ paperboy email events 00000000-0000-4000-8000-000000000000
 
 paperboy template list
 paperboy template preview "$TEMPLATE_ID" --data '{"reader":{"name":"Ada"}}'
+paperboy template publish "$TEMPLATE_ID"
 
 paperboy audience list
 paperboy contact add "$AUDIENCE_ID" reader@example.net --name Ada

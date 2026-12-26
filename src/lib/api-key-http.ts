@@ -4,7 +4,7 @@ import {
   MAX_CONTROL_JSON_BYTES,
   readBoundedJsonOrResponse,
 } from "@/lib/request-json";
-import { ApiKeyError } from "@/lib/api-keys";
+import { ApiKeyError, apiKeyIssue } from "@/lib/api-keys";
 import {
   createApiKey,
   getApiKey,
@@ -111,12 +111,13 @@ function failure(error: unknown): Response {
       );
     }
 
+    const issue = apiKeyIssue(error.code);
     return json(
       {
         error: {
           code: "validation_error",
-          message:
-            "Provide a key name of 1-80 characters, a live or test environment, scopes within your role, and an optional expires_at in the future.",
+          fields: issue ? [issue] : [],
+          message: "Correct the invalid API key fields and try again.",
         },
       },
       422,

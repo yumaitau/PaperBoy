@@ -46,6 +46,34 @@ export class ApiKeyError extends Error {
   }
 }
 
+/** Which part of a request to make or change a key is wrong, and why. */
+export function apiKeyIssue(code: ApiKeyErrorCode): { field: string; message: string } | null {
+  switch (code) {
+    case "INVALID_NAME":
+      return { field: "name", message: "Enter a name of 1-80 characters without control characters." };
+    case "INVALID_ENVIRONMENT":
+      return {
+        field: "environment",
+        message: "Must be live or test, and the same as that of the key making this request.",
+      };
+    case "INVALID_SCOPES":
+      return {
+        field: "scopes",
+        message:
+          "List only permissions, such as messages.read, that both your role and the key making this request have.",
+      };
+    case "INVALID_EXPIRY":
+      return { field: "expires_at", message: "Must be a time in the future, such as 2030-01-31T00:00:00Z." };
+    case "INVALID_INPUT":
+      return {
+        field: "body",
+        message: "Send a JSON object with name, environment, scopes, and expires_at, and nothing else.",
+      };
+    default:
+      return null;
+  }
+}
+
 type BatchStatement = Parameters<typeof db.batch>[0][number];
 
 export type ApiKeyAuditEventInput = typeof apiKeyAuditEvents.$inferInsert;

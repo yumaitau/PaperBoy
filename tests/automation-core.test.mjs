@@ -198,3 +198,22 @@ test("automations require a trigger step with an event", () => {
     (error) => error instanceof CustomEventError,
   );
 });
+
+test("refused steps say what is missing", () => {
+  const refusal = (steps) => {
+    try {
+      parseCreateAutomationInput({ name: "Welcome", steps });
+    } catch (error) {
+      return error.issues.map(({ field, message }) => `${field}: ${message}`).join();
+    }
+    return null;
+  };
+  assert.match(refusal([]), /^steps: Provide a list of 1-150 steps/);
+  // The shape that somebody would guess, with the event where it is not looked for.
+  assert.match(
+    refusal([{ config: { event_name: "order.paid" }, type: "trigger" }]),
+    /^steps: Include a trigger step .*"event": "order\.paid"/,
+  );
+  assert.match(refusal([{ blob: "x".repeat(270_000), event: "signup", type: "trigger" }]), /256 KiB/);
+  assert.equal(refusal([{ event: "signup", type: "trigger" }]), null);
+});

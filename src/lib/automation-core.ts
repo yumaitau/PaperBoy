@@ -89,15 +89,17 @@ function triggerEventFromSteps(steps: unknown[]): string | null {
   return null;
 }
 
-function parseSteps(value: unknown): { steps: unknown[]; triggerEvent: string } | null {
+/** The steps, or what is wrong with them. */
+function parseSteps(value: unknown): { steps: unknown[]; triggerEvent: string } | string {
   if (!Array.isArray(value) || value.length < 1 || value.length > 150) {
-    return null;
+    return "Provide a list of 1-150 steps.";
   }
+  if (!withinGraphByteLimit(value)) return "The steps must not exceed 256 KiB together.";
 
   const triggerEvent = triggerEventFromSteps(value);
-  if (!triggerEvent) return null;
-
-  return { steps: value, triggerEvent };
+  return triggerEvent
+    ? { steps: value, triggerEvent }
+    : 'Include a trigger step that names an event of at most 120 characters, such as {"type": "trigger", "event": "order.paid"}.';
 }
 
 export function parseCreateAutomationInput(value: unknown): {
@@ -147,15 +149,8 @@ export function parseCreateAutomationInput(value: unknown): {
       ),
     );
   }
-  if (!parsed || !withinGraphByteLimit(parsed.steps)) {
-    issues.push(
-      invalid(
-        "steps",
-        "Provide 1-150 steps (max 256 KiB) including at least one trigger step with an event name.",
-      ),
-    );
-  }
-  if (issues.length > 0 || !name || !status || !parsed) {
+  if (typeof parsed === "string") issues.push(invalid("steps", parsed));
+  if (issues.length > 0 || !name || !status || typeof parsed === "string") {
     throw new AutomationError("VALIDATION_ERROR", issues.slice(0, 100));
   }
 
@@ -231,16 +226,11 @@ export function parseUpdateAutomationInput(value: unknown): {
 
   if (Object.hasOwn(value, "steps")) {
     const parsed = parseSteps(value.steps);
-    if (parsed && withinGraphByteLimit(parsed.steps)) {
+    if (typeof parsed === "string") {
+      issues.push(invalid("steps", parsed));
+    } else {
       result.steps = parsed.steps;
       result.triggerEvent = parsed.triggerEvent;
-    } else {
-      issues.push(
-        invalid(
-          "steps",
-          "Provide 1-150 steps (max 256 KiB) including at least one trigger step with an event name.",
-        ),
-      );
     }
   }
 

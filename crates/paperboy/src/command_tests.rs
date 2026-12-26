@@ -349,3 +349,19 @@ fn require_path_segment_rejects_dot_segments() {
         "expected invalid Content-Type rejection, got: {bad_ct_err:#}"
     );
 }
+
+#[test]
+fn every_command_says_what_it_does() {
+    fn undescribed(command: &clap::Command, path: &str, found: &mut Vec<String>) {
+        for sub in command.get_subcommands() {
+            let name = format!("{path} {}", sub.get_name());
+            if sub.get_about().is_none() {
+                found.push(name.clone());
+            }
+            undescribed(sub, &name, found);
+        }
+    }
+    let mut found = Vec::new();
+    undescribed(&<Cli as clap::CommandFactory>::command(), "paperboy", &mut found);
+    assert!(found.is_empty(), "no description: {found:?}");
+}

@@ -89,9 +89,13 @@ enum Command {
 
 #[derive(Subcommand)]
 enum EmailCommand {
+    /// Queue one email.
     Send(EmailSendArgs),
+    /// Read one email and its status.
     Get { id: String },
+    /// List what happened to one email, in order.
     Events { id: String },
+    /// Queue up to 100 emails from a file with a JSON array.
     Batch { file: PathBuf },
 }
 
@@ -119,15 +123,23 @@ struct EmailSendArgs {
 
 #[derive(Subcommand)]
 enum TemplateCommand {
+    /// List templates.
     List,
+    /// Read one template.
     Get { id: String },
+    /// Create a template as a draft.
     Create(TemplateWriteArgs),
+    /// Change a template. A published one changes at once.
     Update {
         id: String,
         #[command(flatten)]
         args: TemplateWriteArgs,
     },
+    /// Publish a template, which a broadcast needs before it can use it.
+    Publish { id: String },
+    /// Delete a template.
     Delete { id: String },
+    /// Render a template with data, without sending it.
     Preview {
         id: String,
         #[arg(long, default_value = "{}")]
@@ -153,26 +165,35 @@ struct TemplateWriteArgs {
 
 #[derive(Subcommand)]
 enum AudienceCommand {
+    /// List audiences.
     List,
+    /// Read one audience.
     Get { id: String },
+    /// Create an audience.
     Create { name: String },
+    /// Rename an audience.
     Update { id: String, name: String },
+    /// Delete an audience and its contacts.
     Delete { id: String },
 }
 
 #[derive(Subcommand)]
 enum ContactCommand {
+    /// List an audience's contacts.
     List { audience_id: String },
+    /// Read one contact.
     Get {
         audience_id: String,
         contact_id: String,
     },
+    /// Add a contact to an audience.
     Add {
         audience_id: String,
         email: String,
         #[arg(long)]
         name: Option<String>,
     },
+    /// Change a contact.
     Update {
         audience_id: String,
         contact_id: String,
@@ -181,10 +202,12 @@ enum ContactCommand {
         #[arg(long)]
         name: Option<String>,
     },
+    /// Delete a contact.
     Delete {
         audience_id: String,
         contact_id: String,
     },
+    /// Add contacts from a CSV file with an email column, and a name column if you like.
     Import {
         audience_id: String,
         file: PathBuf,
@@ -193,16 +216,23 @@ enum ContactCommand {
 
 #[derive(Subcommand)]
 enum BroadcastCommand {
+    /// List broadcasts.
     List,
+    /// Read one broadcast and its progress.
     Get { id: String },
+    /// Send a published template to an audience, now or at --scheduled-for.
     Create(BroadcastCreateArgs),
+    /// Change a broadcast that has not reached anybody.
     Update {
         id: String,
         #[command(flatten)]
         args: BroadcastUpdateArgs,
     },
+    /// Pause a broadcast that is going out.
     Pause { id: String },
+    /// Go on with a paused broadcast.
     Resume { id: String },
+    /// Stop a broadcast for good.
     Cancel { id: String },
 }
 
@@ -242,6 +272,7 @@ struct BroadcastUpdateArgs {
 
 #[derive(Subcommand)]
 enum SuppressionCommand {
+    /// List addresses that nothing is sent to.
     List {
         /// ID of the last suppression already listed, to continue from there.
         #[arg(long)]
@@ -253,11 +284,14 @@ enum SuppressionCommand {
         #[arg(long)]
         reason: Option<String>,
     },
+    /// Read one entry.
     Get { id: String },
+    /// Add an address. The reason is manual, unsubscribed, bounced, or complained.
     Create {
         email: String,
         reason: String,
     },
+    /// Change the address or reason of an entry.
     Update {
         id: String,
         #[arg(long)]
@@ -265,26 +299,35 @@ enum SuppressionCommand {
         #[arg(long)]
         reason: Option<String>,
     },
+    /// Take an address off the list, so that it can be mailed again.
     Delete { id: String },
+    /// Add addresses from a CSV file with email and reason columns.
     Import { file: PathBuf },
 }
 
 #[derive(Subcommand)]
 enum WebhookCommand {
+    /// List webhooks.
     Get,
+    /// Create the default webhook, or change its address. Its secret is shown only the first time.
     Configure { url: String },
 }
 
 #[derive(Subcommand)]
 enum ProviderCommand {
+    /// Read which provider sends, and whether it is ready.
     Get,
+    /// Change provider settings with a JSON object.
     Update { body: String },
+    /// Test the connection to a provider.
     Test { provider: String },
 }
 
 #[derive(Subcommand)]
 enum RateLimitCommand {
+    /// Read the limits.
     Get,
+    /// Set how many emails a minute may be queued, or "null" for the default.
     Update {
         #[arg(long)]
         live: Option<String>,
@@ -295,7 +338,9 @@ enum RateLimitCommand {
 
 #[derive(Subcommand)]
 enum OpenTrackingCommand {
+    /// Read whether opens are tracked.
     Get,
+    /// Turn open tracking on or off.
     Update {
         #[arg(action = clap::ArgAction::Set)]
         enabled: bool,
@@ -411,6 +456,13 @@ fn template(client: &PaperBoyClient, command: TemplateCommand) -> Result<Value> 
             Method::PATCH,
             &format!("/api/v1/templates/{}", require_path_segment(&id, "template ID")?),
             &template_body(args)?,
+        ),
+        TemplateCommand::Publish { id } => client.exchange(
+            Method::POST,
+            &format!("/api/v1/templates/{}/publish", require_path_segment(&id, "template ID")?),
+            None,
+            None,
+            "application/json",
         ),
         TemplateCommand::Delete { id } => client.exchange(
             Method::DELETE,

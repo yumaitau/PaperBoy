@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm";
 import type { LocalDatabase } from "../src/db/local";
 import { broadcasts, emailSuppressions, messages } from "../src/db/schema";
 import type { ApiKeyPrincipal } from "../src/lib/api-key-auth";
+import { apiKeyApiServices, handleCreateApiKeyRequest } from "../src/lib/api-key-http";
 import { authenticateApiKey, createApiKey } from "../src/lib/api-keys";
 import { broadcastApiServices } from "../src/lib/broadcast-api-services";
 import { installD1TestDatabase } from "./d1-test-helpers";
@@ -78,4 +79,29 @@ test("a test key cannot have a live recipient suppressed with a bounce", async (
   expect(await suppressed()).toEqual([]);
   await paperBoyMcpFeedbackServices.ingest(keys.live, report);
   expect(await suppressed()).toEqual(["hard-bounce@example.net"]);
+});
+
+test("a refused key request says which field is wrong", async () => {
+  const create = async (body: unknown, key = keys.live) => {
+    const response = await handleCreateApiKeyRequest(
+      new Request("https://paperboy.test/api/v1/api-keys", {
+        body: JSON.stringify(body),
+        headers: { "content-type": "application/json" },
+        method: "POST",
+      }),
+      { authenticate: async () => key, services: apiKeyApiServices },
+    );
+    const { error } = (await response.json()) as { error?: { fields: { field: string; message: string }[] } };
+    return error?.fields.map(({ field }) => field) ?? response.status;
+  };
+  expect(await create({ environment: "live", name: "CI", scopes: ["messages.read"] })).toBe(201);
+  expect(await create({ environment: "live", name: "" })).toEqual(["name"]);
+  // One kind of key cannot make the other, which used to look like a typing mistake.
+  expect(await create({ environment: "test", name: "CI" })).toEqual(["environment"]);
+  expect(await create({ environment: "live", name: "CI" }, keys.test)).toEqual(["environment"]);
+  expect(await create({ environment: "live", name: "CI", scopes: ["emails.send"] })).toEqual(["scopes"]);
+  const narrow = { ...keys.live, scopes: ["apiKeys.create", "messages.read"] as never };
+  expect(await create({ environment: "live", name: "CI", scopes: ["messages.send"] }, narrow)).toEqual(["scopes"]);
+  expect(await create({ environment: "live", expires_at: "2020-01-01T00:00:00Z", name: "CI" })).toEqual(["expires_at"]);
+  expect(await create({ colour: "red", environment: "live", name: "CI" })).toEqual(["body"]);
 });
