@@ -452,7 +452,7 @@ class ContactImportInput implements ModelInterface, ArrayAccess, \JsonSerializab
     /**
      * Sets on_conflict
      *
-     * @param string|null $on_conflict on_conflict
+     * @param string|null $on_conflict What to do with contacts you already have: leave them as they are, or update them. An opt-out in the file always counts.
      *
      * @return self
      */

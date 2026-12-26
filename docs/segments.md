@@ -49,6 +49,9 @@ contacts, and contact imports.
   the outcome is stored on the import record. The `unsubscribed` column takes
   `true`, `false`, or blank (also `t`, `yes`, `y`, `1` and their opposites). Any
   other value refuses the file, so an opt-out is never read as a subscription.
+  Contacts you already have are left as they are unless `on_conflict` is
+  `upsert`, except that an opt-out in the file always counts. No import can
+  subscribe somebody again.
 
 ## MCP
 

@@ -6590,6 +6590,9 @@ components:
           type: [string, 'null']
         on_conflict:
           type: string
+          description: >-
+            What to do with contacts you already have: leave them as they are, or
+            update them. An opt-out in the file always counts.
           enum: [skip, upsert]
           default: skip
         segments:

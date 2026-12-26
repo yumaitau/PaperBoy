@@ -2347,6 +2347,7 @@ export async function createContactImport(input: {
     const hasFirstName = Object.hasOwn(columnMap, "first_name");
     const hasLastName = Object.hasOwn(columnMap, "last_name");
     const touched: string[] = [];
+    const optOuts: string[] = [];
     for (const row of rows) {
       const emailKey = row.email.toLowerCase();
       const existing = existingByEmail.get(emailKey);
@@ -2365,7 +2366,14 @@ export async function createContactImport(input: {
         touched.push(id);
         created += 1;
       } else if (definition.onConflict === "skip") {
-        skipped += 1;
+        // That leaves a contact as it is, but an opt-out counts whatever else is
+        // asked: ignoring one would go on mailing somebody who said no.
+        if (isUnsubscribed && !existing.unsubscribedAt) {
+          optOuts.push(existing.id);
+          updated += 1;
+        } else {
+          skipped += 1;
+        }
       } else {
         updates.push({
           f: hasFirstName ? row.firstName : null,
@@ -2390,6 +2398,22 @@ export async function createContactImport(input: {
           and ${contacts.orgId} = ${input.orgId}
           and ${actorCanManage}
       `),
+    );
+
+    const optOutStatements: BatchStatement[] = jsonChunks(optOuts).map((chunk) =>
+      db
+        .update(contacts)
+        .set({
+          unsubscribedAt: sql`coalesce(${contacts.unsubscribedAt}, ${now.getTime()})`,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            inArray(contacts.id, sql`(select value from json_each(${chunk}))`),
+            eq(contacts.orgId, input.orgId),
+            actorCanManage,
+          ),
+        ),
     );
 
     // Re-check actor permission atomically with contacts, links, and import counts.
@@ -2427,6 +2451,7 @@ export async function createContactImport(input: {
         `),
       ),
       ...updateStatements,
+      ...optOutStatements,
       ...attachStatements(
         input.orgId,
         touched,

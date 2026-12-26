@@ -1310,7 +1310,7 @@ export interface ContactImportInput {
      */
     file_name?: string | null;
     /**
-     * 
+     * What to do with contacts you already have: leave them as they are, or update them. An opt-out in the file always counts.
      * @type {ContactImportInputOnConflictEnum}
      * @memberof ContactImportInput
      */

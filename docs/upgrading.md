@@ -56,7 +56,8 @@ Beyond that:
   figures to move.
 - **Contact imports.** A file without a name column keeps the names you have. An
   `unsubscribed` value that is not clearly yes or no refuses the file; it used to
-  mean subscribed.
+  mean subscribed. An opt-out also counts for a contact you already have, which
+  an import otherwise skips.
 - **Deleting a contact by its address** returns the contact's ID, not the address.
 - **Failures.** When a provider refuses your account rather than the email, such
   as after a password change, the email is retried instead of failing at once.

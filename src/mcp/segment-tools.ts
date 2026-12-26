@@ -544,7 +544,10 @@ const importInput = z
       .optional(),
     csv: z.string().min(1).max(1024 * 1024),
     fileName: z.string().min(1).max(254).nullable().optional(),
-    onConflict: z.enum(["skip", "upsert"]).default("skip"),
+    onConflict: z
+      .enum(["skip", "upsert"])
+      .default("skip")
+      .describe("Leave existing contacts as they are, or update them. An opt-out in the file always counts."),
     segments: z.array(segmentRef).max(100).optional(),
     topics: z.array(topicRef).max(100).optional(),
   })
