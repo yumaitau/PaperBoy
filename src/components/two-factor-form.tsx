@@ -2,6 +2,7 @@
 
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
+import { authErrorMessage } from "@/lib/auth-errors";
 import { safeAuthCallbackPath } from "@/lib/organization-invite-access";
 
 type VerificationMethod = "backup" | "totp";
@@ -49,11 +50,14 @@ export function TwoFactorForm({
 
       if (result.error) {
         setError(
-          result.error.code === "ACCOUNT_TEMPORARILY_LOCKED"
-            ? "Too many failed attempts. This account is temporarily locked for 15 minutes."
-            : method === "totp"
-              ? "That authenticator code is invalid or expired."
-              : "That backup code is invalid or has already been used.",
+          authErrorMessage(
+            result.error,
+            result.error.code === "ACCOUNT_TEMPORARILY_LOCKED"
+              ? "Too many failed attempts. This account is temporarily locked for 15 minutes."
+              : method === "totp"
+                ? "That authenticator code is invalid or expired."
+                : "That backup code is invalid or has already been used.",
+          ),
         );
         pendingRef.current = false;
         setIsPending(false);

@@ -1,0 +1,10 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { authErrorMessage } from "../src/lib/auth-errors.ts";
+
+test("a throttled attempt is not reported as wrong credentials", () => {
+  const message = "Email or password is incorrect.";
+  assert.match(authErrorMessage({ status: 429 }, message), /Too many attempts/);
+  assert.equal(authErrorMessage({ status: 401 }, message), message);
+  assert.equal(authErrorMessage({}, message), message);
+});

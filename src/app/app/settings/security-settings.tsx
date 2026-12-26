@@ -4,6 +4,7 @@ import { getAuthenticatorName } from "@better-auth/passkey";
 import QRCode from "react-qr-code";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
+import { authErrorMessage } from "@/lib/auth-errors";
 import { formatDateTime } from "@/lib/time";
 
 type PasskeyRecord = {
@@ -98,7 +99,10 @@ export function SecuritySettings({
       if (!mountedRef.current) return;
       if (result.error) {
         setError(
-          "Password could not be changed. Check your current password and ensure the new password meets requirements.",
+          authErrorMessage(
+            result.error,
+            "Password could not be changed. Check your current password and ensure the new password meets requirements.",
+          ),
         );
         return;
       }
@@ -127,7 +131,12 @@ export function SecuritySettings({
       });
       if (!mountedRef.current) return;
       if (result.error || result.data?.method !== "totp") {
-        setError("Two-factor setup could not start. Check your password.");
+        setError(
+          authErrorMessage(
+            result.error ?? {},
+            "Two-factor setup could not start. Check your password.",
+          ),
+        );
         return;
       }
       formElement.reset();
@@ -160,7 +169,12 @@ export function SecuritySettings({
       });
       if (!mountedRef.current) return;
       if (result.error) {
-        setError("That authenticator code is invalid or expired.");
+        setError(
+          authErrorMessage(
+            result.error,
+            "That authenticator code is invalid or expired.",
+          ),
+        );
         return;
       }
       formElement.reset();
@@ -187,7 +201,12 @@ export function SecuritySettings({
       });
       if (!mountedRef.current) return;
       if (result.error) {
-        setError("Two-factor authentication could not be disabled. Check your password.");
+        setError(
+          authErrorMessage(
+            result.error,
+            "Two-factor authentication could not be disabled. Check your password.",
+          ),
+        );
         return;
       }
       formElement.reset();
@@ -215,7 +234,12 @@ export function SecuritySettings({
       });
       if (!mountedRef.current) return;
       if (result.error) {
-        setError("Recovery codes could not be regenerated. Check your password.");
+        setError(
+          authErrorMessage(
+            result.error,
+            "Recovery codes could not be regenerated. Check your password.",
+          ),
+        );
         return;
       }
       formElement.reset();
@@ -244,7 +268,10 @@ export function SecuritySettings({
       if (!mountedRef.current) return;
       if (result.error) {
         setError(
-          "Passkey registration was cancelled or could not be verified.",
+          authErrorMessage(
+            result.error,
+            "Passkey registration was cancelled or could not be verified.",
+          ),
         );
         return;
       }
@@ -270,7 +297,12 @@ export function SecuritySettings({
       const result = await authClient.passkey.deletePasskey({ id: passkey.id });
       if (!mountedRef.current) return;
       if (result.error) {
-        setError("The passkey could not be deleted.");
+        setError(
+          authErrorMessage(
+            result.error,
+            "The passkey could not be deleted.",
+          ),
+        );
         return;
       }
       setPasskeys((current) => current.filter((item) => item.id !== passkey.id));

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
+import { authErrorMessage } from "@/lib/auth-errors";
 import { safeAuthCallbackPath } from "@/lib/organization-invite-access";
 import { browserTimeZone } from "@/lib/time";
 
@@ -124,9 +125,12 @@ export function AuthForm({
 
       if (result.error) {
         setError(
-          mode === "sign-in"
-            ? "Email or password is incorrect."
-            : "We could not create that account. Try signing in or use a different email.",
+          authErrorMessage(
+            result.error,
+            mode === "sign-in"
+              ? "Email or password is incorrect."
+              : "We could not create that account. Try signing in or use a different email.",
+          ),
         );
         pendingRef.current = false;
         setIsPending(false);
@@ -170,7 +174,12 @@ export function AuthForm({
       const result = await authClient.signIn.passkey();
       if (!mountedRef.current) return;
       if (result.error) {
-        setError("Passkey sign-in was cancelled or could not be verified.");
+        setError(
+          authErrorMessage(
+            result.error,
+            "Passkey sign-in was cancelled or could not be verified.",
+          ),
+        );
         pendingRef.current = false;
         setIsPending(false);
         return;
