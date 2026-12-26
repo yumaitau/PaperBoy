@@ -1,4 +1,17 @@
-import { and, asc, count, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  notExists,
+  or,
+  sql,
+} from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import { db } from "@/db";
 import { audiences, contacts, emailSuppressions, orgMembers } from "@/db/schema";
 import {
@@ -797,11 +810,17 @@ export async function importContacts(input: {
   };
 }
 
+/**
+ * The contacts of one audience that may be mailed: not unsubscribed here, not
+ * unsubscribed on the organisation-level contact for the same address, and not
+ * suppressed.
+ */
 export async function getActiveAudienceContacts(input: {
   audienceId: string;
   orgId: string;
 }): Promise<AudienceRecipient[]> {
   requireId(input.audienceId, "AUDIENCE_NOT_FOUND");
+  const orgContacts = alias(contacts, "org_contacts");
   const [[audience], rows] = await db.batch([
     audienceExistsQuery(input),
     db
@@ -819,6 +838,19 @@ export async function getActiveAudienceContacts(input: {
           eq(contacts.audienceId, input.audienceId),
           isNull(contacts.unsubscribedAt),
           isNull(emailSuppressions.id),
+          notExists(
+            db
+              .select({ id: orgContacts.id })
+              .from(orgContacts)
+              .where(
+                and(
+                  eq(orgContacts.orgId, input.orgId),
+                  eq(orgContacts.email, contacts.email),
+                  isNull(orgContacts.audienceId),
+                  isNotNull(orgContacts.unsubscribedAt),
+                ),
+              ),
+          ),
         ),
       )
       .orderBy(asc(contacts.createdAt), asc(contacts.id)),

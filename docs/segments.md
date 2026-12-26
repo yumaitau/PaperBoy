@@ -16,7 +16,9 @@ contacts, and contact imports.
 - Top-level contacts are org-scoped rows with no audience. They carry
   `email`, `first_name`, `last_name`, `properties`, and an `unsubscribed`
   flag, plus segment and topic membership. Look them up by UUID or email;
-  email lookup prefers the org-level row.
+  email lookup prefers the org-level row. Setting `unsubscribed` stops
+  broadcasts to that address from every audience; it does not block
+  transactional mail, which only the suppression list does.
 - Contact imports record every CSV run with `queued`, `in_progress`,
   `completed`, or `failed` status plus created, updated, and skipped counts.
 

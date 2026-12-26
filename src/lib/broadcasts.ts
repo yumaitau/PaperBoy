@@ -1,4 +1,18 @@
-import { and, asc, count, desc, eq, exists, inArray, isNotNull, lte, or, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  exists,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { db } from "@/db";
 import {
   apiKeys,
@@ -406,6 +420,7 @@ function senderMaySend(
 }
 
 const recipientSelection = {
+  contactId: broadcastRecipients.contactId,
   data: broadcastRecipients.data,
   email: broadcastRecipients.email,
   id: broadcastRecipients.id,
@@ -535,7 +550,7 @@ async function claimRecipient(input: {
       recipient.messageId = existing?.id ?? null;
     }
 
-    const [claimed, suppressions] = await db.batch([
+    const [claimed, suppressions, optedOutContacts] = await db.batch([
       db
         .update(broadcastRecipients)
         .set({ messageId: recipient.messageId, status: "processing", updatedAt: input.now })
@@ -557,6 +572,22 @@ async function claimRecipient(input: {
           ),
         )
         .limit(1),
+      // The recipient list is a snapshot, so a contact may have opted out since:
+      // either the listed contact or the organisation-level one for the address.
+      db
+        .select({ id: contacts.id })
+        .from(contacts)
+        .where(
+          and(
+            eq(contacts.orgId, broadcast.orgId),
+            isNotNull(contacts.unsubscribedAt),
+            or(
+              recipient.contactId ? eq(contacts.id, recipient.contactId) : undefined,
+              and(isNull(contacts.audienceId), eq(contacts.email, recipient.email)),
+            ),
+          ),
+        )
+        .limit(1),
     ]);
 
     if (claimed.length === 1) {
@@ -564,7 +595,7 @@ async function claimRecipient(input: {
         broadcast,
         claimedAt: input.now,
         recipient,
-        suppressed: suppressions.length > 0,
+        suppressed: suppressions.length > 0 || optedOutContacts.length > 0,
       };
     }
   }
