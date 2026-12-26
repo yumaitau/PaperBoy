@@ -118,6 +118,84 @@ test("a fake MTA receives the same semantic message as Cloudflare", async () => 
   );
 });
 
+test("a fault while recording an accepted message never sends it again", async () => {
+  for (const attemptCount of [1, 5]) {
+    const { calls, store } = fakeStore(message({ attemptCount }));
+    const waits = [];
+    let recorded = 0;
+    let sends = 0;
+    store.markSent = async (input) => {
+      calls.push(["markSent", input]);
+      recorded += 1;
+      if (recorded < 3) throw new Error("D1_ERROR: Network connection lost.");
+      return true;
+    };
+    const result = await processNextMessage({
+      adapter: {
+        name: "accepting",
+        async send() {
+          sends += 1;
+          return { providerMessageId: "accepted-1" };
+        },
+      },
+      deliveryModes: ["live"],
+      sleep: async (delayMs) => {
+        waits.push(delayMs);
+      },
+      store,
+      workerId: "worker-1",
+    });
+    assert.deepEqual(result, { messageId: message().id, state: "sent" });
+    assert.equal(sends, 1);
+    assert.deepEqual(
+      calls.map(([operation]) => operation),
+      ["claim", "loadAttachments", "markSent", "markSent", "markSent"],
+    );
+    // Every try records the same moment and receipt.
+    const [first, second, third] = calls.slice(2).map(([, input]) => input);
+    assert.deepEqual(second, first);
+    assert.deepEqual(third, first);
+    assert.equal(waits.length, 2);
+    assert.ok(waits[0] < waits[1]);
+  }
+});
+
+test("an accepted message that cannot be recorded is reported, not marked failed", async () => {
+  const { calls, store } = fakeStore(message());
+  store.markSent = async () => {
+    throw new Error("D1_ERROR: Network connection lost.");
+  };
+  const waits = [];
+  const logged = [];
+  const consoleError = console.error;
+  console.error = (line) => logged.push(line);
+  try {
+    await assert.rejects(
+      processNextMessage({
+        adapter: { name: "accepting", send: async () => ({ providerMessageId: "accepted-1" }) },
+        deliveryModes: ["live"],
+        sleep: async (delayMs) => {
+          waits.push(delayMs);
+        },
+        store,
+        workerId: "worker-1",
+      }),
+      /Network connection lost/,
+    );
+  } finally {
+    console.error = consoleError;
+  }
+  assert.deepEqual(
+    calls.map(([operation]) => operation),
+    ["claim", "loadAttachments"],
+  );
+  // Well inside the lease, so no other worker can pick the message up meanwhile.
+  assert.ok(waits.reduce((sum, wait) => sum + wait, 0) < DELIVERY_LEASE_MS / 4);
+  assert.equal(logged.length, 1);
+  assert.match(logged[0], /accepted by the provider/);
+  assert.ok(logged[0].includes(message().id));
+});
+
 test("SMTP and Cloudflare preserve the same signed tracking pixel", async () => {
   const pixelUrl =
     "https://paperboy.example/o/11111111-1111-4111-8111-111111111111/signed.gif";

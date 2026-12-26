@@ -268,11 +268,41 @@ export function routeOutboundProviders(
 
 export const routeOutboundAdapters = routeOutboundProviders;
 
+const RECORD_SENT_DELAYS_MS = [200, 1_000, 3_000, 8_000];
+
+/**
+ * Record a message the provider has accepted. A database fault here must not
+ * reach the delivery failure path, which would send the message again. Repeating
+ * the write is safe: it applies only while this worker still holds the lease.
+ */
+async function recordSent(
+  store: WorkerStore,
+  receipt: Parameters<WorkerStore["markSent"]>[0],
+  sleep: (delayMs: number) => Promise<void>,
+): Promise<boolean> {
+  for (const delayMs of RECORD_SENT_DELAYS_MS) {
+    try {
+      return await store.markSent(receipt);
+    } catch {
+      await sleep(delayMs * (0.75 + Math.random() / 2));
+    }
+  }
+  try {
+    return await store.markSent(receipt);
+  } catch (error) {
+    console.error(
+      `PaperBoy could not record message ${receipt.messageId} as accepted by the provider. It may be sent again when its lease ends.`,
+    );
+    throw error;
+  }
+}
+
 export async function processNextMessage(input: {
   adapter: OutboundAdapter;
   deliveryModes: MessageDeliveryMode[];
   messageId?: string;
   now?: () => Date;
+  sleep?: (delayMs: number) => Promise<void>;
   store: WorkerStore;
   workerId: string;
 }): Promise<WorkerResult> {
@@ -293,24 +323,14 @@ export async function processNextMessage(input: {
     return { state: "idle" };
   }
 
+  let delivery: Awaited<ReturnType<OutboundAdapter["send"]>>;
   try {
     const attachments = await input.store.loadAttachments(claim.id);
-    const delivery = await input.adapter.send({
+    delivery = await input.adapter.send({
       ...claim,
       attachments,
       text: deliveredText(claim),
     });
-    const updated = await input.store.markSent({
-      attemptCount: claim.attemptCount,
-      messageId: claim.id,
-      now: now(),
-      providerMessageId: safeProviderMessageId(delivery?.providerMessageId),
-      workerId: input.workerId,
-    });
-    return {
-      messageId: claim.id,
-      state: updated ? "sent" : "lease-lost",
-    };
   } catch (error) {
     const failure = deliveryFailure(error);
     const failedAt = now();
@@ -355,4 +375,19 @@ export async function processNextMessage(input: {
       state: updated ? "failed" : "lease-lost",
     };
   }
+  const updated = await recordSent(
+    input.store,
+    {
+      attemptCount: claim.attemptCount,
+      messageId: claim.id,
+      now: now(),
+      providerMessageId: safeProviderMessageId(delivery?.providerMessageId),
+      workerId: input.workerId,
+    },
+    input.sleep ?? ((delayMs) => new Promise((resolve) => setTimeout(resolve, delayMs))),
+  );
+  return {
+    messageId: claim.id,
+    state: updated ? "sent" : "lease-lost",
+  };
 }
