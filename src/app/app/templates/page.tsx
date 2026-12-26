@@ -6,6 +6,7 @@ import {
 } from "./actions";
 import Link from "next/link";
 import { TemplateHtmlEditor } from "@/components/templates/template-html-editor";
+import { KeepFormInput } from "@/components/ui/keep-form-input";
 import { can } from "@/lib/authorization";
 import {
   firstSearchParam,
@@ -86,6 +87,7 @@ export default async function TemplatesPage({
         <h2>Create template</h2>
         {canCreate ? (
           <form action={createTemplateAction} className="template-form">
+            <KeepFormInput id="template" />
             <div className="template-form-heading">
               <div className="field">
                 <label htmlFor="template-name">Name</label>
@@ -196,6 +198,7 @@ export default async function TemplatesPage({
 
               {canUpdate ? (
                 <form action={updateTemplateAction} className="template-form">
+                  <KeepFormInput id={`template-${template.id}`} />
                   <input name="templateId" type="hidden" value={template.id} />
                   <div className="template-form-heading">
                     <div className="field">

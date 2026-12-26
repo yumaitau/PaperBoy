@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useMemo, useRef, useState } from "react";
+import { useRestoredInput } from "@/components/ui/keep-form-input";
 import { templateBrowserPreviewDocument } from "@/lib/template-browser-preview";
 import type { VisualEmailContent } from "./visual-email-editor";
 
@@ -43,6 +44,11 @@ export function TemplateHtmlEditor({
     [html],
   );
 
+  const field = useRestoredInput((value) => {
+    setHtml(value);
+    if (value) setMode("html");
+  });
+
   function switchMode(next: EditorMode) {
     if (next === mode) return;
     if (next === "visual") {
@@ -81,7 +87,7 @@ export function TemplateHtmlEditor({
             </button>
           </div>
         </div>
-        <input name="html" type="hidden" value={html} />
+        <input data-keep-input name="html" ref={field} type="hidden" value={html} />
         {mode === "visual" ? (
           <>
             <VisualEmailEditor

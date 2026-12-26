@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { sendTestEmailAction } from "./actions";
 import { TemplateHtmlEditor } from "@/components/templates/template-html-editor";
+import { KeepFormInput } from "@/components/ui/keep-form-input";
 import { can } from "@/lib/authorization";
 import { firstSearchParam, safeConsoleErrorMessage } from "@/lib/console-flash";
 import { listDomains } from "@/lib/domains";
@@ -136,6 +137,7 @@ export default async function Send({ searchParams }: SendPageProps) {
         </div>
       ) : (
         <form action={sendTestEmailAction} className="card send-compose-form">
+          <KeepFormInput id="send" />
           <div className="send-envelope-grid">
             <div className="field">
               <label htmlFor="send-domain">From domain</label>

@@ -23,7 +23,7 @@ function templateErrorMessage(error: unknown): string {
     }
 
     if (error.code === "TEMPLATE_EXISTS") {
-      return "A template with that name already exists in this organization.";
+      return "A template with that name already exists in this organisation.";
     }
 
     if (error.code === "VALIDATION_ERROR") {

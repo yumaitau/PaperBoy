@@ -50,7 +50,7 @@ export async function GET(
     });
   } catch (error) {
     if (error instanceof AuthorizationError) {
-      return failure("Only organization owners can download MIME.", 403);
+      return failure("Only organisation owners can download MIME.", 403);
     }
     if (error instanceof MessageStatusError) {
       return failure(

@@ -1,4 +1,5 @@
 import { TableScroll } from "@/components/ui/table-scroll";
+import { KeepFormInput } from "@/components/ui/keep-form-input";
 import {
   acceptInvitationAction,
   inviteMemberAction,
@@ -700,6 +701,7 @@ export default async function OrganizationPage({
                   </p>
                 ) : null}
                 <form action={inviteMemberAction} className="invite-form">
+                  <KeepFormInput id="invite" />
                   <div className="field">
                     <label htmlFor="invite-email">Email</label>
                     <input

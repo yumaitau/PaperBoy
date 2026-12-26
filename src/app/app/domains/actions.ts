@@ -31,7 +31,7 @@ function domainErrorMessage(error: unknown): string {
     }
 
     if (error.code === "DOMAIN_EXISTS") {
-      return "That domain is already in this organization.";
+      return "That domain is already in this organisation.";
     }
 
     if (error.code === "DNS_CONFIGURATION_INVALID") {

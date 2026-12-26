@@ -23,7 +23,7 @@ function suppressionErrorMessage(error: unknown): string {
   if (error instanceof SuppressionError) {
     switch (error.code) {
       case "SUPPRESSION_EXISTS":
-        return "That email address is already suppressed in this organization.";
+        return "That email address is already suppressed in this organisation.";
       case "CSV_TOO_LARGE":
         return "CSV files must not exceed 1 MiB.";
       case "CSV_TOO_MANY_ROWS":

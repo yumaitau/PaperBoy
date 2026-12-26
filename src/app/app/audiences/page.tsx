@@ -1,4 +1,5 @@
 import { TableScroll } from "@/components/ui/table-scroll";
+import { KeepFormInput } from "@/components/ui/keep-form-input";
 import Link from "next/link";
 import {
   createAudienceAction,
@@ -168,6 +169,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
         <h2>Create audience</h2>
         {canManage ? (
           <form action={createAudienceAction} className="audience-create-form">
+            <KeepFormInput id="audience" />
             <div className="field">
               <label htmlFor="audience-name">Name</label>
               <input id="audience-name" maxLength={120} name="name" placeholder="Weekly readers" required type="text" />
@@ -266,6 +268,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
                   <div className="card">
                     <h2>Add contact</h2>
                     <form action={createContactAction} className="contact-create-form">
+                      <KeepFormInput id="contact" />
                       <input name="audienceId" type="hidden" value={selected.id} />
                       <div className="field">
                         <label htmlFor="contact-email">Email</label>
@@ -439,6 +442,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
           </p>
           {canManageSegments ? (
             <form action={createSegmentAction} className="audience-create-form">
+              <KeepFormInput id="segment" />
               <div className="field">
                 <label htmlFor="segment-name">Name</label>
                 <input id="segment-name" maxLength={120} name="name" placeholder="VIP readers" required type="text" />

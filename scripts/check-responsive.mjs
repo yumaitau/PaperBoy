@@ -52,6 +52,34 @@ try {
   assert.ok(plainInputs.length > 0, "Populated audience must include plain text inputs");
   assert.ok(plainInputs.every((width) => parseFloat(width) > 0), "Text inputs need visible borders");
 
+  // A refused form must come back with what was typed, and an accepted one empty.
+  await page.goto(`${baseURL}/app/templates`);
+  const form = page.locator("form.template-form").first();
+  const submitTemplate = async (name) => {
+    await form.locator("[name=name]").fill(name);
+    await form.locator("[name=subject]").fill("Hello");
+    await form.getByRole("button", { name: "HTML", exact: true }).click();
+    await form.locator("#template-html").fill("<p>Hello</p>");
+    await form.locator("[name=text]").fill("Hello there");
+    await form.locator("button[type=submit]").click();
+  };
+  await submitTemplate("Welcome");
+  await page.waitForURL(/saved=/);
+  await submitTemplate("Welcome");
+  await page.waitForURL(/error=/);
+  await page.waitForFunction(() => document.querySelector("#template-html")?.value);
+  for (const [field, value] of Object.entries({
+    "#template-html": "<p>Hello</p>",
+    "[name=subject]": "Hello",
+    "[name=text]": "Hello there",
+  })) {
+    assert.equal(await form.locator(field).inputValue(), value, `${field} was lost`);
+  }
+  await form.locator("[name=name]").fill("Welcome again");
+  await form.locator("button[type=submit]").click();
+  await page.waitForURL(/saved=/);
+  await page.waitForFunction(() => !document.querySelector("form.template-form [name=subject]")?.value);
+
   const routes = ["/app", "/app/api-keys", "/app/audiences", "/app/broadcasts", "/app/logs", "/app/organization", "/app/send", "/app/settings", "/app/suppressions", "/app/templates", "/app/docs"];
   let checks = 0;
   if (process.env.PAPERBOY_SCREENSHOT_DIR) await mkdir(process.env.PAPERBOY_SCREENSHOT_DIR, { recursive: true });

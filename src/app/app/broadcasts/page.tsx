@@ -6,6 +6,7 @@ import {
   resumeBroadcastAction,
 } from "./actions";
 import Link from "next/link";
+import { KeepFormInput } from "@/components/ui/keep-form-input";
 import { can } from "@/lib/authorization";
 import { firstSearchParam, lookupFlashMessage } from "@/lib/console-flash";
 import { listAudiences } from "@/lib/audiences";
@@ -156,6 +157,7 @@ export default async function BroadcastsPage({
           </p>
         ) : (
           <form action={createBroadcastAction} className="template-form">
+            <KeepFormInput id="broadcast" />
             <div className="field">
               <label htmlFor="broadcast-name">Broadcast name</label>
               <input id="broadcast-name" maxLength={120} name="name" required />

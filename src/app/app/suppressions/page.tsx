@@ -1,4 +1,5 @@
 import { TableScroll } from "@/components/ui/table-scroll";
+import { KeepFormInput } from "@/components/ui/keep-form-input";
 import Link from "next/link";
 import {
   createSuppressionAction,
@@ -104,6 +105,7 @@ export default async function SuppressionsPage({
         <h2>Add address</h2>
         {canManage ? (
           <form action={createSuppressionAction} className="suppression-create-form">
+            <KeepFormInput id="suppression" />
             <div className="field">
               <label htmlFor="suppression-email">Email</label>
               <input

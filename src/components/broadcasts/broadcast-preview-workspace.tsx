@@ -14,6 +14,7 @@ import { CopyBroadcastHtml } from "@/components/broadcasts/copy-broadcast-html";
 import { NaturalLanguageScheduleField } from "@/components/broadcasts/natural-language-schedule-field";
 import { SandboxedHtmlPreview } from "@/components/broadcasts/sandboxed-html-preview";
 import { WorkspaceWindow } from "@/components/broadcasts/workspace-window";
+import { KeepFormInput, useRestoredInput } from "@/components/ui/keep-form-input";
 import {
   cancelBroadcastAction,
   sendBroadcastTestEmailAction,
@@ -98,6 +99,7 @@ export function BroadcastPreviewWorkspace({
   const persistedVersion = `${from}\0${subject}\0${html ?? ""}\0${scheduleInput}\0${sourceAudienceId ?? ""}`;
   const [syncedVersion, setSyncedVersion] = useState(persistedVersion);
   const [htmlValue, setHtmlValue] = useState(html ?? "");
+  const htmlField = useRestoredInput(setHtmlValue);
   const [fromValue, setFromValue] = useState(from);
   const [subjectValue, setSubjectValue] = useState(subject);
   if (persistedVersion !== syncedVersion) {
@@ -318,8 +320,15 @@ export function BroadcastPreviewWorkspace({
               {canEdit ? (
                 <>
                   <form action={updateBroadcastAction} className="broadcast-edit-form">
+                    <KeepFormInput id="broadcast-edit" />
                     <input name="broadcastId" type="hidden" value={broadcastId} />
-                    <input name="html" type="hidden" value={htmlValue} />
+                    <input
+                      data-keep-input
+                      name="html"
+                      ref={htmlField}
+                      type="hidden"
+                      value={htmlValue}
+                    />
                     <div className="field">
                       <label htmlFor="broadcast-edit-from">From</label>
                       <input
