@@ -64,6 +64,7 @@ import { OpenTrackingConfigurationError } from "@/lib/open-tracking-core";
 import { OutboundProviderConfigurationError } from "@/lib/outbound-provider-configuration";
 import { isPostgresErrorCode } from "@/lib/postgres-errors";
 import { RateLimitConfigurationError, RateLimitError } from "@/lib/rate-limit-core";
+import { contentBytes, MAX_ROW_CONTENT_BYTES } from "@/lib/row-size";
 import { requestBroadcastJob } from "@/lib/job-queue";
 import { TemplateError, renderTemplateForSend } from "@/lib/template-core";
 import { getTemplate, requirePublishedTemplate } from "@/lib/templates";
@@ -1271,6 +1272,11 @@ export async function updateScheduledBroadcast(
           field: "html",
           message: "A broadcast requires an HTML or plain-text body.",
         },
+      ]);
+    }
+    if (contentBytes(nextTemplateHtml, nextTemplateText) > MAX_ROW_CONTENT_BYTES) {
+      throw new BroadcastError("VALIDATION_ERROR", [
+        { field: "html", message: "The HTML and text must not exceed 1.95 MB together." },
       ]);
     }
 

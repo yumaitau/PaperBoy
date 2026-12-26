@@ -2448,7 +2448,7 @@ export interface EventOccurrenceEnvelope {
     data: EventOccurrence;
 }
 /**
- * Provide at most 50 recipients across to, cc, and bcc combined. A single address counts as one recipient; reply_to addresses are excluded.
+ * Provide at most 50 recipients across to, cc, and bcc combined. A single address counts as one recipient; reply_to addresses are excluded. The HTML, text, and headers may take at most 1.95 MB together.
  * @export
  * @interface InlineEmailInput
  */
@@ -4391,7 +4391,7 @@ export const TemplateStatusEnum = {
 export type TemplateStatusEnum = typeof TemplateStatusEnum[keyof typeof TemplateStatusEnum];
 
 /**
- * Provide at most 50 recipients across to, cc, and bcc combined. A single address counts as one recipient; reply_to addresses are excluded.
+ * Provide at most 50 recipients across to, cc, and bcc combined. A single address counts as one recipient; reply_to addresses are excluded. The HTML, text, and headers may take at most 1.95 MB together.
  * @export
  * @interface TemplateEmailInput
  */

@@ -18,6 +18,8 @@ export const D1_MAX_STATEMENT_BYTES = 100_000;
 export const D1_MAX_LIKE_PATTERN_BYTES = 50;
 /** SELECTs joined by UNION, INTERSECT, or EXCEPT. */
 export const D1_MAX_COMPOUND_SELECT_TERMS = 5;
+/** Bytes in one string, BLOB, or table row. Documented; D1 in workerd does not enforce it. */
+export const D1_MAX_ROW_BYTES = 2_000_000;
 
 const TRANSACTION_CONTROL = /^\s*(begin|commit|rollback|savepoint|release)\b/i;
 const COMPOUND_OPERATOR = /\b(union|intersect|except)\b/gi;
@@ -146,6 +148,14 @@ class SqliteD1Statement {
         throw d1Error("LIKE or GLOB pattern too complex: SQLITE_ERROR");
       }
     });
+    // The values of a statement stand in for the row they are written to. Bulk
+    // writes pass many small rows as one string, itself held to this limit.
+    const bytes = this.params.reduce<number>(
+      (total, value) =>
+        total + (typeof value === "string" ? byteLength(value) : value instanceof Uint8Array ? value.length : 0),
+      0,
+    );
+    if (bytes > D1_MAX_ROW_BYTES) throw d1Error("string or blob too big: SQLITE_TOOBIG");
     const operators = this.sql.match(COMPOUND_OPERATOR)?.length ?? 0;
     if (operators >= D1_MAX_COMPOUND_SELECT_TERMS) {
       throw d1Error("too many terms in compound SELECT: SQLITE_ERROR");

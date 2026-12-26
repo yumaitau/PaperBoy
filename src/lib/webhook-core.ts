@@ -443,6 +443,18 @@ export function webhookEventBody(input: {
   });
 }
 
+/**
+ * The addresses of a received email that fit in its webhook, which is stored in
+ * at most 65,536 characters. Hundreds do, unless they are made to be long.
+ */
+function announcedRecipients(to: string[]): string[] {
+  let room = 50_000;
+  return to.map(mailboxAddress).filter((address) => {
+    room -= JSON.stringify(address).length + 1;
+    return room >= 0;
+  });
+}
+
 export function receivedEmailWebhookBody(input: {
   createdAt: Date;
   environment: "live" | "test";
@@ -460,7 +472,7 @@ export function receivedEmailWebhookBody(input: {
       from: mailboxAddress(input.from),
       message_id: input.messageId,
       subject: input.subject,
-      to: input.to.map(mailboxAddress),
+      to: announcedRecipients(input.to),
     },
     type: "email.received",
   });

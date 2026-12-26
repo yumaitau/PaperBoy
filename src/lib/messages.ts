@@ -77,6 +77,7 @@ import {
 import { isPostgresErrorCode } from "@/lib/postgres-errors";
 import { RateLimitConfigurationError } from "@/lib/rate-limit-core";
 import { createSendRateLimitWindow } from "@/lib/rate-limits";
+import { contentBytes, MAX_ROW_CONTENT_BYTES } from "@/lib/row-size";
 import { materializeTemplateSendPayload } from "@/lib/templates";
 
 export {
@@ -588,6 +589,20 @@ async function persistQueuedMessage(input: {
       url: createOpenTrackingUrl({ messageId }),
     });
     openTrackingEnabled = true;
+  }
+
+  // Checked here because tracking makes the HTML longer.
+  const { bcc, cc, from, headers, replyTo, subject, tags, text, to } = email;
+  if (
+    contentBytes(html, text, subject, from, to, cc, bcc, replyTo, headers, tags) >
+    MAX_ROW_CONTENT_BYTES
+  ) {
+    throw new EmailError("VALIDATION_ERROR", [
+      {
+        field: html === null ? "text" : "html",
+        message: "The HTML, text, and headers of an email must not exceed 1.95 MB together.",
+      },
+    ]);
   }
 
   const createdAt = new Date();

@@ -1,3 +1,5 @@
+import { contentBytes, MAX_ROW_CONTENT_BYTES } from "@/lib/row-size";
+
 export const MAX_TEMPLATE_NAME_LENGTH = 120;
 export const MAX_TEMPLATE_SUBJECT_LENGTH = 998;
 export const MAX_TEMPLATE_BODY_LENGTH = 2 * 1024 * 1024;
@@ -380,6 +382,12 @@ function definitionFromValues(input: {
     issues.push({
       field: "body",
       message: "Provide non-empty html or text template content.",
+    });
+  }
+  if (contentBytes(...Object.values(definition)) > MAX_ROW_CONTENT_BYTES) {
+    issues.push({
+      field: "body",
+      message: "The HTML, text, and React source must not exceed 1.95 MB together.",
     });
   }
 

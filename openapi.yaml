@@ -5041,6 +5041,7 @@ components:
       description: >-
         Provide at most 50 recipients across to, cc, and bcc combined.
         A single address counts as one recipient; reply_to addresses are excluded.
+        The HTML, text, and headers may take at most 1.95 MB together.
       additionalProperties: false
       required: [from, to, subject]
       anyOf:
@@ -5092,6 +5093,7 @@ components:
       description: >-
         Provide at most 50 recipients across to, cc, and bcc combined.
         A single address counts as one recipient; reply_to addresses are excluded.
+        The HTML, text, and headers may take at most 1.95 MB together.
       additionalProperties: false
       required: [from, to, template_id]
       properties:

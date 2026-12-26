@@ -7,6 +7,7 @@ import {
   type EmailAttachment,
   type EmailValidationIssue,
 } from "@/lib/email-core";
+import { contentBytes, fitBytes, MAX_ROW_CONTENT_BYTES } from "@/lib/row-size";
 
 export const MAX_INBOUND_RAW_BYTES = 2 * 1024 * 1024;
 
@@ -120,11 +121,22 @@ function normalizeMessageId(value: unknown): string | null {
   return trimmed;
 }
 
-function boundedBody(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  if (value.length <= MAX_INBOUND_RAW_BYTES) return value;
-  const sliced = value.slice(0, MAX_INBOUND_RAW_BYTES);
-  return /[\ud800-\udbff]$/.test(sliced) ? sliced.slice(0, -1) : sliced;
+/**
+ * Cut the bodies to what one row can hold. A message in an older alphabet takes
+ * twice the room once stored, and refusing it would have the sender try again
+ * for days. The text goes first: it is the shorter, and readable by itself.
+ */
+function fitRow<T extends Omit<InboundEmailInput, "contentSha256">>(email: T): T {
+  const { bcc, cc, from, html, rfc822MessageId, subject, text, to } = email;
+  const room = MAX_ROW_CONTENT_BYTES - contentBytes(bcc, cc, from, rfc822MessageId, subject, to);
+  if (contentBytes(html, text) <= room) return email;
+  const forText = Math.max(room - contentBytes(html), Math.floor(room / 2));
+  const fittedText = text === null ? null : fitBytes(text, forText);
+  return {
+    ...email,
+    html: html === null ? null : fitBytes(html, room - contentBytes(fittedText)),
+    text: fittedText,
+  };
 }
 
 export function inboundEmailHash(
@@ -192,8 +204,8 @@ export async function parseInboundEmailInput(
     });
   }
 
-  const html = boundedBody(value.html);
-  const text = boundedBody(value.text);
+  const html = typeof value.html === "string" ? value.html : null;
+  const text = typeof value.text === "string" ? value.text : null;
   if (!(html && html.length > 0) && !(text && text.length > 0)) {
     issues.push({
       field: "body",
@@ -208,7 +220,7 @@ export async function parseInboundEmailInput(
     throw new EmailError("VALIDATION_ERROR", issues.slice(0, 100));
   }
 
-  const parsed = {
+  const parsed = fitRow({
     attachments: [],
     bcc,
     cc,
@@ -218,7 +230,7 @@ export async function parseInboundEmailInput(
     subject,
     text,
     to,
-  };
+  });
 
   return {
     ...parsed,
@@ -273,8 +285,8 @@ export async function parseInboundMime(
   const subject = singleLine(mail.subject ?? "", 998);
   // The parser gives "" for a part that is absent. Mail with neither has an
   // empty text body, since storage needs one of them.
-  const html = boundedBody(mail.html || null);
-  const text = boundedBody(mail.text || null) ?? (html === null ? "" : null);
+  const html = mail.html || null;
+  const text = mail.text || (html === null ? "" : null);
   const issues: EmailValidationIssue[] = [];
 
   if (!from) {
@@ -288,7 +300,7 @@ export async function parseInboundMime(
     throw new EmailError("VALIDATION_ERROR", issues.slice(0, 100));
   }
 
-  const parsed = {
+  const parsed = fitRow({
     attachments: parseInboundAttachments(mail.attachments ?? []),
     bcc: formattedAddresses(mail.bcc),
     cc: formattedAddresses(mail.cc),
@@ -298,7 +310,7 @@ export async function parseInboundMime(
     subject,
     text,
     to,
-  };
+  });
 
   return {
     ...parsed,

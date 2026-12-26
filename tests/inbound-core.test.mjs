@@ -270,7 +270,7 @@ test("inbound parsing rejects control-char subjects, bounds MIME subjects, and r
 });
 
 test("inbound JSON bounds recipient lists, validates cc/bcc together, and keeps truncated bodies well-formed", async () => {
-  const { MAX_INBOUND_RAW_BYTES, sesEnvelopeRecipient } = await import(
+  const { sesEnvelopeRecipient } = await import(
     "../src/lib/inbound-core.ts"
   );
 
@@ -304,14 +304,15 @@ test("inbound JSON bounds recipient lists, validates cc/bcc together, and keeps 
       error.issues.some((issue) => issue.field === "cc.0"),
   );
 
-  const boundaryText = `${"a".repeat(MAX_INBOUND_RAW_BYTES - 1)}😀`;
+  const boundaryText = `a${"😀".repeat(500_000)}`;
   const parsed = await parseInboundEmailInput({
     from: "jane@example.com",
     subject: "Boundary",
     text: boundaryText,
     to: ["reply@example.com"],
   });
-  assert.equal(parsed.text.length, MAX_INBOUND_RAW_BYTES - 1);
+  assert.ok(boundaryText.startsWith(parsed.text));
+  assert.ok(parsed.text.length > 970_000 && parsed.text.length < boundaryText.length);
   assert.equal(parsed.text.isWellFormed(), true);
 
   assert.equal(

@@ -74,6 +74,9 @@ test("D1 size limits apply to application queries but not to bulk fixtures", asy
     ["select 'a' like ? as v", [`%${"x".repeat(49)}%`], /pattern too complex/],
     [Array(6).fill("select 1").join(" union all "), [], /too many terms in compound/],
     [`select '${"x".repeat(100_000)}' as v`, [], /statement too long/],
+    // Documented, not recorded: D1 in workerd stores these.
+    ["select ? as v", ["é".repeat(1_000_001)], /string or blob too big/],
+    ["select ? as v, ? as w", ["x".repeat(1_500_000), "y".repeat(600_000)], /string or blob too big/],
   ];
   for (const [source, params, message] of cases) {
     await expect(binding.prepare(source).bind(...params).run()).rejects.toThrow(message);
