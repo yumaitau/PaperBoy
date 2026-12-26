@@ -167,12 +167,12 @@ export function MessageLogTable({
 
   return (
     <>
+      <p className="field-help message-log-help">
+        Select a row to read the subject, body, and event timeline without
+        leaving this page. Column headers change sort order.
+      </p>
       <TableScroll label="Matching messages">
         <table className="table delivery-table message-log-table">
-          <caption>
-            Matching messages. Select a row to read the subject, body, and event
-            timeline without leaving this page. Column headers change sort order.
-          </caption>
           <thead>
             <tr>
               <SortHeader

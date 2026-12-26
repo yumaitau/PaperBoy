@@ -18,9 +18,10 @@ import { getTableColumns, getTableName, is } from "drizzle-orm";
 import { SQLiteTable } from "drizzle-orm/sqlite-core";
 import * as schema from "../src/db/schema";
 
-// Parents before children (foreign keys are enforced during import).
 /** Short-lived operational state that never existed in PostgreSQL. */
 const D1_ONLY = new Set(["auth_rate_limits", "job_heartbeats"]);
+
+// Parents before children (foreign keys are enforced during import).
 const ORDER = [
   "orgs", "users", "two_factors", "passkeys", "org_members", "org_invites",
   "sessions", "accounts", "verifications", "api_keys", "api_key_audit_events",
