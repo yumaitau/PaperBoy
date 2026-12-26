@@ -34,6 +34,37 @@ test("withApiLog passes responses through a pre-authenticated principal", async 
   assert.deepEqual(seen, [principal]);
 });
 
+test("a fault while checking the key answers with the documented JSON error", async () => {
+  const { withApiLog } = await import("../src/lib/request-logs.ts");
+  let cancelled = false;
+  const response = await withApiLog(
+    new Request("https://paperboy.test/api/v1/emails", {
+      body: new ReadableStream({
+        cancel() {
+          cancelled = true;
+        },
+      }),
+      duplex: "half",
+      method: "POST",
+    }),
+    {
+      authenticate: async () => {
+        throw new Error("D1_ERROR: Network connection lost.");
+      },
+    },
+    async () => assert.fail("The handler must not run."),
+  );
+  assert.equal(response.status, 500);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await response.json(), {
+    error: {
+      code: "internal_error",
+      message: "The API key could not be checked. Try again.",
+    },
+  });
+  assert.equal(cancelled, true);
+});
+
 test("withApiLog forwards handler errors without swallowing them", async () => {
   process.env.DATABASE_URL ??= "postgres://paperboy@127.0.0.1:5433/paperboy";
 

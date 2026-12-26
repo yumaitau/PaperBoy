@@ -241,7 +241,25 @@ export async function withApiLog<Dependencies extends ApiLogDependencies>(
   run: (scoped: Dependencies) => Promise<Response>,
 ): Promise<Response> {
   const startedAt = Date.now();
-  const principal = await dependencies.authenticate(request);
+  let principal: ApiKeyPrincipal | null;
+  try {
+    principal = await dependencies.authenticate(request);
+  } catch {
+    console.error("PaperBoy could not check an API key.");
+    await request.body?.cancel().catch(() => undefined);
+    return Response.json(
+      {
+        error: {
+          code: "internal_error",
+          message: "The API key could not be checked. Try again.",
+        },
+      },
+      {
+        headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
+        status: 500,
+      },
+    );
+  }
   const scoped = {
     ...dependencies,
     authenticate: async () => principal,
