@@ -87,7 +87,7 @@ test("binding adapter sends the structured builder with raw attachment bytes and
   expect(sent).toMatchObject({
     bcc: ["audit@example.org"],
     cc: ["manager@example.net"],
-    from: "PaperBoy <news@example.com>",
+    from: { email: "news@example.com", name: "PaperBoy" },
     headers: {
       "List-Unsubscribe": "<https://example.com/u>",
       "X-PaperBoy-Message-ID": "22222222-2222-4222-8222-222222222222",

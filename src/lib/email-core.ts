@@ -193,6 +193,22 @@ export function parseEmailAddressField(value: unknown) {
   return parseAddress(value);
 }
 
+/**
+ * Split `Name <address>` into its parts, with any quoting around the name
+ * removed. Mail libraries and providers read the combined form differently:
+ * some drop "(Support)" from the name as a comment, others reject accents.
+ */
+export function parseMailbox(
+  value: string,
+): { address: string; name: string | null } | null {
+  const parsed = parseAddress(value);
+  if (!parsed) return null;
+  const displayName = parsed.formatted.slice(0, -(parsed.address.length + 2)).trim();
+  const quoted = /^"((?:[^"\\]|\\.)*)"$/.exec(displayName);
+  const name = (quoted ? quoted[1].replace(/\\(.)/g, "$1") : displayName).trim();
+  return { address: parsed.address, name: name || null };
+}
+
 function parseAddressList(
   value: unknown,
   field: string,

@@ -3,6 +3,7 @@ import {
   DeliveryProviderError,
   type DeliveryMessage,
 } from "@/lib/email-delivery";
+import { parseMailbox } from "@/lib/email-core";
 import { cloudflareProviderEvent } from "@/lib/smtp-adapter";
 import {
   defineOutboundProviderAdapter,
@@ -11,6 +12,7 @@ import {
 } from "@/lib/outbound-provider-core";
 import { OutboundDeliveryError } from "@/lib/worker-core";
 import type {
+  BindingAddress,
   BindingAttachment,
   CloudflareEmailBinding,
   CloudflareEmailBuilder,
@@ -94,6 +96,14 @@ export function cloudflareEmailDeliveryError(
   });
 }
 
+function bindingAddress(value: string): BindingAddress {
+  const mailbox = parseMailbox(value);
+  if (!mailbox) return value;
+  return mailbox.name === null
+    ? mailbox.address
+    : { email: mailbox.address, name: mailbox.name };
+}
+
 /**
  * Map PaperBoy's validated delivery fields onto the binding's builder. Attachment
  * bytes pass through as Buffers (ArrayBufferViews), never Base64.
@@ -145,18 +155,18 @@ export function cloudflareEmailBuilder(
           ),
         }
       : {}),
-    ...(message.bcc && message.bcc.length > 0 ? { bcc: message.bcc } : {}),
-    ...(message.cc && message.cc.length > 0 ? { cc: message.cc } : {}),
-    from: message.from,
+    ...(message.bcc && message.bcc.length > 0 ? { bcc: message.bcc.map(bindingAddress) } : {}),
+    ...(message.cc && message.cc.length > 0 ? { cc: message.cc.map(bindingAddress) } : {}),
+    from: bindingAddress(message.from),
     ...(Object.keys(headers).length > 0 ? { headers } : {}),
     ...(message.html === null ? {} : { html: message.html }),
     // The binding takes a single Reply-To address.
     ...(message.replyTo && message.replyTo.length > 0
-      ? { replyTo: message.replyTo[0] }
+      ? { replyTo: bindingAddress(message.replyTo[0]) }
       : {}),
     subject: message.subject,
     ...(message.text === null ? {} : { text: message.text }),
-    to: message.to,
+    to: message.to.map(bindingAddress),
   };
 }
 

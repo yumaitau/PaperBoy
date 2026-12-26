@@ -657,6 +657,26 @@ test("SES send validates CC and BCC addresses even without a quota guard and dis
   );
 });
 
+test("SES gets an accented sender name as an encoded word, singly and in bulk", async () => {
+  const senders = [];
+  const adapter = createAwsSesAdapter({
+    client: {
+      async send(command) {
+        senders.push(command.input.FromEmailAddress);
+        return command instanceof SendBulkEmailCommand
+          ? { BulkEmailEntryResults: [{ MessageId: "bulk-1", Status: "SUCCESS" }] }
+          : { MessageId: "single-1" };
+      },
+    },
+    configuration,
+  });
+  const accented = message({ from: "Zoë (News) <news@example.com>" });
+  await adapter.send(accented);
+  await adapter.sendBatch([accented]);
+  const expected = `=?UTF-8?B?${Buffer.from("Zoë (News)").toString("base64")}?= <news@example.com>`;
+  assert.deepEqual(senders, [expected, expected]);
+});
+
 test("SES sendBatch forwards shared ReplyToAddresses, rejects mismatched replyTo, and marks mid-batch failures non-retryable", async () => {
   const commands = [];
   const adapter = createAwsSesAdapter({

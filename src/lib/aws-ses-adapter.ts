@@ -12,7 +12,7 @@ import {
 } from "@aws-sdk/client-sesv2";
 import { fromTemporaryCredentials } from "@aws-sdk/credential-providers";
 import { normalizeSendingDomain } from "@/lib/domain-core";
-import { buildSmtpMimeMessage } from "@/lib/email-delivery";
+import { asciiMailbox, buildSmtpMimeMessage } from "@/lib/email-delivery";
 import { normalizeEmailAddress } from "@/lib/email-core";
 import { withinJsonByteLimit } from "@/lib/json-bounds";
 import {
@@ -793,7 +793,7 @@ export function createAwsSesAdapter(
             TemplateData: templateData(first),
           },
         },
-        FromEmailAddress: first.from,
+        FromEmailAddress: asciiMailbox(first.from),
         ...(replyTo.length > 0 ? { ReplyToAddresses: replyTo } : {}),
       }),
     )) as SendBulkEmailCommandOutput;
@@ -880,7 +880,7 @@ export function createAwsSesAdapter(
             EmailTags: [
               { Name: AWS_SES_MESSAGE_ID_TAG, Value: message.id },
             ],
-            FromEmailAddress: message.from,
+            FromEmailAddress: asciiMailbox(message.from),
           }),
         )) as SendEmailCommandOutput;
         const providerMessageId = safeProviderMessageId(output?.MessageId);
