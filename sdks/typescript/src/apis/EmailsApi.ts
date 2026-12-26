@@ -104,6 +104,10 @@ export interface RescheduleEmailRequest {
     rescheduleEmailInput: RescheduleEmailInput;
 }
 
+export interface RetryEmailRequest {
+    emailId: string;
+}
+
 export interface SendEmailRequest {
     sendEmailInput: SendEmailInput;
     idempotencyKey?: string;
@@ -925,6 +929,61 @@ export class EmailsApi extends runtime.BaseAPI {
      */
     async rescheduleEmail(requestParameters: RescheduleEmailRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Email> {
         const response = await this.rescheduleEmailRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
+
+    /**
+     * Creates request options for retryEmail without sending the request
+     */
+    async retryEmailRequestOpts(requestParameters: RetryEmailRequest): Promise<runtime.RequestOpts> {
+        if (requestParameters['emailId'] == null) {
+            throw new runtime.RequiredError(
+                'emailId',
+                'Required parameter "emailId" was null or undefined when calling retryEmail().'
+            );
+        }
+
+        const queryParameters: any = {};
+
+        const headerParameters: runtime.HTTPHeaders = {};
+
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+
+        let urlPath = `/api/v1/emails/{emailId}/retry`;
+        urlPath = urlPath.replace('{emailId}', encodeURIComponent(String(requestParameters['emailId'])));
+
+        return {
+            path: urlPath,
+            method: 'POST',
+            headers: headerParameters,
+            query: queryParameters,
+        };
+    }
+
+    /**
+     * Queues an email that failed for good, with a fresh set of attempts, through the provider in use now. It is checked like a new email: the sender\'s domain must still be allowed, and nobody it is addressed to may have bounced, complained, or unsubscribed since. It does not count against the send rate limit again.
+     * Send a failed email again
+     */
+    async retryEmailRaw(requestParameters: RetryEmailRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Email>> {
+        const requestOptions = await this.retryEmailRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+
+        return new runtime.JSONApiResponse(response);
+    }
+
+    /**
+     * Queues an email that failed for good, with a fresh set of attempts, through the provider in use now. It is checked like a new email: the sender\'s domain must still be allowed, and nobody it is addressed to may have bounced, complained, or unsubscribed since. It does not count against the send rate limit again.
+     * Send a failed email again
+     */
+    async retryEmail(requestParameters: RetryEmailRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Email> {
+        const response = await this.retryEmailRaw(requestParameters, initOverrides);
         return await response.value();
     }
 

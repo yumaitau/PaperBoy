@@ -128,6 +128,7 @@ All URIs are relative to *http://localhost*
 *EmailsApi* | [**listReceivedEmails**](docs/EmailsApi.md#listreceivedemails) | **GET** /api/v1/received-emails | List inbound emails
 *EmailsApi* | [**receiveInboundEmail**](docs/EmailsApi.md#receiveinboundemail) | **POST** /api/v1/received-emails | Store one inbound email
 *EmailsApi* | [**rescheduleEmail**](docs/EmailsApi.md#rescheduleemail) | **PATCH** /api/v1/emails/{emailId} | Reschedule a queued email
+*EmailsApi* | [**retryEmail**](docs/EmailsApi.md#retryemail) | **POST** /api/v1/emails/{emailId}/retry | Send a failed email again
 *EmailsApi* | [**sendEmail**](docs/EmailsApi.md#sendemail) | **POST** /api/v1/emails | Queue one email
 *EmailsApi* | [**sendEmailBatch**](docs/EmailsApi.md#sendemailbatch) | **POST** /api/v1/emails/batch | Queue one to 100 emails
 *EmailsApi* | [**shareEmail**](docs/EmailsApi.md#shareemail) | **POST** /api/v1/emails/{emailId}/share | Create a shareable link for one email

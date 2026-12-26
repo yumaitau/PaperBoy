@@ -13,6 +13,7 @@ import type { MessageEventRecord } from "@/lib/message-event-core";
 import type { MessageDetailRecord } from "@/lib/message-events";
 import type { MessageDeliveryOverviewRecord } from "@/lib/message-status-core";
 import { MessageStatusError } from "@/lib/message-status-core";
+import { describeEmailFailure } from "@/lib/email-http";
 import { MessageLifecycleError } from "@/lib/message-lifecycle";
 import {
   ShareConfigurationError,
@@ -75,6 +76,10 @@ export type MessageHttpServices = {
     principal: ApiKeyPrincipal,
     messageId: string,
     payload: unknown,
+  ) => Promise<MessageDetailRecord>;
+  retry: (
+    principal: ApiKeyPrincipal,
+    messageId: string,
   ) => Promise<MessageDetailRecord>;
 };
 
@@ -228,6 +233,18 @@ function failure(error: unknown): Response {
             code: "email_not_cancellable",
             message:
               "Only a queued email can be cancelled. Sent, failed, and cancelled emails are final.",
+          },
+        },
+        422,
+      );
+    }
+
+    if (error.code === "NOT_RETRYABLE") {
+      return json(
+        {
+          error: {
+            code: "email_not_retryable",
+            message: "Only an email that failed can be sent again.",
           },
         },
         422,
@@ -482,6 +499,34 @@ export async function handleCancelMessageRequest(
     return failure(error);
   }
 }
+
+export async function handleRetryMessageRequest(
+  request: Request,
+  messageId: string,
+  dependencies: MessageHttpDependencies,
+): Promise<Response> {
+  const authenticated = await principal(request, dependencies);
+
+  if (authenticated instanceof Response) {
+    return authenticated;
+  }
+
+  try {
+    requireKeyScope(authenticated.scopes, "messages.send");
+    return json(
+      serializeMessage(await dependencies.services.retry(authenticated, messageId)),
+      200,
+    );
+  } catch (error) {
+    if (error instanceof MessageLifecycleError || error instanceof AuthorizationError) {
+      return failure(error);
+    }
+    // A retry can be refused for every reason that a new send can.
+    const refused = describeEmailFailure(error);
+    return json(refused.body, refused.status, refused.headers);
+  }
+}
+
 export async function handleListMessageEventsRequest(
   request: Request,
   messageId: string,

@@ -1,9 +1,19 @@
-import { and, asc, eq, exists, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, exists, inArray, notExists, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { events, messageAttachments, messages, orgMembers } from "@/db/schema";
+import {
+  emailSuppressions,
+  events,
+  messageAttachments,
+  messages,
+  orgMembers,
+} from "@/db/schema";
+import { jsonValues } from "@/lib/d1-bulk";
+import { authorizeSendingDomain } from "@/lib/domains";
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import {
   EmailError,
+  normalizeEmailAddress,
+  parseEmailAddressField,
   parseRescheduledAt,
   type EmailValidationIssue,
 } from "@/lib/email-core";
@@ -24,6 +34,10 @@ import {
   messageEventStatements,
   type MessageDetailRecord,
 } from "@/lib/message-events";
+import {
+  recipientSuppressionsQuery,
+  requireRecipientsNotSuppressed,
+} from "@/lib/messages";
 
 export class MessageLifecycleError extends Error {
   constructor(
@@ -32,6 +46,7 @@ export class MessageLifecycleError extends Error {
       | "MESSAGE_NOT_FOUND"
       | "NOT_CANCELLABLE"
       | "NOT_RESCHEDULABLE"
+      | "NOT_RETRYABLE"
       | "VALIDATION_ERROR",
     readonly issues: EmailValidationIssue[] = [],
   ) {
@@ -101,7 +116,7 @@ function queuedMessageQuery(principal: ApiKeyPrincipal, messageId: string) {
 async function throwLifecycleMiss(
   principal: ApiKeyPrincipal,
   messageId: string,
-  notQueued: "NOT_CANCELLABLE" | "NOT_RESCHEDULABLE",
+  notQueued: "NOT_CANCELLABLE" | "NOT_RESCHEDULABLE" | "NOT_RETRYABLE",
 ): Promise<never> {
   if (!principal.actorUserId) {
     throw new MessageLifecycleError("MEMBERSHIP_REQUIRED");
@@ -327,4 +342,134 @@ export async function cancelEmail(input: {
   requestEventWebhookJobs([event.eventId]);
 
   return messageDetailFromRows(cancelled[0], attachments);
+}
+
+/**
+ * Queue a message that failed for good to be sent again, as if it were new: its
+ * sender must still be allowed, nobody it is for may have opted out since, and
+ * it goes through the provider in use now, not the one that failed. An API key
+ * reaches its own environment only; leave `environment` out for a signed-in
+ * member, who works with both.
+ */
+export async function retryEmail(input: {
+  messageId: string;
+  now?: Date;
+  principal: Pick<ApiKeyPrincipal, "actorUserId" | "orgId"> &
+    Partial<Pick<ApiKeyPrincipal, "environment">>;
+}): Promise<MessageDetailRecord> {
+  const { messageId, principal } = input;
+  const now = input.now ?? new Date();
+  if (!Number.isFinite(now.getTime())) {
+    throw new RangeError("Retry timestamp must be a valid date.");
+  }
+  if (!principal.actorUserId) {
+    throw new MessageLifecycleError("MEMBERSHIP_REQUIRED");
+  }
+  const actor = { actorUserId: principal.actorUserId, orgId: principal.orgId };
+  const [[membership], [row]] = await db.batch([
+    membershipQuery(actor),
+    db
+      .select({
+        bcc: messages.bcc,
+        cc: messages.cc,
+        environment: messages.environment,
+        failedAt: messages.failedAt,
+        from: messages.from,
+        id: messages.id,
+        status: messages.status,
+        to: messages.to,
+      })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.id, messageId),
+          eq(messages.orgId, principal.orgId),
+          principal.environment
+            ? eq(messages.environment, principal.environment)
+            : undefined,
+        ),
+      )
+      .limit(1),
+  ]);
+  assertSendPermission(membership);
+  if (!row) throw new MessageLifecycleError("MESSAGE_NOT_FOUND");
+  if (row.status !== "failed" || !row.failedAt) {
+    throw new MessageLifecycleError("NOT_RETRYABLE");
+  }
+
+  const recipients = [...row.to, ...row.cc, ...row.bcc]
+    .map(normalizeEmailAddress)
+    .filter((address) => address !== null);
+  requireRecipientsNotSuppressed(
+    row,
+    await recipientSuppressionsQuery(principal.orgId, recipients),
+  );
+  const sender = await authorizeSendingDomain({
+    environment: row.environment === "live" ? "live" : "test",
+    fromDomain: parseEmailAddressField(row.from)?.domain,
+    orgId: principal.orgId,
+  });
+
+  // Everything checked above is checked again as it is written, so a second
+  // retry, a new suppression, or a lost role in between changes nothing.
+  const event = messageEventStatements({
+    createdAt: now,
+    data: {},
+    messageId: row.id,
+    onlyIf: and(
+      eq(messages.status, "queued"),
+      eq(messages.attemptCount, 0),
+      eq(messages.updatedAt, now),
+      sql`not exists (select 1 from ${events} where ${events.messageId} = ${row.id}
+        and ${events.type} = 'queued' and ${events.createdAt} = ${now.getTime()})`,
+    ),
+    type: "queued",
+  });
+  const results = await db.batch([
+    db
+      .update(messages)
+      .set({
+        attemptCount: 0,
+        domainId: sender.domainId,
+        failedAt: null,
+        failureReason: null,
+        lastErrorCode: null,
+        nextAttemptAt: now,
+        outboundProvider: sender.provider,
+        status: "queued",
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(messages.id, row.id),
+          eq(messages.orgId, principal.orgId),
+          eq(messages.status, "failed"),
+          eq(messages.failedAt, row.failedAt),
+          hasSendPermissionSql(actor),
+          notExists(
+            db
+              .select({ one: sql`1` })
+              .from(emailSuppressions)
+              .where(
+                and(
+                  eq(emailSuppressions.orgId, principal.orgId),
+                  inArray(emailSuppressions.email, jsonValues(recipients)),
+                ),
+              ),
+          ),
+        ),
+      )
+      .returning(messageDetailSelection),
+    ...event.statements,
+    attachmentsQuery(row.id),
+  ]);
+  const [updated] = results[0] as Array<Parameters<typeof messageDetailFromRows>[0]>;
+  if (!updated) throw new MessageLifecycleError("NOT_RETRYABLE");
+  requestMessageJob({ attemptCount: 0, messageId: row.id, runAt: now });
+  requestEventWebhookJobs([event.eventId]);
+
+  return messageDetailFromRows(
+    updated,
+    results[results.length - 1] as Parameters<typeof messageDetailFromRows>[1],
+  );
 }

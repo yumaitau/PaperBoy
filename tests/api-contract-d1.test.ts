@@ -277,6 +277,17 @@ test("sending, delivery, events, attachments, sharing, and metrics", async () =>
   const [sent] = await local.db.select().from(messages).where(eq(messages.id, email.id));
   expect(sent.status).toBe("sent");
 
+  await call("POST", `/api/v1/emails/${email.id}/retry`, { status: 422 });
+  await call("POST", `/api/v1/emails/${randomUUID()}/retry`, { status: 404 });
+  await local.db
+    .update(messages)
+    .set({ failedAt: new Date(), failureReason: "Provider was down.", sentAt: null, status: "failed" })
+    .where(eq(messages.id, first.id));
+  const again = await call("POST", `/api/v1/emails/${first.id}/retry`);
+  expect(again.status).toBe("queued");
+  await runJobs();
+  expect((await call("GET", `/api/v1/emails/${first.id}`)).status).toBe("sent");
+
   await call("GET", "/api/v1/emails?limit=5");
   await call("GET", `/api/v1/emails/${email.id}`);
   await call("GET", `/api/v1/emails/${randomUUID()}`, { status: 404 });

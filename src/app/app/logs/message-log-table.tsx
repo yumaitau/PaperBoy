@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { TableScroll } from "@/components/ui/table-scroll";
 import {
   useCallback,
@@ -15,6 +16,7 @@ import type { MessageLogOrder, MessageLogSort } from "@/lib/message-status-core"
 import { templateBrowserPreviewDocument } from "@/lib/template-browser-preview";
 import {
   getMessageDrawerAction,
+  retryMessageAction,
   type MessageDrawerResult,
 } from "./actions";
 
@@ -70,11 +72,13 @@ function deliveryLabel(message: { deliveryMode: string; environment: string }): 
 }
 
 export function MessageLogTable({
+  canSend,
   order,
   rows,
   sort,
   sortLinks,
 }: {
+  canSend: boolean;
   order: MessageLogOrder;
   rows: MessageLogRow[];
   sort: MessageLogSort;
@@ -83,6 +87,10 @@ export function MessageLogTable({
   const [selected, setSelected] = useState<MessageLogRow | null>(null);
   const [result, setResult] = useState<MessageDrawerResult | null>(null);
   const [loading, setLoading] = useState(false);
+  const [retry, setRetry] = useState<
+    { state: "idle" | "sending" | "queued" } | { error: string; state: "refused" }
+  >({ state: "idle" });
+  const router = useRouter();
   const closeButton = useRef<HTMLButtonElement>(null);
   const triggerElement = useRef<HTMLElement | null>(null);
   const requestToken = useRef(0);
@@ -92,6 +100,7 @@ export function MessageLogTable({
     setSelected(null);
     setResult(null);
     setLoading(false);
+    setRetry({ state: "idle" });
     const trigger = triggerElement.current;
     triggerElement.current = null;
     if (trigger?.isConnected) {
@@ -125,6 +134,7 @@ export function MessageLogTable({
     requestToken.current = token;
     setSelected(row);
     setResult(null);
+    setRetry({ state: "idle" });
     setLoading(true);
     try {
       const loaded = await getMessageDrawerAction(row.id);
@@ -137,6 +147,26 @@ export function MessageLogTable({
       if (requestToken.current === token) {
         setLoading(false);
       }
+    }
+  }
+
+  async function sendAgain(messageId: string) {
+    const token = requestToken.current;
+    setRetry({ state: "sending" });
+    let outcome: MessageDrawerResult;
+    try {
+      outcome = await retryMessageAction(messageId);
+    } catch {
+      outcome = { error: "The email could not be queued. Try again.", ok: false };
+    }
+    if (outcome.ok) router.refresh();
+    if (requestToken.current !== token) return;
+    if (outcome.ok) {
+      setResult(outcome);
+      setRetry({ state: "queued" });
+      closeButton.current?.focus();
+    } else {
+      setRetry({ error: outcome.error, state: "refused" });
     }
   }
 
@@ -157,115 +187,117 @@ export function MessageLogTable({
     [result],
   );
 
-  if (rows.length === 0) {
-    return <p className="empty-state">No messages match these filters.</p>;
-  }
-
   return (
     <>
-      <p className="field-help message-log-help">
-        Select a row to read the subject, body, and event timeline without
-        leaving this page. Column headers change sort order.
-      </p>
-      <TableScroll label="Matching messages">
-        <table className="table delivery-table message-log-table">
-          <thead>
-            <tr>
-              <SortHeader
-                active={sort === "subject"}
-                href={sortLinks.subject}
-                order={order}
-              >
-                Email
-              </SortHeader>
-              <SortHeader
-                active={sort === "status"}
-                href={sortLinks.status}
-                order={order}
-              >
-                State
-              </SortHeader>
-              <th scope="col">Domain</th>
-              <SortHeader
-                active={sort === "attempts"}
-                href={sortLinks.attempts}
-                order={order}
-              >
-                Attempts
-              </SortHeader>
-              <SortHeader
-                active={sort === "created"}
-                href={sortLinks.created}
-                order={order}
-              >
-                Queued
-              </SortHeader>
-              <th scope="col">State time</th>
-              <th scope="col">Failure</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr
-                aria-label={`Open ${row.subject || "email"}`}
-                className="message-log-row"
-                key={row.id}
-                onClick={(event) => void open(row, event.currentTarget)}
-                onKeyDown={(event) => openFromKeyboard(event, row)}
-                tabIndex={0}
-              >
-                <td>
-                  <strong className="message-log-subject">
-                    {row.subject.trim() || "(no subject)"}
-                  </strong>
-                  <span className="delivery-meta">
-                    {row.to.length > 0 ? `to ${row.to.join(", ")}` : "No recipients"}
-                  </span>
-                  <span className="delivery-meta">
-                    {deliveryLabel(row)}
-                  </span>
-                  <span className="row-open-hint">View email</span>
-                </td>
-                <td>
-                  <span className={`pill delivery-status-${row.status}`}>
-                    {row.status}
-                  </span>
-                  {row.feedback ? (
-                    <span className="pill delivery-feedback">
-                      {row.feedback === "bounced" ? "Bounced" : "Spam complaint"}
-                    </span>
-                  ) : null}
-                </td>
-                <td>{row.domainName}</td>
-                <td>{row.attemptCount}</td>
-                <td>{row.createdAt}</td>
-                <td>
-                  {row.stateTime ? (
-                    <>
-                      <span className="delivery-meta">{row.stateLabel}</span>
-                      {row.stateTime}
-                    </>
-                  ) : (
-                    "—"
-                  )}
-                </td>
-                <td>
-                  {row.failureReason ? (
-                    <>
-                      {row.lastErrorCode ? <code>{row.lastErrorCode}</code> : null}
-                      <span className="delivery-failure">
-                        {row.failureReason}
+      {rows.length === 0 ? (
+        <p className="empty-state">No messages match these filters.</p>
+      ) : (
+        <>
+          <p className="field-help message-log-help">
+            Select a row to read the subject, body, and event timeline without
+            leaving this page. Column headers change sort order.
+          </p>
+          <TableScroll label="Matching messages">
+            <table className="table delivery-table message-log-table">
+              <thead>
+                <tr>
+                  <SortHeader
+                    active={sort === "subject"}
+                    href={sortLinks.subject}
+                    order={order}
+                  >
+                    Email
+                  </SortHeader>
+                  <SortHeader
+                    active={sort === "status"}
+                    href={sortLinks.status}
+                    order={order}
+                  >
+                    State
+                  </SortHeader>
+                  <th scope="col">Domain</th>
+                  <SortHeader
+                    active={sort === "attempts"}
+                    href={sortLinks.attempts}
+                    order={order}
+                  >
+                    Attempts
+                  </SortHeader>
+                  <SortHeader
+                    active={sort === "created"}
+                    href={sortLinks.created}
+                    order={order}
+                  >
+                    Queued
+                  </SortHeader>
+                  <th scope="col">State time</th>
+                  <th scope="col">Failure</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr
+                    aria-label={`Open ${row.subject || "email"}`}
+                    className="message-log-row"
+                    key={row.id}
+                    onClick={(event) => void open(row, event.currentTarget)}
+                    onKeyDown={(event) => openFromKeyboard(event, row)}
+                    tabIndex={0}
+                  >
+                    <td>
+                      <strong className="message-log-subject">
+                        {row.subject.trim() || "(no subject)"}
+                      </strong>
+                      <span className="delivery-meta">
+                        {row.to.length > 0 ? `to ${row.to.join(", ")}` : "No recipients"}
                       </span>
-                    </>
-                  ) : (
-                    "—"
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </TableScroll>
+                      <span className="delivery-meta">
+                        {deliveryLabel(row)}
+                      </span>
+                      <span className="row-open-hint">View email</span>
+                    </td>
+                    <td>
+                      <span className={`pill delivery-status-${row.status}`}>
+                        {row.status}
+                      </span>
+                      {row.feedback ? (
+                        <span className="pill delivery-feedback">
+                          {row.feedback === "bounced" ? "Bounced" : "Spam complaint"}
+                        </span>
+                      ) : null}
+                    </td>
+                    <td>{row.domainName}</td>
+                    <td>{row.attemptCount}</td>
+                    <td>{row.createdAt}</td>
+                    <td>
+                      {row.stateTime ? (
+                        <>
+                          <span className="delivery-meta">{row.stateLabel}</span>
+                          {row.stateTime}
+                        </>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td>
+                      {row.failureReason ? (
+                        <>
+                          {row.lastErrorCode ? <code>{row.lastErrorCode}</code> : null}
+                          <span className="delivery-failure">
+                            {row.failureReason}
+                          </span>
+                        </>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </TableScroll>
+        </>
+      )}
 
       {selected ? (
         <div className="message-drawer-backdrop" onMouseDown={close}>
@@ -384,6 +416,12 @@ export function MessageLogTable({
                   ) : null}
                 </dl>
 
+                {retry.state === "queued" ? (
+                  <p className="form-success" role="status">
+                    Queued to send again.
+                  </p>
+                ) : null}
+
                 {result.message.failureReason ? (
                   <div className="message-drawer-failure">
                     <strong>Failure</strong>
@@ -393,6 +431,25 @@ export function MessageLogTable({
                       ) : null}{" "}
                       {result.message.failureReason}
                     </p>
+                    {canSend && result.message.status === "failed" ? (
+                      <div className="message-drawer-retry">
+                        <button
+                          aria-disabled={retry.state === "sending"}
+                          className="btn btn-compact"
+                          onClick={() => {
+                            if (retry.state !== "sending") {
+                              void sendAgain(result.message.id);
+                            }
+                          }}
+                          type="button"
+                        >
+                          {retry.state === "sending" ? "Queueing…" : "Send again"}
+                        </button>
+                        {retry.state === "refused" ? (
+                          <p role="alert">{retry.error}</p>
+                        ) : null}
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
 

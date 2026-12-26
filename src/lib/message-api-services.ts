@@ -6,7 +6,7 @@ import {
   getMessageDetail,
   listMessageEvents,
 } from "@/lib/message-events";
-import { cancelEmail, rescheduleEmail } from "@/lib/message-lifecycle";
+import { cancelEmail, rescheduleEmail, retryEmail } from "@/lib/message-lifecycle";
 import {
   attachmentDownloadUrl,
   getMessageAttachment,
@@ -55,6 +55,10 @@ export const messageApiServices: MessageHttpServices = {
   cancel: (principal, messageId) => {
     requireKeyScope(principal.scopes, "messages.send");
     return cancelEmail({ messageId, principal });
+  },
+  retry: (principal, messageId) => {
+    requireKeyScope(principal.scopes, "messages.send");
+    return retryEmail({ messageId, principal });
   },
   get: (principal, messageId) => {
     requireKeyScope(principal.scopes, "messages.read");

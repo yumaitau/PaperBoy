@@ -155,7 +155,7 @@ type RecipientSuppression = {
  * rows. Throw RECIPIENT_SUPPRESSED with original field/index paths for matches;
  * unrelated rows do not block a send. The caller owns the tenant-scoped lookup.
  */
-function requireRecipientsNotSuppressed(
+export function requireRecipientsNotSuppressed(
   recipients: { bcc: string[]; cc: string[]; to: string[] },
   suppressions: RecipientSuppression[],
 ): void {
@@ -444,7 +444,7 @@ async function broadcastLeaseState(
   return { kind: "available" };
 }
 
-function recipientSuppressionsQuery(orgId: string, normalized: string[]) {
+export function recipientSuppressionsQuery(orgId: string, normalized: string[]) {
   return db
     .select({
       email: emailSuppressions.email,

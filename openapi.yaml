@@ -580,6 +580,48 @@ paths:
                 $ref: '#/components/schemas/ErrorEnvelope'
         '500':
           $ref: '#/components/responses/InternalError'
+  /api/v1/emails/{emailId}/retry:
+    parameters:
+      - $ref: '#/components/parameters/EmailId'
+    post:
+      operationId: retryEmail
+      tags: [Emails]
+      summary: Send a failed email again
+      description: >-
+        Queues an email that failed for good, with a fresh set of attempts,
+        through the provider in use now. It is checked like a new email: the
+        sender's domain must still be allowed, and nobody it is addressed to may
+        have bounced, complained, or unsubscribed since. It does not count
+        against the send rate limit again.
+      responses:
+        '200':
+          description: The email, queued again.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Email'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          description: The email has not failed, or would not be accepted as a new email.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
   /api/v1/emails/metrics:
     get:
       operationId: getEmailMetrics

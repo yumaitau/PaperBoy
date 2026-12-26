@@ -50,6 +50,7 @@ func Resources() []Resource {
 				A("get", "Get one email", "GET", "/api/v1/emails/{emailId}", "email-id"),
 				A("reschedule", "Reschedule a queued email", "PATCH", "/api/v1/emails/{emailId}", "email-id").Body(),
 				A("cancel", "Cancel a queued email", "POST", "/api/v1/emails/{emailId}/cancel", "email-id"),
+				A("retry", "Send a failed email again", "POST", "/api/v1/emails/{emailId}/retry", "email-id"),
 				A("events", "List one email's events", "GET", "/api/v1/emails/{emailId}/events", "email-id"),
 				A("share", "Create an expiring share link", "POST", "/api/v1/emails/{emailId}/share", "email-id").Body(),
 				A("attachments", "List one email's attachments", "GET", "/api/v1/emails/{emailId}/attachments", "email-id"),

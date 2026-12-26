@@ -9,8 +9,11 @@ import {
   handleListMessageEventsRequest,
   handleListMessagesRequest,
   handleRescheduleMessageRequest,
+  handleRetryMessageRequest,
   handleShareEmailRequest,
 } from "../src/lib/message-http.ts";
+import { DomainError } from "../src/lib/domain-core.ts";
+import { EmailError } from "../src/lib/email-core.ts";
 import { MessageLifecycleError } from "../src/lib/message-lifecycle.ts";
 
 const principal = {
@@ -314,6 +317,32 @@ test("POST emails cancel rejects a sent message", async () => {
 
   assert.equal(response.status, 422);
   assert.equal((await response.json()).error.code, "email_not_cancellable");
+});
+
+test("POST emails retry says why an email cannot be sent again", async () => {
+  const retry = (error) =>
+    handleRetryMessageRequest(
+      new Request(`http://paperboy.test/api/v1/emails/${messageId}/retry`, {
+        headers: { Authorization: "Bearer test-key" },
+        method: "POST",
+      }),
+      messageId,
+      dependencies({
+        async retry() {
+          throw error;
+        },
+      }),
+    );
+  for (const [error, status, code] of [
+    [new MessageLifecycleError("NOT_RETRYABLE"), 422, "email_not_retryable"],
+    [new MessageLifecycleError("MESSAGE_NOT_FOUND"), 404, "email_not_found"],
+    [new EmailError("RECIPIENT_SUPPRESSED"), 422, "recipient_suppressed"],
+    [new DomainError("DOMAIN_NOT_VERIFIED"), 422, "domain_not_verified"],
+  ]) {
+    const response = await retry(error);
+    assert.equal(response.status, status, code);
+    assert.equal((await response.json()).error.code, code);
+  }
 });
 
 test("POST emails share returns an expiring link", async () => {

@@ -438,6 +438,7 @@ export default async function Logs({ searchParams }: LogsPageProps) {
         {pager("Delivery pages")}
       </div>
       <MessageLogTable
+        canSend={canSend}
         order={order}
         rows={rows}
         sort={sort}
