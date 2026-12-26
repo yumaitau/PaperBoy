@@ -17,7 +17,9 @@ contacts, and contact imports.
   `email`, `first_name`, `last_name`, `properties`, and an `unsubscribed`
   flag, plus segment and topic membership. Look them up by UUID or email;
   email lookup prefers the org-level row. Setting `unsubscribed` stops
-  broadcasts to that address from every audience; it does not block
+  broadcasts to that address from every audience, also when you look up an
+  address that only audiences have. By the UUID of one audience's copy, it is
+  about that audience alone. It does not block
   transactional mail, which only the suppression list does. The flag goes when
   the contact is deleted, so keep the contact, or add the address to the
   suppression list, if it might be imported again. An address that used an

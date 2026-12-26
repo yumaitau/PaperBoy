@@ -62,10 +62,11 @@ test("finding a contact by address seeks to it, whatever its letter case", async
       actorUserId,
       contactId: "ada.LOVELACE@example.net",
       orgId,
-      payload: { first_name: "Ada" },
+      payload: { first_name: "Ada", unsubscribed: true },
     });
   });
-  expect(plans).toHaveLength(2);
+  // Finding the contact, setting every copy of it, and the change itself.
+  expect(plans).toHaveLength(3);
   for (const plan of plans) expect(plan).toContain("(org_id=? AND email=?)");
 });
 

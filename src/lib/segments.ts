@@ -1,4 +1,5 @@
-import { and, asc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, notExists, sql, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import { db } from "@/db";
 import {
   contactImports,
@@ -1404,6 +1405,58 @@ export async function getTopLevelContact(input: {
   };
 }
 
+/**
+ * Somebody named by address may exist only as copies in several audiences, and
+ * broadcasts look at the copy of the audience they go to. The setting is about
+ * the person, so it goes on every copy. With a contact of the organisation's own
+ * there is no need: that one is looked at for every audience.
+ */
+function setCopiesUnsubscribed(input: {
+  actorCanManage: SQL;
+  /** Null, like `unsubscribed` left out, changes nothing. */
+  address: string | null;
+  now: Date;
+  orgId: string;
+  unsubscribed: boolean | undefined;
+}) {
+  const { orgId, unsubscribed } = input;
+  const address = input.address ?? "";
+  const own = alias(contacts, "own_contact");
+  const optedOutByLink = db
+    .select({ id: emailSuppressions.id })
+    .from(emailSuppressions)
+    .where(
+      and(
+        eq(emailSuppressions.orgId, orgId),
+        eq(emailSuppressions.email, address),
+        eq(emailSuppressions.reason, "unsubscribed"),
+      ),
+    );
+  return db
+    .update(contacts)
+    .set({
+      unsubscribedAt: unsubscribed
+        ? sql`coalesce(${contacts.unsubscribedAt}, ${input.now.getTime()})`
+        : null,
+      updatedAt: input.now,
+    })
+    .where(
+      and(
+        eq(contacts.orgId, orgId),
+        eq(contacts.email, address),
+        input.actorCanManage,
+        unsubscribed === undefined ? sql`0` : undefined,
+        notExists(
+          db
+            .select({ id: own.id })
+            .from(own)
+            .where(and(eq(own.orgId, orgId), eq(own.email, address), isNull(own.audienceId))),
+        ),
+        unsubscribed ? undefined : notExists(optedOutByLink),
+      ),
+    );
+}
+
 export async function updateTopLevelContact(input: {
   actorUserId: string;
   contactId: string;
@@ -1462,10 +1515,20 @@ export async function updateTopLevelContact(input: {
       .where(and(eq(contactTopics.contactId, id), eq(topics.orgId, input.orgId)))
       .orderBy(asc(topics.name), asc(topics.id));
 
+    // Before the change itself, which may give the contact another address.
+    const copies = setCopiesUnsubscribed({
+      actorCanManage,
+      address: UUID_PATTERN.test(input.contactId) ? null : contactEmail(input.contactId),
+      now,
+      orgId: input.orgId,
+      unsubscribed: definition.unsubscribed,
+    });
+
     if (definition.email !== undefined || definition.unsubscribed === false) {
-      const [[writeMembership], updatedRows, suppressedRows, segmentRows, topicRows] =
+      const [[writeMembership], , updatedRows, suppressedRows, segmentRows, topicRows] =
         await db.batch([
           segmentMembershipQuery(input),
+          copies,
           db
             .update(contacts)
             .set(updateValues)
@@ -1512,8 +1575,9 @@ export async function updateTopLevelContact(input: {
       };
     }
 
-    const [[writeMembership], [updated], segmentRows, topicRows] = await db.batch([
+    const [[writeMembership], , [updated], segmentRows, topicRows] = await db.batch([
       segmentMembershipQuery(input),
+      copies,
       db
         .update(contacts)
         .set(updateValues)
