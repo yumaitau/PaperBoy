@@ -270,8 +270,10 @@ export async function parseInboundMime(
   const visibleTo = formattedAddresses(mail.to);
   const to = visibleTo.length > 0 ? visibleTo : envelopeRecipients;
   const subject = singleLine(mail.subject ?? "", 998);
-  const html = boundedBody(typeof mail.html === "string" ? mail.html : null);
-  const text = boundedBody(typeof mail.text === "string" ? mail.text : null);
+  // The parser gives "" for a part that is absent. Mail with neither has an
+  // empty text body, since storage needs one of them.
+  const html = boundedBody(mail.html || null);
+  const text = boundedBody(mail.text || null) ?? (html === null ? "" : null);
   const issues: EmailValidationIssue[] = [];
 
   if (!from) {
@@ -293,7 +295,7 @@ export async function parseInboundMime(
     html,
     rfc822MessageId: normalizeMessageId(mail.messageId),
     subject,
-    text: html === null ? (text ?? "") : text,
+    text,
     to,
   };
 

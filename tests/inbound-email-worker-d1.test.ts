@@ -402,7 +402,8 @@ test("ordinary mail that breaks the rules for sending is stored, not bounced", a
     [{ ...plain, Subject: "" }, "Hi", { subject: "" }],
     [{ From: plain.From, To: recipient }, "Hi", { subject: "" }],
     [{ ...plain, Subject: "=?utf-8?Q?One=0ATwo?=" }, "Hi", { subject: "One Two" }],
-    [plain, "", { text: "" }],
+    [plain, "", { html: null, text: "" }],
+    [{ ...plain, "Content-Type": "text/html" }, "<p>Hi</p>", { html: "<p>Hi</p>", text: null }],
     [
       {
         ...plain,
