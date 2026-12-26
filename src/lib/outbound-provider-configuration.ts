@@ -445,7 +445,37 @@ export function providerSmtpConfiguration(input: {
   };
 }
 
+/**
+ * Whether an organization may use the operator's own credentials and sender
+ * domains. Everybody who signs up or accepts an invitation also gets a workspace
+ * of their own, so without this setting they may all send as those domains. If it
+ * is set, only the organizations it lists may.
+ */
+function mayUseOperatorDefaults(
+  orgId: string,
+  environment: Readonly<Record<string, string | undefined>> = process.env,
+): boolean {
+  const allowed = environment.PAPERBOY_OPERATOR_PROVIDER_ORGS;
+  if (!allowed?.trim()) return true;
+  return allowed
+    .split(",")
+    .some((entry) => entry.trim().toLowerCase() === orgId.toLowerCase());
+}
+
 export function providerRuntimeStatus(input: {
+  environment?: Readonly<Record<string, string | undefined>>;
+  orgId: string;
+  provider: LiveOutboundProvider;
+  runtime?: ProviderRuntime;
+}): ProviderRuntimeStatus {
+  const status = credentialStatus(input);
+  return status.credentialScope !== "operator-default" ||
+    mayUseOperatorDefaults(input.orgId, input.environment)
+    ? status
+    : { configured: false, credentialScope: null, state: "credentials-missing" };
+}
+
+function credentialStatus(input: {
   environment?: Readonly<Record<string, string | undefined>>;
   orgId: string;
   provider: LiveOutboundProvider;

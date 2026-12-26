@@ -38,6 +38,7 @@ import {
 } from "@/lib/inbound-core";
 import { requestPendingWebhook } from "@/lib/job-queue";
 import { OutcomeUnknownError, writtenAfterAll } from "@/lib/lost-answer";
+import { withoutInvitationLinks } from "@/lib/organization-invite-content";
 import { OutboundProviderConfigurationError } from "@/lib/outbound-provider-configuration";
 import { isPostgresErrorCode } from "@/lib/postgres-errors";
 import { containsInsensitive } from "@/lib/postgres-search";
@@ -281,7 +282,7 @@ export async function findLiveOrgForInboundRecipients(
   }
 
   const domainOwners = await db
-    .selectDistinct({ orgId: domains.orgId })
+    .selectDistinct({ orgId: domains.orgId, status: domains.status })
     .from(domains)
     .where(sql`${domains.name} in ${jsonValues(recipientDomains)}`);
 
@@ -306,6 +307,13 @@ export async function findLiveOrgForInboundRecipients(
 
     return matches.length <= 1;
   }
+
+  // Anybody can add the name of a domain. Whoever has proven in its DNS that it
+  // is theirs gets its mail, whatever others have added.
+  for (const { orgId } of domainOwners.filter(({ status }) => status === "verified")) {
+    if (!(await checkOrganization(orgId))) return null;
+  }
+  if (matches.length === 1) return matches[0];
 
   for (const owner of domainOwners) {
     if (!(await checkOrganization(owner.orgId))) {
@@ -342,6 +350,8 @@ export async function receiveInboundEmail(input: {
     actorUserId?: string | null;
     apiKeyId?: string | null;
   };
+  /** Other mail with the same Message-ID has arrived, and there can be one. */
+  withoutMessageId?: boolean;
 }): Promise<ReceivedEmailRecord | DiscardedInboundEmail> {
   const discarded = inboundSinkholeReasonFromPayload(input.payload);
   if (discarded) {
@@ -351,7 +361,13 @@ export async function receiveInboundEmail(input: {
     throw new AuthorizationError("feedback.ingest");
   }
 
-  const email = await parseInboundEmailInput(input.payload, input.envelopeRecipients);
+  const parsed = await parseInboundEmailInput(input.payload, input.envelopeRecipients);
+  const email = {
+    ...parsed,
+    html: withoutInvitationLinks(parsed.html),
+    rfc822MessageId: input.withoutMessageId ? null : parsed.rfc822MessageId,
+    text: withoutInvitationLinks(parsed.text),
+  };
   const domain = await authorizeInboundRecipient({
     environment: input.principal.environment,
     orgId: input.principal.orgId,
@@ -619,7 +635,19 @@ export async function receiveInboundEmail(input: {
         orgId: input.principal.orgId,
         rfc822MessageId: email.rfc822MessageId,
       });
-      if (existing) return recordFromRow(existing, true);
+      // A Message-ID ought to be unique, but some senders repeat one, and anybody
+      // can use somebody else's. Only the same email counts as a repeat.
+      const same =
+        existing &&
+        (existing.contentSha256 === email.contentSha256 ||
+          (existing.from === email.from &&
+            existing.subject === email.subject &&
+            existing.html === email.html &&
+            existing.textBody === email.text));
+      if (same) return recordFromRow(existing, true);
+      if (existing && email.rfc822MessageId) {
+        return receiveInboundEmail({ ...input, withoutMessageId: true });
+      }
     }
     throw error;
   }

@@ -31,6 +31,13 @@ running PaperBoy to a newer version. Newest first.
    PaperBoy is never told that an address bounced. The
    [provider guide](outbound-providers.md) has the command.
 
+5. **Decide who may send as your domains.** Everybody with an account has a
+   workspace of their own, and all workspaces may use your sender domains and
+   receive their mail, also those of people you have removed. This is not new. To
+   limit it, set `PAPERBOY_OPERATOR_PROVIDER_ORGS` to the IDs of your own
+   organisations. See the
+   [provider guide](outbound-providers.md#who-may-use-the-operators-credentials).
+
 `bun run jobs` is gone. The Worker's queue and cron had already replaced it.
 
 People who have the console open need do nothing. Their page goes on working, and
@@ -102,6 +109,8 @@ All are off unless set.
 | `PAPERBOY_EMAIL_CONTENT_RETENTION_DAYS` | Removes the bodies of old sent and cancelled emails. D1 stops accepting writes at 10 GB, and bodies are most of it. |
 | `PAPERBOY_WEBHOOK_LOG_RETENTION_DAYS` | Deletes old records of webhook events that were accepted or failed for good. |
 | `PAPERBOY_REQUEST_LOG_RETENTION_DAYS` | Deletes old API request logs. |
+| `PAPERBOY_RECEIVED_EMAIL_RETENTION_DAYS` | Deletes old received emails and their attachments. |
+| `PAPERBOY_OPERATOR_PROVIDER_ORGS` | Limits your sender domains and credentials to the organisations it lists. |
 
 The two keys that sign links in mail, `PAPERBOY_UNSUBSCRIBE_SIGNING_KEY` and
 `PAPERBOY_OPEN_TRACKING_SIGNING_KEY`, now take older keys as well, so they can be

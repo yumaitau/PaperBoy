@@ -3,6 +3,7 @@ import "server-only";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import { passkey } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
 import { twoFactor } from "better-auth/plugins";
 import { db } from "@/db";
@@ -69,6 +70,19 @@ export const auth = betterAuth({
   // Better Auth enables this only when NODE_ENV is "production" at run time,
   // which Workers does not set, so password guessing would be unlimited.
   rateLimit: { customStorage: { consume: consumeAuthRateLimit }, enabled: true },
+  hooks: {
+    // The hook below refuses an account without an invitation, but only after
+    // Better Auth has said that an address already has one, to anybody who asks.
+    before: createAuthMiddleware(async (context) => {
+      const email: unknown = context.path === "/sign-up/email" ? context.body?.email : null;
+      if (typeof email !== "string") return;
+      if (await canCreateAccountForEmail(email, signUpInvitationToken(context))) return;
+      throw new APIError("BAD_REQUEST", {
+        code: "FAILED_TO_CREATE_USER",
+        message: "Failed to create user",
+      });
+    }),
+  },
   databaseHooks: {
     user: {
       update: {

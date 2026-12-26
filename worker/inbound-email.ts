@@ -8,6 +8,7 @@ import {
   findLiveOrgForInboundRecipients,
   receiveInboundEmail,
 } from "@/lib/inbound";
+import { databaseBytes, databaseNearlyFull } from "@/lib/database-size";
 import { flushJobDispatches } from "@/lib/job-queue";
 
 /**
@@ -63,6 +64,9 @@ async function readBoundedBytes(
   return combined;
 }
 
+/** How full the database may be for mail from outside to be stored. */
+const INBOUND_STOPS_AT_PERCENT = 95;
+
 /**
  * Email Routing entry point (replaces SES receiving -> S3 -> Lambda -> REST).
  *
@@ -110,6 +114,14 @@ export async function handleInboundEmail(
     outcome("rejected", "no organisation owns this recipient domain");
     message.setReject("Unknown recipient.");
     return;
+  }
+
+  // Strangers must not take the last room there is, or sending stops as well. The
+  // sender's server tries again for days.
+  const percent = databaseNearlyFull(await databaseBytes());
+  if (percent !== null && percent >= INBOUND_STOPS_AT_PERCENT) {
+    outcome("failed", `the database is ${percent}% full`);
+    throw new Error("The database is nearly full.");
   }
 
   const raw = await readBoundedBytes(message.raw, MAX_INBOUND_RAW_BYTES);

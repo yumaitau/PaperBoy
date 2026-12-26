@@ -69,12 +69,11 @@ test("received email deduplication and retrieval stay inside each environment", 
         replays.every((replay) => replay.id === stored.id && replay.replayed),
       ).toBe(true);
       if (withId) {
-        const changed = await receive(environment, {
-          ...payload,
-          text: "different hash, same message id",
-        });
-        expect(changed.id).toBe(stored.id);
-        expect(changed.replayed).toBe(true);
+        const other = { ...payload, text: "different mail, same message id" };
+        const changed = await receive(environment, other);
+        expect(changed).toMatchObject({ messageId: null, replayed: false });
+        expect(changed.id).not.toBe(stored.id);
+        expect(await receive(environment, other)).toMatchObject({ id: changed.id, replayed: true });
       }
       expect(
         (
@@ -99,7 +98,7 @@ test("received email deduplication and retrieval stay inside each environment", 
       .select()
       .from(receivedEmails)
       .where(eq(receivedEmails.orgId, orgId)),
-  ).toHaveLength(4);
+  ).toHaveLength(6);
 });
 
 test("received mail is listed newest first, a page at a time, for one environment", async () => {

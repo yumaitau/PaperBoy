@@ -366,6 +366,12 @@ export function templateBrowserPreviewDocument(
     return wrapFragment("", options);
   }
   if (isCompleteHtmlDocument(content)) {
+    // A stranger can write a document whose head is not where it seems to be, so
+    // the policy comes before all of it. A browser reads the rest as if that head
+    // had been its own, with its styles, and the attributes of its <html> and <body>.
+    if (options.received) {
+      return `<!doctype html><html><head>${previewGuards(options)}${mailStyle(options)}</head>${content}`;
+    }
     return injectPreviewGuards(content, options);
   }
   return wrapFragment(content, options);

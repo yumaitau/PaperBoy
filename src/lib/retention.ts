@@ -1,6 +1,12 @@
-import { and, asc, lt, sql } from "drizzle-orm";
+import { and, asc, eq, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { messages, webhookDeliveries } from "@/db/schema";
+import {
+  messages,
+  receivedEmailAttachments,
+  receivedEmails,
+  webhookDeliveries,
+} from "@/db/schema";
+import { attachmentStore } from "@/lib/attachment-storage";
 import { jsonValues } from "@/lib/d1-bulk";
 import { d1JobHeartbeatStore } from "@/lib/job-heartbeat";
 
@@ -112,4 +118,49 @@ export async function deleteExpiredWebhookRecords(input: {
       limit ${WEBHOOK_RECORD_BATCH}
     )
   `);
+}
+
+/** Received emails and attachments deleted per cron run. */
+const RECEIVED_BATCH = 50;
+const RECEIVED_ATTACHMENT_BATCH = 300;
+
+/**
+ * Delete received emails older than the retention setting, with their attachments
+ * and webhook records. Anybody can send mail in, and each email can take nearly
+ * two megabytes, so an address that attracts a lot of it can fill the database.
+ */
+export async function deleteExpiredReceivedEmails(input: {
+  environment?: Readonly<Record<string, string | undefined>>;
+  now?: Date;
+} = {}): Promise<number> {
+  const days = retentionDays(
+    "PAPERBOY_RECEIVED_EMAIL_RETENTION_DAYS",
+    "received emails",
+    input.environment,
+  );
+  if (days === null) return 0;
+  const cutoff = new Date((input.now ?? new Date()).getTime() - days * DAY_MS);
+
+  // Rows are numbered as they are added, so the oldest are found without an index.
+  const oldest = await db
+    .select({ createdAt: receivedEmails.createdAt, id: receivedEmails.id })
+    .from(receivedEmails)
+    .orderBy(sql`rowid`)
+    .limit(RECEIVED_BATCH);
+  let attachments = 0;
+  let deleted = 0;
+  for (const { createdAt, id } of oldest) {
+    if (attachments >= RECEIVED_ATTACHMENT_BATCH) break;
+    if (createdAt >= cutoff) continue;
+    const files = await db
+      .select({ storageKey: receivedEmailAttachments.storageKey })
+      .from(receivedEmailAttachments)
+      .where(eq(receivedEmailAttachments.receivedEmailId, id));
+    // The files first: once the email is gone, nothing says where they are.
+    await Promise.all(files.map(({ storageKey }) => attachmentStore.delete(storageKey)));
+    await db.delete(receivedEmails).where(eq(receivedEmails.id, id));
+    attachments += files.length;
+    deleted += 1;
+  }
+  return deleted;
 }

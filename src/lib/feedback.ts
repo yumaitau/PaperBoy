@@ -73,6 +73,8 @@ function hasFeedbackIngestPermissionSql(input: {
 
 export async function ingestFeedbackReport(input: {
   actorUserId: string | null;
+  /** A test key only reports on test email. Others report on any. */
+  environment?: "live" | "test";
   now?: Date;
   orgId: string;
   raw: Buffer;
@@ -100,10 +102,10 @@ export async function ingestFeedbackReport(input: {
   // trips the feedback_ingestions unique index, rolling back the whole batch;
   // the retry then reads those rows back as replays.
   try {
-    return await ingestParsedReport(input.orgId, actorUserId, parsed, now);
+    return await ingestParsedReport(input.orgId, actorUserId, parsed, now, input.environment);
   } catch (error) {
     if (!isPostgresErrorCode(error, "23505")) throw error;
-    return ingestParsedReport(input.orgId, actorUserId, parsed, now);
+    return ingestParsedReport(input.orgId, actorUserId, parsed, now, input.environment);
   }
 }
 
@@ -112,6 +114,7 @@ async function ingestParsedReport(
   actorUserId: string,
   parsed: Awaited<ReturnType<typeof parseFeedbackReport>>,
   now: Date,
+  environment?: "live" | "test",
 ): Promise<FeedbackIngestionResult[]> {
   const results: FeedbackIngestionResult[] = [];
   const statements: BatchStatement[] = [];
@@ -148,6 +151,7 @@ async function ingestParsedReport(
         .where(
           and(
             eq(messages.orgId, orgId),
+            environment === "test" ? eq(messages.environment, "test") : undefined,
             inArray(messages.id, jsonValuesChunk(chunk)),
           ),
         ),

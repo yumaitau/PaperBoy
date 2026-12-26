@@ -46,9 +46,15 @@ Parsed fields also work:
 
 Parsed fields cannot carry attachments, and any that are sent this way are not stored. Post the raw message to keep them.
 
-A live key is accepted only when at least one `to` domain is a verified organization sending domain. Plus-addresses are valid. Test keys store into the test environment without live DNS checks. Identical content returns the original ID.
+A live key is accepted only when at least one `to` domain is a verified organization sending domain. Plus-addresses are valid. Test keys store into the test environment without live DNS checks. Identical content returns the original ID, and so does the same email under a `Message-ID` that has arrived before. Different mail that repeats a `Message-ID` is stored with `message_id` null.
 
 Returned mail is a sinkhole. Out-of-office auto-replies, vacation notices, DSN bounces, and similar delivery reports are accepted (`202` on HTTP, silently discarded by the Cloudflare Email Routing handler) and never stored. They are recognised by their headers: a delivery report, an `Auto-Submitted` value of `auto-replied`, `auto-generated`, or `auto-notified`, a `mailer-daemon` or `postmaster` sender, and the like. A subject such as "Undeliverable: …" counts only beside such a header, so a customer who writes that a parcel was returned to sender is not discarded. Parsed fields have no headers, so there the exact subjects that mail systems use decide. They do not fire `email.received`. Correlate real bounce and complaint reports through the feedback ingest path instead.
+
+Links to this PaperBoy's own invitations are hidden in the mail it receives. Otherwise anyone who can read that mail could accept an invitation meant for one person. Whoever is invited at such an address can accept it in the console, once their address is verified.
+
+## How long it is kept
+
+Anybody can send mail in, and one email can take nearly 2 MB of the database's 10 GB. Set `PAPERBOY_RECEIVED_EMAIL_RETENTION_DAYS` to have the per-minute cron delete received emails older than that, with their attachments. Unset, everything is kept. From 95% full, PaperBoy asks senders to try again later instead of storing their mail, so that your own keeps going out.
 
 ## In the console
 

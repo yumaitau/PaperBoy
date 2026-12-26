@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { parse } from "parse5";
 import {
   hasRemoteContent,
   templateBrowserPreviewDocument,
@@ -184,6 +185,49 @@ test("mail from strangers can be shown without fetching anything", () => {
     // The policy only covers what comes after it.
     assert.ok(document.indexOf("Content-Security-Policy") < document.indexOf("Hi"));
   }
+});
+
+/** Pictures that a browser would fetch, as no policy covers them. parse5 reads HTML as browsers do. */
+function unguardedPictures(html) {
+  const found = [];
+  let guarded = false;
+  const visit = (node, inHead) => {
+    const attribute = (name) => node.attrs?.find((attr) => attr.name === name)?.value;
+    if (node.tagName === "meta" && inHead && attribute("http-equiv") === "Content-Security-Policy") {
+      guarded = true;
+    }
+    if (node.tagName === "img" && !guarded) found.push(attribute("src"));
+    for (const child of node.childNodes ?? []) visit(child, node.tagName === "head");
+  };
+  visit(parse(html), false);
+  return found;
+}
+
+test("no way of writing a document gets a picture in before the policy", () => {
+  const picture = '<img src="https://t.example/x.gif">';
+  const rest = "<html lang=en><head><style>p { color: red }</style></head><body class=mail><p>Hi</p></body></html>";
+  for (const start of [
+    "<!doctype html>",
+    `<!doctype html><!-->${picture}-->`,
+    `<!doctype html><!--->${picture}-->`,
+    `<!doctype html><!-- --!>${picture}-->`,
+    `<!doctype html><!x ">${picture}<p title=">`,
+    `<!doctype html><?x ">${picture}<p title=">`,
+    `<!doctype html x=">${picture}<p title=">`,
+    `<html x='>' ">${picture}<p title=">`,
+    `<!doctype html><html><!-->${picture}-->`,
+    `<!doctype html><html><head x=">${picture}<p title=">`,
+  ]) {
+    const document = templateBrowserPreviewDocument(start + rest, { received: true, remoteContent: false });
+    assert.deepEqual(unguardedPictures(document), [], start);
+  }
+  // The message still looks as it was written.
+  const html = parse(templateBrowserPreviewDocument(`<!doctype html>${rest}`, { received: true }))
+    .childNodes.find(({ tagName }) => tagName === "html");
+  const [head, body] = html.childNodes.filter(({ tagName }) => tagName);
+  assert.deepEqual(html.attrs, [{ name: "lang", value: "en" }]);
+  assert.deepEqual(body.attrs, [{ name: "class", value: "mail" }]);
+  assert.equal(head.childNodes.at(-1).childNodes[0].value, "p { color: red }");
 });
 
 test("remote content is recognised so that people can ask for it", () => {

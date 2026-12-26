@@ -35,6 +35,28 @@ PAPERBOY_SMTP_TLS_MODE_<NORMALIZED_ORGANIZATION_UUID>
 PAPERBOY_BOUNCE_ADDRESS_<NORMALIZED_ORGANIZATION_UUID>
 ```
 
+### Who may use the operator's credentials
+
+> [!IMPORTANT]
+> Everybody who signs up or accepts an invitation also gets a workspace of their
+> own. Unless you say otherwise, **every workspace may use the operator's
+> credentials**: it can send as any domain in
+> `PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS` or in the operator's Amazon SES
+> account, and add such a domain to receive its mail. That includes somebody you
+> have removed from your organisation, who keeps their own workspace.
+
+If you do not trust all of them with your domains, list the organisations that
+may, by ID and separated by commas:
+
+```text
+PAPERBOY_OPERATOR_PROVIDER_ORGS=<organization UUID>,<organization UUID>
+```
+
+Set it as a Worker secret, so that a deployment leaves it alone. For every other
+organisation the operator's providers count as not configured, both for
+sending and for incoming mail. Credentials of its own still work. An organisation
+that has verified a domain in DNS gets the mail for it whatever others have added.
+
 Missing or malformed credentials fail before queue insertion with a clear 422. They do not consume a rate-limit slot. Removing credentials after queueing causes the job to fail the already-snapshotted message explicitly; it does not reroute it.
 
 ## Cloudflare Email Service
