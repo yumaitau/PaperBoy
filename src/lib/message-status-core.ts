@@ -27,6 +27,8 @@ export type MessageDeliveryStatusRecord = {
 };
 
 export type MessageDeliveryOverviewRecord = MessageDeliveryStatusRecord & {
+  /** What the recipient's side reported after the message was sent, if bad. */
+  feedback: "bounced" | "complained" | null;
   from: string;
   subject: string;
   to: string[];

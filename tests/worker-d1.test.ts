@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { installTestDatabase, type LocalDatabase } from "../src/db/local";
 import { events, messages, orgMembers, orgs, users } from "../src/db/schema";
+import { recordMessageEvent } from "../src/lib/message-events";
 import { getMessageDeliveryOverview } from "../src/lib/message-statuses";
 import { postgresWorkerStore } from "../src/lib/postgres-worker-store";
 import { paperBoyMcpDeliveryServices } from "../src/mcp/delivery-services";
@@ -179,6 +180,17 @@ test("reclaims a message after a worker dies and stores terminal failure", async
     new Set(overview.messages.map((record) => record.id)),
     new Set([recoverableId, failedId, liveId]),
   );
+  assert.equal(overview.messages.every((record) => record.feedback === null), true);
+
+  // The queue's status stays "sent" after a bounce, so the list says so beside it.
+  const feedbackOf = async () =>
+    (await getMessageDeliveryOverview({ actorUserId: userId, orgId })).messages.find(
+      (record) => record.id === recoverableId,
+    )?.feedback;
+  await recordMessageEvent({ messageId: recoverableId, type: "bounced" });
+  assert.equal(await feedbackOf(), "bounced");
+  await recordMessageEvent({ messageId: recoverableId, type: "complained" });
+  assert.equal(await feedbackOf(), "complained");
 
   const principal = {
     actorUserId: userId,

@@ -1,7 +1,7 @@
 import { TableScroll } from "@/components/ui/table-scroll";
-import { revokeApiKeyAction } from "./actions";
+import { ConfirmForm } from "@/components/ui/confirm-form";
+import { deleteApiKeyAction, revokeApiKeyAction } from "./actions";
 import { ApiKeyForm } from "./api-key-form";
-import { DeleteApiKeyForm } from "./api-key-delete-button";
 import { listApiKeyAuditEvents, listApiKeys } from "@/lib/api-keys";
 import type { ApiKeyAuditDetails } from "@/lib/api-key-audit-core";
 import {
@@ -204,21 +204,41 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
                         {canRevoke ? (
                           <td>
                             {!isRevoked ? (
-                              <form action={revokeApiKeyAction}>
+                              <ConfirmForm
+                                action={revokeApiKeyAction}
+                                message={`Revoke "${key.name}"? Requests that use it are refused straight away, and it cannot be turned back on.`}
+                              >
                                 <input
                                   name="apiKeyId"
                                   type="hidden"
                                   value={key.id}
                                 />
-                                <button className="btn btn-compact" type="submit">
+                                <button
+                                  aria-label={`Revoke API key ${key.name}`}
+                                  className="btn btn-danger btn-compact"
+                                  type="submit"
+                                >
                                   Revoke
                                 </button>
-                              </form>
+                              </ConfirmForm>
                             ) : (
-                              <DeleteApiKeyForm
-                                apiKeyId={key.id}
-                                keyName={key.name}
-                              />
+                              <ConfirmForm
+                                action={deleteApiKeyAction}
+                                message={`Permanently delete "${key.name}"? Its audit history is kept, but the key cannot be restored.`}
+                              >
+                                <input
+                                  name="apiKeyId"
+                                  type="hidden"
+                                  value={key.id}
+                                />
+                                <button
+                                  aria-label={`Delete API key ${key.name}`}
+                                  className="btn btn-danger btn-compact"
+                                  type="submit"
+                                >
+                                  Delete
+                                </button>
+                              </ConfirmForm>
                             )}
                           </td>
                         ) : null}

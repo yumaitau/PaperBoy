@@ -6,6 +6,7 @@ import {
   resumeBroadcastAction,
 } from "./actions";
 import Link from "next/link";
+import { ConfirmForm } from "@/components/ui/confirm-form";
 import { KeepFormInput } from "@/components/ui/keep-form-input";
 import { can } from "@/lib/authorization";
 import { firstSearchParam, lookupFlashMessage } from "@/lib/console-flash";
@@ -165,7 +166,10 @@ export default async function BroadcastsPage({
             <div className="send-envelope-grid">
               <div className="field">
                 <label htmlFor="broadcast-audience">Audience</label>
-                <select id="broadcast-audience" name="audienceId" required>
+                <select defaultValue="" id="broadcast-audience" name="audienceId" required>
+                  <option disabled value="">
+                    Choose an audience
+                  </option>
                   {audiences.map((audience) => (
                     <option key={audience.id} value={audience.id}>
                       {audience.name} · {audience.activeContactCount} active
@@ -175,7 +179,10 @@ export default async function BroadcastsPage({
               </div>
               <div className="field">
                 <label htmlFor="broadcast-template">Template</label>
-                <select id="broadcast-template" name="templateId" required>
+                <select defaultValue="" id="broadcast-template" name="templateId" required>
+                  <option disabled value="">
+                    Choose a template
+                  </option>
                   {publishedTemplates.map((template) => (
                     <option key={template.id} value={template.id}>
                       {template.name}
@@ -233,7 +240,7 @@ export default async function BroadcastsPage({
               PaperBoy adds a public signed unsubscribe link and suppresses opted-out recipients.
             </p>
             <button className="btn btn-primary" type="submit">
-              Create broadcast
+              Send or schedule broadcast
             </button>
           </form>
         )}
@@ -299,20 +306,22 @@ export default async function BroadcastsPage({
                   </span>
                 </div>
 
-                <div
-                  aria-label={`${complete} of ${record.progress.total} recipients complete`}
-                  aria-valuemax={record.progress.total}
-                  aria-valuemin={0}
-                  aria-valuenow={complete}
-                  className="broadcast-progress"
-                  role="progressbar"
-                >
-                  <span style={{ width: `${percentage}%` }} />
-                </div>
+                {record.status === "scheduled" ? null : (
+                  <div
+                    aria-label={`${complete} of ${record.progress.total} recipients complete`}
+                    aria-valuemax={record.progress.total}
+                    aria-valuemin={0}
+                    aria-valuenow={complete}
+                    className="broadcast-progress"
+                    role="progressbar"
+                  >
+                    <span style={{ width: `${percentage}%` }} />
+                  </div>
+                )}
 
                 <dl className="broadcast-counts">
                   <div><dt>Total</dt><dd>{record.progress.total}</dd></div>
-                  <div><dt>Queued</dt><dd>{record.progress.queued}</dd></div>
+                  <div><dt>Passed to delivery</dt><dd>{record.progress.queued}</dd></div>
                   <div><dt>Suppressed</dt><dd>{record.progress.suppressed}</dd></div>
                   <div><dt>Failed</dt><dd>{record.progress.failed}</dd></div>
                   <div><dt>Cancelled</dt><dd>{record.progress.cancelled}</dd></div>
@@ -348,12 +357,15 @@ export default async function BroadcastsPage({
                         <button className="btn btn-compact" type="submit">Resume</button>
                       </form>
                     ) : null}
-                    <form action={cancelBroadcastAction}>
+                    <ConfirmForm
+                      action={cancelBroadcastAction}
+                      message={`Permanently cancel "${record.name}"? Pending recipients will never be queued.`}
+                    >
                       <input name="broadcastId" type="hidden" value={record.id} />
                       <button className="btn btn-danger btn-compact" type="submit">
-                        Cancel
+                        Cancel broadcast
                       </button>
-                    </form>
+                    </ConfirmForm>
                     </>
                   ) : null}
                 </div>

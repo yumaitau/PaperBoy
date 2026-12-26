@@ -240,6 +240,7 @@ export default async function Logs({ searchParams }: LogsPageProps) {
           : "—",
       environment: message.environment,
       failureReason: message.failureReason,
+      feedback: message.feedback,
       id: message.id,
       lastErrorCode: message.lastErrorCode,
       subject: message.subject,

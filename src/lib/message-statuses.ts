@@ -1,6 +1,6 @@
-import { and, asc, count, desc, eq, gte, lt, or } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, lt, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { messages, orgMembers } from "@/db/schema";
+import { events, messages, orgMembers } from "@/db/schema";
 import {
   isOrgRole,
   requirePermission,
@@ -51,6 +51,12 @@ export const statusSelection = {
 
 const overviewSelection = {
   ...statusSelection,
+  // "complained" sorts after "bounced", so the more serious one wins.
+  feedback: sql<"bounced" | "complained" | null>`(
+    select max("events"."type") from ${events}
+    where "events"."message_id" = "messages"."id"
+      and "events"."type" in ('bounced', 'complained')
+  )`.as("feedback"),
   from: messages.from,
   subject: messages.subject,
   to: messages.to,
@@ -80,7 +86,8 @@ type StatusRow = Pick<
 >;
 
 type OverviewRow = StatusRow &
-  Pick<typeof messages.$inferSelect, "from" | "subject" | "to">;
+  Pick<typeof messages.$inferSelect, "from" | "subject" | "to"> &
+  Pick<MessageDeliveryOverviewRecord, "feedback">;
 
 export function messageReadMembershipQuery(input: {
   actorUserId: string;
@@ -126,6 +133,7 @@ export async function requireMessageRead(input: {
 function overviewFromRow(row: OverviewRow): MessageDeliveryOverviewRecord {
   return {
     ...recordFromRow(row),
+    feedback: row.feedback,
     from: row.from,
     subject: row.subject,
     to: Array.isArray(row.to) ? row.to.map(String) : [],

@@ -24,6 +24,7 @@ export type MessageLogRow = {
   domainName: string;
   environment: string;
   failureReason: string | null;
+  feedback: "bounced" | "complained" | null;
   id: string;
   lastErrorCode: string | null;
   subject: string;
@@ -234,6 +235,11 @@ export function MessageLogTable({
                   <span className={`pill delivery-status-${row.status}`}>
                     {row.status}
                   </span>
+                  {row.feedback ? (
+                    <span className="pill delivery-feedback">
+                      {row.feedback === "bounced" ? "Bounced" : "Spam complaint"}
+                    </span>
+                  ) : null}
                 </td>
                 <td>{row.domainName}</td>
                 <td>{row.attemptCount}</td>

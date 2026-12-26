@@ -38,6 +38,9 @@
   --postal-blue-dark: #174a74;
   --postal-blue-light: #afc9da;
   --airmail-red: #a45648;
+  /* At least 3:1 against --paper-light, as graphics need. */
+  --chart-opened: #5f93b8;
+  --chart-clicked: #a8762f;
   --tape: #d9c48f;
   --line: #d8d2c6;
   --success: #436139;
@@ -654,7 +657,7 @@ select:focus-visible {
 }
 
 .rate-limit-summary strong {
-  font-family: Georgia, "Times New Roman", Times, serif;
+  font-family: var(--font-display);
   font-size: 22px;
 }
 
@@ -2453,29 +2456,35 @@ body:has(.broadcast-workspace) {
 }
 
 .delivery-count dd {
-  font-family: Georgia, "Times New Roman", Times, serif;
+  font-family: var(--font-display);
   font-size: 26px;
   font-weight: 700;
 }
 
 .delivery-count-sending,
-.delivery-status-sending {
+.pill.delivery-status-sending {
   border-color: var(--accent-ink);
 }
 
 .delivery-count-sent,
-.delivery-status-sent {
+.pill.delivery-status-sent {
   border-color: #557a5f;
 }
 
 .delivery-count-failed,
-.delivery-status-failed {
+.pill.delivery-status-failed {
   border-color: #a14b3d;
 }
 
 .delivery-count-cancelled,
-.delivery-status-cancelled {
+.pill.delivery-status-cancelled {
   border-color: #8a7a52;
+}
+
+.pill.delivery-feedback {
+  border-color: var(--error);
+  color: var(--error);
+  margin-top: 6px;
 }
 
 .delivery-table {
@@ -3627,11 +3636,11 @@ body:has(.broadcast-workspace) {
 }
 
 .legend-opened {
-  background: var(--postal-blue-light);
+  background: var(--chart-opened);
 }
 
 .legend-clicked {
-  background: var(--line);
+  background: var(--chart-clicked);
 }
 
 .activity-chart {

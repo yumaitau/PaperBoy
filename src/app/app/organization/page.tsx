@@ -1,4 +1,5 @@
 import { TableScroll } from "@/components/ui/table-scroll";
+import { ConfirmForm } from "@/components/ui/confirm-form";
 import { KeepFormInput } from "@/components/ui/keep-form-input";
 import {
   acceptInvitationAction,
@@ -661,16 +662,23 @@ export default async function OrganizationPage({
                         {canRemove ? (
                           <td>
                             {removable ? (
-                              <form action={removeMemberAction}>
+                              <ConfirmForm
+                                action={removeMemberAction}
+                                message={`Remove ${member.name} from ${organization.name}? They lose access and the API keys they created are revoked.`}
+                              >
                                 <input
                                   name="membershipId"
                                   type="hidden"
                                   value={member.id}
                                 />
-                                <button className="btn btn-compact" type="submit">
+                                <button
+                                  aria-label={`Remove ${member.name}`}
+                                  className="btn btn-danger btn-compact"
+                                  type="submit"
+                                >
                                   Remove
                                 </button>
-                              </form>
+                              </ConfirmForm>
                             ) : (
                               "—"
                             )}

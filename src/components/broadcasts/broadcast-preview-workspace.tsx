@@ -14,6 +14,7 @@ import { CopyBroadcastHtml } from "@/components/broadcasts/copy-broadcast-html";
 import { NaturalLanguageScheduleField } from "@/components/broadcasts/natural-language-schedule-field";
 import { SandboxedHtmlPreview } from "@/components/broadcasts/sandboxed-html-preview";
 import { WorkspaceWindow } from "@/components/broadcasts/workspace-window";
+import { ConfirmForm } from "@/components/ui/confirm-form";
 import { KeepFormInput, useRestoredInput } from "@/components/ui/keep-form-input";
 import {
   cancelBroadcastAction,
@@ -385,24 +386,16 @@ export function BroadcastPreviewWorkspace({
                     </div>
                   </form>
                   {canCancel ? (
-                    <form
+                    <ConfirmForm
                       action={cancelBroadcastAction}
                       className="broadcast-preview-cancel"
-                      onSubmit={(event) => {
-                        if (
-                          !window.confirm(
-                            `Permanently cancel "${name}"? Pending recipients will never be queued.`,
-                          )
-                        ) {
-                          event.preventDefault();
-                        }
-                      }}
+                      message={`Permanently cancel "${name}"? Pending recipients will never be queued.`}
                     >
                       <input name="broadcastId" type="hidden" value={broadcastId} />
                       <button className="btn btn-danger btn-compact" type="submit">
                         Cancel broadcast
                       </button>
-                    </form>
+                    </ConfirmForm>
                   ) : null}
                 </>
               ) : (
@@ -415,24 +408,16 @@ export function BroadcastPreviewWorkspace({
                     <div><dt>Subject</dt><dd>{subject}</dd></div>
                   </dl>
                   {canCancel ? (
-                    <form
+                    <ConfirmForm
                       action={cancelBroadcastAction}
                       className="broadcast-preview-cancel"
-                      onSubmit={(event) => {
-                        if (
-                          !window.confirm(
-                            `Permanently cancel "${name}"? Pending recipients will never be queued.`,
-                          )
-                        ) {
-                          event.preventDefault();
-                        }
-                      }}
+                      message={`Permanently cancel "${name}"? Pending recipients will never be queued.`}
                     >
                       <input name="broadcastId" type="hidden" value={broadcastId} />
                       <button className="btn btn-danger btn-compact" type="submit">
                         Cancel broadcast
                       </button>
-                    </form>
+                    </ConfirmForm>
                   ) : null}
                 </>
               )}
