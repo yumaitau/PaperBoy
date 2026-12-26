@@ -1,5 +1,5 @@
 import { databaseBytes, databaseNearlyFull } from "@/lib/database-size";
-import { deleteExpiredAuthRateLimits } from "@/lib/auth-rate-limits";
+import { deleteExpiredAuthRateLimits, deleteExpiredSignIns } from "@/lib/auth-rate-limits";
 import { processBroadcastJob } from "@/lib/broadcasts";
 import { isCloudflareEmailEvent } from "@/lib/cloudflare-email-event-core";
 import { ingestCloudflareEmailEvent } from "@/lib/cloudflare-email-events";
@@ -103,9 +103,8 @@ export async function runJob(job: JobMessage): Promise<void> {
   }
 }
 
-/** Once an hour, tell whoever reads the logs that the database is filling up. */
-async function warnWhenNearlyFull(now = new Date()): Promise<void> {
-  if (now.getUTCMinutes() !== 0) return;
+/** Tell whoever reads the logs that the database is filling up. */
+async function warnWhenNearlyFull(): Promise<void> {
   const percent = databaseNearlyFull(await databaseBytes());
   if (percent === null) return;
   console.error(
@@ -130,7 +129,12 @@ export async function reconcile(): Promise<void> {
     await deleteExpiredWebhookRecords().catch(() => {
       console.error("PaperBoy could not delete expired webhook records.");
     });
-    await warnWhenNearlyFull().catch(() => undefined);
+    if (new Date().getUTCMinutes() === 0) {
+      await deleteExpiredSignIns().catch(() => {
+        console.error("PaperBoy could not delete expired sessions.");
+      });
+      await warnWhenNearlyFull().catch(() => undefined);
+    }
   } finally {
     await flushJobDispatches();
   }

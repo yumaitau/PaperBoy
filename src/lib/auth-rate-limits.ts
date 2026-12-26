@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { lte, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { authRateLimits } from "@/db/schema";
+import { authRateLimits, sessions, verifications } from "@/db/schema";
 
 /**
  * Counts sign-in and other auth requests per client in D1.
@@ -100,4 +100,16 @@ export async function consumeAuthRateLimit(
 /** Remove finished windows. Runs from the per-minute cron. */
 export async function deleteExpiredAuthRateLimits(now = Date.now()): Promise<void> {
   await db.delete(authRateLimits).where(lte(authRateLimits.expiresAt, now));
+}
+
+/**
+ * Remove sessions and passkey or two-factor challenges that have run out. Better
+ * Auth removes a session only when its cookie turns up again, which for most is
+ * never, and each keeps an IP address and a browser. Anyone can start a challenge.
+ */
+export async function deleteExpiredSignIns(now = new Date()): Promise<void> {
+  await db.batch([
+    db.delete(sessions).where(lte(sessions.expiresAt, now)),
+    db.delete(verifications).where(lte(verifications.expiresAt, now)),
+  ]);
 }
