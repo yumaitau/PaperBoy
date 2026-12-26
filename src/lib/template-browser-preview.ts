@@ -8,10 +8,36 @@ const EMPTY_PREVIEW = `
 const PREVIEW_CSP =
   "default-src 'none'; base-uri 'none'; form-action 'none'; img-src data: blob: https: http:; style-src 'unsafe-inline' https: http:; font-src data: https: http:";
 
-const PREVIEW_HEAD = `<meta charset="utf-8">
-    <meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}">
-    <meta name="referrer" content="no-referrer">
-    <style>
+/** For mail from strangers: nothing is fetched, so the sender learns nothing. */
+const PRIVATE_CSP =
+  "default-src 'none'; base-uri 'none'; form-action 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:";
+
+/** `received` is for mail that other people sent. */
+type PreviewGuards = { received?: boolean; remoteContent?: boolean };
+
+function previewGuards({ received = false, remoteContent = true }: PreviewGuards): string {
+  return [
+    '<meta charset="utf-8">',
+    `<meta http-equiv="Content-Security-Policy" content="${remoteContent ? PREVIEW_CSP : PRIVATE_CSP}">`,
+    '<meta name="referrer" content="no-referrer">',
+    ...(remoteContent ? [] : ['<meta http-equiv="x-dns-prefetch-control" content="off">']),
+    ...(received ? ['<base target="_blank">'] : []),
+  ].join("");
+}
+
+/**
+ * Room around received mail, which the message may override, and nothing where
+ * a picture was left out.
+ */
+function mailStyle({ received = false, remoteContent = true }: PreviewGuards): string {
+  if (!received) return "";
+  const pictures = remoteContent
+    ? ""
+    : 'img:not([src^="data:" i]) { display: none !important; }';
+  return `<style>body { margin: 16px; min-height: 0; } ${pictures}</style>`;
+}
+
+const PREVIEW_STYLE = `<style>
       html { color-scheme: light; }
       body { margin: 0; min-height: 100vh; }
       .empty-preview {
@@ -90,22 +116,23 @@ function isCompleteHtmlDocument(html: string): boolean {
   );
 }
 
-function wrapFragment(content: string): string {
+function wrapFragment(content: string, guards: PreviewGuards): string {
   return `<!doctype html>
 <html>
   <head>
-    ${PREVIEW_HEAD}
+    ${previewGuards(guards)}
+    ${PREVIEW_STYLE}${mailStyle(guards)}
   </head>
   <body>${content}</body>
 </html>`;
 }
 
-function injectPreviewGuards(documentHtml: string): string {
-  const guards = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}"><meta name="referrer" content="no-referrer">`;
+function injectPreviewGuards(documentHtml: string, options: PreviewGuards): string {
+  const guards = previewGuards(options) + mailStyle(options);
   const cursor = skipPrologueTrivia(documentHtml, 0);
   const firstTag = readOpeningTag(documentHtml, cursor);
   if (!firstTag) {
-    return wrapFragment(documentHtml);
+    return wrapFragment(documentHtml, options);
   }
   if (firstTag.name === "head") {
     return (
@@ -130,7 +157,7 @@ function injectPreviewGuards(documentHtml: string): string {
       documentHtml.slice(firstTag.end)
     );
   }
-  return wrapFragment(documentHtml);
+  return wrapFragment(documentHtml, options);
 }
 
 const UNSAFE_TAG_START_PATTERN = /<(img|meta|source)(?=[\s/>])/iy;
@@ -322,17 +349,24 @@ function stripUnsafePreviewTags(html: string): string {
   return parts.join("");
 }
 
+/** Whether an email refers to pictures, styles, or fonts kept on the internet. */
+export function hasRemoteContent(html: string): boolean {
+  return /(?:\b(?:src|srcset|background|poster)\s*=|\burl\(|@import|<link\b[^>]*\bhref\s*=)\s*["']?\s*(?:https?:)?\/\//i.test(
+    html,
+  );
+}
+
 export function templateBrowserPreviewDocument(
   html: string,
-  options: { showEmptyState?: boolean } = {},
+  options: PreviewGuards & { showEmptyState?: boolean } = {},
 ): string {
   const sanitized = stripUnsafePreviewTags(html);
   const content = sanitized.trim() || (options.showEmptyState ? EMPTY_PREVIEW : "");
   if (!content) {
-    return wrapFragment("");
+    return wrapFragment("", options);
   }
   if (isCompleteHtmlDocument(content)) {
-    return injectPreviewGuards(content);
+    return injectPreviewGuards(content, options);
   }
-  return wrapFragment(content);
+  return wrapFragment(content, options);
 }

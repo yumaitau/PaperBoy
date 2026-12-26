@@ -21,7 +21,7 @@ export function signInPath(): string {
   searchParams.delete("_rsc");
   const search = searchParams.toString();
   const page = safeAuthCallbackPath(search ? `${pathname}?${search}` : pathname);
-  return page === "/app" || /\/(?:export|mime)$/.test(pathname)
+  return page === "/app" || /\/(?:export|mime|attachments\/[^/]+)$/.test(pathname)
     ? "/sign-in"
     : `/sign-in?callbackURL=${encodeURIComponent(page)}`;
 }

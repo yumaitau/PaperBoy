@@ -48,6 +48,12 @@ A live key is accepted only when at least one `to` domain is a verified organiza
 
 Returned mail is a sinkhole. Out-of-office auto-replies, vacation notices, DSN bounces, and similar delivery reports are accepted (`202` on HTTP, silently discarded by the Cloudflare Email Routing handler) and never stored. They are recognised by their headers: a delivery report, an `Auto-Submitted` value of `auto-replied`, `auto-generated`, or `auto-notified`, a `mailer-daemon` or `postmaster` sender, and the like. A subject such as "Undeliverable: …" counts only beside such a header, so a customer who writes that a parcel was returned to sender is not discarded. Parsed fields have no headers, so there the exact subjects that mail systems use decide. They do not fire `email.received`. Correlate real bounce and complaint reports through the feedback ingest path instead.
 
+## In the console
+
+**Received** lists the mail of the organisation, newest first, with a search over senders, recipients, and subjects. Anyone who can read messages can open one and download its attachments.
+
+Mail from strangers is shown with its scripts, forms, and frames off, and without fetching anything from the internet, so a sender cannot tell that it was opened. **Show pictures** loads them for that one view. Links open in a new tab. PaperBoy does not scan attachments.
+
 ## Webhook and fetch
 
 PaperBoy queues one `email.received` delivery per enabled webhook endpoint in the organization. Replaying the same received email does not create duplicate deliveries. Each endpoint has its own delivery status and retries:

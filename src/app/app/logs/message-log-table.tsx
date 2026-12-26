@@ -10,6 +10,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { SandboxedHtmlPreview } from "@/components/broadcasts/sandboxed-html-preview";
+import { byteSize } from "@/lib/byte-size";
 import type { MessageLogOrder, MessageLogSort } from "@/lib/message-status-core";
 import { templateBrowserPreviewDocument } from "@/lib/template-browser-preview";
 import {
@@ -33,12 +34,6 @@ export type MessageLogRow = {
   stateTime: string | null;
   status: "cancelled" | "failed" | "queued" | "sending" | "sent";
 };
-
-function byteSize(value: number): string {
-  if (value < 1_024) return `${value} B`;
-  if (value < 1_048_576) return `${(value / 1_024).toFixed(1)} KiB`;
-  return `${(value / 1_048_576).toFixed(1)} MiB`;
-}
 
 function SortHeader({
   active,

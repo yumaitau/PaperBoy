@@ -38,9 +38,14 @@ try {
   page.on("pageerror", (error) => errors.push(error.message));
   // PaperBoy is self-hosted: opening it must not tell anyone else.
   const elsewhere = new Set();
-  context.on("request", (request) => {
+  const noteRequest = (request) => {
     const { origin, protocol } = new URL(request.url());
     if (protocol.startsWith("http") && origin !== baseURL) elsewhere.add(request.url());
+  };
+  context.on("requestfinished", noteRequest);
+  context.on("requestfailed", (request) => {
+    // "csp" is the browser refusing to send it, which is the point.
+    if (request.failure()?.errorText !== "csp") noteRequest(request);
   });
 
   // Populate a real detail view, including an unbroken name that stresses grids.
@@ -98,7 +103,7 @@ try {
   await openTemplate("Welcome");
   assert.equal(await page.locator(".template-card [name=html]").inputValue(), "<p>Hello</p>");
 
-  const routes = ["/app", "/app/api-keys", "/app/audiences", "/app/broadcasts", "/app/logs", "/app/organization", "/app/send", "/app/settings", "/app/suppressions", "/app/templates", "/app/docs"];
+  const routes = ["/app", "/app/api-keys", "/app/audiences", "/app/broadcasts", "/app/logs", "/app/organization", "/app/received", "/app/send", "/app/settings", "/app/suppressions", "/app/templates", "/app/docs"];
   let checks = 0;
   if (process.env.PAPERBOY_SCREENSHOT_DIR) await mkdir(process.env.PAPERBOY_SCREENSHOT_DIR, { recursive: true });
   for (const width of [320, 390, 768, 1024, 1440]) {
@@ -148,7 +153,33 @@ try {
   assert.equal((await page.goto(`${baseURL}/no-such-page`)).status(), 404);
   await page.getByRole("heading", { name: "Page not found" }).waitFor();
   await page.goto(`${baseURL}/unsubscribe?status=done`, { waitUntil: "networkidle" });
+
+  // Opening mail from a stranger must fetch nothing until pictures are asked for.
+  const remote = "https://tracker.example.net";
+  const hostile = `<head><link rel="stylesheet" href="${remote}/a.css"><link rel="preconnect" href="${remote}">
+    <style>@import "${remote}/b.css"; @font-face { font-family: x; src: url(${remote}/c.woff2) } p { font-family: x; background: url(${remote}/d.png) }</style></head>
+    <body background="${remote}/e.png"><p>Hello</p><img src="${remote}/f.gif"><img srcset="${remote}/g.png 2x"><video poster="${remote}/h.png"></video>
+    <iframe src="${remote}/i"></iframe><object data="${remote}/j"></object><script src="${remote}/k.js"></script><meta http-equiv="refresh" content="0;url=${remote}/l">
+    <a href="${remote}/link">Track my parcel</a></body>`;
+  const receivedId = randomUUID();
+  const { active_org_id: orgId } = await db.prepare("select active_org_id from users").first();
+  await db
+    .prepare(
+      `insert into received_emails (id, org_id, environment, "from", "to", subject, html, content_sha256)
+       values (?, ?, 'live', 'Stranger <stranger@example.net>', '["help@example.com"]', 'Parcel', ?, ?)`,
+    )
+    .bind(receivedId, orgId, hostile, "0".repeat(64))
+    .run();
+  await page.goto(`${baseURL}/app/received?q=stranger`);
+  await page.getByRole("link", { name: "Parcel" }).click();
+  await page.frameLocator(".received-frame").getByText("Hello").waitFor();
+  await page.waitForLoadState("networkidle");
   assert.deepEqual([...elsewhere], [], "Pages must load nothing from other sites");
+  await context.route(`${remote}/**`, (route) => route.abort());
+  const picture = page.waitForEvent("requestfailed", (request) => request.url() === `${remote}/f.gif`);
+  await page.getByRole("link", { name: "Show pictures" }).click();
+  await picture;
+  assert.ok(!elsewhere.has(`${remote}/k.js`), "Scripts must never load");
   console.log(`${checks} responsive page checks passed; drawer closes on new and current routes; missing and failed pages keep the menu.`);
 } catch (error) {
   console.error(output().slice(-2_000));

@@ -4,7 +4,11 @@ import { installTestDatabase, type LocalDatabase } from "../src/db/local";
 import { receivedEmails } from "../src/db/schema";
 import {
   getReceivedEmail,
+  listReceivedEmailPage,
   listReceivedEmails,
+  openReceivedEmail,
+  readReceivedEmailAttachment,
+  RECEIVED_EMAIL_PAGE_SIZE,
   receiveInboundEmail,
   type ReceivedEmailRecord,
 } from "../src/lib/inbound";
@@ -147,4 +151,76 @@ test("received mail is listed newest first, a page at a time, for one environmen
   await expect(listReceivedEmails({ ...live, limit: 101 })).rejects.toMatchObject({
     issues: [{ field: "limit" }],
   });
+});
+
+test("the console finds received mail and opens only its own organisation's", async () => {
+  const { db } = local;
+  const [orgId, otherOrgId] = [await seedOrg(db), await seedOrg(db)];
+  const reader = { actorUserId: await seedMember(db, [orgId]), orgId };
+  const outsider = { actorUserId: await seedMember(db, [otherOrgId]), orgId: otherOrgId };
+  const total = RECEIVED_EMAIL_PAGE_SIZE + 3;
+  const rows = Array.from({ length: total }, (_, index) => ({
+    contentSha256: String(index).padStart(64, "0"),
+    createdAt: new Date(Date.UTC(2026, 0, 1) + index * 1_000),
+    environment: index % 2 ? "live" : "test",
+    from: index === 7 ? "Zoë <zoe@example.net>" : "customer@example.net",
+    orgId,
+    subject: index === 9 ? "100% off_ers" : `Message ${index}`,
+    textBody: "Hi",
+    to: [index === 11 ? "billing@example.org" : "help@example.org"],
+  }));
+  for (let at = 0; at < rows.length; at += 5) {
+    await db.insert(receivedEmails).values(rows.slice(at, at + 5));
+  }
+
+  const first = await listReceivedEmailPage({ ...reader, page: 1 });
+  expect(first).toMatchObject({ page: 1, total, totalPages: 2 });
+  expect(first.emails[0].subject).toBe(`Message ${total - 1}`);
+  expect((await listReceivedEmailPage({ ...reader, page: 99 })).emails).toHaveLength(3);
+  for (const [search, count] of [["ZOE@", 1], ["Zoë", 1], ["billing@", 1], ["100%", 1], ["_ers", 1], ["nobody", 0]] as const) {
+    expect((await listReceivedEmailPage({ ...reader, page: 1, search })).total, search).toBe(count);
+  }
+  expect(await listReceivedEmailPage({ ...outsider, page: 1 })).toMatchObject({ total: 0, totalPages: 1 });
+  await expect(listReceivedEmailPage({ ...outsider, orgId, page: 1 })).rejects.toThrow();
+
+  const receivedEmailId = first.emails[0].id;
+  expect((await openReceivedEmail({ ...reader, receivedEmailId })).email.text).toBe("Hi");
+  const hidden = { code: "MESSAGE_NOT_FOUND" };
+  await expect(openReceivedEmail({ ...outsider, receivedEmailId })).rejects.toMatchObject(hidden);
+  await expect(openReceivedEmail({ ...reader, receivedEmailId: "nope" })).rejects.toMatchObject(hidden);
+});
+
+test("a received attachment can be downloaded by its organisation only", async () => {
+  const { db } = local;
+  const [orgId, otherOrgId] = [await seedOrg(db), await seedOrg(db)];
+  const reader = { actorUserId: await seedMember(db, [orgId]), orgId };
+  const outsider = { actorUserId: await seedMember(db, [otherOrgId]), orgId: otherOrgId };
+  const files = new Map<string, Buffer>();
+  const store = {
+    delete: async (key: string) => void files.delete(key),
+    put: async ({ content, storageKey }: { content: Buffer; storageKey: string }) => void files.set(storageKey, content),
+    read: async (key: string) => files.get(key)!,
+  };
+  const raw = [
+    "From: customer@example.net", "To: help@example.org", "Subject: Receipt", "MIME-Version: 1.0",
+    "Content-Type: multipart/mixed; boundary=b", "", "--b", "Content-Type: text/plain", "", "Attached.",
+    "--b", "Content-Type: text/plain; name=note.txt", "Content-Disposition: attachment; filename=note.txt", "", "note", "--b--", "",
+  ].join("\r\n");
+  const { id: receivedEmailId } = (await receiveInboundEmail({
+    attachmentStore: store,
+    payload: { email: raw },
+    principal: { environment: "test", orgId },
+  })) as ReceivedEmailRecord;
+
+  const { attachments: [attachment] } = await openReceivedEmail({ ...reader, receivedEmailId });
+  const target = { attachmentId: attachment.id, receivedEmailId, store };
+  const file = await readReceivedEmailAttachment({ ...reader, ...target });
+  expect(file).toMatchObject({ contentType: "text/plain", filename: "note.txt" });
+  expect(file.bytes.toString().trim()).toBe("note");
+  const hidden = { code: "MESSAGE_NOT_FOUND" };
+  await expect(readReceivedEmailAttachment({ ...outsider, ...target })).rejects.toMatchObject(hidden);
+  await expect(
+    readReceivedEmailAttachment({ ...reader, ...target, receivedEmailId: crypto.randomUUID() }),
+  ).rejects.toMatchObject(hidden);
+  await expect(readReceivedEmailAttachment({ ...outsider, ...target, orgId })).rejects.toThrow();
 });

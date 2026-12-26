@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { templateBrowserPreviewDocument } from "../src/lib/template-browser-preview.ts";
+import {
+  hasRemoteContent,
+  templateBrowserPreviewDocument,
+} from "../src/lib/template-browser-preview.ts";
 
 test("browser preview loads authored images without allowing scripts", () => {
   const document = templateBrowserPreviewDocument(
@@ -170,4 +173,30 @@ test("preview strips meta refresh and tracking pixels even after '<!--' inside t
   assert.doesNotMatch(document, /evil-zero-padded\.test/);
   assert.doesNotMatch(document, /123e4567-e89b-42d3-a456-426614174000/);
   assert.match(document, /<p>Safe<\/p>/);
+});
+
+test("mail from strangers can be shown without fetching anything", () => {
+  for (const html of ['<p>Hi</p><img src="https://t.example/x.gif">', "<html><head></head><body>Hi</body></html>"]) {
+    const document = templateBrowserPreviewDocument(html, { received: true, remoteContent: false });
+    const [policy] = document.match(/default-src[^"]*/);
+    assert.doesNotMatch(policy, /https?:/);
+    assert.match(document, /<base target="_blank">/);
+    // The policy only covers what comes after it.
+    assert.ok(document.indexOf("Content-Security-Policy") < document.indexOf("Hi"));
+  }
+});
+
+test("remote content is recognised so that people can ask for it", () => {
+  for (const html of [
+    '<img src="https://t.example/x.gif">',
+    "<img src=//t.example/x.gif>",
+    "<td background='http://t.example/x.png'>",
+    '<div style="background:url( https://t.example/x.png )">',
+    '<link rel="stylesheet" href="https://t.example/x.css">',
+  ]) {
+    assert.equal(hasRemoteContent(html), true, html);
+  }
+  for (const html of ["<p>Hi</p>", '<a href="https://example.com">Site</a>', '<img src="cid:logo">', '<img src="data:image/gif;base64,R0lG">']) {
+    assert.equal(hasRemoteContent(html), false, html);
+  }
 });

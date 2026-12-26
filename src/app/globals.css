@@ -2281,6 +2281,61 @@ body:has(.broadcast-workspace) {
   white-space: pre-wrap;
 }
 
+.received-frame {
+  background: #fff;
+  border: 1px solid var(--rule-heavy);
+  display: block;
+  height: 60vh;
+  min-height: 360px;
+  width: 100%;
+}
+
+.received-text {
+  font-family: inherit;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.received-title {
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+}
+
+.received-privacy {
+  margin: 0 0 10px;
+}
+
+.received-summary {
+  align-items: center;
+  color: var(--ink-soft);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 13px;
+  gap: 8px 16px;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.received-subject {
+  display: block;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.received-table td {
+  overflow-wrap: break-word;
+}
+
+.received-table td:first-child {
+  width: 55%;
+}
+
+@media (max-width: 720px) {
+  .received-to {
+    display: none;
+  }
+}
+
 .segment-card {
   margin-top: 20px;
 }
