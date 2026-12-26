@@ -55,6 +55,8 @@ export type ContactCsvRow = {
 };
 
 export type ContactCsvImport = {
+  /** False when the file has no name column, so it says nothing about names. */
+  hasNames: boolean;
   inputRows: number;
   rows: ContactCsvRow[];
 };
@@ -334,5 +336,9 @@ export function parseContactCsv(value: string): ContactCsvImport {
   if (issues.length > 0) {
     throw new AudienceError("VALIDATION_ERROR", issues.slice(0, 100));
   }
-  return { inputRows: dataRows.length, rows: [...deduplicated.values()] };
+  return {
+    hasNames: header.length === 2,
+    inputRows: dataRows.length,
+    rows: [...deduplicated.values()],
+  };
 }

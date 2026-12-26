@@ -24,7 +24,7 @@ ada@example.net,Ada Lovelace
 grace@example.net,Grace Hopper
 ```
 
-Quoted fields, commas inside quoted names, CRLF, LF, and a UTF-8 BOM are accepted. Unsupported columns, malformed quoting, invalid addresses, or overlong names reject the whole file before mutation. Duplicate rows use the last normalized occurrence. Existing names update only when changed; replaying identical CSV is idempotent and reports unchanged rows. Import cannot clear `unsubscribed_at`.
+Quoted fields, commas inside quoted names, CRLF, LF, and a UTF-8 BOM are accepted. Unsupported columns, malformed quoting, invalid addresses, or overlong names reject the whole file before mutation. Duplicate rows use the last normalized occurrence. Existing names update only when changed, and a file without a `name` column leaves them as they are; replaying identical CSV is idempotent and reports unchanged rows. Import cannot clear `unsubscribed_at`.
 
 ## Broadcast snapshots
 

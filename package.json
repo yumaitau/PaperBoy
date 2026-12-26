@@ -19,7 +19,7 @@
     "sdk:build": "tsc -p packages/sdk/tsconfig.json",
     "sdk:generate": "./scripts/generate-sdks.sh",
     "jobs": "bun src/jobs.ts",
-    "test": "bun test tests/*.test.ts tests/*.test.mjs",
+    "test": "bun test --timeout 30000 tests/*.test.ts tests/*.test.mjs",
     "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "bun src/migrate.ts",

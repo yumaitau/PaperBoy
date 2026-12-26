@@ -723,13 +723,14 @@ export async function importContacts(input: {
         u: unsubscribedAt ? unsubscribedAt.getTime() : null,
       });
       created += 1;
-    } else if (
-      current.name !== row.name ||
-      (unsubscribedAt && !current.unsubscribedAt)
-    ) {
+      continue;
+    }
+    // Without a name column the file must not clear names already stored.
+    const name = parsed.hasNames ? row.name : current.name;
+    if (current.name !== name || (unsubscribedAt && !current.unsubscribedAt)) {
       updates.push({
         i: current.id,
-        n: row.name,
+        n: name,
         u:
           unsubscribedAt && !current.unsubscribedAt
             ? unsubscribedAt.getTime()

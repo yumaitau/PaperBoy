@@ -781,3 +781,35 @@ test("importContacts updates >100 existing contacts in bulk statements and prese
   });
   expect(foundContacts.map((c) => c.email)).toEqual(["member-119@bulk.example"]);
 });
+
+test("importing addresses without a name column keeps the names already stored", async () => {
+  const orgId = crypto.randomUUID();
+  const actorUserId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [{ orgId, role: "admin", userId: actorUserId }],
+    orgs: [orgId],
+  });
+  const audience = await createAudience({ actorUserId, orgId, payload: { name: "Readers" } });
+  const run = (csv: string) =>
+    importContacts({ actorUserId, audienceId: audience.id, csv, orgId });
+  const names = async () =>
+    Object.fromEntries(
+      (await local.db.select().from(contacts)).map(({ email, name }) => [email, name]),
+    );
+
+  await run("email,name\nada@example.net,Ada\ngrace@example.net,Grace");
+  expect(await run("email\nada@example.net\nnew@example.net")).toMatchObject({
+    created: 1,
+    unchanged: 1,
+    updated: 0,
+  });
+  expect(await names()).toEqual({
+    "ada@example.net": "Ada",
+    "grace@example.net": "Grace",
+    "new@example.net": null,
+  });
+
+  // A name column is an instruction, so a blank cell still clears the name.
+  await run("email,name\nada@example.net,\ngrace@example.net,Grace H.");
+  expect(await names()).toMatchObject({ "ada@example.net": null, "grace@example.net": "Grace H." });
+});
