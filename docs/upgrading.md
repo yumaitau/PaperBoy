@@ -1,0 +1,89 @@
+# Upgrading
+
+What to do, and what your users and API clients will notice, when you move a
+running PaperBoy to a newer version. Newest first.
+
+## December 2026
+
+> [!IMPORTANT]
+> Earlier versions can send the same mail twice in three ways, all fixed here.
+> Until you have upgraded, do not edit a broadcast that has begun to send, click
+> "Send" on one more than once, or repeat a broadcast request that lost its
+> connection.
+
+### Before you deploy
+
+1. **Deployment settings moved.** `cloudflare.config.ts` no longer holds your
+   address, database, or sender domains. Put them in the environment or in
+   `.env.deploy` (see [Deployment](../README.md#deployment)). A build without
+   them makes a Worker called `paperboy-unconfigured`, so it cannot replace
+   yours by mistake.
+2. **Apply migrations `0001` to `0003`:**
+   `cf d1 migrations apply <database id> --dir migrations`. They replace some
+   indexes, add one small table, and change no data. The earlier version keeps working on the
+   migrated database, so you can migrate first and go back if you need to.
+3. **Build and deploy** as usual. No new secret is needed, and API keys,
+   sessions, webhook secrets, and links in mail already sent all keep working.
+4. **Optional: subscribe to Cloudflare's bounces and complaints.** Without it
+   PaperBoy is never told that an address bounced. The
+   [provider guide](outbound-providers.md) has the command.
+
+`bun run jobs` is gone. The Worker's queue and cron had already replaced it.
+
+### What API clients will notice
+
+Most clients need no change. Of 28,560 generated requests sent to both the old
+and the new version, only these kinds used to succeed and are now refused:
+
+| Request | Before | Now |
+|---|---|---|
+| A field PaperBoy does not know, when creating or changing a webhook, event definition, or API key | Ignored | `422 validation_error` |
+| Changing a contact property's `fallback_value` to the wrong type | Accepted | `422`, as when creating one |
+
+Beyond that:
+
+- **Broadcasts.** One that has reached anybody can no longer be edited (`409`).
+  While it waits for the rate limit its status is `running`, not `scheduled`,
+  and `hold_reason` says why one is stuck. `Idempotency-Key` used to be ignored
+  and now prevents a second broadcast; batches of emails accept it too.
+- **Paging.** Contact and suppression lists refuse an `after` that is not the ID
+  of an item (`422`). It used to be ignored.
+- **Metrics.** An `end_date` includes that whole day, dates follow `timezone`,
+  and `sent` leaves out mail that was cancelled or is still waiting. Expect the
+  figures to move.
+- **Contact imports.** A file without a name column keeps the names you have. An
+  `unsubscribed` value that is not clearly yes or no refuses the file; it used to
+  mean subscribed.
+- **Deleting a contact by its address** returns the contact's ID, not the address.
+- **Failures.** When a provider refuses your account rather than the email, such
+  as after a password change, the email is retried instead of failing at once.
+- **Webhooks.** Events still waiting follow the endpoint to a new address.
+
+### What recipients and senders will notice
+
+- Broadcasts leave out contacts marked unsubscribed at organisation level. They
+  were mailed before, despite the mark, so a broadcast may go to fewer people.
+- Broadcast mail has the one-click unsubscribe button that Gmail, Yahoo, and
+  Outlook expect. It needs an `https://` `PAPERBOY_PUBLIC_URL`.
+- Mail with only HTML also gets a plain-text part.
+- Ordinary mail that used to bounce or vanish is now received: senders written
+  `"Doe, Jane"`, blank subjects, photos without text, blind copies, and subjects
+  that merely sounded like a bounce.
+
+### What people using the console will notice
+
+- New pages for received mail and webhooks, and "Send again" for a failed email.
+- After three sign-in attempts in ten seconds, a person is asked to wait.
+- Removing a member also withdraws the invitations they sent that are still open.
+- Dashboard figures count each email once. With Amazon SES events connected,
+  "Delivered" used to show double.
+
+### New settings
+
+All are off unless set.
+
+| Setting | Effect |
+|---|---|
+| `PAPERBOY_EMAIL_CONTENT_RETENTION_DAYS` | Removes the bodies of old sent and cancelled emails. D1 stops accepting writes at 10 GB, and bodies are most of it. |
+| `PAPERBOY_WEBHOOK_LOG_RETENTION_DAYS` | Deletes old records of webhook events that were accepted or failed for good. |
+| `PAPERBOY_REQUEST_LOG_RETENTION_DAYS` | Deletes old API request logs. |

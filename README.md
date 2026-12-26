@@ -68,7 +68,7 @@ bun run build:vinext && cf deploy --prebuilt                                # pr
 bun run build:vinext --mode preview && cf deploy --prebuilt --mode preview  # preview
 ```
 
-A build without them is for testing only. Secrets (`BETTER_AUTH_SECRET`, `PAPERBOY_*_KEY`) are Worker secrets. See [moving from AWS](docs/cloudflare-cutover.md) and the [D1 port guide](docs/d1-port-guide.md). Local MCP clients can use `bun run mcp:stdio`. Each signed-in user can choose their IANA timezone in Settings; stored instants and public protocol timestamps remain UTC.
+A build without them is for testing only. Secrets (`BETTER_AUTH_SECRET`, `PAPERBOY_*_KEY`) are Worker secrets. See [upgrading](docs/upgrading.md), [moving from AWS](docs/cloudflare-cutover.md), and the [D1 port guide](docs/d1-port-guide.md). Local MCP clients can use `bun run mcp:stdio`. Each signed-in user can choose their IANA timezone in Settings; stored instants and public protocol timestamps remain UTC.
 
 ## Security
 
