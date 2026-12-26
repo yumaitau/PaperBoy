@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { AuthorizationError, can } from "@/lib/authorization";
 import { firstIssue } from "@/lib/console-flash";
+import { CSV_NOT_UTF8 } from "@/lib/csv";
 import { requireOrganization } from "@/lib/session";
 import {
   MAX_SUPPRESSION_CSV_BYTES,
@@ -155,7 +156,7 @@ export async function importSuppressionsAction(formData: FormData) {
       csv = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
     } catch {
       throw new SuppressionError("VALIDATION_ERROR", [
-        { field: "csv", message: "CSV files must be valid UTF-8 text." },
+        { field: "csv", message: CSV_NOT_UTF8 },
       ]);
     }
 

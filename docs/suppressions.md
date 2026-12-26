@@ -17,7 +17,7 @@ Cross-organization IDs remain hidden as 404. Duplicate addresses return 409. Rem
 
 ## CSV import
 
-CSV must be UTF-8, no larger than 1 MiB, and contain at most 5,000 non-empty data rows. The first column is `email`; the optional second column is `reason`. Omitted reasons default to `manual`.
+CSV must be UTF-8, no larger than 1 MiB, and contain at most 5,000 non-empty data rows. The columns are `email` and, if you like, `reason`, separated by commas, or by semicolons or tabs if the first row uses those. Omitted reasons default to `manual`.
 
 ```csv
 email,reason

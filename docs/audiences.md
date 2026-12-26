@@ -16,7 +16,7 @@ Cross-organization IDs remain hidden as 404. Audience names are case-insensitive
 
 The signed-in console at `/app/audiences` searches both lists. `audienceQuery` filters the audience picker by name; `contactQuery` filters the selected audience's contacts by email or name. Both are case-insensitive substring matches evaluated by tenant-scoped D1 queries, not in the browser, and `%`, `_`, and `\` match literally. Contacts are shown 100 to a page (`contactPage`), and saving or removing one keeps the search and page. A contact search never rescopes the unsubscribed count beside it, which continues to describe the whole audience. Because that bulk deletion always removes every unsubscribed contact in the audience rather than only the rows on screen, it is refused while a contact search is active: the console disables the control, and the server action independently rejects any submission carrying an active search term, redirecting back with an error and the search intact. Clear the search to delete. Selecting an audience keeps it selected even when a picker search excludes it. Search is console-only; the REST contact and audience list endpoints take no query parameter.
 
-CSV must be valid UTF-8 and at most 1 MiB per import. The file has an `email` column and optionally a `name` column, in either order. Blank rows are ignored. Repeated imports can grow an audience without a PaperBoy contact-count cap.
+CSV must be valid UTF-8 and at most 1 MiB per import. The file has an `email` column and optionally a `name` column, in either order. Semicolons or tabs may separate them instead of commas, if the first row does the same. Blank rows and unnamed blank columns are ignored. Repeated imports can grow an audience without a PaperBoy contact-count cap.
 
 ```csv
 email,name
@@ -24,7 +24,7 @@ ada@example.net,Ada Lovelace
 grace@example.net,Grace Hopper
 ```
 
-Quoted fields, commas inside quoted names, CRLF, LF, and a UTF-8 BOM are accepted. Unsupported columns, malformed quoting, invalid addresses, or overlong names reject the whole file before mutation. Duplicate rows use the last normalized occurrence. Existing names update only when changed, and a file without a `name` column leaves them as they are; replaying identical CSV is idempotent and reports unchanged rows. Import cannot clear `unsubscribed_at`.
+Quoted fields, commas inside quoted names, CRLF, LF, and a UTF-8 BOM are accepted. Unsupported columns, malformed quoting, invalid addresses, or overlong names reject the whole file before mutation. Duplicate rows use the last normalized occurrence. Existing names update only when changed, and a file without a `name` column, or a row that ends before it, leaves them as they are; a blank name clears one; replaying identical CSV is idempotent and reports unchanged rows. Import cannot clear `unsubscribed_at`.
 
 ## Broadcast snapshots
 

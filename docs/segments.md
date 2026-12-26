@@ -60,7 +60,8 @@ contacts, and contact imports.
   `column_map` leaves out a column called `unsubscribed`. No import can
   subscribe somebody again. A row with more values than the header is refused,
   as a comma without quotes would move them all. A row with fewer keeps the names
-  you have; a blank cell clears one.
+  you have; a blank cell clears one. Semicolons or tabs may separate the columns
+  if they do so in the first row.
 
 ## MCP
 

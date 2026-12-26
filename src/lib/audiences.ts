@@ -852,14 +852,13 @@ export async function importContacts(input: {
       inserts.push({
         e: row.email,
         i: crypto.randomUUID(),
-        n: row.name,
+        n: row.name ?? null,
         u: unsubscribedAt ? unsubscribedAt.getTime() : null,
       });
       created += 1;
       continue;
     }
-    // Without a name column the file must not clear names already stored.
-    const name = parsed.hasNames ? row.name : current.name;
+    const name = row.name === undefined ? current.name : row.name;
     if (current.name !== name || (unsubscribedAt && !current.unsubscribedAt)) {
       updates.push({
         i: current.id,

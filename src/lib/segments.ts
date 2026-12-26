@@ -18,7 +18,8 @@ import {
   rolesWithPermission,
   type OrgPermission,
 } from "@/lib/authorization";
-import { AudienceError, csvDataRows, parseCsvTable } from "@/lib/audience-core";
+import { AudienceError, parseCsvTable } from "@/lib/audience-core";
+import { csvDataRows } from "@/lib/csv";
 import { jsonChunks, jsonValues } from "@/lib/d1-bulk";
 import { suppressBeforeDeleting } from "@/lib/deleted-opt-outs";
 import {

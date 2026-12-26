@@ -161,6 +161,7 @@ test("a time that the clocks skip or repeat is explained and can be given an off
   for (const text of ["4 October 2026 at 2:30 am", "4 April 2027 at 2:30 am"]) {
     const parsed = parseNaturalLanguageSchedule(text, reference, timeZone);
     assert.match(parsed.error ?? "", /clocks change/, text);
+    assert.match(parsed.error ?? "", /add UTC\+1[01]:00 or UTC\+1[01]:00 to it/, text);
   }
   const parsed = parseNaturalLanguageSchedule("4 April 2027 at 2:30 am +10:00", reference, timeZone);
   assert.equal(parsed.date?.toISOString(), "2027-04-03T16:30:00.000Z");
@@ -174,5 +175,44 @@ test("the schedule counts from the moment its preview was shown", () => {
   );
   for (const bad of [null, undefined, "", "soon", "2026-12-26T14:00:00.000Z"]) {
     assert.equal(scheduleReference(bad, now), now);
+  }
+});
+
+test("the offsets suggested when the clocks change are ones that can be typed", () => {
+  const text = "1 November 2026 at 1:30 am";
+  const newYork = (value) =>
+    parseNaturalLanguageSchedule(value, new Date("2026-10-20T00:00:00Z"), "America/New_York");
+  const suggested = newYork(text).error.match(/UTC[+-]\d\d:\d\d/g);
+  assert.deepEqual(suggested, ["UTC-04:00", "UTC-05:00"]);
+  assert.deepEqual(
+    suggested.map((offset) => newYork(`${text} ${offset}`).date?.toISOString()),
+    ["2026-11-01T05:30:00.000Z", "2026-11-01T06:30:00.000Z"],
+  );
+});
+
+test("a day and a time are not mixed up, in whatever order they are written", () => {
+  const reference = new Date("2026-06-10T00:00:00Z");
+  const forms = [
+    (day, clock) => `${day} March ${clock}`,
+    (day, clock) => `March ${day} ${clock}`,
+    (day, clock) => `Mar. ${day}, ${clock}`,
+    (day, clock) => `March ${day}, 2027 at ${clock}`,
+    (day, clock) => `${clock} March ${day}`,
+    (day, clock) => `${clock} on ${day} Mar`,
+    (day, clock) => `${day}/3 ${clock}`,
+    (day, clock) => `${day}/3/2027 ${clock}`,
+  ];
+  const clocks = { "0:07": [0, 7], "9.30": [9, 30], "9:30pm": [21, 30], "11 am": [11, 0], "20:15": [20, 15], "23.30": [23, 30] };
+  for (const written of forms) {
+    for (const [clock, [hour, minute]] of Object.entries(clocks)) {
+      for (let day = 1; day <= 31; day += 1) {
+        const text = written(day, clock);
+        const { date, error } = parseNaturalLanguageSchedule(text, reference, "UTC");
+        assert.equal(date?.getTime(), Date.UTC(2027, 2, day, hour, minute), `${text}: ${error ?? date?.toISOString()}`);
+      }
+    }
+  }
+  for (const text of ["1 March 9:00 - 10:00", "9:00 1 March 10:00", "1 March 9:00 to 3 March 10:00", "10 January 24 9:00"]) {
+    assert.equal(parseNaturalLanguageSchedule(text, reference, "UTC").date, null, text);
   }
 });

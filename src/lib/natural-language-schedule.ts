@@ -88,6 +88,44 @@ export function scheduleReference(value: unknown, now = new Date()): Date {
   return shown <= now ? shown : now;
 }
 
+const MONTH = "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?";
+const DAY = "\\d{1,2}(?:st|nd|rd|th)?";
+const CLOCK = "\\d{1,2}[:.]\\d{2}(?![\\d.])";
+const CLOCK_THEN_DATE = new RegExp(`(${CLOCK}(?:\\s?[ap]\\.?m\\b\\.?)?)\\s+(?=(?:${DAY}\\s+(?:of\\s+)?)?${MONTH}(?:\\s|$))`, "gi");
+const MONTH_THEN_DAY = new RegExp(`(${DAY}\\s+(?:of\\s+)?)?\\b(${MONTH})\\s+(${DAY})(?![\\d:.]|\\s?[ap]\\.?m\\b|[a-z])(?:\\s*,)?`, "gi");
+const NUMERIC_DATE = "\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?|\\d{1,2}\\.\\d{1,2}\\.\\d{2,4}";
+const DATE_THEN_CLOCK = new RegExp(`(${DAY}(?:\\s+of)?\\s+${MONTH}|${NUMERIC_DATE})\\s*,?\\s+(${CLOCK})`, "gi");
+
+/**
+ * The same day and time in the one order that Chrono always reads right. It takes
+ * the 21 of "1 March 21:30" and the 24 of "January 24 1pm" for a year, and reads
+ * "23:30 March 19" as 30 March at 19:00.
+ */
+function clearlyWritten(text: string): string {
+  return text
+    .replace(CLOCK_THEN_DATE, (_, clock: string) => `${clock.replace(/^(\d+)\./, "$1:")} on `)
+    .replace(MONTH_THEN_DAY, (all, dayAlready, month, day) => (dayAlready ? all : `${day} ${month}`))
+    .replace(DATE_THEN_CLOCK, (_, date: string, clock: string) => `${date} at ${clock.replace(".", ":")}`);
+}
+
+/** How far ahead of UTC the wall clock in `timeZone` is at `instant`. */
+function minutesAhead(instant: number, timeZone: string): number {
+  const minute = Math.floor(instant / 60_000);
+  return Date.parse(`${formatLocalDateTime(new Date(minute * 60_000), timeZone)}:00Z`) / 60_000 - minute;
+}
+
+/** The offsets before and after the clocks change on the day `typed`. */
+function offsetsAround(typed: Date, timeZone: string): string {
+  const day = 24 * 60 * 60_000;
+  return [-day, day]
+    .map((distance) => {
+      const ahead = minutesAhead(typed.getTime() + distance, timeZone);
+      const two = (value: number) => String(value).padStart(2, "0");
+      return `UTC${ahead < 0 ? "-" : "+"}${two(Math.floor(Math.abs(ahead) / 60))}:${two(Math.abs(ahead) % 60)}`;
+    })
+    .join(" or ");
+}
+
 /**
  * Parse natural-language text containing one future day and time.
  * Relative dates use the reference instant in the normalized user timezone;
@@ -124,13 +162,10 @@ export function parseNaturalLanguageSchedule(
   const zone = normalizeTimeZone(timeZone);
   // Chrono accepts numeric offsets and abbreviations, not IANA zone names.
   // Anchor relative dates to the user's calendar at the reference instant.
-  const referenceOffset = (
-    Date.parse(`${formatLocalDateTime(reference, zone)}:00Z`) -
-    Math.floor(reference.getTime() / 60_000) * 60_000
-  ) / 60_000;
+  const referenceOffset = minutesAhead(reference.getTime(), zone);
   // No `forwardDate`: Chrono decides what is past with the machine's own zone,
   // so a browser and a UTC server disagreed by a week or a whole year.
-  const results = chrono.en.GB.parse(text, {
+  const results = chrono.en.GB.parse(clearlyWritten(text), {
     instant: reference,
     timezone: referenceOffset,
   });
@@ -202,8 +237,7 @@ export function parseNaturalLanguageSchedule(
   if (!date) {
     return {
       date: null,
-      error:
-        "The clocks change then, so that local time is skipped or happens twice. Choose another time, or add an offset such as +10:00.",
+      error: `The clocks change then, so that local time is skipped or happens twice. Choose another time, or add ${offsetsAround(typed, zone)} to it.`,
       label: null,
     };
   }

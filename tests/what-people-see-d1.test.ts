@@ -228,6 +228,27 @@ test("a refused file says which row is wrong", async () => {
   ]) {
     expect(new URL(refused, "https://paperboy.test").searchParams.get("error")).toStartWith("Row 33: ");
   }
+  // Excel's plain "CSV" is not UTF-8: é is one byte there.
+  const csv = new File([Buffer.from("email,name\nzoe@example.net,Zo\xe9\n", "latin1")], "list.csv");
+  for (const refused of [
+    await answer(() => importContactsAction(form({ audienceId, csv }))),
+    await answer(() => importSuppressionsAction(form({ csv }))),
+  ]) {
+    expect(new URL(refused, "https://paperboy.test").searchParams.get("error")).toContain("choose Save As and then CSV UTF-8");
+  }
+});
+
+test("a list leaves the names alone that it says nothing about", async () => {
+  const audienceId = await audience("email,name\nann@example.net,Ann\nbob@example.net,Bob\ncat@example.net,Cat\n");
+  const load = async (csv: string) => {
+    await importContacts({ ...actor, audienceId, csv });
+    const rows = await local.db.select({ email: contacts.email, name: contacts.name }).from(contacts).orderBy(contacts.email);
+    return rows.map(({ name }) => name);
+  };
+  // Excel ends a row before its last cells when they are empty.
+  expect(await load("email,name\nann@example.net\nbob@example.net,\ncat@example.net,Cate\n")).toEqual(["Ann", null, "Cate"]);
+  expect(await load("email\nann@example.net\ncat@example.net\n")).toEqual(["Ann", null, "Cate"]);
+  expect(await load("email,name\ndan@example.net\n")).toEqual(["Ann", null, "Cate", null]);
 });
 
 test("the number next to an audience is how many people a broadcast reaches", async () => {

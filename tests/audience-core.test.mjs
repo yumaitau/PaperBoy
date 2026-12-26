@@ -97,7 +97,6 @@ test("contact CSV validates atomically, supports quotes, and deduplicates by nor
 
 test("contact CSV takes either column order and skips the blank rows Excel leaves", () => {
   assert.deepEqual(parseContactCsv("Name,Email\r\nAda,ada@example.net\r\n,\r\n\r\n,bo@example.net\r\n,\r\n"), {
-    hasNames: true,
     inputRows: 2,
     rows: [
       { email: "ada@example.net", name: "Ada" },

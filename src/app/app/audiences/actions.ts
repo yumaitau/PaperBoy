@@ -19,6 +19,7 @@ import {
 } from "@/lib/audiences";
 import { AuthorizationError, can } from "@/lib/authorization";
 import { firstIssue } from "@/lib/console-flash";
+import { CSV_NOT_UTF8 } from "@/lib/csv";
 import { SegmentError } from "@/lib/segment-core";
 import { createSegment, deleteSegment } from "@/lib/segments";
 import { requireOrganization } from "@/lib/session";
@@ -257,7 +258,7 @@ export async function importContactsAction(formData: FormData) {
       csv = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
     } catch {
       throw new AudienceError("VALIDATION_ERROR", [
-        { field: "csv", message: "CSV files must be valid UTF-8 text." },
+        { field: "csv", message: CSV_NOT_UTF8 },
       ]);
     }
     result = await importContacts({ ...actor, audienceId, csv });

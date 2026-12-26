@@ -71,6 +71,8 @@ Beyond that:
 - **`sent_at` of a broadcast's recipient** is when the provider accepted their email,
   as it is for the email itself. It used to be when the email was queued, also if it
   failed or still waits. `type=sent` lists the same recipients.
+- **CSV files** may use semicolons or tabs, may have unnamed blank columns, and may
+  end a row before its empty cells, as Excel does. Such files used to be refused.
 - **Test keys** can no longer change live broadcasts (`404`) or report bounces of
   live mail.
 - **Received mail** that repeats a `Message-ID` with different content is stored,

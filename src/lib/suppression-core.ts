@@ -1,3 +1,4 @@
+import { CSV_TOO_MANY_VALUES, CsvError, csvAddressList } from "@/lib/csv";
 import { normalizeEmailAddress } from "@/lib/email-core";
 
 export const SUPPRESSION_REASONS = [
@@ -268,83 +269,6 @@ export function parseSuppressionListInput(
   };
 }
 
-function parseCsvRows(csv: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = "";
-  let quoted = false;
-  let afterQuote = false;
-
-  const finishField = () => {
-    row.push(field);
-    field = "";
-    afterQuote = false;
-  };
-  const finishRow = () => {
-    finishField();
-    rows.push(row);
-    row = [];
-  };
-
-  for (let index = 0; index < csv.length; index += 1) {
-    const character = csv[index];
-
-    if (quoted) {
-      if (character === '"') {
-        if (csv[index + 1] === '"') {
-          field += '"';
-          index += 1;
-        } else {
-          quoted = false;
-          afterQuote = true;
-        }
-      } else {
-        field += character;
-      }
-      continue;
-    }
-
-    if (character === '"') {
-      if (field.length > 0 || afterQuote) {
-        throw new SuppressionError("VALIDATION_ERROR", [
-          { field: "csv", message: "Contains an invalid quoted field." },
-        ]);
-      }
-      quoted = true;
-      continue;
-    }
-
-    if (afterQuote && character !== "," && character !== "\r" && character !== "\n") {
-      throw new SuppressionError("VALIDATION_ERROR", [
-        { field: "csv", message: "Contains text after a closing quote." },
-      ]);
-    }
-
-    if (character === ",") {
-      finishField();
-    } else if (character === "\n") {
-      finishRow();
-    } else if (character === "\r") {
-      if (csv[index + 1] === "\n") index += 1;
-      finishRow();
-    } else {
-      field += character;
-    }
-  }
-
-  if (quoted) {
-    throw new SuppressionError("VALIDATION_ERROR", [
-      { field: "csv", message: "Contains an unterminated quoted field." },
-    ]);
-  }
-
-  if (field.length > 0 || row.length > 0 || afterQuote) {
-    finishRow();
-  }
-
-  return rows;
-}
-
 function strongerReason(
   current: SuppressionReason,
   candidate: SuppressionReason,
@@ -363,43 +287,25 @@ export function parseSuppressionCsv(value: string): SuppressionCsvImport {
     throw new SuppressionError("CSV_TOO_LARGE");
   }
 
-  const rows = parseCsvRows(value.replace(/^\uFEFF/, ""));
-  const header = rows.shift()?.map((cell) => cell.trim().toLowerCase()) ?? [];
-
-  if (
-    header.length < 1 ||
-    header.length > 2 ||
-    header[0] !== "email" ||
-    (header.length === 2 && header[1] !== "reason")
-  ) {
-    throw new SuppressionError("VALIDATION_ERROR", [
-      {
-        field: "csv.header",
-        message: "Use an email header with an optional reason column.",
-      },
-    ]);
+  let rows: ReturnType<typeof csvAddressList>;
+  try {
+    rows = csvAddressList(value, "reason");
+  } catch (error) {
+    if (!(error instanceof CsvError)) throw error;
+    throw new SuppressionError("VALIDATION_ERROR", [{ field: error.field, message: error.message }]);
   }
 
   const records = new Map<string, SuppressionCsvRow>();
   const issues: SuppressionValidationIssue[] = [];
-  let inputRows = 0;
 
-  rows.forEach((cells, index) => {
-    if (cells.every((cell) => cell.trim().length === 0)) return;
-    inputRows += 1;
-    const line = index + 2;
-
-    if (cells.length !== header.length) {
-      issues.push({
-        field: `csv.${line}`,
-        message: `Must contain exactly ${header.length} column${header.length === 1 ? "" : "s"}.`,
-      });
+  rows.forEach(({ cells, row: line }) => {
+    if (!cells) {
+      issues.push({ field: `csv.${line}`, message: CSV_TOO_MANY_VALUES });
       return;
     }
 
-    const email = plainEmail(cells[0].trim());
-    const reasonCell = header.length === 2 ? cells[1].trim().toLowerCase() : "";
-    const rawReason = reasonCell || "manual";
+    const email = plainEmail(cells.email.trim());
+    const rawReason = cells.extra?.trim().toLowerCase() || "manual";
 
     if (!email) {
       issues.push({
@@ -425,11 +331,11 @@ export function parseSuppressionCsv(value: string): SuppressionCsvImport {
     });
   });
 
-  if (inputRows > MAX_SUPPRESSION_IMPORT_ROWS) {
+  if (rows.length > MAX_SUPPRESSION_IMPORT_ROWS) {
     throw new SuppressionError("CSV_TOO_MANY_ROWS");
   }
 
-  if (inputRows === 0) {
+  if (rows.length === 0) {
     issues.push({ field: "csv", message: "Include at least one data row." });
   }
 
@@ -437,5 +343,5 @@ export function parseSuppressionCsv(value: string): SuppressionCsvImport {
     throw new SuppressionError("VALIDATION_ERROR", issues.slice(0, 100));
   }
 
-  return { inputRows, rows: [...records.values()] };
+  return { inputRows: rows.length, rows: [...records.values()] };
 }

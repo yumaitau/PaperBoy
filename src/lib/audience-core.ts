@@ -1,3 +1,4 @@
+import { CSV_TOO_MANY_VALUES, CsvError, csvAddressList, csvRows } from "@/lib/csv";
 import { normalizeEmailAddress } from "@/lib/email-core";
 
 export const MAX_AUDIENCE_NAME_LENGTH = 120;
@@ -55,12 +56,11 @@ export type ContactRecord = {
 
 export type ContactCsvRow = {
   email: string;
-  name: string | null;
+  /** Undefined where the file says nothing about the name, so a stored one stays. */
+  name: string | null | undefined;
 };
 
 export type ContactCsvImport = {
-  /** False when the file has no name column, so it says nothing about names. */
-  hasNames: boolean;
   inputRows: number;
   rows: ContactCsvRow[];
 };
@@ -219,119 +219,40 @@ export function parseUpdateContactInput(value: unknown): {
   return result;
 }
 
-function parseCsvRows(csv: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = "";
-  let quoted = false;
-  let afterQuote = false;
-
-  const finishField = () => {
-    row.push(field);
-    field = "";
-    afterQuote = false;
-  };
-  const finishRow = () => {
-    finishField();
-    rows.push(row);
-    row = [];
-  };
-
-  for (let index = 0; index < csv.length; index += 1) {
-    const character = csv[index];
-    if (quoted) {
-      if (character === '"') {
-        if (csv[index + 1] === '"') {
-          field += '"';
-          index += 1;
-        } else {
-          quoted = false;
-          afterQuote = true;
-        }
-      } else field += character;
-      continue;
-    }
-
-    if (character === '"') {
-      if (field.length > 0 || afterQuote) {
-        throw new AudienceError("VALIDATION_ERROR", [
-          { field: "csv", message: "Contains an invalid quoted field." },
-        ]);
-      }
-      quoted = true;
-    } else if (afterQuote && ![",", "\r", "\n"].includes(character)) {
-      throw new AudienceError("VALIDATION_ERROR", [
-        { field: "csv", message: "Contains text after a closing quote." },
-      ]);
-    } else if (character === ",") finishField();
-    else if (character === "\n") finishRow();
-    else if (character === "\r") {
-      if (csv[index + 1] === "\n") index += 1;
-      finishRow();
-    } else field += character;
+/** Runs a CSV reader; what it refuses becomes an issue of the caller's input. */
+function readingCsv<T>(value: string, read: () => T): T {
+  if (Buffer.byteLength(value, "utf8") > MAX_CONTACT_CSV_BYTES) {
+    throw new AudienceError("CSV_TOO_LARGE");
   }
-
-  if (quoted) {
-    throw new AudienceError("VALIDATION_ERROR", [
-      { field: "csv", message: "Contains an unterminated quoted field." },
-    ]);
+  try {
+    return read();
+  } catch (error) {
+    if (!(error instanceof CsvError)) throw error;
+    throw new AudienceError("VALIDATION_ERROR", [{ field: error.field, message: error.message }]);
   }
-  if (field.length > 0 || row.length > 0 || afterQuote) finishRow();
-  return rows;
 }
 
 export function parseCsvTable(value: string): string[][] {
-  if (Buffer.byteLength(value, "utf8") > MAX_CONTACT_CSV_BYTES) {
-    throw new AudienceError("CSV_TOO_LARGE");
-  }
-
-  return parseCsvRows(value.replace(/^\uFEFF/, ""));
-}
-
-/**
- * The rows below the header with their row numbers in the file. Blank rows are
- * left out, including the ",," rows that Excel adds after deleted cells.
- */
-export function csvDataRows(rows: string[][]): { cells: string[]; row: number }[] {
-  return rows.flatMap((cells, index) =>
-    cells.some((cell) => cell.trim().length > 0) ? [{ cells, row: index + 2 }] : [],
-  );
+  return readingCsv(value, () => csvRows(value));
 }
 
 export function parseContactCsv(value: string): ContactCsvImport {
-  if (Buffer.byteLength(value, "utf8") > MAX_CONTACT_CSV_BYTES) {
-    throw new AudienceError("CSV_TOO_LARGE");
-  }
-
-  const rows = parseCsvRows(value.replace(/^\uFEFF/, ""));
-  const header = rows.shift()?.map((cell) => cell.trim().toLowerCase()) ?? [];
-  const emailColumn = header.indexOf("email");
-  const nameColumn = header.indexOf("name");
-  if (emailColumn === -1 || header.length !== (nameColumn === -1 ? 1 : 2)) {
-    throw new AudienceError("VALIDATION_ERROR", [
-      {
-        field: "csv.header",
-        message: "Use an email header with an optional name column.",
-      },
-    ]);
-  }
-
-  const dataRows = csvDataRows(rows);
-  if (dataRows.length === 0) {
+  const rows = readingCsv(value, () => csvAddressList(value, "name"));
+  if (rows.length === 0) {
     throw new AudienceError("VALIDATION_ERROR", [
       { field: "csv", message: "Include at least one contact row." },
     ]);
   }
   const issues: AudienceValidationIssue[] = [];
   const deduplicated = new Map<string, ContactCsvRow>();
-  dataRows.forEach(({ cells, row }) => {
+  rows.forEach(({ cells, row }) => {
     const field = `csv.rows.${row}`;
-    if (cells.length !== header.length) {
-      issues.push({ field, message: `Must contain exactly ${header.length} columns.` });
+    if (!cells) {
+      issues.push({ field, message: CSV_TOO_MANY_VALUES });
       return;
     }
-    const email = contactEmail(cells[emailColumn]);
-    const name = nameColumn === -1 ? null : contactName(cells[nameColumn]);
+    const email = contactEmail(cells.email);
+    const name = contactName(cells.extra ?? null);
     if (!email) issues.push({ field: `${field}.email`, message: "Must be one plain email address." });
     if (name === undefined) {
       issues.push({
@@ -339,15 +260,15 @@ export function parseContactCsv(value: string): ContactCsvImport {
         message: `Must not exceed ${MAX_CONTACT_NAME_LENGTH} characters or contain control characters.`,
       });
     }
-    if (email && name !== undefined) deduplicated.set(email, { email, name });
+    if (!email || name === undefined) return;
+    deduplicated.set(email, {
+      email,
+      name: cells.extra === undefined ? deduplicated.get(email)?.name : name,
+    });
   });
 
   if (issues.length > 0) {
     throw new AudienceError("VALIDATION_ERROR", issues.slice(0, 100));
   }
-  return {
-    hasNames: nameColumn !== -1,
-    inputRows: dataRows.length,
-    rows: [...deduplicated.values()],
-  };
+  return { inputRows: rows.length, rows: [...deduplicated.values()] };
 }
