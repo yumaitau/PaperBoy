@@ -419,3 +419,29 @@ test("processNextMessage sanitizes providerMessageId and rejects invalid clock d
     RangeError,
   );
 });
+
+test("every adapter gets a text part, and the sender's own text is never replaced", async () => {
+  const deliveredText = async (overrides) => {
+    let text;
+    const { store } = fakeStore(message(overrides));
+    await processNextMessage({
+      adapter: {
+        name: "capture",
+        async send(delivery) {
+          text = delivery.text;
+        },
+      },
+      deliveryModes: ["live"],
+      now: () => fixedNow,
+      store,
+      workerId: "text-1",
+    });
+    return text;
+  };
+
+  const html = '<p>Hello <a href="https://example.com/a">there</a></p>';
+  assert.equal(await deliveredText({ html, text: null }), "Hello there (https://example.com/a)");
+  assert.equal(await deliveredText({ html, text: "My words" }), "My words");
+  assert.equal(await deliveredText({ html: '<img src="x">', text: null }), null);
+  assert.equal(await deliveredText({ html: null, text: "Only text" }), "Only text");
+});

@@ -3,6 +3,7 @@ import {
   type DeliveryAttachment,
 } from "@/lib/email-delivery";
 import type { MessageDeliveryMode } from "@/lib/email-core";
+import { deliveredText } from "@/lib/html-to-text";
 import {
   defineOutboundProviderAdapter,
   type OutboundDeliveryMessage,
@@ -294,7 +295,11 @@ export async function processNextMessage(input: {
 
   try {
     const attachments = await input.store.loadAttachments(claim.id);
-    const delivery = await input.adapter.send({ ...claim, attachments });
+    const delivery = await input.adapter.send({
+      ...claim,
+      attachments,
+      text: deliveredText(claim),
+    });
     const updated = await input.store.markSent({
       attemptCount: claim.attemptCount,
       messageId: claim.id,

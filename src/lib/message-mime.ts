@@ -7,6 +7,7 @@ import {
   requirePermission,
 } from "@/lib/authorization";
 import { buildArchiveMimeMessage } from "@/lib/email-delivery";
+import { deliveredText } from "@/lib/html-to-text";
 import { normalizeEmailAddress } from "@/lib/email-core";
 import { MessageStatusError } from "@/lib/message-status-core";
 import { MESSAGE_ID_PATTERN } from "@/lib/message-statuses";
@@ -123,7 +124,7 @@ export async function buildOwnerMessageMime(input: {
     messageId: `<${row.id}@${senderDomain}>`,
     replyTo: row.replyTo,
     subject: row.subject,
-    text: content.text,
+    text: deliveredText(content),
     to: row.to,
   });
 }
