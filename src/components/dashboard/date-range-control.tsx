@@ -12,6 +12,13 @@ import {
 } from "@/components/ui/select";
 import type { DashboardRange } from "@/lib/dashboard";
 
+const RANGES: [value: DashboardRange, label: string][] = [
+  [7, "Last 7 days"],
+  [14, "Last 14 days"],
+  [30, "Last 30 days"],
+  ["all", "All time"],
+];
+
 export function DateRangeControl({
   label,
   range,
@@ -40,13 +47,15 @@ export function DateRangeControl({
           className="date-range-select"
           disabled={isPending}
         >
-          <SelectValue />
+          {/* Said here as well, or the control is blank until the scripts run. */}
+          <SelectValue>{RANGES.find(([value]) => value === range)?.[1]}</SelectValue>
         </SelectTrigger>
         <SelectContent align="end">
-          <SelectItem value="7">Last 7 days</SelectItem>
-          <SelectItem value="14">Last 14 days</SelectItem>
-          <SelectItem value="30">Last 30 days</SelectItem>
-          <SelectItem value="all">All time</SelectItem>
+          {RANGES.map(([value, name]) => (
+            <SelectItem key={value} value={String(value)}>
+              {name}
+            </SelectItem>
+          ))}
         </SelectContent>
       </Select>
     </div>

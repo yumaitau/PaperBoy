@@ -374,6 +374,11 @@ try {
   await page.waitForURL(`${baseURL}/app/received?q=stranger`);
   assert.ok(!elsewhere.has(`${remote}/k.js`), "Scripts must never load");
 
+  // The overview's choices can be read before any script has run.
+  const served = await (await context.request.get(`${baseURL}/app?range=14`)).text();
+  assert.match(served, />Last 14 days</);
+  assert.match(served, />Daily</);
+
   // Somebody who may only read is not shown the way to pages that would turn them away.
   await db.prepare("update org_members set role = 'member'").run();
   const offered = new Set();
