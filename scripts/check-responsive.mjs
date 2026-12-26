@@ -179,6 +179,9 @@ try {
   const picture = page.waitForEvent("requestfailed", (request) => request.url() === `${remote}/f.gif`);
   await page.getByRole("link", { name: "Show pictures" }).click();
   await picture;
+  await page.getByRole("link", { name: "Hide pictures" }).waitFor();
+  await page.getByRole("link", { name: "Back to received mail" }).click();
+  await page.waitForURL(`${baseURL}/app/received?q=stranger`);
   assert.ok(!elsewhere.has(`${remote}/k.js`), "Scripts must never load");
   console.log(`${checks} responsive page checks passed; drawer closes on new and current routes; missing and failed pages keep the menu.`);
 } catch (error) {

@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
 import type { ReceivedEmailAttachmentRecord } from "../src/lib/inbound";
-import { MAX_INLINE_PICTURE_BYTES, withInlinePictures } from "../src/lib/received-email-view";
+import {
+  MAX_INLINE_PICTURE_BYTES,
+  receivedHref,
+  withInlinePictures,
+} from "../src/lib/received-email-view";
 
 const PNG = Buffer.from("89504e470d0a1a0a", "hex");
 const picture = (id: string, more: Partial<ReceivedEmailAttachmentRecord> = {}) => ({
@@ -54,4 +58,13 @@ test("many pictures share one limit", async () => {
     read: async () => PNG,
   });
   expect(shown.split("data:image/png")).toHaveLength(3);
+});
+
+test("moving between the list and a message keeps the search and page", () => {
+  expect(receivedHref({})).toBe("/app/received");
+  expect(receivedHref({ page: 1, search: null })).toBe("/app/received");
+  expect(receivedHref({ emailId: "1", page: 3, search: "HP 20&1" })).toBe(
+    "/app/received/1?q=HP+20%261&page=3",
+  );
+  expect(receivedHref({ emailId: "1", pictures: "shown" })).toBe("/app/received/1?pictures=shown");
 });

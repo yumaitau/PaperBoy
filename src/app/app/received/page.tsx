@@ -5,23 +5,18 @@ import { TableScroll } from "@/components/ui/table-scroll";
 import { TableTime } from "@/components/ui/table-time";
 import { MAX_AUDIENCE_SEARCH_LENGTH, parseAudienceSearch } from "@/lib/audience-core";
 import { can } from "@/lib/authorization";
+import { mailboxAddress } from "@/lib/email-core";
 import { firstSearchParam, safeNonNegativeIntParam } from "@/lib/console-flash";
 import { listReceivedEmailPage } from "@/lib/inbound";
+import { receivedHref } from "@/lib/received-email-view";
 import { requireOrganization } from "@/lib/session";
+import { formatDateTime } from "@/lib/time";
 
 export const metadata: Metadata = { title: "Received · PaperBoy" };
 
 type ReceivedPageProps = {
   searchParams: Promise<{ page?: string | string[]; q?: string | string[] }>;
 };
-
-function receivedHref(search: string | null, page = 1): string {
-  const query = new URLSearchParams({
-    ...(search ? { q: search } : {}),
-    ...(page > 1 ? { page: String(page) } : {}),
-  }).toString();
-  return query ? `/app/received?${query}` : "/app/received";
-}
 
 export default async function ReceivedPage({ searchParams }: ReceivedPageProps) {
   const [{ organization, session }, query] = await Promise.all([
@@ -46,7 +41,7 @@ export default async function ReceivedPage({ searchParams }: ReceivedPageProps) 
   });
   const pager = (label: string) => (
     <Pager
-      href={(target) => receivedHref(search, target)}
+      href={(target) => receivedHref({ page: target, search })}
       label={label}
       page={page}
       totalPages={totalPages}
@@ -57,8 +52,8 @@ export default async function ReceivedPage({ searchParams }: ReceivedPageProps) 
     <section className="dashboard-wide">
       <h1 className="page-title">Received</h1>
       <p className="page-sub">
-        Mail sent to {organization.name}&apos;s verified domains, newest first. Times use{" "}
-        <code>{session.user.timezone}</code>.
+        Mail sent to your verified domains, newest first. Out-of-office replies and bounce
+        reports are not kept.
       </p>
 
       {total === 0 && !search ? (
@@ -67,7 +62,7 @@ export default async function ReceivedPage({ searchParams }: ReceivedPageProps) 
           <p>
             Replies and other mail appear here once a verified domain delivers to PaperBoy. In
             Cloudflare Email Routing, send that domain&apos;s catch-all address to the PaperBoy
-            Worker. Out-of-office replies and bounce reports are not kept.
+            Worker.
           </p>
         </div>
       ) : (
@@ -112,17 +107,26 @@ export default async function ReceivedPage({ searchParams }: ReceivedPageProps) 
                     <tr>
                       <th scope="col">Email</th>
                       <th className="received-to" scope="col">To</th>
-                      <th scope="col">Received</th>
+                      <th className="received-at" scope="col">Received</th>
                     </tr>
                   </thead>
                   <tbody>
                     {emails.map((email) => (
                       <tr key={email.id}>
                         <td>
-                          <Link className="received-subject" href={`/app/received/${email.id}`}>
+                          <Link
+                            className="received-subject"
+                            href={receivedHref({ emailId: email.id, page, search })}
+                          >
                             {email.subject.trim() || "(no subject)"}
                           </Link>
-                          <span className="delivery-meta">from {email.from}</span>
+                          <span className="received-from">{email.from}</span>
+                          <time
+                            className="delivery-meta received-when"
+                            dateTime={email.createdAt.toISOString()}
+                          >
+                            {formatDateTime(email.createdAt, session.user.timezone)}
+                          </time>
                           {email.attachmentCount > 0 ? (
                             <span className="delivery-meta">
                               {email.attachmentCount}{" "}
@@ -133,8 +137,8 @@ export default async function ReceivedPage({ searchParams }: ReceivedPageProps) 
                             <span className="pill pill-muted">Test</span>
                           )}
                         </td>
-                        <td className="received-to">{email.to.join(", ")}</td>
-                        <td>
+                        <td className="received-to">{email.to.map(mailboxAddress).join(", ")}</td>
+                        <td className="received-at">
                           <TableTime timeZone={session.user.timezone} value={email.createdAt} />
                         </td>
                       </tr>

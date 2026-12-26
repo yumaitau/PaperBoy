@@ -3,10 +3,11 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { can } from "@/lib/authorization";
 import { byteSize } from "@/lib/byte-size";
-import { firstSearchParam } from "@/lib/console-flash";
+import { parseAudienceSearch } from "@/lib/audience-core";
+import { firstSearchParam, safeNonNegativeIntParam } from "@/lib/console-flash";
 import { openReceivedEmail, readReceivedEmailAttachment } from "@/lib/inbound";
 import { MessageStatusError } from "@/lib/message-status-core";
-import { withInlinePictures } from "@/lib/received-email-view";
+import { receivedHref, withInlinePictures } from "@/lib/received-email-view";
 import { requireOrganization } from "@/lib/session";
 import {
   hasRemoteContent,
@@ -18,7 +19,11 @@ export const metadata: Metadata = { title: "Received email · PaperBoy" };
 
 type ReceivedEmailPageProps = {
   params: Promise<{ emailId: string }>;
-  searchParams: Promise<{ pictures?: string | string[] }>;
+  searchParams: Promise<{
+    page?: string | string[];
+    pictures?: string | string[];
+    q?: string | string[];
+  }>;
 };
 
 export default async function ReceivedEmailPage({
@@ -51,6 +56,11 @@ export default async function ReceivedEmailPage({
     }));
   const subject = email.subject.trim() || "(no subject)";
   const showPictures = firstSearchParam(query.pictures) === "shown";
+  /** The place in the list this was opened from. */
+  const place = {
+    page: safeNonNegativeIntParam(firstSearchParam(query.page)) ?? 1,
+    search: parseAudienceSearch(firstSearchParam(query.q)),
+  };
   const people = [
     ["From", [email.from]],
     ["To", email.to],
@@ -60,7 +70,7 @@ export default async function ReceivedEmailPage({
 
   return (
     <section>
-      <Link href="/app/received">← Back to received mail</Link>
+      <Link href={receivedHref(place)}>← Back to received mail</Link>
       <h1 className="page-title received-title">{subject}</h1>
       <p className="page-sub">
         Received {formatDateTime(email.createdAt, session.user.timezone)}
@@ -83,41 +93,6 @@ export default async function ReceivedEmailPage({
             ) : null,
           )}
         </dl>
-      </div>
-
-      <div className="card">
-        <h2>Message</h2>
-        {html ? (
-          <>
-            {!showPictures && hasRemoteContent(html) ? (
-              <p className="field-help received-privacy">
-                Pictures from the internet are hidden, so the sender cannot tell that this was
-                opened.{" "}
-                <Link href={`/app/received/${email.id}?pictures=shown`}>Show pictures</Link>
-              </p>
-            ) : null}
-            <iframe
-              className="received-frame"
-              referrerPolicy="no-referrer"
-              sandbox="allow-popups allow-popups-to-escape-sandbox"
-              srcDoc={templateBrowserPreviewDocument(html, {
-                received: true,
-                remoteContent: showPictures,
-              })}
-              title={`Message: ${subject}`}
-            />
-            {email.text ? (
-              <details className="message-body-text-details">
-                <summary>Plain text</summary>
-                <pre className="message-body-text">{email.text}</pre>
-              </details>
-            ) : null}
-          </>
-        ) : email.text ? (
-          <pre className="received-text">{email.text}</pre>
-        ) : (
-          <p className="empty-state">This message has no text.</p>
-        )}
       </div>
 
       {attachments.length > 0 ? (
@@ -143,6 +118,54 @@ export default async function ReceivedEmailPage({
           </ul>
         </div>
       ) : null}
+
+      <div className="card">
+        <h2>Message</h2>
+        {html ? (
+          <>
+            {hasRemoteContent(html) ? (
+              <div className="received-privacy">
+                <p>
+                  {showPictures
+                    ? "Pictures from the internet are shown, so the sender may know that this was opened."
+                    : "Pictures from the internet are hidden, so the sender cannot tell that this was opened."}
+                </p>
+                <Link
+                  className="btn btn-compact"
+                  href={receivedHref({
+                    ...place,
+                    emailId: email.id,
+                    pictures: showPictures ? undefined : "shown",
+                  })}
+                  prefetch={false}
+                >
+                  {showPictures ? "Hide pictures" : "Show pictures"}
+                </Link>
+              </div>
+            ) : null}
+            <iframe
+              className="received-frame"
+              referrerPolicy="no-referrer"
+              sandbox="allow-popups allow-popups-to-escape-sandbox"
+              srcDoc={templateBrowserPreviewDocument(html, {
+                received: true,
+                remoteContent: showPictures,
+              })}
+              title={`Message: ${subject}`}
+            />
+            {email.text ? (
+              <details className="message-body-text-details">
+                <summary>Plain text</summary>
+                <pre className="message-body-text">{email.text}</pre>
+              </details>
+            ) : null}
+          </>
+        ) : email.text ? (
+          <pre className="received-text">{email.text}</pre>
+        ) : (
+          <p className="empty-state">This message has no text.</p>
+        )}
+      </div>
     </section>
   );
 }

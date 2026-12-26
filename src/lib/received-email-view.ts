@@ -2,6 +2,22 @@ import { randomUUID } from "node:crypto";
 import type { ReceivedEmailAttachmentRecord } from "@/lib/inbound";
 import { rewriteMimeCidReferences } from "@/lib/mime-content-ids";
 
+/** An address under Received that keeps the search and page of the list. */
+export function receivedHref(place: {
+  emailId?: string;
+  page?: number;
+  pictures?: "shown";
+  search?: string | null;
+}): string {
+  const query = new URLSearchParams({
+    ...(place.search ? { q: place.search } : {}),
+    ...(place.page && place.page > 1 ? { page: String(place.page) } : {}),
+    ...(place.pictures ? { pictures: place.pictures } : {}),
+  }).toString();
+  const path = place.emailId ? `/app/received/${place.emailId}` : "/app/received";
+  return query ? `${path}?${query}` : path;
+}
+
 /** Pictures a browser draws without running anything. */
 const PICTURE_TYPES = new Set(["image/gif", "image/jpeg", "image/png", "image/webp"]);
 /** They become part of the page, so only as much as a page should carry. */
