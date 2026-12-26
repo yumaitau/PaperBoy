@@ -16,7 +16,7 @@ import { listDomains } from "@/lib/domains";
 import { getOutboundProviderSettings } from "@/lib/outbound-providers";
 import { readySenderDomains } from "@/lib/provider-sender-identities";
 import { requireOrganization } from "@/lib/session";
-import { listTemplates } from "@/lib/templates";
+import { listTemplateSummaries } from "@/lib/templates";
 import { formatDateTime } from "@/lib/time";
 import { BROADCAST_STATUSES, type BroadcastStatus } from "@/lib/broadcast-core";
 
@@ -79,7 +79,7 @@ export default async function BroadcastsPage({
         })
       : [],
     canCreate
-      ? listTemplates({
+      ? listTemplateSummaries({
           actorUserId: session.user.id,
           orgId: organization.id,
         })

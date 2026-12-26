@@ -1209,10 +1209,12 @@ select:focus-visible {
   width: 100%;
 }
 
-.template-list {
-  display: grid;
-  gap: 20px;
-  margin-top: 20px;
+.template-name {
+  font-weight: 700;
+}
+
+.table tr:has(.template-name[aria-current]) {
+  background: color-mix(in srgb, var(--sidebar) 45%, transparent);
 }
 
 .template-card {
@@ -1224,6 +1226,10 @@ select:focus-visible {
   display: flex;
   gap: 16px;
   justify-content: space-between;
+}
+
+.template-heading + .table-scroll {
+  margin-top: 14px;
 }
 
 .template-heading h2 {

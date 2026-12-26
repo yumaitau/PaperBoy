@@ -80,6 +80,16 @@ try {
   await page.waitForURL(/saved=/);
   await page.waitForFunction(() => !document.querySelector("form.template-form [name=subject]")?.value);
 
+  // One editor serves every template, so nothing may carry over between them.
+  const openTemplate = async (name) => {
+    await page.getByRole("link", { exact: true, name }).click();
+    await page.locator(".template-card h2", { hasText: new RegExp(`^${name}$`) }).waitFor();
+  };
+  await openTemplate("Welcome again");
+  await page.locator("[id^=template-html-]").fill("<p>Unsaved</p>");
+  await openTemplate("Welcome");
+  assert.equal(await page.locator(".template-card [name=html]").inputValue(), "<p>Hello</p>");
+
   const routes = ["/app", "/app/api-keys", "/app/audiences", "/app/broadcasts", "/app/logs", "/app/organization", "/app/send", "/app/settings", "/app/suppressions", "/app/templates", "/app/docs"];
   let checks = 0;
   if (process.env.PAPERBOY_SCREENSHOT_DIR) await mkdir(process.env.PAPERBOY_SCREENSHOT_DIR, { recursive: true });

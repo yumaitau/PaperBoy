@@ -37,10 +37,16 @@ function templateErrorMessage(error: unknown): string {
   return "That template action could not be completed. Try again.";
 }
 
-function errorRedirect(error: unknown): never {
-  redirect(
-    `/app/templates?error=${encodeURIComponent(templateErrorMessage(error))}`,
-  );
+/** Back to the page, with the template that was being edited still open. */
+function templatesUrl(params: Record<string, string>): string {
+  return `/app/templates?${Object.entries(params)
+    .filter(([, value]) => value)
+    .map(([name, value]) => `${name}=${encodeURIComponent(value)}`)
+    .join("&")}`;
+}
+
+function errorRedirect(error: unknown, template = ""): never {
+  redirect(templatesUrl({ error: templateErrorMessage(error), template }));
 }
 
 function formString(formData: FormData, key: string): string {
@@ -131,20 +137,22 @@ export async function updateTemplateAction(formData: FormData) {
     errorRedirect(new AuthorizationError("templates.update"));
   }
 
+  const templateId = formString(formData, "templateId");
+
   try {
     await updateTemplate({
       actorUserId: session.user.id,
       orgId: organization.id,
       payload: templatePayload(formData),
-      templateId: formString(formData, "templateId"),
+      templateId,
     });
   } catch (error) {
-    errorRedirect(error);
+    errorRedirect(error, templateId);
   }
 
   revalidatePath("/app/templates");
   revalidatePath("/app/broadcasts");
-  redirect("/app/templates?saved=updated");
+  redirect(templatesUrl({ saved: "updated", template: templateId }));
 }
 
 export async function deleteTemplateAction(formData: FormData) {

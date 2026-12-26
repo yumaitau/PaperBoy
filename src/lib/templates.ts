@@ -161,6 +161,36 @@ export async function listTemplates(input: {
   return rows;
 }
 
+export type TemplateSummary = Pick<
+  TemplateRecord,
+  "createdAt" | "id" | "name" | "publishedAt" | "status" | "subject" | "updatedAt"
+>;
+
+/** The console's lists. A body can be 2 MiB, so they are not read for these. */
+export async function listTemplateSummaries(input: {
+  actorUserId: string;
+  orgId: string;
+}): Promise<TemplateSummary[]> {
+  const [[membership], rows] = await db.batch([
+    membershipQuery(input),
+    db
+      .select({
+        createdAt: emailTemplates.createdAt,
+        id: emailTemplates.id,
+        name: emailTemplates.name,
+        publishedAt: emailTemplates.publishedAt,
+        status: emailTemplates.status,
+        subject: emailTemplates.subject,
+        updatedAt: emailTemplates.updatedAt,
+      })
+      .from(emailTemplates)
+      .where(eq(emailTemplates.orgId, input.orgId))
+      .orderBy(asc(emailTemplates.name), asc(emailTemplates.id)),
+  ]);
+  assertOrganizationPermission(membership, "templates.read");
+  return rows;
+}
+
 function templateRowQuery(input: { orgId: string; templateId: string }) {
   return db
     .select(templateSelection)

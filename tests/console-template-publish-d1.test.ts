@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import type { LocalDatabase } from "../src/db/local";
 import { createAudience, createContact } from "../src/lib/audiences";
 import { createBroadcast } from "../src/lib/broadcasts";
-import { getTemplate, listTemplates } from "../src/lib/templates";
+import { getTemplate, listTemplates, listTemplateSummaries } from "../src/lib/templates";
 import { installD1TestDatabase, seedOrgUsers } from "./d1-test-helpers";
 
 let local: LocalDatabase;
@@ -70,6 +70,15 @@ test("console templates can be created, published, and scheduled for a broadcast
   });
   const publishForm = new FormData();
   publishForm.set("templateId", template!.id);
+  // The console's lists name templates without reading their bodies.
+  const [summary] = await listTemplateSummaries({ actorUserId, orgId });
+  expect(summary).toMatchObject({ id: template!.id, name: template!.name, status: "draft" });
+  expect(summary).not.toHaveProperty("html");
+  expect(summary).not.toHaveProperty("text");
+  await expect(
+    listTemplateSummaries({ actorUserId: "someone-else", orgId }),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+
   await expect(actions.publishTemplateAction(publishForm)).rejects.toThrow(
     "/app/templates?saved=published",
   );
