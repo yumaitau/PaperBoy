@@ -78,6 +78,8 @@ Beyond that:
 - New pages for received mail and webhooks, and "Send again" for a failed email.
 - After three sign-in attempts in ten seconds, a person is asked to wait.
 - Removing a member also withdraws the invitations they sent that are still open.
+- Pages run only the scripts that came with them, so one that a proxy adds, such
+  as Cloudflare Web Analytics, does not run.
 - Dashboard figures count each email once. With Amazon SES events connected,
   "Delivered" used to show double.
 

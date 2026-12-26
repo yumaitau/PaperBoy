@@ -1,7 +1,7 @@
 import vinext from "vinext/server/fetch-handler";
 import { bindWorkerEnv } from "@/db";
 import { runWithExecutionContext, type JobMessage } from "@/lib/job-queue";
-import { withSecurityHeaders } from "@/lib/security-headers";
+import { withContentSecurityPolicy, withSecurityHeaders } from "@/lib/security-headers";
 import { runWithRequestUrl } from "@/lib/sign-in-path";
 
 /**
@@ -29,8 +29,9 @@ function bind(env: Env): void {
 }
 
 export default {
-  async fetch(request: Request, env: Env, ctx: ExecutionContext) {
+  async fetch(received: Request, env: Env, ctx: ExecutionContext) {
     bind(env);
+    const request = withContentSecurityPolicy(received);
     const response = await runWithExecutionContext(ctx, () =>
       runWithRequestUrl(request.url, () => vinext.fetch(request, env, ctx)),
     );

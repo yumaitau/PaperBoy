@@ -94,6 +94,13 @@ try {
   page = await context.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  // Our own scripts must all be allowed. A library tries out eval, and copes without.
+  await context.exposeFunction("noteRefusal", (refused) => errors.push(refused));
+  await context.addInitScript(() =>
+    document.addEventListener("securitypolicyviolation", ({ blockedURI, effectiveDirective }) => {
+      if (window === top && blockedURI !== "eval") window.noteRefusal(`${effectiveDirective} refused ${blockedURI}`);
+    }),
+  );
   // PaperBoy is self-hosted: opening it must not tell anyone else.
   const elsewhere = new Set();
   const noteRequest = (request) => {
@@ -197,6 +204,27 @@ try {
     await visit(new URL((await share.json()).url).pathname);
   }
   await visitor.close();
+
+  // Whatever gets into a page, only the scripts that came with it run.
+  const intruded = await browser.newPage();
+  await intruded.route("**/sign-in", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace(
+      "<main",
+      '<script>window.ran = "script"</script><img src="data:," onerror="window.ran = \'handler\'"><main',
+    );
+    await route.fulfill({ body, response });
+  });
+  await intruded.goto(`${baseURL}/sign-in`, { waitUntil: "networkidle" });
+  const ran = await intruded.evaluate(async () => {
+    for (const change of [{ textContent: "window.ran = 'added'" }, { src: "data:text/javascript,window.ran='loaded'" }]) {
+      document.body.append(Object.assign(document.createElement("script"), change));
+    }
+    await new Promise((done) => setTimeout(done, 300));
+    return [document.querySelectorAll("[onerror]").length, window.ran ?? "nothing"];
+  });
+  assert.deepEqual(ran, [1, "nothing"], "Only the scripts that came with a page may run");
+  await intruded.close();
 
   // An endpoint shows its secret once, and an event it refused can be sent again.
   await page.goto(`${baseURL}/app/webhooks`);

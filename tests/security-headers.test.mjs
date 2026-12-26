@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { withSecurityHeaders } from "../src/lib/security-headers.ts";
+import { withContentSecurityPolicy, withSecurityHeaders } from "../src/lib/security-headers.ts";
 
 test("withSecurityHeaders adds baseline hardening headers and HSTS on HTTPS", async () => {
   const response = withSecurityHeaders(
@@ -117,13 +117,43 @@ test("withSecurityHeaders enforces Referrer-Policy: no-referrer on token-bearing
   }
 });
 
+test("each page gets a policy with a code of its own, and nothing else does", async () => {
+  const visit = (type, own) => {
+    const request = withContentSecurityPolicy(
+      new Request("https://paperboy.example/app", {
+        body: "kept",
+        headers: { "Content-Security-Policy": "script-src 'nonce-chosen-by-the-client'", Cookie: "a=b" },
+        method: "POST",
+      }),
+    );
+    const response = withSecurityHeaders(
+      request,
+      new Response("ok", {
+        headers: { "Content-Type": type, ...(own ? { "Content-Security-Policy": own } : {}) },
+      }),
+    );
+    return { policy: response.headers.get("content-security-policy"), request };
+  };
+  const first = visit("text/html; charset=utf-8");
+  // The framework reads the code from the request, so the two have to agree.
+  assert.equal(first.request.headers.get("content-security-policy"), first.policy);
+  assert.equal(first.request.headers.get("cookie"), "a=b");
+  assert.equal(await first.request.text(), "kept");
+  assert.match(first.policy, /script-src 'self' 'nonce-[A-Za-z0-9+/]{22}==';/);
+  assert.doesNotMatch(first.policy, /chosen-by-the-client|script-src[^;]*(?:unsafe|strict-dynamic|http)/);
+  assert.notEqual(visit("text/html").policy, visit("text/html").policy);
+
+  assert.equal(visit("application/json").policy, null);
+  assert.equal(visit("text/html", "default-src 'none'").policy, "default-src 'none'");
+});
+
 test("worker fetch handler applies withSecurityHeaders to all HTTP responses", async () => {
   const source = await readFile(
     new URL("../worker/index.ts", import.meta.url),
     "utf8",
   );
-  assert.match(source, /import\s+\{\s*withSecurityHeaders\s*\}\s+from\s+"@\/lib\/security-headers"/);
   assert.match(source, /return\s+withSecurityHeaders\(request,\s*response\)/);
+  assert.match(source, /const request = withContentSecurityPolicy\(received\)/);
 });
 
 test("signed share and attachment URLs require HTTPS outside non-production loopback", async () => {

@@ -36,6 +36,39 @@ function isTokenBearingPath(pathname: string): boolean {
 }
 
 /**
+ * What a page may load and run. Scripts come from PaperBoy, and one written into
+ * the page itself runs only with the code made for this one response, so a script
+ * that got into a page by any other way does nothing. Pictures, styles, and fonts from elsewhere stay
+ * allowed for the frames that preview emails, which inherit this policy and have
+ * a stricter one of their own.
+ */
+function contentSecurityPolicy(nonce: string): string {
+  return [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}'`,
+    "style-src 'self' 'unsafe-inline' https: http:",
+    "font-src 'self' data: https: http:",
+    "img-src 'self' data: blob: https: http:",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+}
+
+/**
+ * The request with a policy of its own, from which the framework takes the code
+ * to put on its scripts. One that the client sent is replaced.
+ */
+export function withContentSecurityPolicy(request: Request): Request {
+  const nonce = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64");
+  const headers = new Headers(request.headers);
+  headers.set("Content-Security-Policy", contentSecurityPolicy(nonce));
+  return new Request(request, { headers });
+}
+
+/**
  * Attach baseline browser-hardening response headers without overwriting
  * stricter headers explicitly set by an individual route handler.
  */
@@ -57,6 +90,14 @@ export function withSecurityHeaders(
     if (!headers.has(name)) {
       headers.set(name, value);
     }
+  }
+  const policy = request.headers.get("Content-Security-Policy");
+  if (
+    policy &&
+    !headers.has("Content-Security-Policy") &&
+    headers.get("Content-Type")?.startsWith("text/html")
+  ) {
+    headers.set("Content-Security-Policy", policy);
   }
   const tokenBearing = Boolean(parsedUrl && isTokenBearingPath(parsedUrl.pathname));
   if (!headers.has("Referrer-Policy")) {

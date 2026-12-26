@@ -116,6 +116,8 @@ Attachment filenames never become paths. Bytes are written under generated keys 
 
 Suppressions, per-organization limits, domain verification, API-key environment separation, and transactional queue insertion constrain abuse. They do not make outbound content trustworthy, stop every enumeration attempt, or replace provider/MTA abuse controls. A job-process crash after a provider accepts a message but before `sent` commits can produce a duplicate because delivery is at least once.
 
+Subjects, names, and mail from strangers all reach console pages, which escape them. Should a script get into a page all the same, the page's Content-Security-Policy keeps it from running: scripts load only from PaperBoy, and one written into the page needs the code made for that one response. Pictures, styles, and fonts from elsewhere stay allowed, because the frames that preview emails inherit the policy.
+
 ### Open tracking and recipient privacy
 
 Open tracking is off by default and requires an owner or admin to enable the persisted organization flag through the same console, REST, and MCP authorization rules. Queue creation snapshots the flag and adds a message-bound HMAC-SHA256 first-party URL only to HTML. The public route compares canonical signatures in constant time, returns the same transparent GIF for valid and invalid input, stores no recipient, IP address, user agent, or provider payload, and deduplicates to one `opened` event per message with a database uniqueness constraint.
