@@ -149,6 +149,11 @@ async function requireLogsRead(input: {
   assertLogsRead(membership);
 }
 
+/**
+ * Store one API request for the organisation's log. Requests without a valid key
+ * belong to no organisation, so nobody could read them back, and storing them
+ * would let anyone fill the database. They are not recorded.
+ */
 export async function recordApiLog(input: {
   apiKeyId?: string | null;
   durationMs: number;
@@ -159,6 +164,7 @@ export async function recordApiLog(input: {
   status: number;
   userAgent?: string | null;
 }): Promise<void> {
+  if (!input.orgId) return;
   try {
     const method = input.method.toUpperCase();
     if (!["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].includes(method)) {
@@ -172,7 +178,7 @@ export async function recordApiLog(input: {
         : 0,
       environment: input.environment ?? null,
       method,
-      orgId: input.orgId ?? null,
+      orgId: input.orgId,
       path: boundedText(input.path || "/", 2048) || "/",
       status: Number.isInteger(input.status) ? input.status : 0,
       userAgent: input.userAgent ? boundedText(input.userAgent, 256) : null,

@@ -209,3 +209,16 @@ test("withApiLog registers persistence with ExecutionContext.waitUntil and redac
     ),
   ).toBe(true);
 });
+
+test("requests without a valid key are not stored", async () => {
+  const response = await withApiLog(
+    new Request("https://paperboy.example.com/api/v1/emails", {
+      headers: { "user-agent": "scanner" },
+    }),
+    { authenticate: async () => null },
+    async () => new Response(null, { status: 401 }),
+  );
+  await flushJobDispatches();
+  expect(response.status).toBe(401);
+  expect(await local.db.select().from(requestLogs)).toHaveLength(0);
+});
