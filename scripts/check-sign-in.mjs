@@ -19,6 +19,8 @@ let password = "first-password-1";
 let browser;
 let clients = 0;
 let passed = 0;
+/** The page in use, so that a failure can say what it showed. */
+let latest;
 
 async function check(name, run) {
   await run();
@@ -32,6 +34,7 @@ async function device() {
   const context = await browser.newContext({ extraHTTPHeaders: nextAddress() });
   const page = await context.newPage();
   page.setDefaultTimeout(15_000);
+  latest = page;
   return page;
 }
 
@@ -157,6 +160,17 @@ try {
     await signInToSecondStep(page);
     await page.goto(`${origin}/app`);
     assert.equal(new URL(page.url()).pathname, "/sign-in");
+  });
+
+  await check("choosing a recovery code on a slow connection is not lost", async () => {
+    const page = await device();
+    await page.route(/\.js$/, async (route) => {
+      await new Promise((done) => setTimeout(done, 700));
+      await route.continue();
+    });
+    await page.goto(`${origin}/two-factor`, { waitUntil: "commit" });
+    await page.getByRole("button", { name: "Recovery code" }).click();
+    await page.getByLabel("Recovery code", { exact: true }).waitFor({ timeout: 5_000 });
   });
 
   await check("a recovery code works once", async () => {
@@ -325,6 +339,12 @@ try {
   });
 
   console.log(`${passed} sign-in checks passed on workerd.`);
+} catch (failure) {
+  if (latest) {
+    const shown = await latest.locator("body").innerText({ timeout: 1_000 }).catch(() => "nothing");
+    console.error(`Stopped at ${latest.url()}, which showed:\n${shown.slice(0, 1_200)}`);
+  }
+  throw failure;
 } finally {
   await browser?.close();
   await mf.dispose();

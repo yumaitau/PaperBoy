@@ -1,7 +1,7 @@
 "use client";
 
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { SubmitButton } from "@/components/ui/submit-button";
+import { SubmitButton, useHydrated } from "@/components/ui/submit-button";
 import { authClient } from "@/lib/auth-client";
 import { authErrorMessage } from "@/lib/auth-errors";
 import { safeAuthCallbackPath } from "@/lib/organization-invite-access";
@@ -14,6 +14,8 @@ export function TwoFactorForm({
   callbackURL?: string;
 }) {
   const callbackURL = safeAuthCallbackPath(rawCallbackURL);
+  // Until the scripts run a click would be lost, and the code go in the wrong box.
+  const hydrated = useHydrated();
   const [error, setError] = useState<string | null>(null);
   const [isPending, setIsPending] = useState(false);
   const [method, setMethod] = useState<VerificationMethod>("totp");
@@ -87,7 +89,8 @@ export function TwoFactorForm({
         <button
           aria-pressed={method === "totp"}
           className="btn"
-          disabled={isPending}
+          data-starting={hydrated ? undefined : ""}
+          disabled={isPending || !hydrated}
           onClick={() => {
             setError(null);
             setMethod("totp");
@@ -99,7 +102,8 @@ export function TwoFactorForm({
         <button
           aria-pressed={method === "backup"}
           className="btn"
-          disabled={isPending}
+          data-starting={hydrated ? undefined : ""}
+          disabled={isPending || !hydrated}
           onClick={() => {
             setError(null);
             setMethod("backup");
