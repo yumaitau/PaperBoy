@@ -420,6 +420,15 @@ Send transactional mail through an API that looks familiar if you have used Rese
 
 Install the PHP CLI before running `bun run test`; the generated PHP SDK regression tests invoke `php`. CI uses PHP 8.3.
 
+Unit tests run on Bun, which accepts some things the Workers runtime and D1 do not. After building, run the production bundle on workerd with local bindings:
+
+```sh
+bun run build:vinext
+bun run test:worker
+```
+
+It sends mail, runs a broadcast, delivers a signed webhook, verifies a domain, receives mail, and renders the console. Outbound requests are intercepted, so nothing leaves the machine.
+
 ## License
 
 [MIT](LICENSE)
