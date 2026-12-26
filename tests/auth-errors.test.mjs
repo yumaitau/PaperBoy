@@ -8,3 +8,8 @@ test("a throttled attempt is not reported as wrong credentials", () => {
   assert.equal(authErrorMessage({ status: 401 }, message), message);
   assert.equal(authErrorMessage({}, message), message);
 });
+
+test("a locked account is told how long to wait", () => {
+  const error = { code: "ACCOUNT_TEMPORARILY_LOCKED", status: 429 };
+  assert.match(authErrorMessage(error, "That code is invalid."), /locked for 15 minutes/);
+});

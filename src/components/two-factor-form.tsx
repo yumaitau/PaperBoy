@@ -1,6 +1,7 @@
 "use client";
 
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import { SubmitButton } from "@/components/ui/submit-button";
 import { authClient } from "@/lib/auth-client";
 import { authErrorMessage } from "@/lib/auth-errors";
 import { safeAuthCallbackPath } from "@/lib/organization-invite-access";
@@ -52,11 +53,9 @@ export function TwoFactorForm({
         setError(
           authErrorMessage(
             result.error,
-            result.error.code === "ACCOUNT_TEMPORARILY_LOCKED"
-              ? "Too many failed attempts. This account is temporarily locked for 15 minutes."
-              : method === "totp"
-                ? "That authenticator code is invalid or expired."
-                : "That backup code is invalid or has already been used.",
+            method === "totp"
+              ? "That authenticator code is invalid or expired."
+              : "That backup code is invalid or has already been used.",
           ),
         );
         pendingRef.current = false;
@@ -111,7 +110,7 @@ export function TwoFactorForm({
         </button>
       </div>
 
-      <form onSubmit={handleSubmit}>
+      <form method="post" onSubmit={handleSubmit}>
         <div className="field">
           <label htmlFor="two-factor-code">
             {method === "totp" ? "Six-digit code" : "Recovery code"}
@@ -142,13 +141,12 @@ export function TwoFactorForm({
           </p>
         ) : null}
 
-        <button
+        <SubmitButton
           className="btn btn-primary auth-submit"
           disabled={isPending}
-          type="submit"
         >
           {isPending ? "Verifying…" : "Verify and continue"}
-        </button>
+        </SubmitButton>
       </form>
     </section>
   );

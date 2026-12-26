@@ -91,7 +91,7 @@ export default async function InvitePage({
         <h1>Join {invitation.orgName}</h1>
         <p className="auth-intro">
           You were invited as {invitation.role}. Accept to make this your
-          active organization.
+          active organisation.
         </p>
         {error === "unavailable" ? (
           <p className="form-error" role="alert">

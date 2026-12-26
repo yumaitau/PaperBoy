@@ -295,10 +295,27 @@ h3 {
   color: var(--paper-light);
 }
 
-.btn:disabled {
+.btn:disabled:not([data-starting], [data-starting] *) {
   box-shadow: none;
   cursor: not-allowed;
   opacity: 0.55;
+}
+
+/* Waiting for the page's scripts. Fade only when that takes long enough to see. */
+.btn:is([data-starting], [data-starting] *) {
+  animation: btn-starting 0s 400ms forwards;
+  cursor: progress;
+}
+
+@keyframes btn-starting {
+  to {
+    opacity: 0.55;
+  }
+}
+
+.confirm-fields {
+  border: 0;
+  display: contents;
 }
 
 .btn-compact {

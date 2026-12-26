@@ -56,7 +56,7 @@ export async function GET(
       return failure(
         error.code === "MESSAGE_NOT_FOUND"
           ? "Message not found."
-          : "Organization membership required.",
+          : "Organisation membership required.",
         error.code === "MESSAGE_NOT_FOUND" ? 404 : 403,
       );
     }

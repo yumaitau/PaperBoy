@@ -53,7 +53,8 @@ try {
   assert.ok(plainInputs.every((width) => parseFloat(width) > 0), "Text inputs need visible borders");
 
   // A refused form must come back with what was typed, and an accepted one empty.
-  await page.goto(`${baseURL}/app/templates`);
+  // The editor's own buttons only work once its scripts have loaded.
+  await page.goto(`${baseURL}/app/templates`, { waitUntil: "networkidle" });
   const form = page.locator("form.template-form").first();
   const submitTemplate = async (name) => {
     await form.locator("[name=name]").fill(name);

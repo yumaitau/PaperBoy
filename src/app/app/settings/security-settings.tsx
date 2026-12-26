@@ -3,6 +3,7 @@
 import { getAuthenticatorName } from "@better-auth/passkey";
 import QRCode from "react-qr-code";
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import { SubmitButton } from "@/components/ui/submit-button";
 import { authClient } from "@/lib/auth-client";
 import { authErrorMessage } from "@/lib/auth-errors";
 import { formatDateTime } from "@/lib/time";
@@ -348,7 +349,7 @@ export function SecuritySettings({
       <section className="security-section" aria-labelledby="password-heading">
         <h3 id="password-heading">Password</h3>
         <p>Change your password and sign out every other active session.</p>
-        <form className="settings-form" onSubmit={changePassword}>
+        <form className="settings-form" method="post" onSubmit={changePassword}>
           <div className="field">
             <label htmlFor="password-current">Current password</label>
             <input
@@ -384,9 +385,9 @@ export function SecuritySettings({
               type="password"
             />
           </div>
-          <button className="btn btn-primary" disabled={isPending} type="submit">
+          <SubmitButton className="btn btn-primary" disabled={isPending}>
             Change password
-          </button>
+          </SubmitButton>
         </form>
       </section>
 
@@ -398,7 +399,7 @@ export function SecuritySettings({
         </p>
 
         {!twoFactorEnabled && !enrollment ? (
-          <form className="settings-form" onSubmit={enableTwoFactor}>
+          <form className="settings-form" method="post" onSubmit={enableTwoFactor}>
             <div className="field">
               <label htmlFor="mfa-enable-password">Current password</label>
               <input
@@ -410,9 +411,9 @@ export function SecuritySettings({
                 type="password"
               />
             </div>
-            <button className="btn btn-primary" disabled={isPending} type="submit">
+            <SubmitButton className="btn btn-primary" disabled={isPending}>
               Set up authenticator MFA
-            </button>
+            </SubmitButton>
           </form>
         ) : null}
 
@@ -425,7 +426,7 @@ export function SecuritySettings({
               <summary>Can’t scan the QR code?</summary>
               <code className="secret-uri">{enrollment.totpURI}</code>
             </details>
-            <form className="settings-form" onSubmit={confirmTwoFactor}>
+            <form className="settings-form" method="post" onSubmit={confirmTwoFactor}>
               <div className="field">
                 <label htmlFor="mfa-confirm-code">Six-digit code</label>
                 <input
@@ -440,9 +441,9 @@ export function SecuritySettings({
                   type="text"
                 />
               </div>
-              <button className="btn btn-primary" disabled={isPending} type="submit">
+              <SubmitButton className="btn btn-primary" disabled={isPending}>
                 Verify and enable
-              </button>
+              </SubmitButton>
             </form>
           </div>
         ) : null}
@@ -450,7 +451,7 @@ export function SecuritySettings({
         {twoFactorEnabled ? (
           <div className="security-actions">
             <p><span className="pill">Enabled</span></p>
-            <form className="settings-form" onSubmit={regenerateBackupCodes}>
+            <form className="settings-form" method="post" onSubmit={regenerateBackupCodes}>
               <div className="field">
                 <label htmlFor="mfa-backup-password">Current password</label>
                 <input
@@ -462,11 +463,11 @@ export function SecuritySettings({
                   type="password"
                 />
               </div>
-              <button className="btn" disabled={isPending} type="submit">
+              <SubmitButton className="btn" disabled={isPending}>
                 Generate new recovery codes
-              </button>
+              </SubmitButton>
             </form>
-            <form className="settings-form" onSubmit={disableTwoFactor}>
+            <form className="settings-form" method="post" onSubmit={disableTwoFactor}>
               <div className="field">
                 <label htmlFor="mfa-disable-password">Current password</label>
                 <input
@@ -478,9 +479,9 @@ export function SecuritySettings({
                   type="password"
                 />
               </div>
-              <button className="btn btn-danger" disabled={isPending} type="submit">
+              <SubmitButton className="btn btn-danger" disabled={isPending}>
                 Disable MFA
-              </button>
+              </SubmitButton>
             </form>
           </div>
         ) : null}
@@ -510,7 +511,7 @@ export function SecuritySettings({
           password manager, or hardware security key. They work only at
           <span className="inline-url"> {passkeyOrigin}</span>.
         </p>
-        <form className="settings-form" onSubmit={addPasskey}>
+        <form className="settings-form" method="post" onSubmit={addPasskey}>
           <div className="field">
             <label htmlFor="passkey-name">Passkey name</label>
             <input
@@ -521,9 +522,9 @@ export function SecuritySettings({
               type="text"
             />
           </div>
-          <button className="btn btn-primary" disabled={isPending} type="submit">
+          <SubmitButton className="btn btn-primary" disabled={isPending}>
             Add passkey
-          </button>
+          </SubmitButton>
         </form>
 
         {passkeys.length === 0 ? (

@@ -429,7 +429,7 @@ bun run build:vinext
 bun run test:worker
 ```
 
-It sends mail, runs a broadcast, delivers a signed webhook, verifies a domain, receives mail, and renders the console. Outbound requests are intercepted, so nothing leaves the machine. `bun run test:responsive` uses the same setup to open every console page in Chromium at five widths and fail on overflow or browser errors.
+It sends mail, runs a broadcast, delivers a signed webhook, verifies a domain, receives mail, and renders the console. Outbound requests are intercepted, so nothing leaves the machine. `bun run test:responsive` uses the same setup to open every console page in Chromium at five widths and fail on overflow or browser errors. `bun run test:sign-in` signs in by password, authenticator code, recovery code, trusted device, passkey, and invitation.
 
 ## License
 

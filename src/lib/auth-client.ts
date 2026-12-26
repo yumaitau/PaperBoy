@@ -10,7 +10,8 @@ import type { auth } from "@/lib/auth";
 
 export const authClient = createAuthClient({
   plugins: [
-    twoFactorClient({ twoFactorPage: "/two-factor" }),
+    // No twoFactorPage: AuthForm goes there itself, keeping the page asked for.
+    twoFactorClient(),
     passkeyClient(),
     inferAdditionalFields<typeof auth>(),
   ],

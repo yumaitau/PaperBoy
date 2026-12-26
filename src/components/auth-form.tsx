@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import { SubmitButton } from "@/components/ui/submit-button";
 import { authClient } from "@/lib/auth-client";
 import { authErrorMessage } from "@/lib/auth-errors";
 import { safeAuthCallbackPath } from "@/lib/organization-invite-access";
@@ -112,7 +113,8 @@ export function AuthForm({
     try {
       const result =
         mode === "sign-in"
-          ? await authClient.signIn.email({ callbackURL, email, password })
+          ? // No callbackURL: the client would also navigate, loading the page twice.
+            await authClient.signIn.email({ email, password })
           : await authClient.signUp.email({
               callbackURL,
               email,
@@ -203,7 +205,7 @@ export function AuthForm({
           "Your sending domains, API keys, and delivery logs stay behind this desk."}
       </p>
 
-      <form onSubmit={handleSubmit}>
+      <form method="post" onSubmit={handleSubmit}>
         {mode === "sign-up" ? (
           <div className="field">
             <label htmlFor="name">Name</label>
@@ -258,9 +260,9 @@ export function AuthForm({
           </p>
         ) : null}
 
-        <button className="btn btn-primary auth-submit" disabled={isPending} type="submit">
+        <SubmitButton className="btn btn-primary auth-submit" disabled={isPending}>
           {isPending ? labels.pending : labels.submit}
-        </button>
+        </SubmitButton>
       </form>
 
       {mode === "sign-in" ? (
