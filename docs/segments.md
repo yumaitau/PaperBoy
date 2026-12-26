@@ -18,7 +18,10 @@ contacts, and contact imports.
   flag, plus segment and topic membership. Look them up by UUID or email;
   email lookup prefers the org-level row. Setting `unsubscribed` stops
   broadcasts to that address from every audience; it does not block
-  transactional mail, which only the suppression list does.
+  transactional mail, which only the suppression list does. The flag goes when
+  the contact is deleted, so keep the contact, or add the address to the
+  suppression list, if it might be imported again. An address that used an
+  unsubscribe link is on that list already and stays there.
 - Contact imports record every CSV run with `queued`, `in_progress`,
   `completed`, or `failed` status plus created, updated, and skipped counts.
 

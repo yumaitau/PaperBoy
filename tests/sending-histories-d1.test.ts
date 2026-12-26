@@ -1,14 +1,23 @@
 import "./support/d1-test-env";
 import { afterAll, beforeAll, expect, setDefaultTimeout, spyOn, test } from "bun:test";
+import { randomBytes } from "node:crypto";
 import { eq } from "drizzle-orm";
 import {
   broadcastRecipients,
   broadcasts,
+  contacts,
   emailSuppressions,
   events,
   messages,
 } from "../src/db/schema";
-import { createAudience, createContact } from "../src/lib/audiences";
+import {
+  createAudience,
+  createContact,
+  deleteAudience,
+  deleteContact,
+  deleteUnsubscribedContacts,
+  importContacts,
+} from "../src/lib/audiences";
 import {
   cancelBroadcast,
   createBroadcast,
@@ -25,7 +34,15 @@ import { cancelEmail, rescheduleEmail, retryEmail } from "../src/lib/message-lif
 import { queueEmail } from "../src/lib/messages";
 import { postgresWorkerStore } from "../src/lib/postgres-worker-store";
 import { RateLimitConfigurationError, RateLimitError } from "../src/lib/rate-limit-core";
+import {
+  createContactImport,
+  createTopLevelContact,
+  deleteTopLevelContact,
+  updateTopLevelContact,
+} from "../src/lib/segments";
 import { createTemplate, publishTemplate } from "../src/lib/templates";
+import { unsubscribe } from "../src/lib/unsubscribe";
+import { createUnsubscribeToken } from "../src/lib/unsubscribe-core";
 import { OutboundDeliveryError, processNextMessage } from "../src/lib/worker-core";
 import { installD1TestDatabase, leaseHonouringQueue, seedOrgUsers } from "./d1-test-helpers";
 
@@ -33,7 +50,7 @@ import { installD1TestDatabase, leaseHonouringQueue, seedOrgUsers } from "./d1-t
  * Faults in sending have come from combinations of steps that nobody thought to
  * try together, so these make up long random histories and check only what must
  * hold after every one: nobody gets a message twice, nobody is quietly missed,
- * and nothing goes out after a cancel. PAPERBOY_HISTORIES raises the number and
+ * nothing goes out after a cancel, and an unsubscribe is for good. PAPERBOY_HISTORIES raises the number and
  * PAPERBOY_HISTORY_SEED changes them.
  */
 setDefaultTimeout(300_000);
@@ -268,4 +285,109 @@ test("whatever happens to an email, the provider accepts it at most once and it 
     expect(recorded.filter(({ type }) => type === "delivered"), what).toHaveLength(accepted);
     local.close();
   }
+});
+
+const PEOPLE = ["ada@example.net", "bo@example.net", "cy@example.net"];
+const CONTACT_STEPS = [
+  "add", "import", "add to organisation", "import to organisation", "rename", "delete contact",
+  "delete list", "remove unsubscribed", "unsubscribe",
+] as const;
+
+test("whatever happens to their contact, nobody who unsubscribed is sent a broadcast", async () => {
+  const key = randomBytes(32);
+  let kept = 0;
+  let others = 0;
+  for (let run = 0; run < HISTORIES; run += 1) {
+    const { actor, local, principal } = await organisation();
+    const history: string[] = [];
+    const left = new Set<string>();
+    const anyCase = (email: string) => pick([email, email.toUpperCase()]);
+    const list = async () =>
+      (await createAudience({ ...actor, payload: { name: crypto.randomUUID() } })).id;
+    const lists = [await list(), await list()];
+    const contact = async () => {
+      const everyone = await local.db.select().from(contacts).orderBy(contacts.email, contacts.createdAt);
+      return everyone.length ? pick(everyone) : null;
+    };
+    const remove = (one: typeof contacts.$inferSelect) =>
+      one.audienceId
+        ? deleteContact({ ...actor, audienceId: one.audienceId, contactId: one.id })
+        : deleteTopLevelContact({ ...actor, contactId: one.id });
+    const steps: Record<(typeof CONTACT_STEPS)[number], () => Promise<unknown>> = {
+      add: () =>
+        createContact({ ...actor, audienceId: pick(lists), payload: { email: anyCase(pick(PEOPLE)) } }),
+      "add to organisation": () =>
+        createTopLevelContact({ ...actor, payload: { email: anyCase(pick(PEOPLE)) } }),
+      "delete contact": async () => {
+        const one = await contact();
+        if (one) await remove(one);
+      },
+      "delete list": async () => {
+        const index = random(2);
+        await deleteAudience({ ...actor, audienceId: lists[index]! });
+        lists[index] = await list();
+      },
+      import: () =>
+        importContacts({
+          ...actor,
+          audienceId: pick(lists),
+          csv: `email,name\n${PEOPLE.map((email) => `${anyCase(email)},X`).join("\n")}`,
+        }),
+      "import to organisation": () =>
+        createContactImport({
+          ...actor,
+          payload: {
+            column_map: { email: "email" },
+            csv: `email\n${PEOPLE.map(anyCase).join("\n")}\n`,
+            on_conflict: pick(["skip", "upsert"]),
+          },
+        }),
+      "remove unsubscribed": () => deleteUnsubscribedContacts({ ...actor, audienceId: pick(lists) }),
+      rename: async () => {
+        const one = await contact();
+        if (one && !one.audienceId) {
+          await updateTopLevelContact({ ...actor, contactId: one.id, payload: { first_name: "N" } });
+        }
+      },
+      unsubscribe: async () => {
+        const one = await contact();
+        if (!one) return;
+        const token = createUnsubscribeToken({ contactId: one.id, email: one.email, key, orgId: actor.orgId });
+        // Old mail outlives the contact it was sent to.
+        if (random(2)) await remove(one);
+        await unsubscribe({ key, token });
+        left.add(one.email);
+      },
+    };
+    for (let step = 0; step < 8 + random(16); step += 1) {
+      const name = pick(CONTACT_STEPS);
+      history.push(name);
+      await steps[name]().catch((error: { code?: string }) => {
+        if (error.code !== "CONTACT_EXISTS") throw error;
+      });
+    }
+
+    const template = await createTemplate({ ...actor, payload: { name: "T", subject: "S", text: "Hi" } });
+    await publishTemplate({ ...actor, templateId: template.id });
+    const queue = leaseHonouringQueue(local);
+    for (const audience_id of lists) {
+      await createBroadcast(
+        {
+          payload: { audience_id, from: "a@example.org", name: "B", template_id: template.id },
+          principal,
+        },
+        { queue, unsubscribeUrl: () => "https://paperboy.example/unsubscribe?token=t" },
+      ).catch((error: { code?: string }) => {
+        if (error.code !== "AUDIENCE_EMPTY") throw error;
+      });
+    }
+    const reached = (await local.db.select({ to: messages.to }).from(messages)).map(({ to }) => to[0]!);
+    expect(reached.filter((email) => left.has(email)), `after ${history.join(", ")}`).toEqual([]);
+    kept += left.size;
+    others += reached.length;
+    local.close();
+  }
+  // Both kinds of people took part, so an empty broadcast cannot pass for a safe one.
+  expect(kept).toBeGreaterThan(HISTORIES / 2);
+  expect(others).toBeGreaterThan(HISTORIES / 2);
 });
