@@ -258,7 +258,7 @@ export type PaperBoyMcpSegmentServices = {
   deleteContact: (
     principal: ApiKeyPrincipal,
     contactId: string,
-  ) => Promise<void>;
+  ) => Promise<string>;
   deleteContactProperty: (
     principal: ApiKeyPrincipal,
     propertyId: string,
@@ -972,8 +972,8 @@ export function registerPaperBoySegmentTools(input: {
     contactIdInput,
     deleteOutput,
     async (principal, args) => {
-      await input.services.deleteContact(principal, args.contactId);
-      return { deleted: true as const, id: args.contactId };
+      const id = await input.services.deleteContact(principal, args.contactId);
+      return { deleted: true as const, id };
     },
   );
   register(

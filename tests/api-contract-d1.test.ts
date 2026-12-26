@@ -16,6 +16,7 @@ import {
 } from "../src/lib/job-queue";
 import { runJob } from "../worker/jobs";
 import { createContractClient, type ContractCall } from "./helpers/api-contract";
+import { createFuzzer } from "./helpers/api-fuzz";
 import { seedMember, seedOrg } from "./helpers/d1-seed";
 
 /**
@@ -338,6 +339,16 @@ test("contacts, segments, topics, properties, and imports", async () => {
     },
   });
   await call("POST", "/api/v1/contacts", { body: { email: "nope" }, status: 422 });
+  const unknown = randomUUID();
+  await call("POST", "/api/v1/contacts", {
+    body: { email: "other@example.net", segments: [{ id: unknown }] },
+    status: 404,
+  });
+  await call("GET", "/api/v1/contacts?segment_id=nope", { status: 404 });
+  await call("POST", "/api/v1/contacts/imports", {
+    body: { csv: "email\nother@example.net", segments: [{ id: unknown }] },
+    status: 404,
+  });
   await call("GET", "/api/v1/contacts");
   await call("GET", `/api/v1/contacts?segment_id=${segment.id}`);
   await call("GET", `/api/v1/contacts/${contact.id}`);
@@ -369,7 +380,9 @@ test("contacts, segments, topics, properties, and imports", async () => {
     await call("DELETE", `/api/v1/${collection}/${id}`);
     await call("GET", `/api/v1/${collection}/${id}`, { status: 404 });
   }
-  await call("DELETE", `/api/v1/contacts/${contact.id}`);
+  // A contact may be named by address, but the answer always gives its ID.
+  const deleted = await call("DELETE", `/api/v1/contacts/${encodeURIComponent("reader@example.net")}`);
+  expect(deleted).toEqual({ deleted: true, id: contact.id });
   expectContract();
 });
 
@@ -380,6 +393,10 @@ test("audiences, templates, and broadcasts", async () => {
   await call("GET", "/api/v1/templates");
   await call("GET", `/api/v1/templates/${template.id}`);
   await call("PATCH", `/api/v1/templates/${template.id}`, { body: { subject: "Fresh news" } });
+  await call("PATCH", `/api/v1/templates/${template.id}`, {
+    body: { html: "\u0000" },
+    status: 422,
+  });
   await call("POST", `/api/v1/templates/${template.id}/preview`, {
     body: { data: { contact: { name: "Ada" } } },
   });
@@ -404,6 +421,10 @@ test("audiences, templates, and broadcasts", async () => {
     headers: { "content-type": "text/csv" },
   });
   await call("POST", `${base}/contacts/import`, { body: { csv: "email" }, status: 415 });
+  await call("PATCH", `${base}/contacts/${contact.id}`, {
+    body: { email: LONG_EMAIL },
+    status: 409,
+  });
 
   const create = (body: object = {}, status?: number) =>
     call("POST", "/api/v1/broadcasts", {
@@ -447,6 +468,7 @@ test("audiences, templates, and broadcasts", async () => {
   await call("POST", `/api/v1/broadcasts/${due.id}/send`, { body: {} });
   await call("DELETE", `${base}/contacts/${contact.id}`);
   const empty = await call("POST", "/api/v1/audiences", { body: { name: "Empty" } });
+  await create({ audience_id: empty.id }, 409);
   await call("DELETE", `/api/v1/audiences/${empty.id}`);
   expectContract();
 });
@@ -461,6 +483,15 @@ test("suppressions", async () => {
   });
   await call("GET", "/api/v1/suppressions");
   await call("GET", `/api/v1/suppressions/${created.id}`);
+  await call("POST", "/api/v1/suppressions", {
+    body: { email: "blocked@example.net" },
+    status: 409,
+  });
+  await call("POST", "/api/v1/suppressions", { body: { email: "taken@example.net" } });
+  await call("PATCH", `/api/v1/suppressions/${created.id}`, {
+    body: { email: "taken@example.net" },
+    status: 409,
+  });
   await call("PATCH", `/api/v1/suppressions/${created.id}`, {
     body: { email: "moved@example.net" },
   });
@@ -544,6 +575,7 @@ test("request logs", async () => {
   const logs = await call("GET", "/api/v1/logs");
   await call("GET", `/api/v1/logs/${logs.data[0].id}`);
   await call("GET", `/api/v1/logs/${randomUUID()}`, { status: 404 });
+  await call("GET", `/api/v1/logs?after=${randomUUID()}`, { status: 404 });
   expectContract();
 });
 
@@ -588,4 +620,71 @@ test("every example in the API guides works as written", async () => {
 
 test("every documented operation is exercised", () => {
   expect(client.uncovered()).toEqual([]);
+});
+
+test("generated requests never get a server error or an undocumented answer", async () => {
+  // These change how every later request is treated.
+  const skipped = ["PATCH /api/v1/providers", "PATCH /api/v1/rate-limits", "POST /api/v1/providers/test"];
+  await call("PATCH", "/api/v1/rate-limits", {
+    body: { live_limit_per_minute: 50_000, test_limit_per_minute: 100_000 },
+  });
+  const seed = 20_261_226;
+  /** IDs of created records, by the path that creates them. */
+  const records = new Map<string, string[]>();
+  const recordFor = (path: string) => records.get(path)?.at(-1);
+  const fuzzer = createFuzzer({
+    definitions: client.schemas,
+    seed,
+    text(name, pick) {
+      const [, kind] = /^(audience|broadcast|contact|domain|segment|template)_id$/.exec(name) ?? [];
+      if (kind) return recordFor(`/api/v1/${kind}s`) ?? randomUUID();
+      if (name === "id") return pick([...records.values()].flat()) ?? randomUUID();
+      if (name === "from") return FROM;
+      if (/email|^to$|^cc$|^bcc$|reply_to/.test(name)) return `reader${pick([1, 2, 3, 4, 5])}@example.net`;
+      if (/_at$|_for$|^created/.test(name)) {
+        return new Date(Date.now() + pick([-1, 1, 20, 90]) * 86_400_000).toISOString();
+      }
+      if (/url/.test(name)) return pick(["https://hooks.example.com/in", "http://10.0.0.1/"]);
+      if (name === "content") return pick(["aGVsbG8=", "not base64!"]);
+      if (name === "csv") return pick(["email\nreader1@example.net", "email,name\nx@example.net,X", "a,b"]);
+      if (name === "name") return `name ${pick([1, 2, 3, 4, 5, 6, 7, 8, 9])}`;
+      return undefined;
+    },
+  });
+
+  for (let round = 0; round < 8; round += 1) {
+    for (const { bodies, method, query, template } of client.operations) {
+      if (skipped.includes(`${method} ${template}`)) continue;
+      const target = template.replace(/\{[^}]+\}/g, (_, offset: number) => {
+        const record = recordFor(template.slice(0, offset - 1));
+        return encodeURIComponent(
+          record && fuzzer.chance(0.9) ? record : fuzzer.pick([randomUUID(), "x", "a@b.com", "\0", "İ"]),
+        );
+      });
+      const search = new URLSearchParams();
+      for (const { name, schema } of query) {
+        if (fuzzer.chance(0.5)) search.set(name, String(fuzzer.value(schema, name)));
+      }
+      const [type] = Object.keys(bodies);
+      const body =
+        type === "application/json"
+          ? JSON.stringify(fuzzer.value(bodies[type].schema ?? {}))
+          : type && fuzzer.pick(["email\nreader1@example.net", "email,name\nx,y", "\0", ""]);
+      const url = search.size ? `${target}?${search}` : target;
+      const found = client.problems.length;
+      const result = await call(method, url, {
+        body,
+        headers: type ? { "content-type": type } : {},
+        status: "documented",
+      });
+      if (client.problems.length > found) {
+        client.problems.push(`  from ${method} ${url} ${String(body).slice(0, 400)}`);
+      }
+      const id = method === "POST" ? (result?.data?.id ?? result?.id) : undefined;
+      if (id) records.set(template, [...(records.get(template) ?? []), id]);
+    }
+    jobs.splice(0);
+  }
+  expect([...records.keys()].length).toBeGreaterThan(12);
+  expectContract();
 });

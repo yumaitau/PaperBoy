@@ -1513,11 +1513,12 @@ export async function updateTopLevelContact(input: {
   }
 }
 
+/** Delete one contact by UUID or address, and return its UUID. */
 export async function deleteTopLevelContact(input: {
   actorUserId: string;
   contactId: string;
   orgId: string;
-}): Promise<void> {
+}): Promise<string> {
   if (UUID_PATTERN.test(input.contactId)) {
     const [[membership], deleted] = await db.batch([
       segmentMembershipQuery(input),
@@ -1536,7 +1537,7 @@ export async function deleteTopLevelContact(input: {
     if (deleted.length !== 1) {
       throw new SegmentError("CONTACT_NOT_FOUND");
     }
-    return;
+    return input.contactId;
   }
 
   await requireOrganizationPermission({
@@ -1563,6 +1564,7 @@ export async function deleteTopLevelContact(input: {
   if (deleted.length !== 1) {
     throw new SegmentError("CONTACT_NOT_FOUND");
   }
+  return id;
 }
 
 export async function addContactToSegment(input: {

@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { z } from "zod";
+import type { FuzzSchema } from "./api-fuzz";
 
 /**
  * Calls the real route files and checks every response against openapi.yaml.
@@ -10,13 +11,19 @@ import { z } from "zod";
 const METHODS = ["get", "post", "put", "patch", "delete"] as const;
 type JsonSchema = Record<string, unknown>;
 type ResponseSpec = { $ref?: string; content?: Record<string, { schema?: JsonSchema }> };
+type ParameterSpec = { $ref?: string; in: string; name: string; schema: FuzzSchema };
 type OperationSpec = {
-  requestBody?: { content: Record<string, unknown> };
+  parameters?: ParameterSpec[];
+  requestBody?: { content: Record<string, { schema?: FuzzSchema }> };
   responses: Record<string, ResponseSpec>;
   security?: unknown[];
 };
 type Spec = {
-  components: { responses: Record<string, ResponseSpec>; schemas: JsonSchema };
+  components: {
+    parameters: Record<string, ParameterSpec>;
+    responses: Record<string, ResponseSpec>;
+    schemas: Record<string, FuzzSchema>;
+  };
   paths: Record<string, Partial<Record<(typeof METHODS)[number], OperationSpec>>>;
 };
 type RouteModule = Record<
@@ -78,8 +85,8 @@ export type ContractCall = {
   headers?: Record<string, string>;
   /** Bearer key; null sends no Authorization header. */
   key?: string | null;
-  /** Expected status; defaults to any 2xx. */
-  status?: number;
+  /** Expected status; defaults to any 2xx. "documented" is any in the spec below 500. */
+  status?: number | "documented";
 };
 
 export function createContractClient(options: { key: string; origin: string }) {
@@ -92,6 +99,8 @@ export function createContractClient(options: { key: string; origin: string }) {
     .sort((a, b) => a.keys.length - b.keys.length || b.literals - a.literals);
   const routes = loadRoutes();
   const covered = new Set<string>();
+  /** Compiling a schema takes far longer than using it. */
+  const validators = new Map<object, z.ZodType>();
   const problems: string[] = [];
 
   function check(method: string, path: string, response: Response, text: string): void {
@@ -130,9 +139,15 @@ export function createContractClient(options: { key: string; origin: string }) {
       return;
     }
     if (type !== "application/json" || !media.schema) return;
-    const result = z
-      .fromJSONSchema({ ...(toZodInput(media.schema) as JsonSchema), $defs } as never)
-      .safeParse(JSON.parse(text));
+    let validator = validators.get(media);
+    if (!validator) {
+      validator = z.fromJSONSchema({
+        ...(toZodInput(media.schema) as JsonSchema),
+        $defs,
+      } as never);
+      validators.set(media, validator);
+    }
+    const result = validator.safeParse(JSON.parse(text));
     for (const issue of result.error?.issues ?? []) {
       problems.push(`${label}: ${issue.path.join(".") || "body"}: ${issue.message}`);
     }
@@ -177,7 +192,13 @@ export function createContractClient(options: { key: string; origin: string }) {
     const response = await send(method, target, input);
     const text = await response.text();
     check(method, new URL(target, options.origin).pathname, response, text);
-    if (input.status === undefined ? !response.ok : response.status !== input.status) {
+    const expected =
+      input.status === undefined
+        ? response.ok
+        : input.status === "documented"
+          ? response.status < 500
+          : response.status === input.status;
+    if (!expected) {
       problems.push(
         `${method} ${target}: expected ${input.status ?? "success"}, got ${response.status}: ${text.slice(0, 240)}`,
       );
@@ -194,14 +215,22 @@ export function createContractClient(options: { key: string; origin: string }) {
         const operation = spec.paths[template][method];
         if (!operation) return [];
         return {
+          bodies: operation.requestBody?.content ?? {},
           bodyTypes: Object.keys(operation.requestBody?.content ?? {}),
           isPublic: operation.security?.length === 0,
           method: method.toUpperCase(),
+          query: (operation.parameters ?? [])
+            .map((entry) =>
+              entry.$ref ? spec.components.parameters[entry.$ref.split("/").at(-1)!] : entry,
+            )
+            .filter((entry) => entry.in === "query"),
+          template,
           path: template.replace(/\{[^}]+\}/g, () => crypto.randomUUID()),
         };
       }),
     ),
     problems,
+    schemas: spec.components.schemas,
     send,
     uncovered: () =>
       operations

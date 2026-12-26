@@ -72,7 +72,7 @@ export type SegmentHttpServices = {
   deleteContact: (
     principal: ApiKeyPrincipal,
     contactId: string,
-  ) => Promise<void>;
+  ) => Promise<string>;
   deleteContactProperty: (
     principal: ApiKeyPrincipal,
     propertyId: string,
@@ -1152,8 +1152,8 @@ export async function handleDeleteContactRequest(
   if (principal instanceof Response) return principal;
   try {
     requireKeyScope(principal.scopes, "audiences.delete");
-    await dependencies.services.deleteContact(principal, contactId);
-    return json({ deleted: true, id: contactId }, 200);
+    const id = await dependencies.services.deleteContact(principal, contactId);
+    return json({ deleted: true, id }, 200);
   } catch (error) {
     return failure(error);
   }

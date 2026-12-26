@@ -323,6 +323,9 @@ function parseBody(
       field,
       message: "Must be non-empty and no larger than 2 MiB.",
     });
+  } else if (value.includes("\0")) {
+    // Not allowed in mail, and SQLite measures text only up to the first one.
+    issues.push({ field, message: "Must not contain null characters." });
   }
 
   validateSyntax(value, field, issues);
