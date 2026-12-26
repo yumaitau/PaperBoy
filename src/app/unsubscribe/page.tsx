@@ -55,7 +55,7 @@ export default async function UnsubscribePage({ searchParams }: Props) {
           </p>
         ) : (
           <>
-            <p>
+            <p className="auth-intro">
               Confirm that you no longer want any email from the organisation
               that sent you this link.
             </p>
@@ -65,7 +65,7 @@ export default async function UnsubscribePage({ searchParams }: Props) {
                 Unsubscribe me
               </ActionButton>
             </form>
-            <p className="field-help">
+            <p className="field-help unsubscribe-note">
               Nothing changes until you confirm, because some mail filters open
               links before you do.
             </p>

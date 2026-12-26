@@ -59,11 +59,29 @@ try {
   });
   const context = await browser.newContext();
   const visitor = await context.newPage();
-  for (const route of ["/", "/sign-in", "/sign-up", "/unsubscribe?status=done"]) {
-    await visitor.goto(`${baseURL}${route}`);
-    await accessible(visitor, route);
+  /** What anybody can open must fit a phone, whatever an email has in it. */
+  const visit = async (route) => {
+    for (const width of [390, 1440]) {
+      await visitor.setViewportSize({ width, height: 900 });
+      await visitor.goto(`${baseURL}${route}`);
+      await accessible(visitor, route);
+      const wider = await visitor.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      assert.ok(wider <= 1, `${route} is ${wider}px wider than a ${width}px screen`);
+    }
+  };
+  for (const route of [
+    "/",
+    "/sign-in",
+    "/sign-up",
+    "/two-factor",
+    `/invite/${randomUUID()}`,
+    "/share/expired",
+    "/unsubscribe",
+    "/unsubscribe?status=done",
+    "/unsubscribe?status=error",
+  ]) {
+    await visit(route);
   }
-  await visitor.close();
   const response = await context.request.post(`${baseURL}/api/auth/sign-up/email`, {
     headers: { Origin: baseURL },
     data: {
@@ -148,6 +166,7 @@ try {
   await page.locator("#key-name").fill("Order confirmations");
   await page.getByRole("button", { name: "Create API key" }).click();
   await page.getByRole("button", { name: "Revoke" }).waitFor();
+  const key = await page.locator("code", { hasText: /^pb_live_[^•]+$/ }).innerText();
   const { active_org_id: orgId } = await db.prepare("select active_org_id from users").first();
   await db
     .prepare(
@@ -158,6 +177,26 @@ try {
     )
     .bind(randomUUID(), orgId, Date.now())
     .run();
+
+  // A shared email fits a phone however long its links are.
+  const long = `https://example.com/?t=${"x".repeat(400)}`;
+  for (const [subject, field, body] of [["Plain", "text", long], [long, "html", `<p>${long}</p>`]]) {
+    const id = randomUUID();
+    await db
+      .prepare(
+        `insert into messages (id, org_id, "from", "to", subject, ${field}, environment, delivery_mode, outbound_provider,
+           status, sent_at) values (?, ?, 'orders@example.com', '["reader@example.net"]', ?, ?, 'live', 'live',
+           'cloudflare-email', 'sent', 1)`,
+      )
+      .bind(id, orgId, subject, body)
+      .run();
+    const share = await context.request.post(`${baseURL}/api/v1/emails/${id}/share`, {
+      data: { expires_in: "1 hour" },
+      headers: { authorization: `Bearer ${key}` },
+    });
+    await visit(new URL((await share.json()).url).pathname);
+  }
+  await visitor.close();
 
   // An endpoint shows its secret once, and an event it refused can be sent again.
   await page.goto(`${baseURL}/app/webhooks`);

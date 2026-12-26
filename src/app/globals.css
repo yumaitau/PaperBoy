@@ -457,6 +457,15 @@ select:focus-visible {
   margin: 8px 0 22px;
 }
 
+.auth-card h1 + .form-error,
+.auth-card h1 + .form-success {
+  margin-top: 14px;
+}
+
+.unsubscribe-note {
+  margin-top: 14px;
+}
+
 .auth-submit {
   margin-top: 4px;
   width: 100%;
@@ -2256,10 +2265,14 @@ body:has(.broadcast-workspace) {
   width: 100%;
 }
 
+.shared-email-card h1 {
+  overflow-wrap: anywhere;
+}
+
 .shared-email-meta {
   display: grid;
   gap: 4px;
-  margin: 0 0 14px;
+  margin: 12px 0 18px;
 }
 
 .shared-email-meta div {
@@ -2281,10 +2294,14 @@ body:has(.broadcast-workspace) {
   background: #fff;
   border: 1px solid var(--rule-heavy);
   min-height: 480px;
+  padding: 8px;
   width: 100%;
 }
 
 .shared-email-text {
+  border-top: 1px solid var(--rule);
+  overflow-wrap: anywhere;
+  padding-top: 18px;
   white-space: pre-wrap;
 }
 
