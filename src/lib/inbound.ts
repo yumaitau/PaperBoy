@@ -34,6 +34,7 @@ import {
   type DiscardedInboundEmail,
 } from "@/lib/inbound-core";
 import { requestPendingWebhook } from "@/lib/job-queue";
+import { OutboundProviderConfigurationError } from "@/lib/outbound-provider-configuration";
 import { isPostgresErrorCode } from "@/lib/postgres-errors";
 import { receivedEmailWebhookBody } from "@/lib/webhook-core";
 
@@ -161,7 +162,8 @@ async function authorizeInboundRecipient(input: {
     throw new DomainError("INVALID_DOMAIN");
   }
 
-  let lastError: unknown = new DomainError("DOMAIN_NOT_VERIFIED");
+  let refusal: unknown = new DomainError("DOMAIN_NOT_VERIFIED");
+  let undecided: unknown;
   for (const domain of domains) {
     try {
       return await authorizeSendingDomain({
@@ -170,11 +172,24 @@ async function authorizeInboundRecipient(input: {
         orgId: input.orgId,
       });
     } catch (error) {
-      lastError = error;
+      if (isInboundRefusal(error)) refusal = error;
+      else undecided = error;
     }
   }
 
-  throw lastError;
+  throw undecided ?? refusal;
+}
+
+/**
+ * True when an error means "this organisation does not receive for the domain".
+ * Anything else, such as a D1 or provider outage, means "could not tell".
+ */
+function isInboundRefusal(error: unknown): boolean {
+  return (
+    error instanceof DomainError ||
+    (error instanceof OutboundProviderConfigurationError &&
+      error.code !== "CONNECTION_FAILED")
+  );
 }
 
 type BatchStatement = Parameters<typeof db.batch>[0][number];
@@ -221,6 +236,12 @@ function receivedEmailWebhookStatement(input: {
 
 const MAX_INBOUND_RECIPIENT_DOMAINS = 100;
 
+/**
+ * The one live organisation that receives mail for these recipients, or null
+ * when none or several do. Throws if no owner was found but some check could not
+ * be completed, so the caller asks the sender to retry instead of bouncing mail
+ * that may well have an owner.
+ */
 export async function findLiveOrgForInboundRecipients(
   to: string[],
 ): Promise<string | null> {
@@ -239,6 +260,7 @@ export async function findLiveOrgForInboundRecipients(
 
   const checkedOrgIds = new Set<string>();
   const matches: string[] = [];
+  let undecided: unknown;
 
   async function checkOrganization(orgId: string): Promise<boolean> {
     if (checkedOrgIds.has(orgId)) return true;
@@ -250,7 +272,8 @@ export async function findLiveOrgForInboundRecipients(
         to,
       });
       matches.push(orgId);
-    } catch {
+    } catch (error) {
+      if (!isInboundRefusal(error)) undecided = error;
       return true;
     }
 
@@ -279,6 +302,7 @@ export async function findLiveOrgForInboundRecipients(
     }
   }
 
+  if (matches.length === 0 && undecided) throw undecided;
   return matches[0] ?? null;
 }
 

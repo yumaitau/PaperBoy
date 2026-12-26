@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { installTestDatabase, type LocalDatabase } from "../src/db/local";
 import {
+  receivedEmailAttachments,
   receivedEmails,
   webhookDeliveries,
   webhookEndpoints,
@@ -38,14 +43,14 @@ afterEach(() => {
 });
 
 /** A stand-in for the Workers ForwardableEmailMessage. */
-function fakeMessage(raw: string, to: string, rawSize?: number) {
-  const bytes = new TextEncoder().encode(raw);
+function fakeMessage(raw: string | Uint8Array, to: string, rawSize?: number) {
+  const bytes = typeof raw === "string" ? new TextEncoder().encode(raw) : raw;
   let streamRead = false;
   const rejections: string[] = [];
   const message: InboundEmailMessage = {
     get raw() {
       streamRead = true;
-      return new Response(bytes).body as ReadableStream<Uint8Array>;
+      return new Response(bytes as Uint8Array<ArrayBuffer>).body as ReadableStream<Uint8Array>;
     },
     rawSize: rawSize ?? bytes.byteLength,
     setReject: (reason) => {
@@ -281,4 +286,87 @@ test("mid-stream read error cancels the inbound reader before propagating", asyn
   );
   expect(cancelled).toBe(true);
   expect(released).toBe(true);
+});
+
+test("8-bit mail keeps its charset and binary attachments keep their bytes", async () => {
+  const orgId = await seedOrg(local.db);
+  const domain = `${orgId}.example.net`;
+  await seedVerifiedDomain(local.db, orgId, domain);
+  const directory = await mkdtemp(join(tmpdir(), "paperboy-inbound-"));
+  const previous = {
+    PAPERBOY_ATTACHMENT_STORAGE_DRIVER: process.env.PAPERBOY_ATTACHMENT_STORAGE_DRIVER,
+    PAPERBOY_ATTACHMENT_STORAGE_PATH: process.env.PAPERBOY_ATTACHMENT_STORAGE_PATH,
+  };
+  Object.assign(process.env, {
+    PAPERBOY_ATTACHMENT_STORAGE_DRIVER: "local",
+    PAPERBOY_ATTACHMENT_STORAGE_PATH: directory,
+  });
+  // No byte here is valid UTF-8 on its own.
+  const binary = Buffer.from([0xff, 0xd8, 0xfe, 0x80, 0xc3, 0x28]);
+  const raw = Buffer.concat([
+    Buffer.from(
+      [
+        "From: sender@example.org",
+        `To: in@${domain}`,
+        "Subject: Menu",
+        "MIME-Version: 1.0",
+        'Content-Type: multipart/mixed; boundary="b"',
+        "",
+        "--b",
+        "Content-Type: text/plain; charset=iso-8859-1",
+        "Content-Transfer-Encoding: 8bit",
+        "",
+        "Crème brûlée à 7£",
+        "--b",
+        "Content-Type: application/octet-stream",
+        "Content-Transfer-Encoding: binary",
+        'Content-Disposition: attachment; filename="raw.bin"',
+        "",
+        "",
+      ].join("\r\n"),
+      "latin1",
+    ),
+    binary,
+    Buffer.from("\r\n--b--\r\n", "latin1"),
+  ]);
+  try {
+    const { message, rejections } = fakeMessage(raw, `in@${domain}`);
+    await handleInboundEmail(message);
+    expect(rejections).toEqual([]);
+    const [email] = await local.db.select().from(receivedEmails);
+    expect(email.textBody?.trim()).toBe("Crème brûlée à 7£");
+    const [attachment] = await local.db.select().from(receivedEmailAttachments);
+    expect(attachment.contentSha256).toBe(
+      createHash("sha256").update(binary).digest("hex"),
+    );
+  } finally {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    await rm(directory, { force: true, recursive: true });
+  }
+});
+
+test("a database fault while finding the owner asks for a retry instead of bouncing", async () => {
+  const orgId = await seedOrg(local.db);
+  const domain = `${orgId}.example.net`;
+  await seedVerifiedDomain(local.db, orgId, domain);
+  const batch = local.db.batch;
+  local.db.batch = (async () => {
+    throw new Error("D1_ERROR: Network connection lost.");
+  }) as unknown as typeof batch;
+
+  const failed = fakeMessage(mime(`in@${domain}`), `in@${domain}`);
+  await expect(handleInboundEmail(failed.message)).rejects.toThrow(
+    "Network connection lost",
+  );
+  expect(failed.rejections).toEqual([]);
+
+  // The retry is delivered once the fault clears.
+  local.db.batch = batch;
+  const retried = fakeMessage(mime(`in@${domain}`), `in@${domain}`);
+  await handleInboundEmail(retried.message);
+  expect(retried.rejections).toEqual([]);
+  expect(await local.db.select().from(receivedEmails)).toHaveLength(1);
 });

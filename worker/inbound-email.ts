@@ -25,11 +25,12 @@ export type InboundEmailMessage = {
 /**
  * Read a raw email stream up to `maxBytes` without buffering an unbounded body.
  * Returns `null` (and cancels the stream) if the stream exceeds `maxBytes`.
+ * The bytes are not decoded: a message may use any charset, or several.
  */
-async function readBoundedText(
+async function readBoundedBytes(
   stream: ReadableStream<Uint8Array>,
   maxBytes: number,
-): Promise<string | null> {
+): Promise<Uint8Array | null> {
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -59,7 +60,7 @@ async function readBoundedText(
     combined.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return new TextDecoder("utf-8").decode(combined);
+  return combined;
 }
 
 /**
@@ -98,14 +99,20 @@ export async function handleInboundEmail(
   }
 
   const recipient = parsedTo.address;
-  const orgId = await findLiveOrgForInboundRecipients([recipient]);
+  let orgId: string | null;
+  try {
+    orgId = await findLiveOrgForInboundRecipients([recipient]);
+  } catch (error) {
+    outcome("failed", "recipient lookup could not be completed");
+    throw error;
+  }
   if (!orgId) {
     outcome("rejected", "no organisation owns this recipient domain");
     message.setReject("Unknown recipient.");
     return;
   }
 
-  const raw = await readBoundedText(message.raw, MAX_INBOUND_RAW_BYTES);
+  const raw = await readBoundedBytes(message.raw, MAX_INBOUND_RAW_BYTES);
   if (raw === null) {
     outcome("rejected", "message exceeds inbound size limit");
     message.setReject("Message exceeds the PaperBoy inbound size limit.");

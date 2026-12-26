@@ -129,7 +129,8 @@ export async function parseInboundEmailInput(
     ]);
   }
 
-  if (typeof value.email === "string") {
+  // The mail Worker passes the original bytes; JSON callers can only send text.
+  if (typeof value.email === "string" || value.email instanceof Uint8Array) {
     return parseInboundMime(value.email);
   }
 
@@ -198,20 +199,30 @@ export async function parseInboundEmailInput(
   };
 }
 
-export async function parseInboundMime(raw: string): Promise<InboundEmailInput> {
-  if (raw.length === 0) {
+/**
+ * Parse one RFC 822 message. Pass bytes whenever they are available: 8-bit mail
+ * may use any charset, and decoding it to a string first destroys the content.
+ */
+export async function parseInboundMime(
+  raw: string | Uint8Array,
+): Promise<InboundEmailInput> {
+  const bytes =
+    typeof raw === "string"
+      ? Buffer.from(raw, "utf8")
+      : Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
+  if (bytes.length === 0) {
     throw new EmailError("VALIDATION_ERROR", [
       { field: "email", message: "Provide a raw RFC 822 message." },
     ]);
   }
 
-  if (Buffer.byteLength(raw, "utf8") > MAX_INBOUND_RAW_BYTES) {
+  if (bytes.length > MAX_INBOUND_RAW_BYTES) {
     throw new EmailError("ATTACHMENTS_TOO_LARGE");
   }
 
   let mail;
   try {
-    mail = await simpleParser(raw, {
+    mail = await simpleParser(bytes, {
       maxHtmlLengthToParse: MAX_INBOUND_RAW_BYTES,
       skipHtmlToText: true,
       skipImageLinks: true,
@@ -274,7 +285,7 @@ export async function parseInboundMime(raw: string): Promise<InboundEmailInput> 
 
   return {
     ...parsed,
-    contentSha256: createHash("sha256").update(raw, "utf8").digest("hex"),
+    contentSha256: createHash("sha256").update(bytes).digest("hex"),
   };
 }
 
@@ -583,6 +594,10 @@ export function inboundSinkholeReasonFromPayload(
   if (!isRecord(payload)) return null;
   if (typeof payload.email === "string") {
     return inboundSinkholeReasonFromRaw(payload.email);
+  }
+  if (payload.email instanceof Uint8Array) {
+    // The checks only read ASCII header syntax, which latin1 maps one to one.
+    return inboundSinkholeReasonFromRaw(Buffer.from(payload.email).toString("latin1"));
   }
   return inboundSinkholeReasonFromFields({
     from: payload.from,
