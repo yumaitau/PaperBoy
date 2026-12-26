@@ -74,6 +74,7 @@ export const broadcastApiServices: BroadcastHttpServices = {
   listRecipients: (principal, broadcastId, filter) =>
     listBroadcastRecipients({
       actorUserId: actorUserId(principal, "broadcasts.read"),
+      after: filter.after,
       broadcastId,
       bounceType: filter.bounceType,
       email: filter.email,

@@ -5,6 +5,7 @@ import {
   desc,
   eq,
   exists,
+  gt,
   inArray,
   isNotNull,
   isNull,
@@ -1782,30 +1783,80 @@ export type BroadcastRecipientView = {
   unsubscribed: boolean;
 };
 
-function recipientEventTypes(view: {
-  events: Map<string, { createdAt: Date; data: Record<string, unknown> }>;
-  messageId: string | null;
-  status: BroadcastRecipientStatus;
-  unsubscribed: boolean;
-}): Set<BroadcastRecipientEventType> {
-  const types = new Set<BroadcastRecipientEventType>();
-
-  if (view.messageId || view.status === "queued" || view.status === "processing") {
-    types.add("sent");
+/** Recipients of whom `type` is true, in SQL so that it covers the whole broadcast. */
+function recipientEventCondition(
+  type: BroadcastRecipientEventType,
+  orgId: string,
+): SQL | undefined {
+  switch (type) {
+    case "sent":
+      return or(
+        isNotNull(broadcastRecipients.messageId),
+        inArray(broadcastRecipients.status, ["queued", "processing"]),
+      );
+    case "suppressed":
+      return eq(broadcastRecipients.status, "suppressed");
+    case "unsubscribed":
+      return or(
+        exists(
+          db
+            .select({ one: sql`1` })
+            .from(emailSuppressions)
+            .where(
+              and(
+                eq(emailSuppressions.orgId, orgId),
+                eq(emailSuppressions.email, broadcastRecipients.email),
+                eq(emailSuppressions.reason, "unsubscribed"),
+              ),
+            ),
+        ),
+        exists(
+          db
+            .select({ one: sql`1` })
+            .from(contacts)
+            .where(
+              and(
+                eq(contacts.orgId, orgId),
+                eq(contacts.email, broadcastRecipients.email),
+                isNotNull(contacts.unsubscribedAt),
+              ),
+            ),
+        ),
+      );
+    default:
+      return exists(
+        db
+          .select({ one: sql`1` })
+          .from(events)
+          .where(
+            and(
+              eq(events.messageId, broadcastRecipients.messageId),
+              eq(events.type, type),
+            ),
+          ),
+      );
   }
-  if (view.events.has("delivered")) types.add("delivered");
-  if (view.events.has("opened")) types.add("opened");
-  if (view.events.has("clicked")) types.add("clicked");
-  if (view.events.has("bounced")) types.add("bounced");
-  if (view.events.has("complained")) types.add("complained");
-  if (view.unsubscribed) types.add("unsubscribed");
-  if (view.status === "suppressed") types.add("suppressed");
-
-  return types;
 }
+
+/** The kind of a recipient's latest bounce; null when nothing bounced. */
+const latestBounceType = (() => {
+  const kind = sql`lower(coalesce(json_extract(${events.data}, '$.bounce_type'), ''))`;
+  const classification = sql`lower(coalesce(json_extract(${events.data}, '$.classification'), ''))`;
+  return sql`(select case
+      when ${kind} = 'permanent' or (${kind} = '' and ${classification} = 'hard_bounce') then 'permanent'
+      when ${kind} = 'transient' or (${kind} = '' and ${classification} = 'soft_bounce') then 'transient'
+      else 'undetermined'
+    end
+    from ${events}
+    where ${events.messageId} = ${broadcastRecipients.messageId} and ${events.type} = 'bounced'
+    order by ${events.createdAt} desc, ${events.sequence} desc
+    limit 1)`;
+})();
 
 export async function listBroadcastRecipients(input: {
   actorUserId: string | null;
+  /** The position of the last recipient already received. */
+  after?: number;
   bounceType?: string | null;
   broadcastId: string;
   email?: string | null;
@@ -1899,6 +1950,14 @@ export async function listBroadcastRecipients(input: {
     ]);
   }
   const emailFilter = (input.email ?? "").trim();
+  if (
+    input.after !== undefined &&
+    !(Number.isSafeInteger(input.after) && input.after >= 0)
+  ) {
+    throw new BroadcastError("VALIDATION_ERROR", [
+      { field: "after", message: "Use the position of the last recipient you received." },
+    ]);
+  }
 
   const limit = boundedLimit(input.limit);
   const rows = await db
@@ -1914,20 +1973,18 @@ export async function listBroadcastRecipients(input: {
     .where(
       and(
         eq(broadcastRecipients.broadcastId, input.broadcastId),
+        ...(input.after !== undefined ? [gt(broadcastRecipients.position, input.after)] : []),
         ...(emailFilter ? [containsInsensitive(broadcastRecipients.email, emailFilter)] : []),
+        ...(eventType ? [recipientEventCondition(eventType, input.orgId)] : []),
+        ...(bounceType ? [sql`${latestBounceType} = ${bounceType}`] : []),
       ),
     )
     .orderBy(asc(broadcastRecipients.position))
-    .limit(eventType || bounceType ? 1000 : limit);
+    .limit(limit);
 
   const messageIds = [...new Set(rows.map((row) => row.messageId).filter((id) => id !== null))] as string[];
   const emails = [...new Set(rows.map((row) => row.email))];
-  let eventRows: Array<{
-    createdAt: Date;
-    data: Record<string, unknown>;
-    messageId: string;
-    type: string;
-  }> = [];
+  let eventRows: Array<{ createdAt: Date; messageId: string; type: string }> = [];
   let suppressionRows: Array<{ email: string }> = [];
   let unsubscribedContactRows: Array<{ email: string }> = [];
   if (emails.length > 0) {
@@ -1937,7 +1994,6 @@ export async function listBroadcastRecipients(input: {
       db
         .select({
           createdAt: events.createdAt,
-          data: events.data,
           messageId: events.messageId,
           type: events.type,
         })
@@ -1990,15 +2046,12 @@ export async function listBroadcastRecipients(input: {
     ).flat();
   }
 
-  const eventsByMessage = new Map<string, Map<string, { createdAt: Date; data: Record<string, unknown> }>>();
+  /** When each message last had each kind of event. */
+  const eventTimes = new Map<string, Map<string, Date>>();
   for (const event of eventRows) {
-    if (!eventsByMessage.has(event.messageId)) {
-      eventsByMessage.set(event.messageId, new Map());
-    }
-    eventsByMessage.get(event.messageId)?.set(event.type, {
-      createdAt: event.createdAt,
-      data: event.data,
-    });
+    const times = eventTimes.get(event.messageId) ?? new Map<string, Date>();
+    times.set(event.type, event.createdAt);
+    eventTimes.set(event.messageId, times);
   }
 
   const unsubscribedEmails = new Set([
@@ -2006,59 +2059,23 @@ export async function listBroadcastRecipients(input: {
     ...unsubscribedContactRows.map((row) => row.email),
   ]);
 
-  const views = rows.map((row): BroadcastRecipientView & { types: Set<BroadcastRecipientEventType> } => {
-    const messageEvents = row.messageId
-      ? (eventsByMessage.get(row.messageId) ?? new Map())
-      : new Map<string, { createdAt: Date; data: Record<string, unknown> }>();
-    const unsubscribed = unsubscribedEmails.has(row.email);
-    const view = {
-      bouncedAt: messageEvents.get("bounced")?.createdAt ?? null,
-      clickedAt: messageEvents.get("clicked")?.createdAt ?? null,
-      complainedAt: messageEvents.get("complained")?.createdAt ?? null,
+  return rows.map((row) => {
+    const times = row.messageId ? eventTimes.get(row.messageId) : undefined;
+    return {
+      bouncedAt: times?.get("bounced") ?? null,
+      clickedAt: times?.get("clicked") ?? null,
+      complainedAt: times?.get("complained") ?? null,
       contactId: row.contactId,
-      deliveredAt: messageEvents.get("delivered")?.createdAt ?? null,
+      deliveredAt: times?.get("delivered") ?? null,
       email: row.email,
       messageId: row.messageId,
-      openedAt: messageEvents.get("opened")?.createdAt ?? null,
+      openedAt: times?.get("opened") ?? null,
       position: row.position,
       sentAt: row.messageId || row.status === "queued" ? row.processedAt : null,
       status: row.status,
-      unsubscribed,
-    };
-
-    return {
-      ...view,
-      types: recipientEventTypes({
-        events: messageEvents,
-        messageId: row.messageId,
-        status: row.status,
-        unsubscribed,
-      }),
+      unsubscribed: unsubscribedEmails.has(row.email),
     };
   });
-
-  const filtered = views.filter((view) => {
-    if (eventType && !view.types.has(eventType)) return false;
-    if (bounceType) {
-      const bouncedEvent = view.messageId
-        ? eventsByMessage.get(view.messageId)?.get("bounced")
-        : undefined;
-      if (!bouncedEvent) return false;
-      const data = bouncedEvent.data as Record<string, unknown> | null;
-      const actual = String(data?.["bounce_type"] ?? "").toLowerCase();
-      const classification = String(data?.["classification"] ?? "").toLowerCase();
-      const normalized =
-        actual === "permanent" || (!actual && classification === "hard_bounce")
-          ? "permanent"
-          : actual === "transient" || (!actual && classification === "soft_bounce")
-            ? "transient"
-            : "undetermined";
-      if (normalized !== bounceType) return false;
-    }
-    return true;
-  });
-
-  return filtered.slice(0, limit).map(({ types: _types, ...view }) => view);
 }
 
 function extractLinks(html: string | null, text: string | null): string[] {

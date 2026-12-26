@@ -1490,6 +1490,7 @@ test("initializes and publishes versioned tool schemas", async () => {
       paperboy_delete_broadcast: ["broadcastId", "confirm"],
       paperboy_send_broadcast: ["broadcastId", "scheduledAt"],
       paperboy_list_broadcast_recipients: [
+        "after",
         "bounceType",
         "broadcastId",
         "email",

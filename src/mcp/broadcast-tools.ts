@@ -100,7 +100,7 @@ export const PAPERBOY_BROADCAST_MCP_TOOL_DEFINITIONS = [
   },
   {
     description:
-      "List one broadcast's recipients, optionally filtered by event type, email, or bounce type.",
+      "List one broadcast's recipients, optionally filtered by event type, email, or bounce type. Returns up to 100; pass the last position as after for more.",
     mutating: false,
     name: PAPERBOY_BROADCAST_MCP_TOOL_NAMES[9],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
@@ -153,7 +153,13 @@ export type PaperBoyMcpBroadcastServices = {
   listRecipients: (
     principal: ApiKeyPrincipal,
     broadcastId: string,
-    filter: { bounceType?: string; email?: string; limit?: number; type?: string },
+    filter: {
+      after?: number;
+      bounceType?: string;
+      email?: string;
+      limit?: number;
+      type?: string;
+    },
   ) => Promise<BroadcastRecipientView[]>;
   listClickedLinks: (
     principal: ApiKeyPrincipal,
@@ -297,6 +303,7 @@ const sendBroadcastInputSchema = z
 
 const recipientsInputSchema = z
   .object({
+    after: z.number().int().min(0).optional(),
     bounceType: z.enum(["permanent", "transient", "undetermined"]).optional(),
     broadcastId: z.string().uuid(),
     email: z.string().min(1).max(254).optional(),
@@ -717,6 +724,7 @@ export function registerPaperBoyBroadcastTools(input: {
       ...filter
     }: {
       broadcastId: string;
+      after?: number;
       bounceType?: "permanent" | "transient" | "undetermined";
       email?: string;
       limit?: number;

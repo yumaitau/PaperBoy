@@ -280,7 +280,7 @@ test("broadcast REST lists recipients and clicked links", async () => {
   const deps = dependencies({
     services: services({
       listRecipients: async (received, broadcastId, filter) => {
-        assert.deepEqual(filter, { type: "delivered" });
+        assert.deepEqual(filter, { after: 12, type: "delivered" });
         return [recipient];
       },
       listClickedLinks: async () => [
@@ -288,7 +288,7 @@ test("broadcast REST lists recipients and clicked links", async () => {
       ],
     }),
   });
-  const recipientsUrl = `http://paperboy.test/api/v1/broadcasts/${record.id}/recipients?type=delivered&limit=1e2`;
+  const recipientsUrl = `http://paperboy.test/api/v1/broadcasts/${record.id}/recipients?type=delivered&limit=1e2&after=12`;
   const recipients = await handleListBroadcastRecipientsRequest(
     new Request(recipientsUrl, {
       headers: { Authorization: "Bearer test" },

@@ -4030,9 +4030,16 @@ paths:
             minimum: 1
             maximum: 100
             default: 100
+        - name: after
+          in: query
+          required: false
+          description: The `position` of the last recipient you received, to continue from there. The last page has fewer recipients than `limit`.
+          schema:
+            type: integer
+            minimum: 0
       responses:
         '200':
-          description: Broadcast recipients with event timestamps.
+          description: Broadcast recipients with event timestamps, in position order.
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'

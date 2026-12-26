@@ -43,7 +43,13 @@ export type BroadcastHttpServices = {
   listRecipients: (
     principal: ApiKeyPrincipal,
     broadcastId: string,
-    filter: { bounceType?: string; email?: string; limit?: number; type?: string },
+    filter: {
+      after?: number;
+      bounceType?: string;
+      email?: string;
+      limit?: number;
+      type?: string;
+    },
   ) => Promise<BroadcastRecipientView[]>;
   send: (
     principal: ApiKeyPrincipal,
@@ -475,6 +481,11 @@ export async function handleListBroadcastRecipientsRequest(
       principal,
       broadcastId,
       {
+        // Passed on even when it is not a number, so that a typo is an error and
+        // not the first page again.
+        ...(query.has("after")
+          ? { after: /^\d+$/.test(query.get("after") ?? "") ? Number(query.get("after")) : Number.NaN }
+          : {}),
         ...(query.get("bounce_type") ? { bounceType: query.get("bounce_type") as string } : {}),
         ...(query.get("email") ? { email: query.get("email") as string } : {}),
         ...(Number.isSafeInteger(limit) && limit >= 1

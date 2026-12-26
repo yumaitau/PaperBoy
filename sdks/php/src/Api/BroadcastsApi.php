@@ -1902,15 +1902,16 @@ class BroadcastsApi
      * @param  string|null $email email (optional)
      * @param  string|null $bounce_type bounce_type (optional)
      * @param  int|null $limit limit (optional, default to 100)
+     * @param  int|null $after The &#x60;position&#x60; of the last recipient you received, to continue from there. The last page has fewer recipients than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listBroadcastRecipients'] to see the possible values for this operation
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
      * @return \PaperBoy\OpenApi\Model\BroadcastRecipientListEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
-    public function listBroadcastRecipients($broadcast_id, $type = null, $email = null, $bounce_type = null, $limit = 100, string $contentType = self::contentTypes['listBroadcastRecipients'][0])
+    public function listBroadcastRecipients($broadcast_id, $type = null, $email = null, $bounce_type = null, $limit = 100, $after = null, string $contentType = self::contentTypes['listBroadcastRecipients'][0])
     {
-        list($response) = $this->listBroadcastRecipientsWithHttpInfo($broadcast_id, $type, $email, $bounce_type, $limit, $contentType);
+        list($response) = $this->listBroadcastRecipientsWithHttpInfo($broadcast_id, $type, $email, $bounce_type, $limit, $after, $contentType);
         return $response;
     }
 
@@ -1924,15 +1925,16 @@ class BroadcastsApi
      * @param  string|null $email (optional)
      * @param  string|null $bounce_type (optional)
      * @param  int|null $limit (optional, default to 100)
+     * @param  int|null $after The &#x60;position&#x60; of the last recipient you received, to continue from there. The last page has fewer recipients than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listBroadcastRecipients'] to see the possible values for this operation
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
      * @return array of \PaperBoy\OpenApi\Model\BroadcastRecipientListEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
-    public function listBroadcastRecipientsWithHttpInfo($broadcast_id, $type = null, $email = null, $bounce_type = null, $limit = 100, string $contentType = self::contentTypes['listBroadcastRecipients'][0])
+    public function listBroadcastRecipientsWithHttpInfo($broadcast_id, $type = null, $email = null, $bounce_type = null, $limit = 100, $after = null, string $contentType = self::contentTypes['listBroadcastRecipients'][0])
     {
-        $request = $this->listBroadcastRecipientsRequest($broadcast_id, $type, $email, $bounce_type, $limit, $contentType);
+        $request = $this->listBroadcastRecipientsRequest($broadcast_id, $type, $email, $bounce_type, $limit, $after, $contentType);
 
         try {
             $options = $this->createHttpClientOption();
@@ -2083,14 +2085,15 @@ class BroadcastsApi
      * @param  string|null $email (optional)
      * @param  string|null $bounce_type (optional)
      * @param  int|null $limit (optional, default to 100)
+     * @param  int|null $after The &#x60;position&#x60; of the last recipient you received, to continue from there. The last page has fewer recipients than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listBroadcastRecipients'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Promise\PromiseInterface
      */
-    public function listBroadcastRecipientsAsync($broadcast_id, $type = null, $email = null, $bounce_type = null, $limit = 100, string $contentType = self::contentTypes['listBroadcastRecipients'][0])
+    public function listBroadcastRecipientsAsync($broadcast_id, $type = null, $email = null, $bounce_type = null, $limit = 100, $after = null, string $contentType = self::contentTypes['listBroadcastRecipients'][0])
     {
-        return $this->listBroadcastRecipientsAsyncWithHttpInfo($broadcast_id, $type, $email, $bounce_type, $limit, $contentType)
+        return $this->listBroadcastRecipientsAsyncWithHttpInfo($broadcast_id, $type, $email, $bounce_type, $limit, $after, $contentType)
             ->then(
                 function ($response) {
                     return $response[0];
@@ -2108,15 +2111,16 @@ class BroadcastsApi
      * @param  string|null $email (optional)
      * @param  string|null $bounce_type (optional)
      * @param  int|null $limit (optional, default to 100)
+     * @param  int|null $after The &#x60;position&#x60; of the last recipient you received, to continue from there. The last page has fewer recipients than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listBroadcastRecipients'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Promise\PromiseInterface
      */
-    public function listBroadcastRecipientsAsyncWithHttpInfo($broadcast_id, $type = null, $email = null, $bounce_type = null, $limit = 100, string $contentType = self::contentTypes['listBroadcastRecipients'][0])
+    public function listBroadcastRecipientsAsyncWithHttpInfo($broadcast_id, $type = null, $email = null, $bounce_type = null, $limit = 100, $after = null, string $contentType = self::contentTypes['listBroadcastRecipients'][0])
     {
         $returnType = '\PaperBoy\OpenApi\Model\BroadcastRecipientListEnvelope';
-        $request = $this->listBroadcastRecipientsRequest($broadcast_id, $type, $email, $bounce_type, $limit, $contentType);
+        $request = $this->listBroadcastRecipientsRequest($broadcast_id, $type, $email, $bounce_type, $limit, $after, $contentType);
 
         return $this->client
             ->sendAsync($request, $this->createHttpClientOption())
@@ -2162,12 +2166,13 @@ class BroadcastsApi
      * @param  string|null $email (optional)
      * @param  string|null $bounce_type (optional)
      * @param  int|null $limit (optional, default to 100)
+     * @param  int|null $after The &#x60;position&#x60; of the last recipient you received, to continue from there. The last page has fewer recipients than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listBroadcastRecipients'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Psr7\Request
      */
-    public function listBroadcastRecipientsRequest($broadcast_id, $type = null, $email = null, $bounce_type = null, $limit = 100, string $contentType = self::contentTypes['listBroadcastRecipients'][0])
+    public function listBroadcastRecipientsRequest($broadcast_id, $type = null, $email = null, $bounce_type = null, $limit = 100, $after = null, string $contentType = self::contentTypes['listBroadcastRecipients'][0])
     {
 
         // verify the required parameter 'broadcast_id' is set
@@ -2185,6 +2190,10 @@ class BroadcastsApi
         }
         if ($limit !== null && $limit < 1) {
             throw new \InvalidArgumentException('invalid value for "$limit" when calling BroadcastsApi.listBroadcastRecipients, must be bigger than or equal to 1.');
+        }
+        
+        if ($after !== null && $after < 0) {
+            throw new \InvalidArgumentException('invalid value for "$after" when calling BroadcastsApi.listBroadcastRecipients, must be bigger than or equal to 0.');
         }
         
 
@@ -2226,6 +2235,15 @@ class BroadcastsApi
         $queryParams = array_merge($queryParams, ObjectSerializer::toQueryValue(
             $limit,
             'limit', // param base name
+            'integer', // openApiType
+            'form', // style
+            true, // explode
+            false // required
+        ) ?? []);
+        // query params
+        $queryParams = array_merge($queryParams, ObjectSerializer::toQueryValue(
+            $after,
+            'after', // param base name
             'integer', // openApiType
             'form', // style
             true, // explode
