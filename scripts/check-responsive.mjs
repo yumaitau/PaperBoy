@@ -158,7 +158,42 @@ try {
     .bind(randomUUID(), orgId, Date.now())
     .run();
 
-  const routes = ["/app", "/app/api-keys", "/app/audiences", "/app/broadcasts", "/app/logs", "/app/organization", "/app/received", "/app/send", "/app/settings", "/app/suppressions", "/app/templates", "/app/docs"];
+  // An endpoint shows its secret once, and an event it refused can be sent again.
+  await page.goto(`${baseURL}/app/webhooks`);
+  await page.locator("#webhook-url").fill("https://hooks.example.com/paperboy");
+  await page.getByRole("button", { name: "Add endpoint" }).click();
+  await page.getByText(/^whsec_\S+$/).waitFor();
+  const webhookEvent = (field) =>
+    db.prepare(`select ${field} as value from webhook_deliveries where status <> 'queued'`).first();
+  await db
+    .prepare(
+      `insert into received_emails (id, org_id, environment, "from", "to", subject, text, content_sha256)
+       values ('5f0e2b0c-6f0e-4c1c-8a51-0d6a4e0f1a11', ?, 'live', 'Ann <ann@example.net>', '["help@example.com"]', 'Hello', 'Hi', ?)`,
+    )
+    .bind(orgId, "1".repeat(64))
+    .run();
+  await db
+    .prepare(
+      `insert into webhook_deliveries (id, org_id, endpoint_id, received_email_id, url, encrypted_secret, body, status,
+         attempt_count, last_attempt_at, failed_at, response_status, last_error_code, failure_reason)
+       select ?, org_id, id, '5f0e2b0c-6f0e-4c1c-8a51-0d6a4e0f1a11', url, encrypted_secret, '{}', 'failed',
+         1, ?2, ?2, 404, 'webhook_http_404', 'Webhook endpoint returned 404.'
+       from webhook_endpoints`,
+    )
+    .bind(randomUUID(), Date.now())
+    .run();
+  await page.goto(`${baseURL}/app/webhooks`);
+  assert.equal(await page.getByText(/whsec_/).count(), 0, "A signing secret is shown only once");
+  await page.getByRole("link", { name: "Show failed only" }).click();
+  await page.getByText("Webhook endpoint returned 404.").waitFor();
+  await page.getByRole("button", { name: "Send again" }).click();
+  await page.getByText("The event is on its way again.").waitFor();
+  for (let wait = 0; (await webhookEvent("status"))?.value !== "delivered"; wait += 1) {
+    assert.ok(wait < 40, "The event was not delivered again");
+    await page.waitForTimeout(250);
+  }
+
+  const routes = ["/app", "/app/api-keys", "/app/audiences", "/app/broadcasts", "/app/logs", "/app/organization", "/app/received", "/app/send", "/app/settings", "/app/suppressions", "/app/templates", "/app/webhooks", "/app/docs"];
   let checks = 0;
   if (process.env.PAPERBOY_SCREENSHOT_DIR) await mkdir(process.env.PAPERBOY_SCREENSHOT_DIR, { recursive: true });
   for (const width of [320, 390, 768, 1024, 1440]) {

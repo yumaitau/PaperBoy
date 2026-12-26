@@ -282,7 +282,7 @@ Suppression checks happen before queue insertion, so blocked recipients never re
 
 Webhook URLs must be HTTPS and may not target loopback, private (RFC 1918/ULA), link-local, CGNAT, metadata, multicast or reserved addresses, checked both when the URL is saved and against the resolved address before each delivery. Operators who intentionally deliver to internal services set `PAPERBOY_WEBHOOK_ALLOW_PRIVATE_NETWORKS=true`; restrict worker egress as well, since DNS can change between the check and the connection.
 
-Owners and admins can configure one organization-wide endpoint with `PUT /api/v1/webhooks` or `paperboy_configure_webhook`:
+Owners, admins, and agency members manage endpoints on the console's **Webhooks** page, which also shows each endpoint's recent events, why any failed, and a way to send a failed one again. `POST /api/v1/webhooks` adds an endpoint; an organization that needs only one can use `PUT /api/v1/webhooks` or `paperboy_configure_webhook`, which create it or change its address:
 
 ```sh
 curl -X PUT https://paperboy.example/api/v1/webhooks \

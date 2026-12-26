@@ -2318,6 +2318,26 @@ body:has(.broadcast-workspace) {
   margin-bottom: 10px;
 }
 
+.webhook-card h2 {
+  overflow-wrap: anywhere;
+}
+
+.webhook-events {
+  border-top: 1px solid var(--rule);
+  margin-top: 16px;
+  padding-top: 14px;
+}
+
+.webhook-events h3 {
+  color: var(--ink);
+  font-size: 16px;
+  margin: 0;
+}
+
+.webhook-events-table {
+  min-width: 640px;
+}
+
 .received-summary {
   align-items: center;
   color: var(--ink-soft);

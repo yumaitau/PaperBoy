@@ -12,6 +12,7 @@ import {
   Radio,
   Settings,
   ShieldX,
+  Webhook,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -29,6 +30,7 @@ const icons = {
   settings: Settings,
   suppressions: ShieldX,
   templates: LayoutTemplate,
+  webhooks: Webhook,
 };
 
 export type DashboardNavItem = {

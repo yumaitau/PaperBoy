@@ -1,6 +1,7 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useActionState } from "react";
+import { SecretReveal } from "@/components/ui/secret-reveal";
 import { API_KEY_TTL_OPTIONS } from "@/lib/api-key-ttl";
 import {
   createApiKeyAction,
@@ -12,43 +13,6 @@ const initialState: CreateApiKeyState = {
   error: null,
   rawKey: null,
 };
-
-function SecretReveal({ rawKey }: { rawKey: string }) {
-  const [copyStatus, setCopyStatus] = useState<string | null>(null);
-  const mountedRef = useRef(true);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  async function copyKey() {
-    try {
-      await navigator.clipboard.writeText(rawKey);
-      if (mountedRef.current) setCopyStatus("Copied.");
-    } catch {
-      if (mountedRef.current) {
-        setCopyStatus("Select the key and copy it manually.");
-      }
-    }
-  }
-
-  return (
-    <div className="key-secret" role="status">
-      <p className="key-secret-title">Copy this key now</p>
-      <p>PaperBoy will not show it again.</p>
-      <code>{rawKey}</code>
-      <div className="key-secret-actions">
-        <button className="btn" onClick={copyKey} type="button">
-          Copy key
-        </button>
-        {copyStatus ? <span aria-live="polite">{copyStatus}</span> : null}
-      </div>
-    </div>
-  );
-}
 
 export function ApiKeyForm() {
   const [state, formAction, isPending] = useActionState(
@@ -92,7 +56,7 @@ export function ApiKeyForm() {
         </p>
       ) : null}
       {state.rawKey ? (
-        <SecretReveal key={state.rawKey} rawKey={state.rawKey} />
+        <SecretReveal key={state.rawKey} name="key" secret={state.rawKey} />
       ) : null}
     </>
   );
