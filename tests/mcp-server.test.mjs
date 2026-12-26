@@ -1693,7 +1693,7 @@ test("initializes and publishes versioned tool schemas", async () => {
       paperboy_delete_automation: ["automationId"],
       paperboy_duplicate_automation: ["automationId"],
       paperboy_stop_automation: ["automationId"],
-      paperboy_list_automation_runs: ["automationId"],
+      paperboy_list_automation_runs: ["after", "automationId", "limit"],
       paperboy_get_automation_run: ["automationId", "runId"],
       paperboy_list_logs: ["after", "before", "limit"],
       paperboy_get_log: ["logId"],
@@ -1712,6 +1712,7 @@ test("initializes and publishes versioned tool schemas", async () => {
       paperboy_verify_domain: ["domainId"],
     };
     const requiredInputSchemaSnapshots = {
+      paperboy_list_automation_runs: ["automationId"],
       paperboy_list_automations: [],
       paperboy_list_org_contacts: [],
       paperboy_list_logs: [],

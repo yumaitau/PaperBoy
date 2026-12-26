@@ -204,7 +204,7 @@ func Resources() []Resource {
 				A("delete", "Delete one automation", "DELETE", "/api/v1/automations/{automationId}", "automation-id"),
 				A("duplicate", "Duplicate one automation as disabled", "POST", "/api/v1/automations/{automationId}/duplicate", "automation-id"),
 				A("stop", "Stop one automation", "POST", "/api/v1/automations/{automationId}/stop", "automation-id"),
-				A("runs", "List one automation's runs", "GET", "/api/v1/automations/{automationId}/runs", "automation-id"),
+				A("runs", "List one automation's runs", "GET", "/api/v1/automations/{automationId}/runs", "automation-id").Query(),
 				A("run", "Get one automation run", "GET", "/api/v1/automations/{automationId}/runs/{runId}", "automation-id", "run-id"),
 			},
 		},

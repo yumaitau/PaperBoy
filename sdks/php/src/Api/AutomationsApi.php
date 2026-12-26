@@ -1842,15 +1842,17 @@ class AutomationsApi
      * List one automation&#39;s runs
      *
      * @param  string $automation_id Automation UUID. (required)
+     * @param  int|null $limit limit (optional, default to 100)
+     * @param  string|null $after The ID of the last run you received from this list, to continue with older ones. The last page has fewer runs than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listAutomationRuns'] to see the possible values for this operation
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return \PaperBoy\OpenApi\Model\AutomationRunListEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     * @return \PaperBoy\OpenApi\Model\AutomationRunListEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
-    public function listAutomationRuns($automation_id, string $contentType = self::contentTypes['listAutomationRuns'][0])
+    public function listAutomationRuns($automation_id, $limit = 100, $after = null, string $contentType = self::contentTypes['listAutomationRuns'][0])
     {
-        list($response) = $this->listAutomationRunsWithHttpInfo($automation_id, $contentType);
+        list($response) = $this->listAutomationRunsWithHttpInfo($automation_id, $limit, $after, $contentType);
         return $response;
     }
 
@@ -1860,15 +1862,17 @@ class AutomationsApi
      * List one automation&#39;s runs
      *
      * @param  string $automation_id Automation UUID. (required)
+     * @param  int|null $limit (optional, default to 100)
+     * @param  string|null $after The ID of the last run you received from this list, to continue with older ones. The last page has fewer runs than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listAutomationRuns'] to see the possible values for this operation
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return array of \PaperBoy\OpenApi\Model\AutomationRunListEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     * @return array of \PaperBoy\OpenApi\Model\AutomationRunListEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
-    public function listAutomationRunsWithHttpInfo($automation_id, string $contentType = self::contentTypes['listAutomationRuns'][0])
+    public function listAutomationRunsWithHttpInfo($automation_id, $limit = 100, $after = null, string $contentType = self::contentTypes['listAutomationRuns'][0])
     {
-        $request = $this->listAutomationRunsRequest($automation_id, $contentType);
+        $request = $this->listAutomationRunsRequest($automation_id, $limit, $after, $contentType);
 
         try {
             $options = $this->createHttpClientOption();
@@ -1913,6 +1917,12 @@ class AutomationsApi
                         $response,
                     );
                 case 404:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 422:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -1980,6 +1990,14 @@ class AutomationsApi
                     );
                     $e->setResponseObject($data);
                     throw $e;
+                case 422:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
                 case 500:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
@@ -2001,14 +2019,16 @@ class AutomationsApi
      * List one automation&#39;s runs
      *
      * @param  string $automation_id Automation UUID. (required)
+     * @param  int|null $limit (optional, default to 100)
+     * @param  string|null $after The ID of the last run you received from this list, to continue with older ones. The last page has fewer runs than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listAutomationRuns'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Promise\PromiseInterface
      */
-    public function listAutomationRunsAsync($automation_id, string $contentType = self::contentTypes['listAutomationRuns'][0])
+    public function listAutomationRunsAsync($automation_id, $limit = 100, $after = null, string $contentType = self::contentTypes['listAutomationRuns'][0])
     {
-        return $this->listAutomationRunsAsyncWithHttpInfo($automation_id, $contentType)
+        return $this->listAutomationRunsAsyncWithHttpInfo($automation_id, $limit, $after, $contentType)
             ->then(
                 function ($response) {
                     return $response[0];
@@ -2022,15 +2042,17 @@ class AutomationsApi
      * List one automation&#39;s runs
      *
      * @param  string $automation_id Automation UUID. (required)
+     * @param  int|null $limit (optional, default to 100)
+     * @param  string|null $after The ID of the last run you received from this list, to continue with older ones. The last page has fewer runs than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listAutomationRuns'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Promise\PromiseInterface
      */
-    public function listAutomationRunsAsyncWithHttpInfo($automation_id, string $contentType = self::contentTypes['listAutomationRuns'][0])
+    public function listAutomationRunsAsyncWithHttpInfo($automation_id, $limit = 100, $after = null, string $contentType = self::contentTypes['listAutomationRuns'][0])
     {
         $returnType = '\PaperBoy\OpenApi\Model\AutomationRunListEnvelope';
-        $request = $this->listAutomationRunsRequest($automation_id, $contentType);
+        $request = $this->listAutomationRunsRequest($automation_id, $limit, $after, $contentType);
 
         return $this->client
             ->sendAsync($request, $this->createHttpClientOption())
@@ -2072,12 +2094,14 @@ class AutomationsApi
      * Create request for operation 'listAutomationRuns'
      *
      * @param  string $automation_id Automation UUID. (required)
+     * @param  int|null $limit (optional, default to 100)
+     * @param  string|null $after The ID of the last run you received from this list, to continue with older ones. The last page has fewer runs than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listAutomationRuns'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Psr7\Request
      */
-    public function listAutomationRunsRequest($automation_id, string $contentType = self::contentTypes['listAutomationRuns'][0])
+    public function listAutomationRunsRequest($automation_id, $limit = 100, $after = null, string $contentType = self::contentTypes['listAutomationRuns'][0])
     {
 
         // verify the required parameter 'automation_id' is set
@@ -2087,6 +2111,14 @@ class AutomationsApi
             );
         }
 
+        if ($limit !== null && $limit > 100) {
+            throw new \InvalidArgumentException('invalid value for "$limit" when calling AutomationsApi.listAutomationRuns, must be smaller than or equal to 100.');
+        }
+        if ($limit !== null && $limit < 1) {
+            throw new \InvalidArgumentException('invalid value for "$limit" when calling AutomationsApi.listAutomationRuns, must be bigger than or equal to 1.');
+        }
+        
+
 
         $resourcePath = '/api/v1/automations/{automationId}/runs';
         $formParams = [];
@@ -2095,6 +2127,24 @@ class AutomationsApi
         $httpBody = '';
         $multipart = false;
 
+        // query params
+        $queryParams = array_merge($queryParams, ObjectSerializer::toQueryValue(
+            $limit,
+            'limit', // param base name
+            'integer', // openApiType
+            'form', // style
+            true, // explode
+            false // required
+        ) ?? []);
+        // query params
+        $queryParams = array_merge($queryParams, ObjectSerializer::toQueryValue(
+            $after,
+            'after', // param base name
+            'string', // openApiType
+            'form', // style
+            true, // explode
+            false // required
+        ) ?? []);
 
 
         // path params

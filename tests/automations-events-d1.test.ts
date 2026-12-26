@@ -155,6 +155,29 @@ test("custom events trigger enabled automations atomically on D1 with tenant iso
     await listAutomationRuns({ actorUserId: otherAdminId, automationId: otherOrgFlow.id, orgId: otherOrgId }),
   ).toHaveLength(0);
 
+  // Runs come newest first in pages, and never the first page again by mistake.
+  const { db: rows } = local;
+  await rows.insert(automationRuns).values(
+    [1, 2, 3, 3].map((minute) => ({
+      automationId: enabled.id,
+      createdAt: new Date(Date.UTC(2026, 0, 1, 0, minute)),
+      orgId,
+    })),
+  );
+  const page = (query: { after?: string; limit?: number }) =>
+    listAutomationRuns({ actorUserId: adminId, automationId: enabled.id, orgId, ...query });
+  const everything = (await page({})).map((run) => run.id);
+  expect(everything).toHaveLength(5);
+  const paged: string[] = [];
+  for (let runs = await page({ limit: 2 }); ; runs = await page({ after: paged.at(-1), limit: 2 })) {
+    paged.push(...runs.map((run) => run.id));
+    if (runs.length < 2) break;
+  }
+  expect(paged).toEqual(everything);
+  for (const query of [{ after: crypto.randomUUID() }, { after: "nope" }, { limit: 0 }, { limit: 101 }, { limit: Number.NaN }]) {
+    await expect(page(query)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+  }
+
   // Duplicate creates a disabled copy, stop disables active flow, and cross-org access fails.
   const copy = await duplicateAutomation({ actorUserId: adminId, automationId: enabled.id, orgId });
   expect(copy.status).toBe("disabled");

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import {
   automationRuns,
@@ -458,8 +458,10 @@ function toRun(row: {
   return { ...row, status: row.status as "completed" | "failed" };
 }
 
+/** Newest first. `after` is the ID of the last run received; unknown IDs throw. */
 export async function listAutomationRuns(input: {
   actorUserId: string | null;
+  after?: string;
   automationId: string;
   limit?: number;
   orgId: string;
@@ -471,10 +473,37 @@ export async function listAutomationRuns(input: {
     await requireAutomationsPermission({ ...input, permission: "automations.read" });
     throw new AutomationError("AUTOMATION_NOT_FOUND");
   }
-  const limit =
-    typeof input.limit === "number" && Number.isFinite(input.limit)
-      ? Math.max(1, Math.min(Math.trunc(input.limit), 100))
-      : 100;
+  const limit = input.limit ?? 100;
+  const limitIsValid = Number.isInteger(limit) && limit >= 1 && limit <= 100;
+  const inScope = and(
+    eq(automationRuns.automationId, input.automationId),
+    eq(automationRuns.orgId, input.orgId),
+  );
+  let start: SQL | undefined;
+  if (input.after || !limitIsValid) {
+    const [[membership], [automation], [last]] = await db.batch([
+      membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+      automationIdQuery(input.orgId, input.automationId),
+      db
+        .select({ createdAt: automationRuns.createdAt, id: automationRuns.id })
+        .from(automationRuns)
+        .where(and(eq(automationRuns.id, input.after ?? ""), inScope))
+        .limit(1),
+    ]);
+    assertAutomationsPermission(membership, "automations.read");
+    if (!automation) throw new AutomationError("AUTOMATION_NOT_FOUND");
+    if (!limitIsValid) {
+      throw new AutomationError("VALIDATION_ERROR", [
+        { field: "limit", message: "Must be a whole number from 1 to 100." },
+      ]);
+    }
+    if (!last) {
+      throw new AutomationError("VALIDATION_ERROR", [
+        { field: "after", message: "Must be the ID of the last run you received." },
+      ]);
+    }
+    start = sql`(${automationRuns.createdAt}, ${automationRuns.id}) < (${last.createdAt.getTime()}, ${last.id})`;
+  }
 
   const [[membership], [automation], rows] = await db.batch([
     membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
@@ -482,12 +511,7 @@ export async function listAutomationRuns(input: {
     db
       .select(runSelection)
       .from(automationRuns)
-      .where(
-        and(
-          eq(automationRuns.automationId, input.automationId),
-          eq(automationRuns.orgId, input.orgId),
-        ),
-      )
+      .where(and(inScope, start))
       .orderBy(desc(automationRuns.createdAt), desc(automationRuns.id))
       .limit(limit),
   ]);

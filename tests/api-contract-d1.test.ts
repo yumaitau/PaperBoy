@@ -542,6 +542,8 @@ test("events and automations", async () => {
   await call("PATCH", base, { body: { name: "Welcome aboard" } });
   const runs = await call("GET", `${base}/runs`);
   await call("GET", `${base}/runs/${runs.data[0].id}`);
+  expect((await call("GET", `${base}/runs?limit=5&after=${runs.data[0].id}`)).data).toEqual([]);
+  await call("GET", `${base}/runs?limit=0`, { status: 422 });
   const copy = await call("POST", `${base}/duplicate`);
   await call("POST", `${base}/stop`);
   await call("DELETE", `/api/v1/automations/${copy.id}`);

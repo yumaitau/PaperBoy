@@ -555,7 +555,7 @@ export interface AutomationRun {
      */
     occurrence_id: string | null;
     /**
-     * 
+     * `completed` means the trigger was recorded, not that any step was carried out.
      * @type {AutomationRunStatusEnum}
      * @memberof AutomationRun
      */

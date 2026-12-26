@@ -3143,6 +3143,10 @@ paths:
       operationId: createAutomation
       tags: [Automations]
       summary: Create one automation
+      description: >-
+        Stores a workflow and, while it is enabled, records a run each time its
+        trigger event is sent. PaperBoy keeps the other steps exactly as given
+        and does not carry them out.
       requestBody:
         required: true
         content:
@@ -3309,6 +3313,25 @@ paths:
       operationId: listAutomationRuns
       tags: [Automations]
       summary: List one automation's runs
+      description: >-
+        Run history, newest first. A run records that the trigger event arrived;
+        PaperBoy does not carry out an automation's steps.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 100
+        - name: after
+          in: query
+          required: false
+          description: The ID of the last run you received from this list, to continue with older ones. The last page has fewer runs than `limit`.
+          schema:
+            type: string
+            format: uuid
       responses:
         '200':
           description: Run history newest first.
@@ -3325,6 +3348,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
         '500':
           $ref: '#/components/responses/InternalError'
   /api/v1/automations/{automationId}/runs/{runId}:
@@ -6739,6 +6764,7 @@ components:
           format: uuid
         status:
           type: string
+          description: "`completed` means the trigger was recorded, not that any step was carried out."
           enum: [completed, failed]
         updated_at:
           $ref: '#/components/schemas/UtcDateTime'

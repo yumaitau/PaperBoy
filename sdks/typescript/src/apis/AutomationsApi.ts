@@ -47,6 +47,8 @@ export interface GetAutomationRunRequest {
 
 export interface ListAutomationRunsRequest {
     automationId: string;
+    limit?: number;
+    after?: string;
 }
 
 export interface ListAutomationsRequest {
@@ -105,6 +107,7 @@ export class AutomationsApi extends runtime.BaseAPI {
     }
 
     /**
+     * Stores a workflow and, while it is enabled, records a run each time its trigger event is sent. PaperBoy keeps the other steps exactly as given and does not carry them out.
      * Create one automation
      */
     async createAutomationRaw(requestParameters: CreateAutomationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Automation>> {
@@ -115,6 +118,7 @@ export class AutomationsApi extends runtime.BaseAPI {
     }
 
     /**
+     * Stores a workflow and, while it is enabled, records a run each time its trigger event is sent. PaperBoy keeps the other steps exactly as given and does not carry them out.
      * Create one automation
      */
     async createAutomation(requestParameters: CreateAutomationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Automation> {
@@ -355,6 +359,14 @@ export class AutomationsApi extends runtime.BaseAPI {
 
         const queryParameters: any = {};
 
+        if (requestParameters['limit'] != null) {
+            queryParameters['limit'] = requestParameters['limit'];
+        }
+
+        if (requestParameters['after'] != null) {
+            queryParameters['after'] = requestParameters['after'];
+        }
+
         const headerParameters: runtime.HTTPHeaders = {};
 
         if (this.configuration && this.configuration.accessToken) {
@@ -378,6 +390,7 @@ export class AutomationsApi extends runtime.BaseAPI {
     }
 
     /**
+     * Run history, newest first. A run records that the trigger event arrived; PaperBoy does not carry out an automation\'s steps.
      * List one automation\'s runs
      */
     async listAutomationRunsRaw(requestParameters: ListAutomationRunsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<AutomationRunListEnvelope>> {
@@ -388,6 +401,7 @@ export class AutomationsApi extends runtime.BaseAPI {
     }
 
     /**
+     * Run history, newest first. A run records that the trigger event arrived; PaperBoy does not carry out an automation\'s steps.
      * List one automation\'s runs
      */
     async listAutomationRuns(requestParameters: ListAutomationRunsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<AutomationRunListEnvelope> {

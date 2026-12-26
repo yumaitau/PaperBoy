@@ -208,21 +208,18 @@ export async function createEvent(input: {
 
 export async function listEvents(input: {
   actorUserId: string | null;
-  limit?: number;
   orgId: string;
 }): Promise<EventDefinitionRecord[]> {
   if (!input.actorUserId) {
     throw new CustomEventError("MEMBERSHIP_REQUIRED");
   }
-  const limit = boundedLimit(input.limit);
   const [[membership], rows] = await db.batch([
     eventMembershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
     db
       .select(definitionSelection)
       .from(customEvents)
       .where(eq(customEvents.orgId, input.orgId))
-      .orderBy(asc(customEvents.name), asc(customEvents.id))
-      .limit(limit),
+      .orderBy(asc(customEvents.name), asc(customEvents.id)),
   ]);
   assertEventPermission(membership, "events.read");
 

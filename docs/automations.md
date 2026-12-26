@@ -24,7 +24,8 @@ one `completed` run per enabled automation.
 - `GET`/`POST /api/v1/automations` with an optional `?status=` filter,
   `GET`/`PATCH`/`DELETE /api/v1/automations/{automationId}`,
   `POST .../duplicate` (always disabled), `POST .../stop`,
-  `GET .../runs` and `GET .../runs/{runId}`.
+  `GET .../runs` and `GET .../runs/{runId}`. Runs come newest first, up to 100
+  at a time; pass the last run's ID as `after` for older ones.
 - MCP: `paperboy_list/create/get/update/delete/duplicate/stop_automation`,
   `paperboy_list/get_automation_run`.
 

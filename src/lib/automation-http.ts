@@ -46,6 +46,7 @@ export type AutomationHttpServices = {
   listRuns: (
     principal: ApiKeyPrincipal,
     automationId: string,
+    page?: { after?: string; limit?: number },
   ) => Promise<AutomationRunRecord[]>;
   stop: (
     principal: ApiKeyPrincipal,
@@ -241,8 +242,9 @@ export const automationApiServices: AutomationHttpServices = {
       orgId: principal.orgId,
       status: filter.status,
     }),
-  listRuns: (principal, automationId) =>
+  listRuns: (principal, automationId, page) =>
     listAutomationRuns({
+      ...page,
       actorUserId: scoped(principal, "automations.read"),
       automationId,
       orgId: principal.orgId,
@@ -443,10 +445,13 @@ export async function handleListAutomationRunsRequest(
   if (principal instanceof Response) return principal;
   try {
     requireKeyScope(principal.scopes, "automations.read");
-    const runs = await dependencies.services.listRuns(
-      principal,
-      automationId,
-    );
+    const query = new URL(request.url).searchParams;
+    const after = query.get("after");
+    const limit = query.get("limit");
+    const runs = await dependencies.services.listRuns(principal, automationId, {
+      ...(after ? { after } : {}),
+      ...(limit ? { limit: /^\d+$/.test(limit) ? Number(limit) : Number.NaN } : {}),
+    });
     return json({ data: runs.map(serializeRun) }, 200);
   } catch (error) {
     return automationFailure(error);
