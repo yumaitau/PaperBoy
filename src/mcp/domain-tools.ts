@@ -66,7 +66,7 @@ export const PAPERBOY_DOMAIN_MCP_TOOL_DEFINITIONS = [
   },
   {
     description:
-      "Stage a new DKIM selector while PaperBoy continues signing with the current active selector.",
+      "Stage a new DKIM selector while the current one stays active.",
     mutating: true,
     name: PAPERBOY_DOMAIN_MCP_TOOL_NAMES[5],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,

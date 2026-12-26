@@ -274,7 +274,7 @@ export function domainDnsRecords(domain: SendingDomainRecord): DomainDnsRecord[]
       buildDkimDnsRecord({
         description:
           key.status === "pending"
-            ? "Publish this next selector. PaperBoy keeps signing with the active key until it matches."
+            ? "Publish this next selector. The active key stays in place until it matches."
             : "Keep this retiring selector published until rotation is finalised.",
         domain: domain.name,
         lifecycle: key.status,
