@@ -40,7 +40,7 @@ test("emails log shows subject in the list and body in the drawer", async () => 
   assert.match(table, /SandboxedHtmlPreview/);
   assert.match(table, /templateBrowserPreviewDocument\(result\.message\.html\)/);
   assert.match(table, /result\.message\.text/);
-  assert.match(table, /This message has no stored body/);
+  assert.match(table, /The body of this email is no longer stored/);
   assert.match(table, /sortLinks\.subject/);
   assert.match(actions, /html: message\.html/);
   assert.match(actions, /text: message\.text/);

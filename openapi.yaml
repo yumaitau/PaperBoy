@@ -5451,6 +5451,7 @@ components:
           type: string
         html:
           type: [string, 'null']
+          description: Null when there is none, or once the operator has had old bodies removed.
         id:
           type: string
           format: uuid
@@ -5486,6 +5487,7 @@ components:
           $ref: '#/components/schemas/EmailTags'
         text:
           type: [string, 'null']
+          description: Null when there is none; empty, with `html` null, once the operator has had old bodies removed.
         to:
           type: array
           items:

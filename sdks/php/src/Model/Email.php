@@ -1089,7 +1089,7 @@ class Email implements ModelInterface, ArrayAccess, \JsonSerializable
     /**
      * Sets html
      *
-     * @param string|null $html html
+     * @param string|null $html Null when there is none, or once the operator has had old bodies removed.
      *
      * @return self
      */
@@ -1600,7 +1600,7 @@ class Email implements ModelInterface, ArrayAccess, \JsonSerializable
     /**
      * Sets text
      *
-     * @param string|null $text text
+     * @param string|null $text Null when there is none; empty, with `html` null, once the operator has had old bodies removed.
      *
      * @return self
      */

@@ -91,7 +91,9 @@ cf d1 migrations apply --dir migrations <database-id>
 bun src/migrate.ts --local .data/paperboy.sqlite   # local SQLite for development
 ```
 
-Generate a migration after changing `src/db/schema.ts` with `bun run db:generate`. D1 has no interactive transactions, so multi-statement writes use `db.batch([...])` with guarded writes (see the port guide). Tests run against `src/db/local.ts`, a bun:sqlite stand-in that enforces D1's limits.
+Generate a migration after changing `src/db/schema.ts` with `bun run db:generate`. D1 has no interactive transactions, so multi-statement writes use `db.batch([...])` with guarded writes (see the port guide). A D1 database holds at most 10 GB and refuses every write once it is full. Nearly all of that is email bodies: a receipt with 15 KB of HTML takes about 18 KB, so 10 GB holds about 570,000 of them, but only about 165,000 newsletters of 60 KB. Set `PAPERBOY_EMAIL_CONTENT_RETENTION_DAYS` to have the per-minute cron remove the bodies of sent and cancelled emails older than that. Their recipients, subject, status, events, and attachments stay, as do the bodies of failed emails, which can still be sent again. Unset, everything is kept.
+
+Tests run against `src/db/local.ts`, a bun:sqlite stand-in that enforces D1's limits.
 
 All stored instants and public protocol timestamps are UTC. PaperBoy persists each user's IANA timezone and uses it for every user-facing calendar, console, log, and scheduling surface. New accounts default to `Australia/Sydney` until they choose another zone in Settings.
 

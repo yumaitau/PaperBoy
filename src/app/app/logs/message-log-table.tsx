@@ -475,7 +475,7 @@ export function MessageLogTable({
                     <pre className="message-body-text">{result.message.text}</pre>
                   ) : null}
                   {!result.message.html && !result.message.text ? (
-                    <p>This message has no stored body.</p>
+                    <p>The body of this email is no longer stored.</p>
                   ) : null}
                 </section>
 

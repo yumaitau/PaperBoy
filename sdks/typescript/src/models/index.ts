@@ -1842,7 +1842,7 @@ export interface Email {
      */
     from: string;
     /**
-     * 
+     * Null when there is none, or once the operator has had old bodies removed.
      * @type {string}
      * @memberof Email
      */
@@ -1938,7 +1938,7 @@ export interface Email {
      */
     tags: Array<EmailTag>;
     /**
-     * 
+     * Null when there is none; empty, with `html` null, once the operator has had old bodies removed.
      * @type {string}
      * @memberof Email
      */

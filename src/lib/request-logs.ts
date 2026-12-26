@@ -8,6 +8,7 @@ import {
 } from "@/lib/authorization";
 import { waitUntilBackground } from "@/lib/job-queue";
 import { orgMembers } from "@/db/schema";
+import { DAY_MS, retentionDays } from "@/lib/retention";
 
 export class RequestLogError extends Error {
   constructor(
@@ -188,35 +189,19 @@ export async function recordApiLog(input: {
   }
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 /** Rows removed per cron run, so clearing a backlog never holds up sending. */
 const RETENTION_BATCH = 1_000;
-
-/**
- * Days to keep request logs, or null to keep them forever. That is the default,
- * and also the answer to a setting that cannot be read as a whole number of
- * days: a typo must not delete anything.
- */
-export function requestLogRetentionDays(
-  environment: Readonly<Record<string, string | undefined>> = process.env,
-): number | null {
-  const raw = environment.PAPERBOY_REQUEST_LOG_RETENTION_DAYS;
-  if (!raw) return null;
-  const days = /^[1-9]\d{0,3}$/.test(raw) ? Number(raw) : null;
-  if (days === null) {
-    console.error(
-      "PAPERBOY_REQUEST_LOG_RETENTION_DAYS must be 1-9999; keeping all request logs.",
-    );
-  }
-  return days;
-}
 
 /** Delete one batch of request logs older than the retention setting. */
 export async function deleteExpiredRequestLogs(input: {
   environment?: Readonly<Record<string, string | undefined>>;
   now?: Date;
 } = {}): Promise<void> {
-  const days = requestLogRetentionDays(input.environment);
+  const days = retentionDays(
+    "PAPERBOY_REQUEST_LOG_RETENTION_DAYS",
+    "request logs",
+    input.environment,
+  );
   if (days === null) return;
   const cutoff = (input.now ?? new Date()).getTime() - days * DAY_MS;
   // Going through orgs lets the (org_id, created_at) index find old rows. CROSS
