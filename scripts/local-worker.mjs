@@ -14,7 +14,7 @@ const ROOT = fileURLToPath(new URL("../", import.meta.url));
 export const SENDER_DOMAIN = "sender.example.com";
 
 // Miniflare is a dependency of the Cloudflare Vite plugin, not of PaperBoy.
-const { Miniflare, convertV4MiniflareOptions } = createRequire(
+const { Log, LogLevel, Miniflare, convertV4MiniflareOptions } = createRequire(
   import.meta.resolve("@cloudflare/vite-plugin"),
 )("miniflare");
 
@@ -53,8 +53,8 @@ async function applyMigrations(db) {
 
 export async function startLocalWorker({ port } = {}) {
   const origin = `http://localhost:${port ?? 8787}`;
-  /** Requests the Worker made, by kind. */
-  const traffic = { blocked: [], lookups: [], webhooks: [] };
+  /** Requests the Worker made, by kind, and what the mail binding says it was given. */
+  const traffic = { blocked: [], lookups: [], mail: [], webhooks: [] };
   const output = [];
 
   async function outbound(request) {
@@ -78,6 +78,13 @@ export async function startLocalWorker({ port } = {}) {
     }
     traffic.blocked.push(url.origin);
     return new Response("blocked", { status: 502 });
+  }
+
+  // The local mail binding writes each part of an email to a file and logs where.
+  class MailLog extends Log {
+    log(message) {
+      if (message.includes("send_email binding")) traffic.mail.push(message);
+    }
   }
 
   const modules = readBundle();
@@ -114,6 +121,7 @@ export async function startLocalWorker({ port } = {}) {
         output.push(`${level}: ${message}\n`);
       },
       host: "127.0.0.1",
+      log: new MailLog(LogLevel.INFO),
       modules,
       outboundService: outbound,
       port: port ?? 0,

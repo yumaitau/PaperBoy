@@ -57,6 +57,7 @@ import { authorizeSendingDomain } from "@/lib/domains";
 import { isOrganizationInviteMessage } from "@/lib/organization-invite-content";
 import type { providerVerifiedSenderDomains } from "@/lib/provider-sender-identities";
 import { jsonValues } from "@/lib/d1-bulk";
+import { OutcomeUnknownError, writtenAfterAll } from "@/lib/lost-answer";
 import { messageEventStatements } from "@/lib/message-events";
 import {
   requestEventWebhookJobs,
@@ -771,11 +772,14 @@ async function persistQueuedMessage(input: {
     );
   }
 
-  const batchResults = await db.batch(
-    statements as [BatchStatement, ...BatchStatement[]],
+  const [inserted] = await db.batch(statements as [BatchStatement, ...BatchStatement[]]).then(
+    (results) => results[messageStatementIndex] as QueuedMessageRow[],
+    async (error: unknown) => [
+      await writtenAfterAll(error, () =>
+        db.select(createdSelection).from(messages).where(eq(messages.id, messageId)),
+      ),
+    ],
   );
-
-  const [inserted] = batchResults[messageStatementIndex] as QueuedMessageRow[];
   if (inserted) return { ...inserted, eventIds, replayed: false };
 
   // The guarded insert skipped: a concurrent writer changed state between the
@@ -924,11 +928,12 @@ async function queueAuthorizedEmail(input: {
           orgId: input.principal.orgId,
         });
 
+        // First, as an upload that fails can have been stored all the same.
+        storedKeys.push(storageKey);
         await attachmentStore.put({
           content: attachment.content,
           storageKey,
         });
-        storedKeys.push(storageKey);
         return {
           attachment,
           attachmentId,
@@ -997,6 +1002,8 @@ async function queueAuthorizedEmail(input: {
       status: messageStatus(created.status),
     };
   } catch (error) {
+    // An email that may have been stored keeps its attachments.
+    if (error instanceof OutcomeUnknownError) throw error;
     await Promise.allSettled(
       storedKeys.map((storageKey) => attachmentStore.delete(storageKey)),
     );

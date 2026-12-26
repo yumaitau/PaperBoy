@@ -6,7 +6,7 @@ import { requestEventWebhookJobs } from "@/lib/job-queue";
 import { messageEventStatements } from "@/lib/message-events";
 import { isOutboundProvider } from "@/lib/outbound-provider-core";
 import { loadMessageAttachments } from "@/lib/stored-message-attachments";
-import type { WorkerStore } from "@/lib/worker-core";
+import { OutboundDeliveryError, type WorkerStore } from "@/lib/worker-core";
 
 function validWorkerId(workerId: string): boolean {
   return (
@@ -120,11 +120,18 @@ export const postgresWorkerStore: WorkerStore = {
 
   /**
    * Load and integrity-check the claimed message's stored bytes, then project the
-   * filename, MIME type, and CID needed by adapters. Storage errors propagate;
-   * this internal worker method does not authorize access to the message ID.
+   * filename, MIME type, and CID needed by adapters. A failure is tried again, and
+   * is said to be about the attachments, not about the provider. This internal
+   * worker method does not authorize access to the message ID.
    */
   async loadAttachments(messageId) {
-    const attachments = await loadMessageAttachments({ messageId });
+    const attachments = await loadMessageAttachments({ messageId }).catch(() => {
+      throw new OutboundDeliveryError({
+        code: "attachments_unavailable",
+        reason: "The email's attachments could not be read from storage.",
+        retryable: true,
+      });
+    });
     return attachments.map((attachment) => ({
       content: attachment.content,
       contentId: attachment.contentId,

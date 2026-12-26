@@ -9,7 +9,6 @@ import { eq } from "drizzle-orm";
 import { createDatabase, setDatabase } from "../src/db/index";
 import { applyLocalMigrations } from "../src/db/local";
 import { orgs } from "../src/db/schema";
-import { createSqliteD1Binding } from "../src/db/sqlite-d1";
 import { createAudience, importContacts } from "../src/lib/audiences";
 import { createBroadcast } from "../src/lib/broadcasts";
 import { setJobQueueProducer, type JobMessage } from "../src/lib/job-queue";
@@ -18,6 +17,7 @@ import { createWebhook } from "../src/lib/webhooks";
 import type { CloudflareEmailBuilder } from "../src/lib/workers-runtime";
 import { reconcile, runJob } from "../worker/jobs";
 import { seedMember, seedOrg, seedVerifiedDomain } from "./helpers/d1-seed";
+import { type Fault, faultyBinding } from "./support/faulty-d1";
 
 const MINUTE = 60_000;
 const START = Date.parse("2026-12-01T00:00:00Z");
@@ -60,65 +60,12 @@ afterAll(() => {
   setSystemTime();
 });
 
-type Fault = {
-  /** Which D1 call fails, counting from 1. */
-  call: number;
-  /** Whether the write is lost, or commits and only its answer is lost. */
-  when: "before" | "after";
-};
-
-type Statement = {
-  all(): Promise<unknown>;
-  bind(...values: unknown[]): Statement;
-  raw(options?: unknown): Promise<unknown>;
-  run(): Promise<unknown>;
-};
-
-function faultyBinding(sqlite: SqliteDatabase, fault: Fault | null) {
-  const binding = createSqliteD1Binding(sqlite) as unknown as {
-    batch(statements: Statement[]): Promise<unknown>;
-    prepare(sql: string): Statement;
-  };
-  const inner = new WeakMap<Statement, Statement>();
-  const state = { armed: false, calls: 0 };
-
-  async function call(run: () => Promise<unknown>) {
-    if (!state.armed) return run();
-    state.calls += 1;
-    const fails = state.calls === fault?.call;
-    if (fails && fault?.when === "before") {
-      throw new Error("D1_ERROR: Network connection lost.");
-    }
-    const result = await run();
-    if (fails) throw new Error("D1_ERROR: Network connection lost.");
-    return result;
-  }
-  function wrap(statement: Statement): Statement {
-    const wrapped: Statement = {
-      all: () => call(() => statement.all()),
-      bind: (...values) => wrap(statement.bind(...values)),
-      raw: (options) => call(() => statement.raw(options)),
-      run: () => call(() => statement.run()),
-    };
-    inner.set(wrapped, statement);
-    return wrapped;
-  }
-  return {
-    d1: {
-      batch: (statements: Statement[]) =>
-        call(() => binding.batch(statements.map((entry) => inner.get(entry)!))),
-      prepare: (sql: string) => wrap(binding.prepare(sql)),
-    },
-    state,
-  };
-}
-
 async function sendBroadcastWith(fault: Fault | null, copiesOfEachJob = 1) {
   setSystemTime(new Date(START));
   const sqlite = new SqliteDatabase(":memory:", { strict: true });
   sqlite.exec("pragma foreign_keys = on");
   applyLocalMigrations(sqlite);
-  const { d1, state } = faultyBinding(sqlite, fault);
+  const { d1, state } = faultyBinding(sqlite, fault ? [fault] : []);
   const db = createDatabase(d1 as never);
   setDatabase(db);
 

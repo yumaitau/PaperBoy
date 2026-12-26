@@ -37,6 +37,7 @@ import {
   type DiscardedInboundEmail,
 } from "@/lib/inbound-core";
 import { requestPendingWebhook } from "@/lib/job-queue";
+import { OutcomeUnknownError, writtenAfterAll } from "@/lib/lost-answer";
 import { OutboundProviderConfigurationError } from "@/lib/outbound-provider-configuration";
 import { isPostgresErrorCode } from "@/lib/postgres-errors";
 import { containsInsensitive } from "@/lib/postgres-search";
@@ -371,11 +372,12 @@ export async function receiveInboundEmail(input: {
           orgId: input.principal.orgId,
         });
 
+        // First, as an upload that fails can have been stored all the same.
+        storedKeys.push(storageKey);
         await attachmentStore.put({
           content: attachment.content,
           storageKey,
         });
-        storedKeys.push(storageKey);
         return {
           attachment,
           attachmentId,
@@ -551,9 +553,19 @@ export async function receiveInboundEmail(input: {
         .from(webhookDeliveries)
         .where(eq(webhookDeliveries.receivedEmailId, receivedEmailId)),
     );
-    const batchResults = await db.batch(
-      writeStatements as [BatchStatement, ...BatchStatement[]],
-    );
+    let batchResults: unknown[];
+    try {
+      batchResults = await db.batch(writeStatements as [BatchStatement, ...BatchStatement[]]);
+    } catch (error) {
+      await writtenAfterAll(error, () =>
+        db
+          .select({ id: receivedEmails.id })
+          .from(receivedEmails)
+          .where(eq(receivedEmails.id, receivedEmailId)),
+      );
+      // It was stored, so whoever asked was allowed to. The cron sends its webhooks.
+      return record;
+    }
 
     if (hasActorContext) {
       if (!actorUserId) {
@@ -594,6 +606,8 @@ export async function receiveInboundEmail(input: {
     }
     return created.email;
   } catch (error) {
+    // An email that may have been stored keeps its attachments.
+    if (error instanceof OutcomeUnknownError) throw error;
     await Promise.allSettled(
       storedKeys.map((storageKey) => attachmentStore.delete(storageKey)),
     );

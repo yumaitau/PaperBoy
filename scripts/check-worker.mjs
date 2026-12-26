@@ -10,13 +10,14 @@
  */
 import assert from "node:assert/strict";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { SENDER_DOMAIN, startLocalWorker } from "./local-worker.mjs";
 
 const LONG_EMAIL = "accounts-receivable.notifications@billing.example-company.com.au";
 const FROM = `Robot <robot@${SENDER_DOMAIN}>`;
 
 const { db, mf, origin: ORIGIN, output, traffic, worker } = await startLocalWorker();
-const { blocked, lookups, webhooks } = traffic;
+const { blocked, lookups, mail, webhooks } = traffic;
 
 const passed = [];
 async function check(name, run) {
@@ -149,10 +150,17 @@ try {
     const { signing_secret: signingSecret } = await api("POST", "/api/v1/webhooks", {
       url: "https://hooks.example.com/paperboy",
     });
+    // Sizes on both sides of what Node keeps in memory shared between buffers.
+    const files = [
+      { bytes: Buffer.from("hello"), filename: "hello.txt" },
+      { bytes: randomBytes(3_000), filename: "small.bin" },
+      { bytes: randomBytes(1_500_000), filename: "large.pdf" },
+      { bytes: randomBytes(900), content_id: "logo", filename: "logo.png" },
+    ];
     const { id } = await api("POST", "/api/v1/emails", {
-      attachments: [{ content: "aGVsbG8=", filename: "hello.txt" }],
+      attachments: files.map(({ bytes, ...file }) => ({ ...file, content: bytes.toString("base64") })),
       from: FROM,
-      html: "<p>Hello</p>",
+      html: '<p>Hello</p><img src="cid:logo">',
       subject: "Check",
       to: LONG_EMAIL,
     });
@@ -175,6 +183,15 @@ try {
       .digest("base64");
     assert.equal(headers.get("webhook-signature"), `v1,${expected}`);
     assert.ok(lookups.includes("A hooks.example.com"), "The destination was not resolved");
+
+    const handedOver = [...mail.join("\n").matchAll(/Attachment \((\w+)\): (\S+) -> (.+)/g)];
+    assert.deepEqual(
+      handedOver.map(([, disposition, filename]) => [disposition, filename]),
+      files.map(({ content_id: inline, filename }) => [inline ? "inline" : "attachment", filename]),
+    );
+    for (const [index, [, , filename, path]] of handedOver.entries()) {
+      assert.ok(readFileSync(path).equals(files[index].bytes), `${filename} was changed on the way`);
+    }
 
     const { data } = await api("GET", `/api/v1/emails/${id}/attachments`);
     const { download_url } = await api("GET", `/api/v1/emails/${id}/attachments/${data[0].id}`);
@@ -220,7 +237,7 @@ try {
 
     // The button Gmail and Yahoo show for bulk mail (RFC 8058).
     const [first, second] = await rows(
-      `select headers, "to" from messages where tags like '%broadcast_id%' limit 2`,
+      `select id, headers, "to" from messages where tags like '%broadcast_id%' limit 2`,
     );
     const leave = async ({ headers }, change = (link) => link) => {
       const link = new URL(change(JSON.parse(headers)["List-Unsubscribe"].slice(1, -1)));
@@ -242,7 +259,10 @@ try {
     let bouncedMail;
     await settle(async () => {
       bouncedMail = await row(
-        `select provider_message_id, "to" from messages where tags like '%broadcast_id%' and status = 'sent' order by id desc limit 1`,
+        // Somebody else, as a bounce outranks an opt-out in the suppression list.
+        `select provider_message_id, "to" from messages where tags like '%broadcast_id%' and status = 'sent' and id not in (?, ?) limit 1`,
+        first.id,
+        second.id,
       );
       return bouncedMail;
     }, "Broadcast delivery");
@@ -293,6 +313,51 @@ try {
     assert.ok(response.ok, (await response.text()).slice(0, 300));
     const received = await row("select text from received_emails where org_id = ?", orgId);
     assert.equal(received?.text.trim(), "Crème brûlée");
+  });
+
+  await check("a received attachment downloads unchanged", async () => {
+    const bytes = randomBytes(1_200_000);
+    const response = await request(
+      `/cdn-cgi/local/email?from=ann@example.net&to=in@${SENDER_DOMAIN}`,
+      {
+        body: [
+          "From: ann@example.net",
+          `To: in@${SENDER_DOMAIN}`,
+          "Subject: Photo",
+          "Message-ID: <photo@example.net>",
+          "MIME-Version: 1.0",
+          'Content-Type: multipart/mixed; boundary="part"',
+          "",
+          "--part",
+          "Content-Type: text/plain",
+          "",
+          "Attached.",
+          "--part",
+          'Content-Type: image/jpeg; name="photo.jpg"',
+          "Content-Transfer-Encoding: base64",
+          'Content-Disposition: attachment; filename="photo.jpg"',
+          "",
+          ...bytes.toString("base64").match(/.{1,76}/g),
+          "--part--",
+          "",
+        ].join("\r\n"),
+        method: "POST",
+      },
+    );
+    assert.ok(response.ok, (await response.text()).slice(0, 300));
+    const { id: emailId } = await row("select id from received_emails where subject = 'Photo'");
+    const { data } = await api("GET", `/api/v1/received-emails/${emailId}/attachments`);
+    const { pathname, search } = new URL(data[0].download_url);
+    // The link the API gives out, and the one in the console.
+    for (const path of [
+      pathname + search,
+      `/app/received/${emailId}/attachments/${data[0].id}`,
+    ]) {
+      const download = await request(path, { headers: { cookie } });
+      const got = Buffer.from(await download.arrayBuffer());
+      assert.equal(download.status, 200, `${path}: ${got.subarray(0, 200)}`);
+      assert.ok(got.equals(bytes), `${path} changed the attachment`);
+    }
   });
 
   await check("console pages render, including long searches", async () => {
