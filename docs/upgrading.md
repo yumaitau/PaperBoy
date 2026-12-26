@@ -51,7 +51,9 @@ Beyond that:
 - **Broadcasts.** One that has reached anybody can no longer be edited (`409`).
   While it waits for the rate limit its status is `running`, not `scheduled`,
   and `hold_reason` says why one is stuck. `Idempotency-Key` used to be ignored
-  and now prevents a second broadcast; batches of emails accept it too.
+  and now prevents a second broadcast; batches of emails accept it too. A
+  template that requires a variable no broadcast has, such as `first_name`, is
+  refused (`422`); every recipient used to fail.
 - **Paging.** Contact and suppression lists refuse an `after` that is not the ID
   of an item (`422`). It used to be ignored.
 - **Metrics.** An `end_date` includes that whole day, dates follow `timezone`,

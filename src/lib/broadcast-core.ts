@@ -4,6 +4,7 @@ import {
   MAX_TEMPLATE_SUBJECT_LENGTH,
   previewTemplate,
   TemplateError,
+  templateVariablePaths,
 } from "@/lib/template-core";
 
 export const MAX_BROADCAST_NAME_LENGTH = 120;
@@ -402,4 +403,35 @@ export function parseUpdateBroadcastInput(value: unknown): UpdateBroadcastInput 
   }
 
   return result;
+}
+
+/** All that a broadcast has to fill in for each recipient. */
+const BROADCAST_VARIABLES = ["name", "email", "contact.name", "contact.email", "unsubscribe_url"];
+
+/**
+ * Refuse a template that wants something no broadcast has. What it requires would
+ * fail for every recipient, and what it does not would be blank for everybody,
+ * which only a caller who means it should send.
+ */
+export function requireBroadcastVariables(
+  template: {
+    html: string | null;
+    requiredVariables: readonly string[];
+    subject: string;
+    text: string | null;
+  },
+  { refuseBlank = false }: { refuseBlank?: boolean } = {},
+): void {
+  const missing = templateVariablePaths(template).filter(
+    (path) =>
+      !BROADCAST_VARIABLES.includes(path) &&
+      (refuseBlank || template.requiredVariables.includes(path)),
+  );
+  if (missing.length === 0) return;
+  throw new BroadcastError("VALIDATION_ERROR", [
+    {
+      field: "variables",
+      message: `Broadcasts cannot fill in ${missing.slice(0, 5).join(", ")}. They have ${BROADCAST_VARIABLES.join(", ")}.`,
+    },
+  ]);
 }

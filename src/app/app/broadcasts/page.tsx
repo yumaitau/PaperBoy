@@ -44,6 +44,8 @@ const errorMessages: Record<string, string> = {
   "invalid-transition": "That broadcast can no longer make this state change.",
   "not-found": "That broadcast is no longer available.",
   "template-not-found": "That template is no longer available.",
+  "template-variables":
+    "That template has a variable that broadcasts cannot fill in, so it would be blank for everybody. They have name, email, contact.name, contact.email, and unsubscribe_url.",
   "template-not-published": "Publish the template before using it in a broadcast.",
   "unsubscribe-unavailable": "Public unsubscribe signing is not configured.",
   unexpected: "That broadcast action could not be completed. Try again.",

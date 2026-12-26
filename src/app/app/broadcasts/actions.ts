@@ -78,6 +78,10 @@ function errorCode(error: unknown): string {
       return "invalid-transition";
     }
 
+    if (error.issues.some(({ field }) => field === "variables")) {
+      return "template-variables";
+    }
+
     return error.code === "VALIDATION_ERROR" ? "validation" : "forbidden";
   }
 
@@ -127,6 +131,7 @@ export async function createBroadcastAction(formData: FormData) {
         orgId: organization.id,
         scopes: null,
       },
+      refuseBlankVariables: true,
     });
   } catch (error) {
     redirect(`/app/broadcasts?error=${errorCode(error)}`);

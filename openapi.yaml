@@ -3874,7 +3874,10 @@ paths:
         Snapshots one stored template and the audience's active contacts, then
         queues immediately or at scheduled_for. Responses never include contact
         addresses or rendered bodies. Send an Idempotency-Key, so that a retry
-        after a lost connection cannot send the broadcast twice.
+        after a lost connection cannot send the broadcast twice. The template can
+        use `name`, `email`, `contact.name`, `contact.email`, and
+        `unsubscribe_url`. Any other variable is blank, or refused if the template
+        requires it.
       parameters:
         - $ref: '#/components/parameters/BroadcastIdempotencyKey'
       requestBody:

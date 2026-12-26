@@ -1,7 +1,4 @@
-import {
-  renderTemplate,
-  templateSampleData,
-} from "@/lib/template-core";
+import { renderTemplate } from "@/lib/template-core";
 
 export type BroadcastTestSendState = {
   error: string | null;
@@ -30,41 +27,17 @@ type BroadcastTestQueue = (input: {
   };
 }) => Promise<{ id: string }>;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
 function optionalOverride(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   return value.trim().length > 0 ? value : undefined;
 }
 
-function broadcastTestTemplateData(input: {
-  html: string | null;
-  subject: string;
-  text: string | null;
-  to: string;
-}): Record<string, unknown> {
-  const sample = templateSampleData({
-    html: input.html,
-    subject: input.subject,
-    text: input.text,
-  });
-  const contact = isRecord(sample.contact) ? sample.contact : {};
+/** The same as a recipient gets, so that a test shows what will be blank. */
+function broadcastTestTemplateData(to: string): Record<string, unknown> {
   return {
-    ...sample,
-    contact: {
-      ...contact,
-      email: input.to,
-      name:
-        typeof contact.name === "string" && contact.name.length > 0
-          ? contact.name
-          : input.to,
-    },
-    email: input.to,
-    name: input.to,
+    contact: { email: to, name: to },
+    email: to,
+    name: to,
     unsubscribe_url: "https://paperboy.example/unsubscribe?broadcast_test=1",
   };
 }
@@ -122,7 +95,7 @@ export async function queueBroadcastTestEmail(
       subject,
       text,
     },
-    broadcastTestTemplateData({ html, subject, text, to }),
+    broadcastTestTemplateData(to),
   );
 
   return dependencies.queue({

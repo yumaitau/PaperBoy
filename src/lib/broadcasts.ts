@@ -45,6 +45,7 @@ import {
   parseCreateBroadcastInput,
   parseStrictRfc3339,
   parseUpdateBroadcastInput,
+  requireBroadcastVariables,
   type BroadcastHoldReason,
   type BroadcastRecipientStatus,
   type BroadcastStatus,
@@ -1028,6 +1029,8 @@ export async function createBroadcast(
     idempotencyKey?: string | null;
     payload: unknown;
     principal: BroadcastPrincipal;
+    /** Refuse variables that would be blank for everybody, not only required ones. */
+    refuseBlankVariables?: boolean;
   },
   dependencies: ProcessBroadcastDependencies = {},
 ): Promise<BroadcastRecord> {
@@ -1066,6 +1069,7 @@ export async function createBroadcast(
     }),
   ]);
   requirePublishedTemplate(template);
+  requireBroadcastVariables(template, { refuseBlank: input.refuseBlankVariables });
   if (audience.length === 0) throw new AudienceError("AUDIENCE_EMPTY");
   const templateBodies = withUnsubscribeFooter({
     html: template.html,
@@ -1233,7 +1237,10 @@ export async function updateScheduledBroadcast(
       : null,
   ]);
   if (audience && audience.length === 0) throw new AudienceError("AUDIENCE_EMPTY");
-  if (template) requirePublishedTemplate(template);
+  if (template) {
+    requirePublishedTemplate(template);
+    requireBroadcastVariables(template);
+  }
 
   const recipients =
     audience && recipientSnapshots(audience, input.orgId, dependencies.unsubscribeUrl);

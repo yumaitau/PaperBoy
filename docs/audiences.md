@@ -36,6 +36,8 @@ Each recipient receives these template variables:
 - `contact.name` and `contact.email`
 - `unsubscribe_url`
 
+A broadcast knows nothing else about a recipient. One whose template requires another variable is refused, as it would fail for everybody. A variable that the template does not require is left blank, and the console refuses those too. The test email of a scheduled broadcast has the same blanks as the real one.
+
 If an available HTML or text body does not reference `unsubscribe_url`, PaperBoy appends a simple footer. The rendered link is stored in the same provider-neutral semantic message as the rest of the body. Suppressions and both contact flags are checked again immediately before each queue insertion, so someone who opts out after a broadcast is scheduled is recorded as `suppressed` instead of mailed.
 
 ## Signed unsubscribe flow

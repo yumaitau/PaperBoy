@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import type { LocalDatabase } from "../src/db/local";
 import { broadcastRecipients, broadcasts, contacts, messages, orgs } from "../src/db/schema";
 import { createAudience, createContact } from "../src/lib/audiences";
-import { createBroadcast, processBroadcastJob } from "../src/lib/broadcasts";
+import { createBroadcast, processBroadcastJob, updateScheduledBroadcast } from "../src/lib/broadcasts";
 import { setJobQueueProducer } from "../src/lib/job-queue";
 import { createTemplate, publishTemplate } from "../src/lib/templates";
 import { installD1TestDatabase, seedOrgUsers } from "./d1-test-helpers";
@@ -133,4 +133,48 @@ test("a contact whose email cannot be made is marked as failed, and holds nobody
   expect(new Set(failed.map(({ failureCode }) => failureCode))).toEqual(
     new Set(["email_validation_error"]),
   );
+});
+
+test("a template that wants what no broadcast has is refused before anybody is mailed", async () => {
+  const audience = await createAudience({ ...actor, payload: { name: "Variables" } });
+  await createContact({ ...actor, audienceId: audience.id, payload: { email: "v@example.net" } });
+  let made = 0;
+  const templateOf = async (text: string, required: string[] = []) => {
+    const { id: templateId } = await createTemplate({
+      ...actor,
+      payload: { name: `Variables ${(made += 1)}`, required_variables: required, subject: "Hi", text },
+    });
+    await publishTemplate({ ...actor, templateId });
+    return templateId;
+  };
+  const make = (template_id: string, refuseBlankVariables = false) =>
+    createBroadcast({
+      payload: {
+        audience_id: audience.id,
+        from: "news@sender.example.com",
+        name: "Variables",
+        scheduled_for: "2090-01-01T00:00:00Z",
+        template_id,
+      },
+      principal: { ...actor, apiKeyId: null, environment: "live", scopes: null },
+      refuseBlankVariables,
+    });
+  const refusal = (name: string) => ({
+    code: "VALIDATION_ERROR",
+    issues: [{ field: "variables", message: expect.stringContaining(`cannot fill in ${name}. They have name`) }],
+  });
+
+  // Required, it would fail for everybody. Otherwise it is only blank, which the
+  // API allows and the console, where somebody can still change it, does not.
+  const required = await templateOf("Hi {{first_name}}", ["first_name"]);
+  await expect(make(required)).rejects.toMatchObject(refusal("first_name"));
+  const blank = await templateOf("Hi {{contact.plan}}, {{first_name}}");
+  await expect(make(blank, true)).rejects.toMatchObject(refusal("contact.plan, first_name"));
+  const { id: broadcastId } = await make(blank);
+  await expect(
+    updateScheduledBroadcast({ ...actor, broadcastId, payload: { template_id: required } }),
+  ).rejects.toMatchObject(refusal("first_name"));
+
+  const everything = "{{name}} {{email}} {{contact.name}} {{contact.email}} {{unsubscribe_url}}";
+  await make(await templateOf(everything, ["name", "contact.email"]), true);
 });

@@ -175,7 +175,7 @@ export class BroadcastsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Snapshots one stored template and the audience\'s active contacts, then queues immediately or at scheduled_for. Responses never include contact addresses or rendered bodies. Send an Idempotency-Key, so that a retry after a lost connection cannot send the broadcast twice.
+     * Snapshots one stored template and the audience\'s active contacts, then queues immediately or at scheduled_for. Responses never include contact addresses or rendered bodies. Send an Idempotency-Key, so that a retry after a lost connection cannot send the broadcast twice. The template can use `name`, `email`, `contact.name`, `contact.email`, and `unsubscribe_url`. Any other variable is blank, or refused if the template requires it.
      * Create one broadcast
      */
     async createBroadcastRaw(requestParameters: CreateBroadcastRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<BroadcastEnvelope>> {
@@ -186,7 +186,7 @@ export class BroadcastsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Snapshots one stored template and the audience\'s active contacts, then queues immediately or at scheduled_for. Responses never include contact addresses or rendered bodies. Send an Idempotency-Key, so that a retry after a lost connection cannot send the broadcast twice.
+     * Snapshots one stored template and the audience\'s active contacts, then queues immediately or at scheduled_for. Responses never include contact addresses or rendered bodies. Send an Idempotency-Key, so that a retry after a lost connection cannot send the broadcast twice. The template can use `name`, `email`, `contact.name`, `contact.email`, and `unsubscribe_url`. Any other variable is blank, or refused if the template requires it.
      * Create one broadcast
      */
     async createBroadcast(requestParameters: CreateBroadcastRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<BroadcastEnvelope> {
