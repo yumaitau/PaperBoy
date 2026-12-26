@@ -91,7 +91,7 @@ test("DoH resolver fails on NXDOMAIN-only and resolver errors", async () => {
   await expect(resolve("broken.example.com")).rejects.toThrow();
 });
 
-test("DoH resolver sets redirect=error and enforces 256 KiB response cap", async () => {
+test("DoH resolver refuses redirects and enforces 256 KiB response cap", async () => {
   const redirectModes: Array<RequestRedirect | undefined> = [];
   let cancelled = false;
   const resolveHeaderCap = createDohResolver({
@@ -111,8 +111,17 @@ test("DoH resolver sets redirect=error and enforces 256 KiB response cap", async
     }) as unknown as typeof fetch,
   });
   await expect(resolveHeaderCap("hooks.example.com")).rejects.toThrow(/size limit/);
-  expect(redirectModes).toEqual(["error", "error"]);
+  expect(redirectModes).toEqual(["manual", "manual"]);
   expect(cancelled).toBe(true);
+
+  const resolveRedirect = createDohResolver({
+    fetch: (async () =>
+      new Response(null, {
+        headers: { location: "https://attacker.example" },
+        status: 302,
+      })) as unknown as typeof fetch,
+  });
+  await expect(resolveRedirect("hooks.example.com")).rejects.toThrow(/HTTP 302/);
 
   const resolveStreamCap = createDohResolver({
     fetch: (async () =>

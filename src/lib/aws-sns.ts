@@ -282,7 +282,7 @@ async function certificate(
   try {
     response = await fetcher(url, {
       headers: { Accept: "application/x-pem-file,text/plain" },
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(5000),
     });
   } catch {
@@ -385,7 +385,7 @@ export async function confirmAwsSnsSubscription(input: {
   }
   try {
     const response = await (input.fetcher ?? fetch)(url, {
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(5000),
     });
     await response.body?.cancel().catch(() => undefined);

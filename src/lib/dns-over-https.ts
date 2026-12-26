@@ -223,7 +223,8 @@ export function createDohTxtResolver(
     try {
       response = await fetchImpl(url.toString(), {
         headers: { accept: "application/dns-json" },
-        redirect: "error",
+        // Not "error": workerd throws on it. A 3xx is refused below as non-OK.
+        redirect: "manual",
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch {

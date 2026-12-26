@@ -149,7 +149,16 @@ test("DoH resolver refuses redirects and rejects invalid UTF-8 response payloads
   });
 
   const error = await resolveInvalidUtf8("example.com").catch((caught) => caught);
-  expect(seenRedirect).toBe("error");
+  expect(seenRedirect).toBe("manual");
+  const redirected = await createDohTxtResolver({
+    fetch: (async () =>
+      new Response(null, {
+        headers: { location: "https://attacker.example" },
+        status: 302,
+      })) as unknown as typeof fetch,
+  })("example.com").catch((caught) => caught);
+  expect(redirected).toBeInstanceOf(DnsLookupError);
+  expect(redirected.code).toBe("ESERVFAIL");
   expect(error).toBeInstanceOf(DnsLookupError);
   expect(error.code).toBe("EBADRESP");
 

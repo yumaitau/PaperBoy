@@ -16,7 +16,8 @@ export type EmailTag = {
 export type EmailAttachment = {
   content: string;
   content_id?: string;
-  content_type: string;
+  /** Derived from the filename when omitted. */
+  content_type?: string;
   filename: string;
 };
 
@@ -395,7 +396,7 @@ export class PaperBoy {
           ...request.headers,
         },
         method: request.method,
-        redirect: "error",
+        redirect: "manual",
         ...(signal ? { signal } : {}),
       };
       response = await this.#fetch(

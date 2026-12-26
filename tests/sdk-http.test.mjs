@@ -491,7 +491,7 @@ test("TypeScript SDK rejects whitespace in apiKey/idempotencyKey and refuses HTT
     { from: "a@example.com", subject: "Hi", text: "Hi", to: "b@example.net" },
     { idempotencyKey: "order-111" },
   );
-  assert.equal(seenRedirectMode, "error");
+  assert.equal(seenRedirectMode, "manual");
 
   let targetHits = 0;
   const server = createServer((request, response) => {
@@ -518,8 +518,8 @@ test("TypeScript SDK rejects whitespace in apiKey/idempotencyKey and refuses HTT
       () => liveClient.get(messageId),
       (error) =>
         error instanceof PaperBoyError &&
-        error.code === "network_error" &&
-        error.status === 0,
+        error.code === "request_failed" &&
+        error.status === 302,
     );
     assert.equal(targetHits, 0);
   } finally {
