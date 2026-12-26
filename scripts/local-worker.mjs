@@ -54,7 +54,7 @@ async function applyMigrations(db) {
 export async function startLocalWorker({ port } = {}) {
   const origin = `http://localhost:${port ?? 8787}`;
   /** Requests the Worker made, by kind, and what the mail binding says it was given. */
-  const traffic = { blocked: [], lookups: [], mail: [], webhooks: [] };
+  const traffic = { amazon: [], blocked: [], lookups: [], mail: [], webhooks: [] };
   const output = [];
 
   async function outbound(request) {
@@ -62,6 +62,25 @@ export async function startLocalWorker({ port } = {}) {
     if (url.hostname === "hooks.example.com") {
       traffic.webhooks.push({ body: await request.text(), headers: request.headers });
       return new Response(null, { status: 204 });
+    }
+    if (url.hostname === "email.ap-southeast-2.amazonaws.com") {
+      const { pathname } = url;
+      traffic.amazon.push({ authorization: request.headers.get("authorization"), pathname });
+      return Response.json(
+        pathname.endsWith("/account")
+          ? {
+              ProductionAccessEnabled: true,
+              SendQuota: { Max24HourSend: 50_000, MaxSendRate: 14, SentLast24Hours: 0 },
+              SendingEnabled: true,
+            }
+          : pathname.endsWith("/identities")
+            ? {
+                EmailIdentities: [
+                  { IdentityName: SENDER_DOMAIN, IdentityType: "DOMAIN", SendingEnabled: true, VerificationStatus: "SUCCESS" },
+                ],
+              }
+            : { MessageId: `ses-${traffic.amazon.length}` },
+      );
     }
     if (url.hostname === "cloudflare-dns.com") {
       const name = url.searchParams.get("name");
@@ -100,6 +119,9 @@ export async function startLocalWorker({ port } = {}) {
         run_worker_first: config.assets.runWorkerFirst,
       },
       bindings: {
+        AWS_SES_ACCESS_KEY_ID: `AKIA${randomBytes(8).toString("hex").toUpperCase()}`,
+        AWS_SES_REGION: "ap-southeast-2",
+        AWS_SES_SECRET_ACCESS_KEY: secret(),
         BETTER_AUTH_SECRET: secret(),
         BETTER_AUTH_URL: origin,
         PAPERBOY_ATTACHMENT_STORAGE_DRIVER: "r2",

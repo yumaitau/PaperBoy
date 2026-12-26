@@ -410,6 +410,38 @@ test("SES rolling quota defers without consuming delivery attempts", async () =>
   assert.ok(commands[0] instanceof GetAccountCommand);
 });
 
+test("adapters made one after another ask for the quota once a minute", async () => {
+  let clock = Date.parse("2026-08-24T01:00:00.000Z");
+  const quotaCache = new Map();
+  let asked = 0;
+  const send = async (region = configuration.region) => {
+    const adapter = createAwsSesAdapter({
+      client: {
+        async send(command) {
+          if (command instanceof GetAccountCommand) {
+            asked += 1;
+            return { SendQuota: { Max24HourSend: 50_000, MaxSendRate: 14, SentLast24Hours: 0 } };
+          }
+          return { MessageId: "accepted" };
+        },
+      },
+      configuration: { ...configuration, region },
+      now: () => new Date(clock),
+      quotaCache,
+      quotaGuard: { reserve: async ({ now }) => ({ delayMs: 0, scheduledAt: now }) },
+    });
+    await adapter.send(message());
+  };
+  await send();
+  await send();
+  assert.equal(asked, 1);
+  await send("eu-west-1");
+  assert.equal(asked, 2, "another region has another quota");
+  clock += 61_000;
+  await send();
+  assert.equal(asked, 3);
+});
+
 test("SES HTTP and bulk quota throttles defer without consuming attempts", async () => {
   const retryBase = new Date("2026-08-24T01:00:00.000Z");
   for (const { name, status } of [

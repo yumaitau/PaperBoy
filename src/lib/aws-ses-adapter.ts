@@ -50,10 +50,18 @@ export type AwsSesClient = {
   send: (command: AwsSesCommand) => Promise<unknown>;
 };
 
+/** What Amazon last said an account may send, for each account and region. */
+export type AwsSesQuotaCache = Map<
+  string,
+  { expiresAt: number; snapshot: AwsSesQuotaSnapshot }
+>;
+
 type AwsSesAdapterInput = {
   client?: AwsSesClient;
   configuration: ProviderAwsSesConfiguration;
   now?: () => Date;
+  /** Give adapters that are made one after another the same one. */
+  quotaCache?: AwsSesQuotaCache;
   quotaGuard?: AwsSesQuotaGuard;
   sleep?: (delayMs: number) => Promise<void>;
 };
@@ -624,10 +632,7 @@ export function createAwsSesAdapter(
       new Promise<void>((resolve) => setTimeout(resolve, delayMs)));
   const configurationSet = input.configuration.configurationSetName;
   const scopeHash = awsSesQuotaScopeHash(input.configuration);
-  let quotaCache: {
-    expiresAt: number;
-    snapshot: AwsSesQuotaSnapshot;
-  } | null = null;
+  const quotas: AwsSesQuotaCache = input.quotaCache ?? new Map();
 
   async function getAccount() {
     const requestedAt = now();
@@ -696,9 +701,8 @@ export function createAwsSesAdapter(
 
   async function quotaSnapshot(): Promise<AwsSesQuotaSnapshot> {
     const current = now();
-    if (quotaCache && current.getTime() < quotaCache.expiresAt) {
-      return quotaCache.snapshot;
-    }
+    const known = quotas.get(scopeHash);
+    if (known && current.getTime() < known.expiresAt) return known.snapshot;
     const output = await getAccount();
     const snapshot = parseAwsSesQuotaSnapshot(accountQuota(output), current);
     if (!snapshot) {
@@ -708,10 +712,10 @@ export function createAwsSesAdapter(
         retryable: true,
       });
     }
-    quotaCache = {
+    quotas.set(scopeHash, {
       expiresAt: current.getTime() + AWS_SES_QUOTA_REFRESH_MS,
       snapshot,
-    };
+    });
     return snapshot;
   }
 

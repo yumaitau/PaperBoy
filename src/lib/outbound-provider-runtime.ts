@@ -14,7 +14,7 @@ import {
   type LiveOutboundProvider,
   type OutboundProviderAdapter,
 } from "@/lib/outbound-provider-core";
-import { createAwsSesAdapter } from "@/lib/aws-ses-adapter";
+import { createAwsSesAdapter, type AwsSesQuotaCache } from "@/lib/aws-ses-adapter";
 import type { AwsSesQuotaGuard } from "@/lib/aws-ses-quota";
 import { createSmtpAdapter } from "@/lib/smtp-adapter";
 import {
@@ -22,6 +22,12 @@ import {
   testSinkAdapter,
   type OutboundAdapter,
 } from "@/lib/worker-core";
+
+/**
+ * Every email gets an adapter of its own, and Amazon answers a question about the
+ * quota about once a second, so asking for each email would hold up a busy sender.
+ */
+const awsSesQuotas: AwsSesQuotaCache = new Map();
 
 export function createConfiguredOutboundProvider(input: {
   awsSesQuotaGuard?: AwsSesQuotaGuard;
@@ -70,6 +76,7 @@ export function createConfiguredOutboundProvider(input: {
     }
     return createAwsSesAdapter({
       configuration,
+      quotaCache: awsSesQuotas,
       ...(input.awsSesQuotaGuard
         ? { quotaGuard: input.awsSesQuotaGuard }
         : {}),

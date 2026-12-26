@@ -17,7 +17,7 @@ const LONG_EMAIL = "accounts-receivable.notifications@billing.example-company.co
 const FROM = `Robot <robot@${SENDER_DOMAIN}>`;
 
 const { db, mf, origin: ORIGIN, output, traffic, worker } = await startLocalWorker();
-const { blocked, lookups, mail, webhooks } = traffic;
+const { amazon, blocked, lookups, mail, webhooks } = traffic;
 
 const passed = [];
 async function check(name, run) {
@@ -358,6 +358,27 @@ try {
       assert.equal(download.status, 200, `${path}: ${got.subarray(0, 200)}`);
       assert.ok(got.equals(bytes), `${path} changed the attachment`);
     }
+  });
+
+  await check("Amazon SES gets each email signed, and is asked for the quota once", async () => {
+    await db.prepare("update orgs set outbound_provider = 'aws-ses' where id = ?").bind(orgId).run();
+    for (let number = 0; number < 4; number += 1) {
+      const { id } = await api("POST", "/api/v1/emails", {
+        from: FROM,
+        subject: "Through SES",
+        text: "Hello",
+        to: `ses${number}@example.net`,
+      });
+      await settle(
+        async () => (await row("select status from messages where id = ?", id)).status === "sent",
+        "Delivery through Amazon SES",
+      );
+    }
+    const asked = (end) => amazon.filter(({ pathname }) => pathname.endsWith(end)).length;
+    assert.equal(asked("/outbound-emails"), 4);
+    assert.ok(asked("/account") <= 1 + asked("/identities"), JSON.stringify(amazon.map(({ pathname }) => pathname)));
+    assert.ok(amazon.every(({ authorization }) => authorization.startsWith("AWS4-HMAC-SHA256 ")));
+    await db.prepare("update orgs set outbound_provider = 'cloudflare-email' where id = ?").bind(orgId).run();
   });
 
   await check("console pages render, including long searches", async () => {
