@@ -118,6 +118,14 @@ test("binding adapter sends the structured builder with raw attachment bytes and
   });
 });
 
+test("a refused header is named as the cause", () => {
+  for (const code of ["E_HEADER_NOT_ALLOWED", "E_HEADER_USE_API_FIELD"]) {
+    const failure = cloudflareEmailDeliveryError(bindingError(code), new Date());
+    expect(failure).toMatchObject({ code: `cloudflare_${code.toLowerCase()}`, retryable: false });
+    expect(failure.reason).toContain("rejected a custom header");
+  }
+});
+
 test("binding adapter omits absent optional fields", async () => {
   const fake = fakeBinding();
   await createCloudflareEmailAdapter({ binding: fake.binding }).send(message({ html: null }));

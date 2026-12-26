@@ -51,6 +51,8 @@ The per-organisation form is:
 PAPERBOY_CLOUDFLARE_EMAIL_SMTP_URL_<NORMALIZED_ORGANIZATION_UUID>
 ```
 
+Two limits of the binding differ from the other providers. It takes a single Reply-To address, so only the first `reply_to` is used. It also refuses a whole message over one [custom header it does not allow](https://developers.cloudflare.com/email-service/reference/headers/): names that begin with `X-` and a fixed list of others are accepted. Such a message ends as `failed` with `cloudflare_e_header_not_allowed`.
+
 For compatibility, an `SMTP_URL` whose exact host is `smtp.mx.cloudflare.net` also satisfies Cloudflare readiness. Explicit Cloudflare selection enforces the literal `api_token` username, implicit TLS, port 465, and the provider host. PaperBoy does not apply its self-hosted bounce address to that route. Cloudflare remains the final DKIM, ARC, return-path, and provider-suppression authority.
 
 Cloudflare SMTP submissions are rejected locally if the complete MIME message exceeds Cloudflare's 5 MiB limit. The adapter also maps Cloudflare Email Sending's structured `message.delivered`, `message.bounced`, and `message.complained` subscription payloads into the stable PaperBoy event names without retaining recipient, subject, or raw SMTP-response fields.

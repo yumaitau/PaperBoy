@@ -91,7 +91,9 @@ export function cloudflareEmailDeliveryError(
             code === "E_SENDER_NOT_VERIFIED" ||
             code === "E_SENDER_DOMAIN_NOT_AVAILABLE"
           ? "Cloudflare Email Service is not configured to send from this domain."
-          : "Cloudflare Email Service rejected the message.",
+          : code.startsWith("E_HEADER")
+            ? "Cloudflare Email Service rejected a custom header. It takes X- headers and a fixed list of others, such as List-Unsubscribe and In-Reply-To."
+            : "Cloudflare Email Service rejected the message.",
     retryable: false,
   });
 }

@@ -1796,7 +1796,7 @@ export interface Email {
      */
     bcc: Array<string>;
     /**
-     * Custom MIME headers. Names use RFC 5322 field-name characters (printable ASCII except colon, including parentheses), with at most 128 characters. Reserved names are case-insensitive: Bcc, Cc, Content-Transfer-Encoding, Content-Type, Date, DKIM-Signature, DomainKey-Signature, From, Message-ID, MIME-Version, Received, Reply-To, Return-Path, Return-Receipt-To, Sender, Subject, To, and every name beginning with X-PaperBoy-.
+     * Custom MIME headers. Names use RFC 5322 field-name characters (printable ASCII except colon, including parentheses), with at most 128 characters. Reserved names are case-insensitive: Bcc, Cc, Content-Transfer-Encoding, Content-Type, Date, DKIM-Signature, DomainKey-Signature, From, Message-ID, MIME-Version, Received, Reply-To, Return-Path, Return-Receipt-To, Sender, Subject, To, and every name beginning with X-PaperBoy-. Cloudflare Email Service delivers names that begin with X- and a fixed list of others, such as List-Unsubscribe, In-Reply-To, and References; it rejects a message with any other header, which then ends as failed.
      * @type {{ [key: string]: string; }}
      * @memberof Email
      */
@@ -2486,7 +2486,7 @@ export interface InlineEmailInput {
      */
     attachments?: Array<EmailAttachment>;
     /**
-     * 
+     * Cloudflare Email Service uses only the first address.
      * @type {Recipients}
      * @memberof InlineEmailInput
      */
@@ -2504,7 +2504,7 @@ export interface InlineEmailInput {
      */
     bcc?: Recipients;
     /**
-     * Custom MIME headers. Names use RFC 5322 field-name characters (printable ASCII except colon, including parentheses), with at most 128 characters. Reserved names are case-insensitive: Bcc, Cc, Content-Transfer-Encoding, Content-Type, Date, DKIM-Signature, DomainKey-Signature, From, Message-ID, MIME-Version, Received, Reply-To, Return-Path, Return-Receipt-To, Sender, Subject, To, and every name beginning with X-PaperBoy-.
+     * Custom MIME headers. Names use RFC 5322 field-name characters (printable ASCII except colon, including parentheses), with at most 128 characters. Reserved names are case-insensitive: Bcc, Cc, Content-Transfer-Encoding, Content-Type, Date, DKIM-Signature, DomainKey-Signature, From, Message-ID, MIME-Version, Received, Reply-To, Return-Path, Return-Receipt-To, Sender, Subject, To, and every name beginning with X-PaperBoy-. Cloudflare Email Service delivers names that begin with X- and a fixed list of others, such as List-Unsubscribe, In-Reply-To, and References; it rejects a message with any other header, which then ends as failed.
      * @type {{ [key: string]: string; }}
      * @memberof InlineEmailInput
      */
@@ -4323,7 +4323,7 @@ export interface TemplateEmailInput {
      */
     attachments?: Array<EmailAttachment>;
     /**
-     * 
+     * Cloudflare Email Service uses only the first address.
      * @type {Recipients}
      * @memberof TemplateEmailInput
      */
@@ -4341,7 +4341,7 @@ export interface TemplateEmailInput {
      */
     bcc?: Recipients;
     /**
-     * Custom MIME headers. Names use RFC 5322 field-name characters (printable ASCII except colon, including parentheses), with at most 128 characters. Reserved names are case-insensitive: Bcc, Cc, Content-Transfer-Encoding, Content-Type, Date, DKIM-Signature, DomainKey-Signature, From, Message-ID, MIME-Version, Received, Reply-To, Return-Path, Return-Receipt-To, Sender, Subject, To, and every name beginning with X-PaperBoy-.
+     * Custom MIME headers. Names use RFC 5322 field-name characters (printable ASCII except colon, including parentheses), with at most 128 characters. Reserved names are case-insensitive: Bcc, Cc, Content-Transfer-Encoding, Content-Type, Date, DKIM-Signature, DomainKey-Signature, From, Message-ID, MIME-Version, Received, Reply-To, Return-Path, Return-Receipt-To, Sender, Subject, To, and every name beginning with X-PaperBoy-. Cloudflare Email Service delivers names that begin with X- and a fixed list of others, such as List-Unsubscribe, In-Reply-To, and References; it rejects a message with any other header, which then ends as failed.
      * @type {{ [key: string]: string; }}
      * @memberof TemplateEmailInput
      */

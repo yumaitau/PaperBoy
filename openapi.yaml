@@ -4864,6 +4864,7 @@ components:
         attachments:
           $ref: '#/components/schemas/EmailAttachments'
         reply_to:
+          description: Cloudflare Email Service uses only the first address.
           $ref: '#/components/schemas/Recipients'
         cc:
           $ref: '#/components/schemas/Recipients'
@@ -4899,6 +4900,7 @@ components:
         attachments:
           $ref: '#/components/schemas/EmailAttachments'
         reply_to:
+          description: Cloudflare Email Service uses only the first address.
           $ref: '#/components/schemas/Recipients'
         cc:
           $ref: '#/components/schemas/Recipients'
@@ -4956,7 +4958,10 @@ components:
         Reserved names are case-insensitive: Bcc, Cc, Content-Transfer-Encoding,
         Content-Type, Date, DKIM-Signature, DomainKey-Signature, From, Message-ID,
         MIME-Version, Received, Reply-To, Return-Path, Return-Receipt-To, Sender,
-        Subject, To, and every name beginning with X-PaperBoy-.
+        Subject, To, and every name beginning with X-PaperBoy-. Cloudflare Email
+        Service delivers names that begin with X- and a fixed list of others, such
+        as List-Unsubscribe, In-Reply-To, and References; it rejects a message
+        with any other header, which then ends as failed.
       maxProperties: 50
       propertyNames:
         type: string
