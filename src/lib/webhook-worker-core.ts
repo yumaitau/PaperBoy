@@ -106,12 +106,24 @@ function deliveryFailure(error: unknown): WebhookFailure {
     };
   }
 
+  // Timeouts and refused connections land here, but so would a bug, and every
+  // delivery would then look like an unreachable endpoint. Name the error.
+  console.error(
+    `PaperBoy webhook delivery failed without a response: ${describeError(error)}.`,
+  );
   return {
     code: "webhook_network_error",
     reason: "Webhook endpoint could not be reached.",
     responseStatus: null,
     retryable: true,
   };
+}
+
+/** The error type and system code only; messages can contain customer URLs. */
+function describeError(error: unknown): string {
+  if (!(error instanceof Error)) return "unknown error";
+  const { code } = (error.cause ?? error) as { code?: unknown };
+  return typeof code === "string" ? `${error.name} (${code})` : error.name;
 }
 
 export type HostResolver = (hostname: string) => Promise<string[]>;
@@ -300,7 +312,10 @@ async function assertDeliverableDestination(
   let addresses: string[];
   try {
     addresses = await resolve(parsed.hostname);
-  } catch {
+  } catch (error) {
+    console.error(
+      `PaperBoy could not resolve a webhook host: ${describeError(error)}.`,
+    );
     throw new WebhookDeliveryError({
       code: "webhook_network_error",
       reason: "Webhook endpoint could not be reached.",
