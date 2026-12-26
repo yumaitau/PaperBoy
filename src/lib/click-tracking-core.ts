@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { decodeHTML } from "entities";
+import { decodeHTMLAttribute } from "entities";
 import { asciiLower } from "./ascii";
 import {
   openTrackingPublicUrl,
@@ -336,7 +336,7 @@ function rewriteAnchorTagAttributes(
       if (closeQuote < 0) break;
       if (attrName.toLowerCase() === "href") {
         const rawValue = tagSlice.slice(valStart, closeQuote);
-        const target = decodeHTML(rawValue).trim();
+        const target = decodeHTMLAttribute(rawValue).trim();
         if (
           isTrackableUrl(target) &&
           !/\/c\/[0-9a-f-]{36}\//i.test(target)
@@ -505,7 +505,7 @@ function collectAnchorTagLinks(tagSlice: string, out: Set<string>): void {
       );
       if (closeQuote < 0) break;
       if (attrName.toLowerCase() === "href") {
-        const target = decodeHTML(tagSlice.slice(valStart, closeQuote)).trim();
+        const target = decodeHTMLAttribute(tagSlice.slice(valStart, closeQuote)).trim();
         if (
           isTrackableUrl(target) &&
           !/\/c\/[0-9a-f-]{36}\//i.test(target)

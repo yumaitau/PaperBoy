@@ -177,6 +177,10 @@ export async function updateDomainClickTracking(input: {
   };
 }
 
+/**
+ * Count a click. True means PaperBoy signed this link, so the reader can be
+ * sent on. Failing to record the click is logged and never breaks the link.
+ */
 export async function recordClickTrackingHit(input: {
   messageId: string;
   signature: string;
@@ -197,14 +201,13 @@ export async function recordClickTrackingHit(input: {
       messageId: input.messageId,
       type: "clicked",
     });
-    return true;
   } catch (error) {
     if (
-      error instanceof MessageStatusError ||
-      error instanceof MessageEventError
+      !(error instanceof MessageStatusError) &&
+      !(error instanceof MessageEventError)
     ) {
-      return false;
+      console.error("PaperBoy could not record a click.");
     }
-    throw error;
   }
+  return true;
 }

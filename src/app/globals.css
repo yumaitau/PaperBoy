@@ -2997,6 +2997,16 @@ body:has(.broadcast-workspace) {
     flex-direction: column;
   }
 
+  .pending-invitations li {
+    align-items: flex-start;
+    gap: 4px;
+    padding: 12px 0;
+  }
+
+  .pending-invitations li form {
+    margin-top: 4px;
+  }
+
   .invite-form {
     grid-template-columns: 1fr;
   }

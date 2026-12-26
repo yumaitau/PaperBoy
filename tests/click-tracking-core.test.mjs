@@ -370,3 +370,14 @@ test("letters that change length when lower-cased do not shift link positions", 
     },
   );
 });
+
+test("unescaped query parameters that look like entities keep their names", () => {
+  // Browsers leave "&currency=" alone in an attribute; body text rules would
+  // turn it into a currency sign.
+  const query = "a=1&currency=AUD&region=au&section=2&copy=3&notify=4&times=5&lt=6";
+  const html = `<a href="https://shop.example/p?${query}">Open</a><a href="https://shop.example/?x=1&amp;copy;=2">Two</a>`;
+  const targets = [];
+  rewriteHtmlLinks({ html, rewrite: (url) => (targets.push(url), "https://t.example/") });
+  assert.deepEqual(targets, [`https://shop.example/p?${query}`, "https://shop.example/?x=1&copy;=2"]);
+  assert.deepEqual(extractHtmlLinks(html), targets);
+});
