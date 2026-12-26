@@ -1,4 +1,5 @@
 import { TableScroll } from "@/components/ui/table-scroll";
+import { TableTime } from "@/components/ui/table-time";
 import { ConfirmForm } from "@/components/ui/confirm-form";
 import { deleteApiKeyAction, revokeApiKeyAction } from "./actions";
 import { ApiKeyForm } from "./api-key-form";
@@ -168,23 +169,21 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
                           </code>
                         </td>
                         <td>
-                          {formatDateTime(key.createdAt, session.user.timezone)}
+                          <TableTime timeZone={session.user.timezone} value={key.createdAt} />
                         </td>
                         <td>
-                          {key.expiresAt
-                            ? formatDateTime(
-                                key.expiresAt,
-                                session.user.timezone,
-                              )
-                            : "Never"}
+                          {key.expiresAt ? (
+                            <TableTime timeZone={session.user.timezone} value={key.expiresAt} />
+                          ) : (
+                            "Never"
+                          )}
                         </td>
                         <td>
-                          {key.lastUsedAt
-                            ? formatDateTime(
-                                key.lastUsedAt,
-                                session.user.timezone,
-                              )
-                            : "Never"}
+                          {key.lastUsedAt ? (
+                            <TableTime timeZone={session.user.timezone} value={key.lastUsedAt} />
+                          ) : (
+                            "Never"
+                          )}
                         </td>
                         <td>
                           <span
@@ -297,7 +296,7 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
                     return (
                       <tr key={event.id}>
                         <td>
-                          {formatDateTime(event.createdAt, session.user.timezone)}
+                          <TableTime timeZone={session.user.timezone} value={event.createdAt} />
                         </td>
                         <td>
                           {Object.hasOwn(AUDIT_ACTION_LABELS, event.action)

@@ -507,7 +507,7 @@ export function SecuritySettings({
         <h3 id="passkeys-heading">Passkeys</h3>
         <p>
           Passkeys provide phishing-resistant sign-in using your device,
-          password manager, or hardware security key. Ceremonies are bound to
+          password manager, or hardware security key. They work only at
           <span className="inline-url"> {passkeyOrigin}</span>.
         </p>
         <form className="settings-form" onSubmit={addPasskey}>
@@ -527,7 +527,7 @@ export function SecuritySettings({
         </form>
 
         {passkeys.length === 0 ? (
-          <p>No passkeys enrolled.</p>
+          <p className="passkey-empty">No passkeys enrolled.</p>
         ) : (
           <ul className="passkey-list">
             {passkeys.map((passkey) => {

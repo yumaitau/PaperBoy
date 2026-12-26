@@ -308,9 +308,9 @@ export default async function Logs({ searchParams }: LogsPageProps) {
       {!jobsLive ? (
         <div className="form-error delivery-jobs-alert" role="alert">
           <p>
-            The jobs cron has not heartbeated in the last few minutes. Queued
-            mail stays queued until the Worker&apos;s per-minute Cron Trigger
-            and the <code>JOBS</code> queue consumer are running.
+            Queued mail is not going out. The background job has not run in the
+            last few minutes. Ask the operator to check the Worker&apos;s
+            per-minute Cron Trigger and its <code>JOBS</code> queue.
           </p>
         </div>
       ) : null}

@@ -1,4 +1,5 @@
 import { TableScroll } from "@/components/ui/table-scroll";
+import { TableTime } from "@/components/ui/table-time";
 import { KeepFormInput } from "@/components/ui/keep-form-input";
 import Link from "next/link";
 import {
@@ -271,16 +272,10 @@ export default async function SuppressionsPage({
                         )}
                       </td>
                       <td>
-                        {formatDateTime(
-                          suppression.createdAt,
-                          session.user.timezone,
-                        )}
+                        <TableTime timeZone={session.user.timezone} value={suppression.createdAt} />
                       </td>
                       <td>
-                        {formatDateTime(
-                          suppression.updatedAt,
-                          session.user.timezone,
-                        )}
+                        <TableTime timeZone={session.user.timezone} value={suppression.updatedAt} />
                       </td>
                       {canMutate ? (
                         <td>
@@ -317,7 +312,7 @@ export default async function SuppressionsPage({
                                     type="checkbox"
                                     value="yes"
                                   />
-                                  Allow future mail
+                                  Confirm removal
                                 </label>
                                 <button
                                   className="btn btn-danger btn-compact"

@@ -1,4 +1,5 @@
 import { TableScroll } from "@/components/ui/table-scroll";
+import { TableTime } from "@/components/ui/table-time";
 import { KeepFormInput } from "@/components/ui/keep-form-input";
 import Link from "next/link";
 import {
@@ -387,10 +388,10 @@ export default async function AudiencesPage({ searchParams }: Props) {
                             <td>{canManage ? <input aria-label={`Name for ${contact.email}`} defaultValue={contact.name ?? ""} form={`contact-${contact.id}`} maxLength={200} name="name" /> : contact.name ?? "—"}</td>
                             <td>
                               {contact.unsubscribedAt ? (
-                                <><span className="pill pill-muted">Unsubscribed</span><span className="contact-status-time">{formatDateTime(contact.unsubscribedAt, session.user.timezone)}</span></>
+                                <><span className="pill pill-muted">Unsubscribed</span><TableTime timeZone={session.user.timezone} value={contact.unsubscribedAt} /></>
                               ) : <span className="pill pill-accent">Active</span>}
                             </td>
-                            <td>{formatDateTime(contact.updatedAt, session.user.timezone)}</td>
+                            <td><TableTime timeZone={session.user.timezone} value={contact.updatedAt} /></td>
                             {canMutate ? (
                               <td>
                                 <div className="table-manage-actions">
@@ -468,7 +469,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
                     <tr key={segment.id}>
                       <td>{segment.name}</td>
                       <td>{segment.contactCount}</td>
-                      <td>{formatDateTime(segment.updatedAt, session.user.timezone)}</td>
+                      <td><TableTime timeZone={session.user.timezone} value={segment.updatedAt} /></td>
                       {canDeleteSegments ? (
                         <td>
                           <details className="template-delete">

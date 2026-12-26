@@ -18,7 +18,7 @@ export function ApiGuides() {
                   {example.method}
                 </span>{" "}
                 <code>{example.path}</code>{" "}
-                <code>{example.operationId}</code>
+                <span className="openapi-operation">{example.operationId}</span>
               </p>
               {/* Long lines scroll, so keyboard users need to be able to focus them. */}
               <pre tabIndex={0}>

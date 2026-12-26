@@ -1,4 +1,5 @@
 import { TableScroll } from "@/components/ui/table-scroll";
+import { TableTime } from "@/components/ui/table-time";
 import { ConfirmForm } from "@/components/ui/confirm-form";
 import { KeepFormInput } from "@/components/ui/keep-form-input";
 import {
@@ -657,7 +658,7 @@ export default async function OrganizationPage({
                           <span className="pill pill-muted">{role}</span>
                         </td>
                         <td>
-                          {formatDateTime(member.createdAt, session.user.timezone)}
+                          <TableTime timeZone={session.user.timezone} value={member.createdAt} />
                         </td>
                         {canRemove ? (
                           <td>

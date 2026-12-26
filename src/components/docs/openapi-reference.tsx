@@ -3,6 +3,13 @@
 import { useMemo, useState } from "react";
 import type { OpenApiDocumentView } from "@/lib/openapi-document";
 
+/** The spec's descriptions mark code with backticks. */
+function withCode(text: string) {
+  return text
+    .split("`")
+    .map((part, index) => (index % 2 === 1 ? <code key={index}>{part}</code> : part));
+}
+
 export function OpenApiReference({ document }: { document: OpenApiDocumentView }) {
   const [query, setQuery] = useState("");
   const groups = useMemo(() => {
@@ -63,7 +70,7 @@ export function OpenApiReference({ document }: { document: OpenApiDocumentView }
                       <code>{operation.path}</code>
                       <strong>{operation.summary}</strong>
                     </summary>
-                    {operation.description ? <p>{operation.description}</p> : null}
+                    {operation.description ? <p>{withCode(operation.description)}</p> : null}
                     <dl>
                       <div>
                         <dt>Operation</dt>

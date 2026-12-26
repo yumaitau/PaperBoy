@@ -152,7 +152,7 @@ export default async function Send({ searchParams }: SendPageProps) {
                 ))}
               </select>
               <p className="field-help">
-                PaperBoy uses the sender name PaperBoy and local part test.
+                Sends from <code>PaperBoy &lt;test@your-domain&gt;</code>.
               </p>
             </div>
             <div className="field">
@@ -202,8 +202,8 @@ export default async function Send({ searchParams }: SendPageProps) {
 
           <div className="send-submit-row">
             <p>
-              This enters the live queue. Local development delivers through
-              Mailpit; a Cloudflare Email Service worker uses the same path.
+              This sends a real email. Follow it under{" "}
+              <Link href="/app/logs">Delivery</Link>.
             </p>
             <button className="btn btn-primary" type="submit">
               Send test email
