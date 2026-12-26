@@ -219,21 +219,29 @@ try {
     await api("GET", `${path}/recipients?email=${encodeURIComponent(LONG_EMAIL)}`);
 
     // The button Gmail and Yahoo show for bulk mail (RFC 8058).
-    const { headers, to } = await row(
-      `select headers, "to" from messages where tags like '%broadcast_id%' limit 1`,
+    const [first, second] = await rows(
+      `select headers, "to" from messages where tags like '%broadcast_id%' limit 2`,
     );
-    const link = new URL(JSON.parse(headers)["List-Unsubscribe"].slice(1, -1));
-    const unsubscribed = await request(link.pathname + link.search, {
-      body: "List-Unsubscribe=One-Click",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      method: "POST",
-    });
-    assert.equal(unsubscribed.status, 200, await unsubscribed.text());
-    const suppression = await row(
-      "select reason from email_suppressions where email = ?",
-      JSON.parse(to)[0],
-    );
-    assert.equal(suppression?.reason, "unsubscribed");
+    const leave = async ({ headers }, change = (link) => link) => {
+      const link = new URL(change(JSON.parse(headers)["List-Unsubscribe"].slice(1, -1)));
+      const response = await request(link.pathname + link.search, {
+        body: "List-Unsubscribe=One-Click",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        method: "POST",
+      });
+      return response.status;
+    };
+    const suppressed = async ({ to }) =>
+      (await row("select reason from email_suppressions where email = ?", JSON.parse(to)[0]))
+        ?.reason;
+    assert.equal(await leave(first, (link) => link.replace(/.{4}$/, "AAAA")), 404);
+    assert.equal(await suppressed(first), undefined);
+    assert.equal(await leave(first), 200);
+    assert.equal(await suppressed(first), "unsubscribed");
+    // Old mail must keep working after a tidy-up.
+    await api("DELETE", `/api/v1/audiences/${audience.id}`);
+    assert.equal(await leave(second), 200);
+    assert.equal(await suppressed(second), "unsubscribed");
   });
 
   await check("inbound mail keeps its charset", async () => {
