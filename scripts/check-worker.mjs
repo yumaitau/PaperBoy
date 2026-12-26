@@ -110,6 +110,29 @@ try {
     await api("PATCH", "/api/v1/providers", { default_provider: "cloudflare-email" });
   });
 
+  await check("password guessing is throttled per client", async () => {
+    const attempt = async (client, forwarded = client) =>
+      (
+        await request("/api/auth/sign-in/email", {
+          body: JSON.stringify({ email: "victim@example.com", password: "guess-1234" }),
+          headers: {
+            "cf-connecting-ip": client,
+            "content-type": "application/json",
+            origin: ORIGIN,
+            "x-forwarded-for": forwarded,
+          },
+          method: "POST",
+        })
+      ).status;
+    const statuses = [];
+    // Changing the address a client can forge must not reset its limit.
+    for (let i = 0; i < 6; i += 1) {
+      statuses.push(await attempt("203.0.113.9", `198.51.100.${i}, 203.0.113.9`));
+    }
+    assert.deepEqual(statuses, [401, 401, 401, 429, 429, 429]);
+    assert.equal(await attempt("203.0.113.10"), 401, "Another client was throttled");
+  });
+
   await check("domain verification reaches DNS", async () => {
     const created = await tool("paperboy_create_domain", { name: SENDER_DOMAIN });
     domainId = (created.domain ?? created).id;

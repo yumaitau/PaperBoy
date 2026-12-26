@@ -57,6 +57,16 @@ export const auth = betterAuth({
     disableSignUp: false,
     enabled: true,
   },
+  advanced: {
+    ipAddress: {
+      // Cloudflare sets CF-Connecting-IP and clients cannot override it, unlike
+      // X-Forwarded-For, which only serves runs behind another proxy.
+      ipAddressHeaders: ["cf-connecting-ip", "x-forwarded-for"],
+    },
+  },
+  // Better Auth enables this only when NODE_ENV is "production" at run time,
+  // which Workers does not set, so password guessing would be unlimited.
+  rateLimit: { enabled: true },
   databaseHooks: {
     user: {
       create: {
