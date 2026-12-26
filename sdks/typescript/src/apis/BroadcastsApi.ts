@@ -114,7 +114,7 @@ export class BroadcastsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Pending recipients are marked cancelled and cannot be claimed. Emails of this broadcast that are queued but not sent yet, for example because of the provider\'s daily limit, are cancelled when they are due.
+     * Pending recipients are marked cancelled and cannot be claimed. Emails of this broadcast that are queued but not sent yet, for example because of the provider\'s daily limit, are cancelled when they are due. That is also why a completed broadcast can be cancelled while some of its emails wait.
      * Cancel a broadcast
      */
     async cancelBroadcastRaw(requestParameters: CancelBroadcastRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<BroadcastEnvelope>> {
@@ -125,7 +125,7 @@ export class BroadcastsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Pending recipients are marked cancelled and cannot be claimed. Emails of this broadcast that are queued but not sent yet, for example because of the provider\'s daily limit, are cancelled when they are due.
+     * Pending recipients are marked cancelled and cannot be claimed. Emails of this broadcast that are queued but not sent yet, for example because of the provider\'s daily limit, are cancelled when they are due. That is also why a completed broadcast can be cancelled while some of its emails wait.
      * Cancel a broadcast
      */
     async cancelBroadcast(requestParameters: CancelBroadcastRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<BroadcastEnvelope> {
@@ -230,7 +230,7 @@ export class BroadcastsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Deletes a scheduled, completed, or cancelled broadcast and its recipient rows. Cancel a running or paused broadcast first. Delivered messages stay in delivery logs. Requires the broadcasts.delete permission.
+     * Deletes a scheduled, completed, or cancelled broadcast and its recipient rows. Cancel a running or paused broadcast first. Delivered messages stay in delivery logs, and emails that still wait to be sent are cancelled. Requires the broadcasts.delete permission.
      * Delete a broadcast
      */
     async deleteBroadcastRaw(requestParameters: DeleteBroadcastRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<DeletedBroadcastEnvelope>> {
@@ -241,7 +241,7 @@ export class BroadcastsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Deletes a scheduled, completed, or cancelled broadcast and its recipient rows. Cancel a running or paused broadcast first. Delivered messages stay in delivery logs. Requires the broadcasts.delete permission.
+     * Deletes a scheduled, completed, or cancelled broadcast and its recipient rows. Cancel a running or paused broadcast first. Delivered messages stay in delivery logs, and emails that still wait to be sent are cancelled. Requires the broadcasts.delete permission.
      * Delete a broadcast
      */
     async deleteBroadcast(requestParameters: DeleteBroadcastRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<DeletedBroadcastEnvelope> {
@@ -683,7 +683,7 @@ export class BroadcastsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Only a still-scheduled broadcast can change audience, template, subject, HTML, sender, or schedule, and only until it reaches its first recipient; after that it answers 409, even while it waits for a rate limit. Changing audience or template replaces the frozen snapshot.
+     * Only a still-scheduled broadcast can change audience, template, subject, HTML, sender, or schedule, and only until it reaches its first recipient; after that it answers 409, even while it waits for a rate limit. Changing audience or template replaces the frozen snapshot. Changing the HTML drops the text part that was written with it, and PaperBoy makes one from the HTML when it sends.
      * Update a scheduled broadcast
      */
     async updateBroadcastRaw(requestParameters: UpdateBroadcastRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<BroadcastEnvelope>> {
@@ -694,7 +694,7 @@ export class BroadcastsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Only a still-scheduled broadcast can change audience, template, subject, HTML, sender, or schedule, and only until it reaches its first recipient; after that it answers 409, even while it waits for a rate limit. Changing audience or template replaces the frozen snapshot.
+     * Only a still-scheduled broadcast can change audience, template, subject, HTML, sender, or schedule, and only until it reaches its first recipient; after that it answers 409, even while it waits for a rate limit. Changing audience or template replaces the frozen snapshot. Changing the HTML drops the text part that was written with it, and PaperBoy makes one from the HTML when it sends.
      * Update a scheduled broadcast
      */
     async updateBroadcast(requestParameters: UpdateBroadcastRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<BroadcastEnvelope> {

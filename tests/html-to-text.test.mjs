@@ -32,6 +32,18 @@ test("a typical email becomes readable text", () => {
   );
 });
 
+test("two line breaks make a paragraph, as they look in the HTML", () => {
+  for (const [html, text] of [
+    ["Dear Ada,<br><br>Your order<br>is ready.", "Dear Ada,\n\nYour order\nis ready."],
+    ["One<br>\n<br>\n<br><br>Two", "One\n\nTwo"],
+    ["<div>One</div><div><br></div><div>Two</div>", "One\n\nTwo"],
+    ["<div>One<br></div><div>Two</div>", "One\nTwo"],
+    ["<p>One<br></p><p>Two</p>", "One\n\nTwo"],
+  ]) {
+    assert.equal(htmlToText(html), text, html);
+  }
+});
+
 test("links show their address only when it adds something", () => {
   assert.equal(htmlToText('<a href="https://example.com/">example.com</a>'), "example.com");
   assert.equal(htmlToText('<a href="mailto:a@example.com">a@example.com</a>'), "a@example.com");

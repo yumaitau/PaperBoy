@@ -22,6 +22,9 @@ function templateErrorMessage(error: unknown): string {
       return "Your organisation membership is no longer available.";
     }
 
+    if (error.code === "TEMPLATE_CHANGED") {
+      return "Somebody has saved this template since you opened it. What you typed is still here, but saving it again replaces their version. To see theirs, open the template in another tab.";
+    }
     if (error.code === "TEMPLATE_EXISTS") {
       return "A template with that name already exists in this organisation.";
     }
@@ -140,8 +143,10 @@ export async function updateTemplateAction(formData: FormData) {
   const templateId = formString(formData, "templateId");
 
   try {
+    const version = Number(formString(formData, "version"));
     await updateTemplate({
       actorUserId: session.user.id,
+      ...(version > 0 ? { expectedVersion: version } : {}),
       orgId: organization.id,
       payload: templatePayload(formData),
       templateId,

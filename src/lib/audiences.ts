@@ -196,6 +196,40 @@ export async function listAudiences(input: {
   }));
 }
 
+export type SendableAudience = { id: string; name: string; recipientCount: number };
+
+/**
+ * Audiences with the number of people a broadcast to each would reach now. That is
+ * fewer than its active contacts if some of them are suppressed, or have opted out
+ * of all of the organisation's mail. Those lists are short, so start from them.
+ */
+export async function listSendableAudiences(input: {
+  actorUserId: string;
+  orgId: string;
+}): Promise<SendableAudience[]> {
+  const [records, blocked] = await Promise.all([
+    listAudiences(input),
+    db.all<{ audienceId: string; people: number }>(sql`
+      select listed.audience_id as "audienceId", count(*) as people
+      from (
+        select email from ${emailSuppressions} where org_id = ${input.orgId}
+        union
+        select email from ${contacts}
+        where org_id = ${input.orgId} and audience_id is null and unsubscribed_at is not null
+      ) as blocked
+      join ${contacts} as listed on listed.org_id = ${input.orgId} and listed.email = blocked.email
+      where listed.audience_id is not null and listed.unsubscribed_at is null
+      group by listed.audience_id
+    `),
+  ]);
+  const blockedIn = new Map(blocked.map(({ audienceId, people }) => [audienceId, people]));
+  return records.map(({ activeContactCount, id, name }) => ({
+    id,
+    name,
+    recipientCount: activeContactCount - (blockedIn.get(id) ?? 0),
+  }));
+}
+
 export async function getAudience(input: {
   actorUserId: string;
   audienceId: string;

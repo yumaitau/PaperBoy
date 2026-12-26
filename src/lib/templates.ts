@@ -234,6 +234,8 @@ const TEMPLATE_WRITE_ATTEMPTS = 5;
 export async function updateTemplate(input: {
   actorUserId: string;
   orgId: string;
+  /** The version that the change was made to; refuse if there is a newer one. */
+  expectedVersion?: number;
   payload: unknown;
   templateId: string;
 }): Promise<TemplateRecord> {
@@ -267,6 +269,9 @@ export async function updateTemplate(input: {
       }
       if (!current) {
         throw new TemplateError("TEMPLATE_NOT_FOUND");
+      }
+      if (input.expectedVersion !== undefined && input.expectedVersion !== current.version) {
+        throw new TemplateError("TEMPLATE_CHANGED");
       }
       const definition = parseUpdateTemplateInput(input.payload, current);
       const [[writeMembership], [updated]] = await db.batch([

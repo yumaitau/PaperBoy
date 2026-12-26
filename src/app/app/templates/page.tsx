@@ -233,6 +233,7 @@ export default async function TemplatesPage({
             <form action={updateTemplateAction} className="template-form">
               <KeepFormInput id={`template-${selected.id}`} />
               <input name="templateId" type="hidden" value={selected.id} />
+              <input name="version" type="hidden" value={selected.version} />
               <div className="template-form-heading">
                 <div className="field">
                   <label htmlFor={`template-name-${selected.id}`}>Name</label>

@@ -43,6 +43,11 @@ class TextWriter {
     this.newlines = Math.max(this.newlines, count);
   }
 
+  /** A <br>: one more line, up to the blank line that two of them make. */
+  addLine(): void {
+    this.newlines = Math.min(2, this.newlines + 1);
+  }
+
   write(value: string): void {
     if (!value) return;
     if (this.output) {
@@ -111,7 +116,7 @@ export function htmlToText(html: string): string | null {
       const { tagName } = item;
       if (SKIPPED.has(tagName) || isHidden(item)) continue;
 
-      if (tagName === "br") writer.breakLine(1);
+      if (tagName === "br") writer.addLine();
       else if (tagName === "hr") writer.breakLine(2);
       else if (tagName === "img") writer.writeCollapsed(attribute(item, "alt"));
 

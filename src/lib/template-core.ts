@@ -1,3 +1,4 @@
+import { asciiLower } from "@/lib/ascii";
 import { contentBytes, MAX_ROW_CONTENT_BYTES } from "@/lib/row-size";
 
 export const MAX_TEMPLATE_NAME_LENGTH = 120;
@@ -14,6 +15,7 @@ export type TemplateValidationIssue = {
 export type TemplateErrorCode =
   | "MEMBERSHIP_REQUIRED"
   | "MISSING_REQUIRED_VARIABLES"
+  | "TEMPLATE_CHANGED"
   | "TEMPLATE_EXISTS"
   | "TEMPLATE_NOT_FOUND"
   | "TEMPLATE_NOT_PUBLISHED"
@@ -98,6 +100,26 @@ function hasForbiddenPathPart(path: string): boolean {
 
 function validVariablePath(path: string): boolean {
   return TEMPLATE_PATH_PATTERN.test(path) && !hasForbiddenPathPart(path);
+}
+
+/**
+ * HTML without the braces of its style sheets, but with their variables. Minified
+ * CSS ends in "}}", or "}}}", which has nothing to do with templates.
+ */
+function withoutStyleBraces(html: string): string {
+  const lower = asciiLower(html);
+  let checked = "";
+  let cursor = 0;
+  for (;;) {
+    const open = lower.indexOf("<style", cursor);
+    if (open === -1) return checked + html.slice(cursor);
+    const close = lower.indexOf("</style", open);
+    const end = close === -1 ? html.length : close;
+    const variables = html.slice(open, end).match(TEMPLATE_TOKEN_PATTERN) ?? [];
+    checked += `${html.slice(cursor, open)} ${variables.join(" ")} `;
+    if (close === -1) return checked;
+    cursor = close;
+  }
 }
 
 function validTemplateSyntax(source: string): boolean {
@@ -247,7 +269,7 @@ function validateSyntax(
   field: "html" | "subject" | "text",
   issues: TemplateValidationIssue[],
 ): void {
-  if (!validTemplateSyntax(source)) {
+  if (!validTemplateSyntax(field === "html" ? withoutStyleBraces(source) : source)) {
     issues.push({
       field,
       message:

@@ -78,6 +78,10 @@ function errorCode(error: unknown): string {
       return "invalid-transition";
     }
 
+    if (error.issues.some(({ field }) => field === "version")) {
+      return "changed-elsewhere";
+    }
+
     if (error.issues.some(({ field }) => field === "variables")) {
       return "template-variables";
     }
@@ -113,6 +117,9 @@ export async function createBroadcastAction(formData: FormData) {
     if (!scheduledFor) redirect("/app/broadcasts?error=invalid-schedule");
   } else if (delivery !== "now") {
     redirect("/app/broadcasts?error=invalid-schedule");
+  } else if (formString(formData, "scheduledLocal")) {
+    // It cannot be taken back once it goes out, so ask.
+    redirect("/app/broadcasts?error=now-or-later");
   }
 
   try {
@@ -234,10 +241,12 @@ export async function updateBroadcastAction(formData: FormData) {
     );
   }
 
+  const version = Number(formData.get("version"));
   try {
     await updateScheduledBroadcast({
       actorUserId: session.user.id,
       broadcastId,
+      ...(version > 0 ? { expectedUpdatedAt: version } : {}),
       orgId: organization.id,
       payload: {
         ...(typeof audienceId === "string" && audienceId ? { audience_id: audienceId } : {}),
@@ -248,6 +257,7 @@ export async function updateBroadcastAction(formData: FormData) {
         scheduled_for: schedule.date.toISOString(),
         subject: formData.get("subject"),
       },
+      refuseBlankVariables: true,
     });
   } catch (error) {
     redirect(
@@ -342,7 +352,6 @@ export async function sendBroadcastTestEmailAction(
         html: formData.get("html"),
         orgId: organization.id,
         subject: formData.get("subject"),
-        text: formData.get("text"),
         to: formData.get("to"),
       },
       {

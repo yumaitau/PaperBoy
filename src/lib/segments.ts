@@ -2126,10 +2126,11 @@ export async function removeContactTopic(input: {
   };
 }
 
+/** A name is null if its cell is blank, and undefined if there is no such cell. */
 type ImportRow = {
   email: string;
-  firstName: string | null;
-  lastName: string | null;
+  firstName: string | null | undefined;
+  lastName: string | null | undefined;
   unsubscribed: boolean;
 };
 
@@ -2142,7 +2143,7 @@ const IMPORT_FLAGS = new Map([
 function parseImportRows(
   csv: string,
   columnMap: Record<string, string>,
-): { columnMap: Record<string, string>; rows: ImportRow[] } {
+): ImportRow[] {
   let table: string[][];
   try {
     table = parseCsvTable(csv);
@@ -2180,6 +2181,11 @@ function parseImportRows(
     columns.set(field, index);
   }
 
+  // A map can leave it out by mistake, and an opt-out in the file always counts.
+  if (!columns.has("unsubscribed") && header.includes("unsubscribed")) {
+    columns.set("unsubscribed", header.indexOf("unsubscribed"));
+  }
+
   if (!columns.has("email")) {
     throw new SegmentError("VALIDATION_ERROR", [
       { field: "column_map", message: "Include an email column or map one explicitly." },
@@ -2199,7 +2205,20 @@ function parseImportRows(
 
   rows.forEach(({ cells, row }) => {
     const field = `csv.rows.${row}`;
-    const cell = (column: string) => cells[columns.get(column) ?? -1]?.trim() ?? "";
+    // A comma without quotes moves every cell after it, an opt-out among them.
+    if (cells.slice(header.length).some((value) => value.trim())) {
+      issues.push({
+        field,
+        message: `Has more columns than the first row (${header.length}). Put a value that contains a comma in quotes.`,
+      });
+      return;
+    }
+    const value = (column: string) => cells[columns.get(column) ?? -1]?.trim();
+    const cell = (column: string) => value(column) ?? "";
+    const name = (column: string) => {
+      const given = value(column);
+      return given === undefined ? undefined : truncateName(given);
+    };
     const email = contactEmail(cell("email"));
 
     if (!email) {
@@ -2215,8 +2234,8 @@ function parseImportRows(
 
     parsed.push({
       email,
-      firstName: truncateName(cell("first_name")),
-      lastName: truncateName(cell("last_name")),
+      firstName: name("first_name"),
+      lastName: name("last_name"),
       unsubscribed,
     });
   });
@@ -2235,7 +2254,7 @@ function parseImportRows(
     });
   }
 
-  return { columnMap: mappedColumns, rows: [...deduplicated.values()] };
+  return [...deduplicated.values()];
 }
 
 export async function createContactImport(input: {
@@ -2283,7 +2302,7 @@ export async function createContactImport(input: {
   }
 
   try {
-    const { rows, columnMap } = parseImportRows(definition.csv, definition.columnMap);
+    const rows = parseImportRows(definition.csv, definition.columnMap);
     let created = 0;
     let updated = 0;
     let skipped = 0;
@@ -2377,14 +2396,13 @@ export async function createContactImport(input: {
       l: string | null;
       u: number | null;
     }> = [];
+    // JSON leaves out what is undefined, and the update then keeps what is stored.
     const updates: Array<{
-      f: string | null;
+      f: string | null | undefined;
       i: string;
-      l: string | null;
+      l: string | null | undefined;
       u: number | null;
     }> = [];
-    const hasFirstName = Object.hasOwn(columnMap, "first_name");
-    const hasLastName = Object.hasOwn(columnMap, "last_name");
     const touched: string[] = [];
     const optOuts: string[] = [];
     for (const row of rows) {
@@ -2397,9 +2415,9 @@ export async function createContactImport(input: {
         const id = crypto.randomUUID();
         inserts.push({
           e: row.email,
-          f: row.firstName,
+          f: row.firstName ?? null,
           i: id,
-          l: row.lastName,
+          l: row.lastName ?? null,
           u: isUnsubscribed ? now.getTime() : null,
         });
         touched.push(id);
@@ -2415,9 +2433,9 @@ export async function createContactImport(input: {
         }
       } else {
         updates.push({
-          f: hasFirstName ? row.firstName : null,
+          f: row.firstName,
           i: existing.id,
-          l: hasLastName ? row.lastName : null,
+          l: row.lastName,
           u: isUnsubscribed && !existing.unsubscribedAt ? now.getTime() : null,
         });
         touched.push(existing.id);
@@ -2428,8 +2446,8 @@ export async function createContactImport(input: {
     const updateStatements: BatchStatement[] = jsonChunks(updates).map((chunk) =>
       db.run(sql`
         update ${contacts}
-        set first_name = case when ${hasFirstName ? 1 : 0} = 1 then json_extract(src.value, '$.f') else ${contacts.firstName} end,
-            last_name = case when ${hasLastName ? 1 : 0} = 1 then json_extract(src.value, '$.l') else ${contacts.lastName} end,
+        set first_name = case when json_type(src.value, '$.f') is null then ${contacts.firstName} else json_extract(src.value, '$.f') end,
+            last_name = case when json_type(src.value, '$.l') is null then ${contacts.lastName} else json_extract(src.value, '$.l') end,
             unsubscribed_at = coalesce(${contacts.unsubscribedAt}, json_extract(src.value, '$.u')),
             updated_at = ${now.getTime()}
         from json_each(${chunk}) as src

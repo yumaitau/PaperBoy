@@ -18,6 +18,7 @@ import {
   updateContact,
 } from "@/lib/audiences";
 import { AuthorizationError, can } from "@/lib/authorization";
+import { firstIssue } from "@/lib/console-flash";
 import { SegmentError } from "@/lib/segment-core";
 import { createSegment, deleteSegment } from "@/lib/segments";
 import { requireOrganization } from "@/lib/session";
@@ -34,7 +35,7 @@ function message(error: unknown): string {
       case "CONTACT_NOT_FOUND": return "That contact is no longer available.";
       case "CSV_TOO_LARGE": return "CSV files must not exceed 1 MiB.";
       case "MEMBERSHIP_REQUIRED": return "Your organisation membership is no longer available.";
-      case "VALIDATION_ERROR": return error.issues[0]?.message ?? "Check the audience input.";
+      case "VALIDATION_ERROR": return firstIssue(error.issues, "Check the audience input.");
       default: return "That audience action is no longer available.";
     }
   }
@@ -44,7 +45,7 @@ function message(error: unknown): string {
       case "MEMBERSHIP_REQUIRED": return "Your organisation membership is no longer available.";
       case "SEGMENT_EXISTS": return "A segment with that name already exists.";
       case "SEGMENT_NOT_FOUND": return "That segment is no longer available.";
-      case "VALIDATION_ERROR": return error.issues[0]?.message ?? "Check the segment name.";
+      case "VALIDATION_ERROR": return firstIssue(error.issues, "Check the segment name.");
       default: return "That segment action is no longer available.";
     }
   }

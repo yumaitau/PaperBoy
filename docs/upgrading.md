@@ -64,12 +64,20 @@ Beyond that:
 - **Waiting mail.** An email that waits for its schedule or a provider limit is
   checked against the suppression list again when it is due. If a recipient has
   been added since, it ends as `failed` with the code `recipient_suppressed`.
-  Emails of a broadcast that is cancelled while they wait are cancelled too.
+  Emails of a broadcast that is cancelled or deleted while they wait are cancelled
+  too. A `completed` broadcast can be cancelled for as long as some of them wait.
+- **Changing a planned broadcast's HTML** drops the text part written with it, and
+  PaperBoy makes one from the new HTML. It used to keep saying the old thing.
+- **Test keys** can no longer change live broadcasts (`404`) or report bounces of
+  live mail.
+- **Received mail** that repeats a `Message-ID` with different content is stored,
+  with `message_id` null. It used to be dropped.
 - **Paging.** Contact and suppression lists refuse an `after` that is not the ID
   of an item (`422`). It used to be ignored.
 - **Metrics.** An `end_date` includes that whole day, dates follow `timezone`,
-  and `sent` leaves out mail that was cancelled or is still waiting. Expect the
-  figures to move.
+  and `sent` leaves out mail that was cancelled or is still waiting. Figures for a
+  broadcast leave out its test emails, and following an unsubscribe link is no
+  longer a click. Expect the figures to move.
 - **Contact imports.** A file without a name column keeps the names you have. An
   `unsubscribed` value that is not clearly yes or no refuses the file; it used to
   mean subscribed. An opt-out also counts for a contact you already have, which

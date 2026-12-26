@@ -6,13 +6,14 @@ import {
   resumeBroadcastAction,
 } from "./actions";
 import Link from "next/link";
+import { DeliveryChoice } from "@/components/broadcasts/delivery-choice";
 import { ConfirmForm } from "@/components/ui/confirm-form";
 import { KeepFormInput } from "@/components/ui/keep-form-input";
 import { ActionButton } from "@/components/ui/submit-button";
 import { can } from "@/lib/authorization";
 import { firstSearchParam, lookupFlashMessage } from "@/lib/console-flash";
-import { listAudiences } from "@/lib/audiences";
-import { listBroadcasts } from "@/lib/broadcasts";
+import { listSendableAudiences } from "@/lib/audiences";
+import { countWaitingBroadcastEmails, listBroadcasts } from "@/lib/broadcasts";
 import { listDomains } from "@/lib/domains";
 import { getOutboundProviderSettings } from "@/lib/outbound-providers";
 import { readySenderDomains } from "@/lib/provider-sender-identities";
@@ -42,6 +43,7 @@ const errorMessages: Record<string, string> = {
   forbidden: "Your role does not allow that broadcast operation.",
   "invalid-schedule": "Choose one unambiguous future date and time.",
   "invalid-transition": "That broadcast can no longer make this state change.",
+  "now-or-later": "You gave a time but chose Send now. Choose Schedule, or clear the time.",
   "not-found": "That broadcast is no longer available.",
   "template-not-found": "That template is no longer available.",
   "template-variables":
@@ -62,6 +64,8 @@ const successMessages: Record<string, string> = {
   updated: "Scheduled broadcast updated.",
 };
 
+const emails = (count: number) => `${count} ${count === 1 ? "email" : "emails"}`;
+
 export default async function BroadcastsPage({
   searchParams,
 }: BroadcastsPageProps) {
@@ -73,15 +77,16 @@ export default async function BroadcastsPage({
   const canCreate = can(organization.role, "broadcasts.create");
   const canControl = can(organization.role, "broadcasts.control");
   const canDelete = can(organization.role, "broadcasts.delete");
-  const [records, audiences, templates, domains, outboundProviders] = await Promise.all([
+  const [records, unsentEmails, audiences, templates, domains, outboundProviders] = await Promise.all([
     canRead
       ? listBroadcasts({
           actorUserId: session.user.id,
           orgId: organization.id,
         })
       : [],
+    canRead ? countWaitingBroadcastEmails({ orgId: organization.id }) : new Map<string, number>(),
     canCreate
-      ? listAudiences({
+      ? listSendableAudiences({
           actorUserId: session.user.id,
           orgId: organization.id,
         })
@@ -180,7 +185,7 @@ export default async function BroadcastsPage({
                   </option>
                   {audiences.map((audience) => (
                     <option key={audience.id} value={audience.id}>
-                      {audience.name} · {audience.activeContactCount} active
+                      {audience.name} · {audience.recipientCount} {audience.recipientCount === 1 ? "recipient" : "recipients"}
                     </option>
                   ))}
                 </select>
@@ -223,23 +228,7 @@ export default async function BroadcastsPage({
                 be a verified sender identity in the active provider.
               </p>
             </div>
-            <fieldset className="field">
-              <legend>Delivery</legend>
-              <label>
-                <input defaultChecked name="delivery" type="radio" value="now" /> Send now
-              </label>
-              <label>
-                <input name="delivery" type="radio" value="scheduled" /> Schedule
-              </label>
-              <input
-                aria-label={`Scheduled time in ${session.user.timezone}`}
-                name="scheduledLocal"
-                type="datetime-local"
-              />
-              <p className="field-help">
-                Schedule interpreted as <code>{session.user.timezone}</code>.
-              </p>
-            </fieldset>
+            <DeliveryChoice timezone={session.user.timezone} />
             <label className="confirmation-control">
               <input name="consentConfirmed" required type="checkbox" value="yes" />{" "}
               Recipients consented, and template identifies sender with current contact details.
@@ -300,6 +289,7 @@ export default async function BroadcastsPage({
 
             const shown = shownBroadcastStatus(record);
             const waiting = shown !== record.status;
+            const unsent = unsentEmails.get(record.id) ?? 0;
 
             return (
               <article className="card broadcast-card" key={record.id}>
@@ -358,6 +348,13 @@ export default async function BroadcastsPage({
                   {formatDateTime(record.updatedAt, session.user.timezone)}
                 </p>
 
+                {record.status === "completed" && unsent > 0 ? (
+                  <p className="template-meta">
+                    Everything is queued, and {emails(unsent)} still {unsent === 1 ? "waits" : "wait"} for
+                    the provider, for example because of its daily limit.
+                  </p>
+                ) : null}
+
                 <div className="broadcast-actions">
                   <Link
                     className="btn btn-compact"
@@ -365,6 +362,17 @@ export default async function BroadcastsPage({
                   >
                     Open broadcast
                   </Link>
+                  {canControl && record.status === "completed" && unsent > 0 ? (
+                    <ConfirmForm
+                      action={cancelBroadcastAction}
+                      message={`Stop "${record.name}"? ${emails(unsent)} still waiting will not be sent.`}
+                    >
+                      <input name="broadcastId" type="hidden" value={record.id} />
+                      <ActionButton className="btn btn-danger btn-compact">
+                        Stop {emails(unsent)}
+                      </ActionButton>
+                    </ConfirmForm>
+                  ) : null}
                   {canControl &&
                   (record.status === "scheduled" ||
                     record.status === "running" ||
@@ -402,6 +410,7 @@ export default async function BroadcastsPage({
                       <label className="confirmation-control">
                         <input name="confirm" required type="checkbox" value="yes" />{" "}
                         Permanently delete {record.name} and its recipient list
+                        {unsent > 0 ? `, and stop the ${emails(unsent)} still waiting` : ""}
                       </label>
                       <ActionButton className="btn btn-danger btn-compact">
                         Delete permanently

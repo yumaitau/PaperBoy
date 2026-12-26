@@ -181,6 +181,13 @@ export function createClickTrackingUrl(input: {
   return url.toString();
 }
 
+/**
+ * A link that is tracked already, or one to unsubscribe. Leaving is not interest in
+ * what was sent, and the link itself would be stored with the click, where whoever
+ * may read that could use it.
+ */
+const OWN_LINK = /\/c\/[0-9a-f-]{36}\/|\/unsubscribe\?token=pbunsub_/i;
+
 export function isTrackableUrl(value: string): boolean {
   if (
     value.length === 0 ||
@@ -342,7 +349,7 @@ function rewriteAnchorTagAttributes(
         const target = decodeHTMLAttribute(rawValue).trim();
         if (
           isTrackableUrl(target) &&
-          !/\/c\/[0-9a-f-]{36}\//i.test(target)
+          !OWN_LINK.test(target)
         ) {
           out += tagSlice.slice(copied, valStart);
           out += escapeHtmlAttribute(rewrite(target));
@@ -511,7 +518,7 @@ function collectAnchorTagLinks(tagSlice: string, out: Set<string>): void {
         const target = decodeHTMLAttribute(tagSlice.slice(valStart, closeQuote)).trim();
         if (
           isTrackableUrl(target) &&
-          !/\/c\/[0-9a-f-]{36}\//i.test(target)
+          !OWN_LINK.test(target)
         ) {
           out.add(target);
         }

@@ -46,6 +46,7 @@ import {
   parseStrictRfc3339,
   parseUpdateBroadcastInput,
   requireBroadcastVariables,
+  sameLines,
   type BroadcastHoldReason,
   type BroadcastRecipientStatus,
   type BroadcastStatus,
@@ -1214,8 +1215,12 @@ const nobodyReached = (broadcastId: string) =>
 type UpdateBroadcastRequest = {
   actorUserId: string | null;
   broadcastId: string;
+  /** When what is being changed was last changed; refuse if it has been since. */
+  expectedUpdatedAt?: number;
   orgId: string;
   payload: unknown;
+  /** As when creating one. */
+  refuseBlankVariables?: boolean;
 };
 
 export async function updateScheduledBroadcast(
@@ -1302,17 +1307,30 @@ async function updateScheduledBroadcastOnce(
     row: typeof broadcasts.$inferSelect;
     runAt: Date;
   } | null> => {
-    const nextTemplateText =
-      template && templateBodies ? templateBodies.text : current.templateText;
+    if (input.expectedUpdatedAt && current.updatedAt.getTime() !== input.expectedUpdatedAt) {
+      throw new BroadcastError("VALIDATION_ERROR", [
+        { field: "version", message: "Somebody else has changed this broadcast." },
+      ]);
+    }
+    const before = templateBodies ?? { html: current.templateHtml, text: current.templateText };
     const nextTemplateHtml =
       definition.html !== undefined
-        ? withUnsubscribeFooter({
-            html: definition.html,
-            text: nextTemplateText,
-          }).html
-        : template && templateBodies
-          ? templateBodies.html
-          : current.templateHtml;
+        ? withUnsubscribeFooter({ html: definition.html, text: before.text }).html
+        : before.html;
+    // The text goes with the HTML it was written for. If that has changed, it would
+    // tell some readers what was just corrected, so delivery makes one from the HTML.
+    const nextTemplateText =
+      nextTemplateHtml !== null && !sameLines(nextTemplateHtml, before.html) ? null : before.text;
+
+    requireBroadcastVariables(
+      {
+        html: nextTemplateHtml,
+        requiredVariables: template?.requiredVariables ?? current.templateRequiredVariables,
+        subject: definition.subject ?? template?.subject ?? current.templateSubject,
+        text: nextTemplateText,
+      },
+      { refuseBlank: input.refuseBlankVariables },
+    );
 
     if (nextTemplateHtml === null && nextTemplateText === null) {
       throw new BroadcastError("VALIDATION_ERROR", [
@@ -1360,7 +1378,7 @@ async function updateScheduledBroadcastOnce(
             : {}),
           ...(definition.subject ? { templateSubject: definition.subject } : {}),
           ...(definition.html !== undefined
-            ? { templateHtml: nextTemplateHtml }
+            ? { templateHtml: nextTemplateHtml, templateText: nextTemplateText }
             : {}),
           updatedAt: editTime,
         })
@@ -1616,6 +1634,27 @@ export async function getBroadcast(input: {
   return recordFromRow(row, progress);
 }
 
+/**
+ * How many emails of each broadcast are queued but not sent yet. That is usually
+ * none, but a provider's daily limit can hold thousands back until the next day,
+ * when the broadcast itself has long been completed. Starts from what is queued,
+ * which is a short list, and not from the recipients, which can be a long one.
+ */
+export async function countWaitingBroadcastEmails(input: {
+  broadcastId?: string;
+  orgId: string;
+}): Promise<Map<string, number>> {
+  const rows = await db.all<{ broadcastId: string; waiting: number }>(sql`
+    select recipient.broadcast_id as "broadcastId", count(*) as waiting
+    from ${messages} as message
+    cross join ${broadcastRecipients} as recipient on recipient.message_id = message.id
+    where message.org_id = ${input.orgId} and message.status = 'queued'
+      ${input.broadcastId ? sql`and recipient.broadcast_id = ${input.broadcastId}` : sql``}
+    group by recipient.broadcast_id
+  `);
+  return new Map(rows.map(({ broadcastId, waiting }) => [broadcastId, waiting]));
+}
+
 async function setBroadcastStatus(input: {
   actorUserId: string | null;
   broadcastId: string;
@@ -1682,7 +1721,10 @@ async function setBroadcastStatus(input: {
       (input.target === "cancelled" &&
         (current.status === "scheduled" ||
           current.status === "running" ||
-          current.status === "paused"));
+          current.status === "paused" ||
+          // Everything is queued, but not everything has gone.
+          (current.status === "completed" &&
+            (await countWaitingBroadcastEmails(input)).size > 0)));
 
     if (!allowed) {
       throw new BroadcastError("INVALID_TRANSITION");
@@ -1816,25 +1858,41 @@ export async function deleteBroadcast(input: {
     throw new BroadcastError("BROADCAST_NOT_FOUND");
   }
 
-  const [[membership], deleted, [remaining]] = await db.batch([
+  const deletable = and(
+    eq(broadcasts.id, input.broadcastId),
+    eq(broadcasts.orgId, input.orgId),
+    inArray(broadcasts.status, [...DELETABLE_BROADCAST_STATUSES]),
+    hasBroadcastPermissionSql(
+      { actorUserId: input.actorUserId, orgId: input.orgId },
+      BROADCAST_DELETE_ROLES,
+    ),
+  );
+  const now = new Date();
+  const [[membership], , deleted, [remaining]] = await db.batch([
     broadcastMembershipQuery({
       actorUserId: input.actorUserId,
       orgId: input.orgId,
     }),
+    // Stop what has not gone yet. Once the broadcast is gone, nothing says any more
+    // that these emails belong to it.
     db
-      .delete(broadcasts)
+      .update(messages)
+      .set({ cancelledAt: now, status: "cancelled", updatedAt: now })
       .where(
         and(
-          eq(broadcasts.id, input.broadcastId),
-          eq(broadcasts.orgId, input.orgId),
-          inArray(broadcasts.status, [...DELETABLE_BROADCAST_STATUSES]),
-          hasBroadcastPermissionSql(
-            { actorUserId: input.actorUserId, orgId: input.orgId },
-            BROADCAST_DELETE_ROLES,
+          eq(messages.orgId, input.orgId),
+          eq(messages.status, "queued"),
+          inArray(
+            messages.id,
+            db
+              .select({ id: broadcastRecipients.messageId })
+              .from(broadcastRecipients)
+              .innerJoin(broadcasts, eq(broadcasts.id, broadcastRecipients.broadcastId))
+              .where(deletable),
           ),
         ),
-      )
-      .returning({ id: broadcasts.id }),
+      ),
+    db.delete(broadcasts).where(deletable).returning({ id: broadcasts.id }),
     db
       .select({ id: broadcasts.id })
       .from(broadcasts)

@@ -1,3 +1,4 @@
+import { sameLines } from "@/lib/broadcast-core";
 import { renderTemplate } from "@/lib/template-core";
 
 export type BroadcastTestSendState = {
@@ -81,12 +82,16 @@ export async function queueBroadcastTestEmail(
         ? input.html
         : null
       : broadcast.templateHtml;
+  // As when the edit is saved: the text is for the HTML it was written with.
+  const textStillFits = html === null || sameLines(html, broadcast.templateHtml);
   const text =
     typeof input.text === "string"
       ? input.text.trim().length > 0
         ? input.text
         : null
-      : broadcast.templateText;
+      : textStillFits
+        ? broadcast.templateText
+        : null;
   const to = typeof input.to === "string" ? input.to.trim() : "";
   const rendered = renderTemplate(
     {

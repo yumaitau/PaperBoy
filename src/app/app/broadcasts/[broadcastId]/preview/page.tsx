@@ -2,7 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import { BroadcastPreviewWorkspace } from "@/components/broadcasts/broadcast-preview-workspace";
 import { AuthorizationError, can } from "@/lib/authorization";
 import { firstSearchParam } from "@/lib/console-flash";
-import { getAudience, listAudiences } from "@/lib/audiences";
+import { getAudience, listSendableAudiences } from "@/lib/audiences";
 import {
   BROADCAST_HOLD_MESSAGES,
   BroadcastError,
@@ -54,7 +54,7 @@ export default async function BroadcastPreviewPage({
   const canEdit = canControl && broadcast.status === "scheduled" && pending === total;
   const canSend = can(organization.role, "messages.send");
   const audiences = canEdit
-    ? await listAudiences({
+    ? await listSendableAudiences({
         actorUserId: session.user.id,
         orgId: organization.id,
       })
@@ -78,11 +78,7 @@ export default async function BroadcastPreviewPage({
     <BroadcastPreviewWorkspace
       key={broadcast.id}
       audienceName={audience?.name ?? `${broadcast.progress.total} recipients`}
-      audiences={audiences.map((item) => ({
-        activeContactCount: item.activeContactCount,
-        id: item.id,
-        name: item.name,
-      }))}
+      audiences={audiences}
       broadcastId={broadcast.id}
       canCancel={canControl && ["scheduled", "running", "paused"].includes(broadcast.status)}
       canEdit={canEdit}
@@ -108,7 +104,7 @@ export default async function BroadcastPreviewPage({
         : ""}
       referenceTime={new Date().toISOString()}
       sourceAudienceId={broadcast.sourceAudienceId}
-      text={broadcast.templateText ?? ""}
+      version={broadcast.updatedAt.getTime()}
       timeZone={session.user.timezone}
       userEmail={session.user.email}
       userInitial={

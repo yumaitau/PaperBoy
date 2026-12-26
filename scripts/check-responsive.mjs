@@ -322,6 +322,12 @@ try {
       .bind(templateId, orgId, Date.now()),
   ]);
   await page.goto(`${baseURL}/app/broadcasts`, { waitUntil: "networkidle" });
+  // A time on the screen and "Send now" must never go together.
+  const time = page.locator("input[name=scheduledLocal]");
+  await time.fill("2090-03-01T09:00");
+  assert.ok(await page.getByLabel("Schedule", { exact: true }).isChecked(), "A time does not schedule");
+  await page.getByLabel("Send now").check();
+  assert.equal(await time.inputValue(), "", "Send now left the time standing");
   await page.locator("#broadcast-name").fill("Once only");
   await page.locator("#broadcast-audience").selectOption(audienceId);
   await page.locator("#broadcast-template").selectOption(templateId);

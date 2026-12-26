@@ -34,7 +34,7 @@ import { templateBrowserPreviewDocument } from "@/lib/template-browser-preview";
 
 type BroadcastPreviewWorkspaceProps = {
   audienceName: string;
-  audiences: Array<{ activeContactCount: number; id: string; name: string }>;
+  audiences: Array<{ id: string; name: string; recipientCount: number }>;
   broadcastId: string;
   canCancel: boolean;
   canEdit: boolean;
@@ -51,7 +51,8 @@ type BroadcastPreviewWorkspaceProps = {
   subject: string;
   success?: string;
   referenceTime: string;
-  text: string;
+  /** What the edit is made to, so that somebody else's is not undone. */
+  version: number;
   timeZone: string;
   userEmail: string;
   userInitial: string;
@@ -65,12 +66,16 @@ const INITIAL_TEST_STATE: BroadcastTestSendState = {
 const EDIT_ERROR_MESSAGES: Record<string, string> = {
   "audience-empty": "Choose an audience with at least one active subscribed contact.",
   "audience-not-found": "That audience is no longer available.",
+  "changed-elsewhere":
+    "Somebody has changed this broadcast since you opened it. What you typed is still here, but saving it again replaces their version. To see theirs, open the broadcast in another tab.",
   forbidden: "Your role does not allow editing this broadcast.",
   "invalid-schedule": "Type one unambiguous future date and time.",
   "invalid-transition": "This broadcast can no longer be edited.",
   "not-found": "That broadcast is no longer available.",
   "template-not-found": "That template is no longer available.",
   "template-not-published": "Publish the template before using it in a broadcast.",
+  "template-variables":
+    "The subject or HTML has a variable that broadcasts cannot fill in, so it would be blank for everybody. They have name, email, contact.name, contact.email, and unsubscribe_url.",
   "unsubscribe-unavailable": "Public unsubscribe signing is not configured.",
   unexpected: "That broadcast update could not be completed. Try again.",
   validation: "Check the sender address, subject, HTML body, and schedule.",
@@ -95,7 +100,7 @@ export function BroadcastPreviewWorkspace({
   status,
   subject,
   success,
-  text,
+  version,
   timeZone,
   userEmail,
   userInitial,
@@ -192,7 +197,6 @@ export function BroadcastPreviewWorkspace({
       <input name="from" type="hidden" value={fromValue} />
       <input name="html" type="hidden" value={htmlValue} />
       <input name="subject" type="hidden" value={subjectValue} />
-      <input name="text" type="hidden" value={text} />
     </>
   );
 
@@ -336,6 +340,7 @@ export function BroadcastPreviewWorkspace({
                   <form action={updateBroadcastAction} className="broadcast-edit-form">
                     <KeepFormInput id="broadcast-edit" />
                     <input name="broadcastId" type="hidden" value={broadcastId} />
+                    <input name="version" type="hidden" value={version} />
                     <input
                       data-keep-input
                       name="html"
@@ -368,7 +373,7 @@ export function BroadcastPreviewWorkspace({
                         <option value="">Keep current recipients</option>
                         {audiences.map((audience) => (
                           <option key={audience.id} value={audience.id}>
-                            {audience.name} · {audience.activeContactCount} active
+                            {audience.name} · {audience.recipientCount} {audience.recipientCount === 1 ? "recipient" : "recipients"}
                           </option>
                         ))}
                       </select>

@@ -219,19 +219,21 @@ async function loadPaperBoyDashboard(input: {
       ),
     )
     .groupBy(sql`slot`, events.type);
+  // What happened to an email says more than its status: a bounced one was sent.
+  const emailSelection = {
+    createdAt: messages.createdAt,
+    eventTypes: sql<string | null>`(
+      select group_concat(distinct "events"."type")
+      from "events"
+      where "events"."message_id" = "messages"."id"
+    )`,
+    id: messages.id,
+    recipient: messages.to,
+    status: messages.status,
+    subject: messages.subject,
+  };
   const recentQuery = db
-    .select({
-      createdAt: messages.createdAt,
-      eventTypes: sql<string | null>`(
-        select group_concat(distinct "events"."type")
-        from "events"
-        where "events"."message_id" = "messages"."id"
-      )`,
-      id: messages.id,
-      recipient: messages.to,
-      status: messages.status,
-      subject: messages.subject,
-    })
+    .select(emailSelection)
     .from(messages)
     .where(eq(messages.orgId, input.orgId))
     .orderBy(desc(messages.createdAt), desc(messages.id))
@@ -248,7 +250,7 @@ async function loadPaperBoyDashboard(input: {
   let membership: { role: string } | undefined;
   let slotRows: { count: number; slot: number; type: string }[];
   let recentRows: RecentMessageRow[];
-  let exportMessageRows: MessageRow[] = [];
+  let exportMessageRows: RecentMessageRow[] = [];
 
   if (input.includeExportMessages) {
     const [[foundMembership], foundSlots, foundRecent, foundExport] =
@@ -257,13 +259,7 @@ async function loadPaperBoyDashboard(input: {
         slotQuery,
         recentQuery,
         db
-          .select({
-            createdAt: messages.createdAt,
-            id: messages.id,
-            recipient: messages.to,
-            status: messages.status,
-            subject: messages.subject,
-          })
+          .select(emailSelection)
           .from(messages)
           .where(
             and(
@@ -424,7 +420,7 @@ async function loadPaperBoyDashboard(input: {
       createdAt: message.createdAt.toISOString(),
       id: message.id,
       recipient: message.recipient[0] ?? "No recipient",
-      status: message.status,
+      status: resolveDashboardEmailStatus(message.status, message.eventTypes?.split(",") ?? []),
       subject: message.subject,
     }));
 

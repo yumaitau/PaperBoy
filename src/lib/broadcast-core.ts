@@ -408,6 +408,12 @@ export function parseUpdateBroadcastInput(value: unknown): UpdateBroadcastInput 
 /** All that a broadcast has to fill in for each recipient. */
 const BROADCAST_VARIABLES = ["name", "email", "contact.name", "contact.email", "unsubscribe_url"];
 
+/** Whether two texts are the same, however a form wrote the ends of their lines. */
+export function sameLines(one: string | null, other: string | null): boolean {
+  const lines = (text: string | null) => text?.replace(/\r\n?/g, "\n");
+  return lines(one) === lines(other);
+}
+
 /**
  * Refuse a template that wants something no broadcast has. What it requires would
  * fail for every recipient, and what it does not would be blank for everybody,

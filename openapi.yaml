@@ -3955,6 +3955,8 @@ paths:
         HTML, sender, or schedule, and only until it reaches its first
         recipient; after that it answers 409, even while it waits for a rate
         limit. Changing audience or template replaces the frozen snapshot.
+        Changing the HTML drops the text part that was written with it, and
+        PaperBoy makes one from the HTML when it sends.
       requestBody:
         required: true
         content:
@@ -4001,8 +4003,8 @@ paths:
       description: >-
         Deletes a scheduled, completed, or cancelled broadcast and its
         recipient rows. Cancel a running or paused broadcast first. Delivered
-        messages stay in delivery logs. Requires the broadcasts.delete
-        permission.
+        messages stay in delivery logs, and emails that still wait to be sent are
+        cancelled. Requires the broadcasts.delete permission.
       responses:
         '200':
           description: Broadcast deleted.
@@ -4108,7 +4110,8 @@ paths:
       description: >-
         Pending recipients are marked cancelled and cannot be claimed. Emails of
         this broadcast that are queued but not sent yet, for example because of
-        the provider's daily limit, are cancelled when they are due.
+        the provider's daily limit, are cancelled when they are due. That is also
+        why a completed broadcast can be cancelled while some of its emails wait.
       responses:
         '200':
           description: Broadcast cancelled.

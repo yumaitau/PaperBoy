@@ -88,7 +88,7 @@ export const PAPERBOY_BROADCAST_MCP_TOOL_DEFINITIONS = [
   },
   {
     description:
-      "Delete a scheduled, completed, or cancelled broadcast and its recipient rows. Cancel a running or paused broadcast first; delivered messages stay in delivery logs.",
+      "Delete a scheduled, completed, or cancelled broadcast and its recipient rows. Cancel a running or paused broadcast first; delivered messages stay in delivery logs, and emails that still wait to be sent are cancelled.",
     mutating: true,
     name: PAPERBOY_BROADCAST_MCP_TOOL_NAMES[7],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,

@@ -71,3 +71,14 @@ export function safeConsoleSearchQuery(
   }
   return bounded.trimEnd();
 }
+
+/** The first thing wrong with some input, and in which row if it was a CSV file. */
+export function firstIssue(
+  issues: readonly { field: string; message: string }[],
+  otherwise: string,
+): string {
+  const [issue] = issues;
+  if (!issue) return otherwise;
+  const row = /^csv\.(?:rows\.)?(\d+)/.exec(issue.field)?.[1];
+  return row ? `Row ${row}: ${issue.message}` : issue.message;
+}

@@ -365,7 +365,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
 
                   {canDelete && unsubscribedCount > 0 ? (
                     <p className="audience-bulk-delete-note" id="audience-bulk-delete-note">
-                      Removes every unsubscribed contact row in this audience, never only the rows shown. Organisation suppression records remain, so those addresses stay opted out.
+                      Removes every unsubscribed contact row in this audience, never only the rows shown. People who used an unsubscribe link stay on the suppression list, so they stay opted out. Anybody whom an app or a member marked as unsubscribed is only remembered here, and gets mail again if you import them again.
                       {contactQuery
                         ? " Unavailable while a contact search is active; clear the search to delete."
                         : null}

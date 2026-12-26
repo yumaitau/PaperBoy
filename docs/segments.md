@@ -56,8 +56,11 @@ contacts, and contact imports.
   `true`, `false`, or blank (also `t`, `yes`, `y`, `1` and their opposites). Any
   other value refuses the file, so an opt-out is never read as a subscription.
   Contacts you already have are left as they are unless `on_conflict` is
-  `upsert`, except that an opt-out in the file always counts. No import can
-  subscribe somebody again.
+  `upsert`, except that an opt-out in the file always counts, also if
+  `column_map` leaves out a column called `unsubscribed`. No import can
+  subscribe somebody again. A row with more values than the header is refused,
+  as a comma without quotes would move them all. A row with fewer keeps the names
+  you have; a blank cell clears one.
 
 ## MCP
 

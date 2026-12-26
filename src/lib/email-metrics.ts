@@ -425,6 +425,12 @@ export async function getEmailMetrics(
     sql`"messages"."created_at" <= ${query.endDate.getTime()}`,
   ];
 
+  // A test of a broadcast has its tag as well, but went to none of its recipients.
+  const isTest = sql`EXISTS (
+    SELECT 1 FROM json_each("messages"."tags") AS tag
+    WHERE json_extract(tag.value, '$.name') = 'broadcast_test'
+  )`;
+
   if (query.emailIds) {
     conditions.push(inArray(messages.id, jsonValues(query.emailIds)));
   }
@@ -438,13 +444,13 @@ export async function getEmailMetrics(
       SELECT 1 FROM json_each("messages"."tags") AS tag
       WHERE json_extract(tag.value, '$.name') = 'broadcast_id'
         AND ${inArray(sql`json_extract(tag.value, '$.value')`, jsonValues(query.broadcastIds))}
-    )`);
+    ) AND NOT ${isTest}`);
   }
 
   const where = sql.join(conditions, sql` AND `);
   const broadcastExpr = sql`(
     SELECT json_extract(tag.value, '$.value') FROM json_each("messages"."tags") AS tag
-    WHERE json_extract(tag.value, '$.name') = 'broadcast_id' LIMIT 1
+    WHERE json_extract(tag.value, '$.name') = 'broadcast_id' AND NOT ${isTest} LIMIT 1
   )`;
 
   const groupColumns: MetricDimension[] = [];

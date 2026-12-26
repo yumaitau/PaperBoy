@@ -102,7 +102,7 @@ test("a template or broadcast that D1 could not store is refused with a reason",
     principal: { ...actor, apiKeyId: null, environment: "live", scopes: null },
   });
   await expect(
-    updateScheduledBroadcast({ ...actor, broadcastId, payload: { html: kb(1_200) } }),
+    updateScheduledBroadcast({ ...actor, broadcastId, payload: { html: kb(1_960) } }),
   ).rejects.toMatchObject(tooLarge("html"));
 });
 

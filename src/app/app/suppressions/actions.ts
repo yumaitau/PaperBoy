@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { AuthorizationError, can } from "@/lib/authorization";
+import { firstIssue } from "@/lib/console-flash";
 import { requireOrganization } from "@/lib/session";
 import {
   MAX_SUPPRESSION_CSV_BYTES,
@@ -31,7 +32,7 @@ function suppressionErrorMessage(error: unknown): string {
       case "MEMBERSHIP_REQUIRED":
         return "Your organisation membership is no longer available.";
       case "VALIDATION_ERROR":
-        return error.issues[0]?.message ?? "Check the suppression input.";
+        return firstIssue(error.issues, "Check the suppression input.");
       default:
         return "That suppression action is no longer available.";
     }

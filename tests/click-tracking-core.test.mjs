@@ -146,6 +146,15 @@ test("already-signed redirects are never double-wrapped", () => {
   assert.ok(html.includes(signed));
 });
 
+test("leaving is not tracked as a click", () => {
+  const leave = "https://paperboy.example.com/unsubscribe?token=pbunsub_v2.abc";
+  const html = `<a href="https://shop.example.com/">Shop</a><a href="${leave}">Unsubscribe</a>`;
+  const rewritten = rewriteHtmlLinks({ html, rewrite: () => "https://tracked.example/" });
+  assert.ok(rewritten.html.includes(`<a href="${leave}">Unsubscribe</a>`));
+  assert.equal(rewritten.rewritten, 1);
+  assert.deepEqual(extractHtmlLinks(html), ["https://shop.example.com/"]);
+});
+
 test("message helper rewrites with a verifiable signature", () => {
   const { html, rewritten } = rewriteHtmlLinksForMessage({
     baseUrl: "https://mail.example.com",
