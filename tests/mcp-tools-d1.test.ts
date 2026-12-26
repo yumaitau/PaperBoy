@@ -208,8 +208,12 @@ test("settings, keys, members, and webhook endpoints", async () => {
   await call("update_rate_limits", { liveLimitPerMinute: 500, testLimitPerMinute: null });
   await call("update_outbound_providers", { defaultProvider: "cloudflare-email" });
   await call("test_outbound_provider", { provider: "cloudflare-email" });
-  await call("invite_member", { email: "invited@example.net", role: "admin" });
-  await call("list_invitations");
+  const { invitation } = await call<{ invitation: Entity }>("invite_member", {
+    email: "invited@example.net",
+    role: "admin",
+  });
+  await call("revoke_invitation", { confirm: true, invitationId: invitation.id });
+  expect(await call("list_invitations")).toMatchObject({ invitations: [] });
 
   const { apiKey } = await call<{ apiKey: Entity }>("create_api_key", {
     expiresAt: "2099-01-01T00:00:00Z",

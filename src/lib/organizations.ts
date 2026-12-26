@@ -538,6 +538,53 @@ export async function inviteOrganizationMember(input: {
   return { invitation, invitationToken };
 }
 
+/** Withdraw a pending invitation. Its emailed link stops working at once. */
+export async function revokeOrganizationInvitation(input: {
+  actorUserId: string | null;
+  invitationId: string;
+  orgId: string;
+}): Promise<void> {
+  if (!input.actorUserId) {
+    throw new OrganizationError("MEMBERSHIP_REQUIRED");
+  }
+  const now = new Date();
+  const [[actor], revoked] = await db.batch([
+    db
+      .select({ role: orgMembers.role })
+      .from(orgMembers)
+      .where(
+        and(
+          eq(orgMembers.orgId, input.orgId),
+          eq(orgMembers.userId, input.actorUserId),
+        ),
+      )
+      .limit(1),
+    db
+      .update(orgInvites)
+      .set({ revokedAt: now, updatedAt: now })
+      .where(
+        and(
+          eq(orgInvites.id, input.invitationId),
+          eq(orgInvites.orgId, input.orgId),
+          isNull(orgInvites.acceptedAt),
+          isNull(orgInvites.revokedAt),
+          sql`exists (select 1 from ${orgMembers}
+            where ${orgMembers.orgId} = ${input.orgId}
+              and ${orgMembers.userId} = ${input.actorUserId}
+              and ${inArray(orgMembers.role, rolesWithPermission("members.invite"))})`,
+        ),
+      )
+      .returning({ id: orgInvites.id }),
+  ]);
+  if (!actor || !isOrgRole(actor.role)) {
+    throw new OrganizationError("MEMBERSHIP_REQUIRED");
+  }
+  requirePermission(actor.role, "members.invite");
+  if (revoked.length === 0) {
+    throw new OrganizationError("INVITATION_NOT_FOUND");
+  }
+}
+
 export async function acceptOrganizationInvitation(input: {
   email: string;
   userId: string;

@@ -7,6 +7,7 @@ import {
   inviteMemberAction,
   renameOrganizationAction,
   removeMemberAction,
+  revokeInvitationAction,
   switchOrganizationAction,
   testOutboundProviderAction,
   updateDefaultOutboundProviderAction,
@@ -95,6 +96,7 @@ const errorMessages: Record<string, string> = {
 const successMessages: Record<string, string> = {
   accepted: "Invitation accepted. The new organisation is active.",
   invitation: "Invitation emailed. It appears on Delivery and Overview.",
+  "invitation-withdrawn": "Invitation withdrawn. Its link no longer works.",
   removed: "Member removed.",
   renamed: "Organisation renamed.",
   "rate-limits": "Organisation rate limits saved.",
@@ -752,6 +754,25 @@ export default async function OrganizationPage({
                           session.user.timezone,
                         )}
                       </span>
+                      {canInvite ? (
+                        <ConfirmForm
+                          action={revokeInvitationAction}
+                          message={`Withdraw the invitation to ${invitation.email}? The link they were sent stops working.`}
+                        >
+                          <input
+                            name="invitationId"
+                            type="hidden"
+                            value={invitation.id}
+                          />
+                          <button
+                            aria-label={`Withdraw the invitation to ${invitation.email}`}
+                            className="btn btn-danger btn-compact"
+                            type="submit"
+                          >
+                            Withdraw
+                          </button>
+                        </ConfirmForm>
+                      ) : null}
                     </li>
                   ))}
                 </ul>

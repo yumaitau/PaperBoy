@@ -140,6 +140,40 @@ test("invitation IDs are not inbox proof; emailed tokens and verified legacy rec
   expect(members.find((row) => row.userId === memberId)!.role).toBe("member");
 });
 
+test("withdrawing an invitation stops its link until the person is invited again", async () => {
+  const { email, memberId, orgId, ownerId, recipientId } = await seed();
+  const issued = await organizations.inviteOrganizationMember({ actorUserId: ownerId, email, orgId, role: "member" });
+  const invitationId = issued.invitation.id;
+  const revoke = (actorUserId: string, id = invitationId, org = orgId) =>
+    organizations.revokeOrganizationInvitation({ actorUserId, invitationId: id, orgId: org });
+
+  // Only someone who may invite, in the same organisation, can withdraw it.
+  await expect(revoke(memberId)).rejects.toBeInstanceOf(AuthorizationError);
+  await expect(revoke(recipientId)).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+  const otherOrgId = crypto.randomUUID();
+  await local.db.insert(schema.orgs).values({ id: otherOrgId, name: "Other" });
+  await local.db.insert(schema.orgMembers).values({ orgId: otherOrgId, role: "owner", userId: ownerId });
+  await expect(revoke(ownerId, invitationId, otherOrgId)).rejects.toMatchObject(notFound);
+  await expect(revoke(ownerId, "not-an-id")).rejects.toMatchObject(notFound);
+  expect(await organizations.listOrganizationInvitations(orgId)).toHaveLength(1);
+
+  await revoke(ownerId);
+  expect(await organizations.listOrganizationInvitations(orgId)).toEqual([]);
+  expect(await organizations.listPendingInvitationsForUser(email)).toEqual([]);
+  expect(await organizations.canCreateAccountForEmail(email, issued.invitationToken)).toBe(false);
+  await expect(organizations.acceptOrganizationInvitation({
+    email, invitationToken: issued.invitationToken, proof: "invite-link", userId: recipientId,
+  })).rejects.toMatchObject(notFound);
+  await expect(revoke(ownerId)).rejects.toMatchObject(notFound);
+
+  const again = await organizations.inviteOrganizationMember({ actorUserId: ownerId, email, orgId, role: "member" });
+  await organizations.acceptOrganizationInvitation({
+    email, invitationToken: again.invitationToken, proof: "invite-link", userId: recipientId,
+  });
+  // An accepted invitation is a membership now; withdrawing it does nothing.
+  await expect(revoke(ownerId, again.invitation.id)).rejects.toMatchObject(notFound);
+});
+
 test("a concurrent second accept of one invitation cannot double-apply", async () => {
   const { email, orgId, ownerId, recipientId } = await seed();
   const { invitationToken } = await organizations.inviteOrganizationMember({ actorUserId: ownerId, email, orgId, role: "member" });

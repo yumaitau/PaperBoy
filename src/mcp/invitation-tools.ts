@@ -29,6 +29,7 @@ export type OrganizationInviteResult = {
 export const PAPERBOY_INVITATION_MCP_TOOL_NAMES = [
   "paperboy_list_invitations",
   "paperboy_invite_member",
+  "paperboy_revoke_invitation",
 ] as const;
 
 export const PAPERBOY_INVITATION_MCP_TOOL_DEFINITIONS = [
@@ -46,6 +47,13 @@ export const PAPERBOY_INVITATION_MCP_TOOL_DEFINITIONS = [
     name: PAPERBOY_INVITATION_MCP_TOOL_NAMES[1],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
   },
+  {
+    description:
+      "Withdraw one pending invitation of the authenticated organization, so its emailed link stops working. Requires confirm=true. Inviting the same address again sends a new link.",
+    mutating: true,
+    name: PAPERBOY_INVITATION_MCP_TOOL_NAMES[2],
+    schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
+  },
 ] as const;
 
 export type PaperBoyMcpInvitationServices = {
@@ -56,6 +64,7 @@ export type PaperBoyMcpInvitationServices = {
   list: (
     principal: ApiKeyPrincipal,
   ) => Promise<OrganizationInvitationRecord[]>;
+  revoke: (principal: ApiKeyPrincipal, invitationId: string) => Promise<void>;
 };
 
 const invitationSchema = z.object({
@@ -81,6 +90,12 @@ const inviteOutputSchema = z.object({
   emailed: z.boolean(),
   invitation: invitationSchema,
   messageId: z.string().uuid().nullable(),
+});
+
+const revokeOutputSchema = z.object({
+  ...metadataSchema,
+  invitationId: z.string().uuid(),
+  revoked: z.literal(true),
 });
 
 function organizationErrorCode(error: unknown): string | null {
@@ -233,6 +248,35 @@ export function registerPaperBoyInvitationTools(input: {
           invitation: serialize(invited.invitation),
           messageId: invited.queuedId,
         });
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  input.server.registerTool(
+    PAPERBOY_INVITATION_MCP_TOOL_NAMES[2],
+    {
+      annotations: {
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
+        readOnlyHint: false,
+      },
+      description: PAPERBOY_INVITATION_MCP_TOOL_DEFINITIONS[2].description,
+      inputSchema: z
+        .object({ confirm: z.literal(true), invitationId: z.string().uuid() })
+        .strict(),
+      outputSchema: revokeOutputSchema,
+      title: "Withdraw a PaperBoy invitation",
+      _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
+    },
+    async ({ invitationId }) => {
+      try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
+        await input.services.revoke(principal, invitationId);
+        return successResult({ ...metadata(), invitationId, revoked: true });
       } catch (error) {
         return errorResult(error);
       }

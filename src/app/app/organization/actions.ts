@@ -26,6 +26,7 @@ import {
   OrganizationError,
   renameOrganization,
   removeOrganizationMember,
+  revokeOrganizationInvitation,
   switchActiveOrganization,
 } from "@/lib/organizations";
 import { requireOrganization, requireSession } from "@/lib/session";
@@ -101,6 +102,23 @@ export async function inviteMemberAction(formData: FormData) {
   if (invited.queuedId) query.set("queued", invited.queuedId);
   if (invited.emailError) query.set("error", invited.emailError.toLowerCase());
   redirect(`/app/organization?${query.toString()}`);
+}
+
+export async function revokeInvitationAction(formData: FormData) {
+  const { organization, session } = await requireOrganization();
+
+  try {
+    await revokeOrganizationInvitation({
+      actorUserId: session.user.id,
+      invitationId: formString(formData, "invitationId"),
+      orgId: organization.id,
+    });
+  } catch (error) {
+    redirect(errorLocation(error));
+  }
+
+  revalidatePath("/app/organization");
+  redirect("/app/organization?saved=invitation-withdrawn");
 }
 
 function formString(formData: FormData, key: string): string {

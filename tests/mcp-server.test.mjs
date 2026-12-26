@@ -671,6 +671,7 @@ function invitationServices(overrides = {}) {
       queuedId: firstMessage.id,
     }),
     list: async () => [firstInvitation],
+    revoke: async () => undefined,
     ...overrides,
   };
 }
@@ -1328,6 +1329,13 @@ test("initializes and publishes versioned tool schemas", async () => {
         "invitation",
         "messageId",
       ],
+      paperboy_revoke_invitation: [
+        "observedAt",
+        "protocolTimeZone",
+        "schemaVersion",
+        "invitationId",
+        "revoked",
+      ],
       paperboy_list_invitations: [
         "observedAt",
         "protocolTimeZone",
@@ -1545,6 +1553,7 @@ test("initializes and publishes versioned tool schemas", async () => {
       paperboy_replay_webhook_event: ["eventId", "webhookId"],
       paperboy_list_webhook_event_attempts: ["eventId", "webhookId"],
       paperboy_invite_member: ["email", "role"],
+      paperboy_revoke_invitation: ["confirm", "invitationId"],
       paperboy_list_invitations: [],
       paperboy_preview_template: ["data", "templateId"],
       paperboy_pause_broadcast: ["broadcastId"],
@@ -1741,6 +1750,7 @@ test("initializes and publishes versioned tool schemas", async () => {
       paperboy_update_open_tracking: ["enabled"],
       paperboy_update_outbound_providers: [],
       paperboy_invite_member: ["email"],
+      paperboy_revoke_invitation: ["confirm", "invitationId"],
     };
     const annotationSnapshots = {
       paperboy_create_audience: { destructive: false, readOnly: false },
@@ -1852,6 +1862,7 @@ test("initializes and publishes versioned tool schemas", async () => {
       paperboy_replay_webhook_event: { destructive: false, readOnly: false },
       paperboy_list_webhook_event_attempts: { destructive: false, readOnly: true },
       paperboy_invite_member: { destructive: false, readOnly: false },
+      paperboy_revoke_invitation: { destructive: true, readOnly: false },
       paperboy_list_invitations: { destructive: false, readOnly: true },
       paperboy_preview_template: { destructive: false, readOnly: true },
       paperboy_pause_broadcast: { destructive: false, readOnly: false },

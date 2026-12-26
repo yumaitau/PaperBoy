@@ -735,14 +735,19 @@ select:focus-visible {
 }
 
 .pending-invitations li {
+  align-items: center;
   display: flex;
   font-size: 14px;
   gap: 16px;
-  justify-content: space-between;
   padding: 5px 0;
 }
 
-.pending-invitations li span:last-child {
+.pending-invitations li span:first-child {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.pending-invitations li span + span {
   color: var(--ink-soft);
   text-align: right;
 }
@@ -3111,7 +3116,7 @@ body:has(.broadcast-workspace) {
     width: 100%;
   }
 
-  .pending-invitations li span:last-child {
+  .pending-invitations li span + span {
     text-align: left;
   }
 }
