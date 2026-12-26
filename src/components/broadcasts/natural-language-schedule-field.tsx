@@ -37,11 +37,12 @@ export function NaturalLanguageScheduleField({
         maxLength={200}
         name="scheduleText"
         onChange={(event) => setValue(event.target.value)}
-        placeholder="Wednesday 3 September at 10 am"
+        placeholder="Monday at 10 am"
         ref={inputRef}
         required
         value={value}
       />
+      <input name="scheduleReference" type="hidden" value={referenceTime} />
       <p
         aria-live="polite"
         className={parsed.error ? "field-error" : "field-help"}

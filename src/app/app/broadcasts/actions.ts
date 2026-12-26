@@ -26,7 +26,10 @@ import {
   OutboundProviderConfigurationError,
   providerConfigurationErrorMessage,
 } from "@/lib/outbound-provider-configuration";
-import { parseNaturalLanguageSchedule } from "@/lib/natural-language-schedule";
+import {
+  parseNaturalLanguageSchedule,
+  scheduleReference,
+} from "@/lib/natural-language-schedule";
 import {
   RateLimitConfigurationError,
   RateLimitError,
@@ -217,7 +220,7 @@ export async function updateBroadcastAction(formData: FormData) {
   const audienceId = formData.get("audienceId");
   const schedule = parseNaturalLanguageSchedule(
     formData.get("scheduleText"),
-    new Date(),
+    scheduleReference(formData.get("scheduleReference")),
     session.user.timezone,
   );
   if (!schedule.date) {

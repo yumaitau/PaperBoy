@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   formatNaturalLanguageSchedule,
   parseNaturalLanguageSchedule,
+  scheduleReference,
 } from "../src/lib/natural-language-schedule.ts";
 
 const reference = new Date("2026-08-25T02:00:00.000Z");
@@ -130,5 +131,48 @@ test("natural schedule rejects nonexistent calendar dates even with explicit off
     const rejected = parseNaturalLanguageSchedule(bad, reference, timeZone);
     assert.equal(rejected.date, null);
     assert.ok(rejected.error);
+  }
+});
+
+test("dates and weekdays roll forward by the user's clock, not the machine's", () => {
+  // 1 pm on Saturday 26 December in Sydney. Tests run in UTC, like the Worker.
+  const now = new Date("2026-12-26T02:00:00.000Z");
+  for (const [text, expected] of [
+    ["26 December at 11 pm", "2026-12-26T12:00:00.000Z"],
+    ["26 December at 9 am", "2027-12-25T22:00:00.000Z"],
+    ["3 January at 9 am", "2027-01-02T22:00:00.000Z"],
+    ["Saturday at 3 pm", "2026-12-26T04:00:00.000Z"],
+    ["Saturday at 9 am", "2027-01-01T22:00:00.000Z"],
+    ["Monday at 10 am", "2026-12-27T23:00:00.000Z"],
+    ["next Friday 5pm", "2027-01-01T06:00:00.000Z"],
+    ["26 December at 11 pm -0500", "2026-12-27T04:00:00.000Z"],
+    ["in 90 minutes", "2026-12-26T03:30:00.000Z"],
+  ]) {
+    const parsed = parseNaturalLanguageSchedule(text, now, timeZone);
+    assert.equal(parsed.error, null, text);
+    assert.equal(parsed.date?.toISOString(), expected, text);
+  }
+  for (const text of ["last Friday at 5 pm", "26 December 2026 at 9 am", "yesterday at 9 am"]) {
+    assert.match(parseNaturalLanguageSchedule(text, now, timeZone).error ?? "", /future/, text);
+  }
+});
+
+test("a time that the clocks skip or repeat is explained and can be given an offset", () => {
+  for (const text of ["4 October 2026 at 2:30 am", "4 April 2027 at 2:30 am"]) {
+    const parsed = parseNaturalLanguageSchedule(text, reference, timeZone);
+    assert.match(parsed.error ?? "", /clocks change/, text);
+  }
+  const parsed = parseNaturalLanguageSchedule("4 April 2027 at 2:30 am +10:00", reference, timeZone);
+  assert.equal(parsed.date?.toISOString(), "2027-04-03T16:30:00.000Z");
+});
+
+test("the schedule counts from the moment its preview was shown", () => {
+  const now = new Date("2026-12-26T13:05:00.000Z");
+  assert.equal(
+    scheduleReference("2026-12-26T12:50:00.000Z", now).toISOString(),
+    "2026-12-26T12:50:00.000Z",
+  );
+  for (const bad of [null, undefined, "", "soon", "2026-12-26T14:00:00.000Z"]) {
+    assert.equal(scheduleReference(bad, now), now);
   }
 });

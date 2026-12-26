@@ -79,6 +79,16 @@ export function naturalLanguageScheduleInput(
 }
 
 /**
+ * The instant that relative text such as "tomorrow" or "in 2 hours" counts from.
+ * The form sends back the one its preview used, so that a page left open past
+ * midnight saves the date it showed.
+ */
+export function scheduleReference(value: unknown, now = new Date()): Date {
+  const shown = typeof value === "string" ? new Date(value) : now;
+  return shown <= now ? shown : now;
+}
+
+/**
  * Parse natural-language text containing one future day and time.
  * Relative dates use the reference instant in the normalized user timezone;
  * explicit offsets determine the instant, while labels use the user timezone.
@@ -118,11 +128,12 @@ export function parseNaturalLanguageSchedule(
     Date.parse(`${formatLocalDateTime(reference, zone)}:00Z`) -
     Math.floor(reference.getTime() / 60_000) * 60_000
   ) / 60_000;
-  const results = chrono.en.GB.parse(
-    text,
-    { instant: reference, timezone: referenceOffset },
-    { forwardDate: true },
-  );
+  // No `forwardDate`: Chrono decides what is past with the machine's own zone,
+  // so a browser and a UTC server disagreed by a week or a whole year.
+  const results = chrono.en.GB.parse(text, {
+    instant: reference,
+    timezone: referenceOffset,
+  });
   if (results.length !== 1 || results[0].end) {
     return {
       date: null,
@@ -131,8 +142,9 @@ export function parseNaturalLanguageSchedule(
     };
   }
 
-  const result = results[0];
-  if (!result.start.isCertain("day") || !result.start.isCertain("hour")) {
+  const { start } = results[0];
+  const weekdayOnly = start.isCertain("weekday") && !start.isCertain("day");
+  if (!(start.isCertain("day") || weekdayOnly) || !start.isCertain("hour")) {
     return {
       date: null,
       error: "Include both a day and time.",
@@ -140,38 +152,28 @@ export function parseNaturalLanguageSchedule(
     };
   }
 
-  const localParts = {
-    day: result.start.get("day"),
-    hour: result.start.get("hour"),
-    minute: result.start.get("minute") ?? 0,
-    month: result.start.get("month"),
-    year: result.start.get("year"),
-  };
-  if (
-    localParts.year === null ||
-    localParts.month === null ||
-    localParts.day === null ||
-    localParts.hour === null
-  ) {
+  const [year, month, day, hour] = (["year", "month", "day", "hour"] as const).map(
+    (part) => start.get(part),
+  );
+  const minute = start.get("minute") ?? 0;
+  if (year === null || month === null || day === null || hour === null) {
     return {
       date: null,
       error: "Type one unambiguous future date and time.",
       label: null,
     };
   }
-  const calendarCheck = new Date(
-    Date.UTC(localParts.year, localParts.month - 1, localParts.day),
-  );
+  const offset = start.isCertain("timezoneOffset") ? start.get("timezoneOffset") : null;
+  // The wall-clock time as typed, held in UTC fields so that no zone applies yet.
+  let typed = new Date(Date.UTC(year, month - 1, day, hour, minute));
   if (
-    localParts.year < 1970 ||
-    localParts.year > 9999 ||
-    calendarCheck.getUTCFullYear() !== localParts.year ||
-    calendarCheck.getUTCMonth() !== localParts.month - 1 ||
-    calendarCheck.getUTCDate() !== localParts.day ||
-    localParts.hour < 0 ||
-    localParts.hour > 23 ||
-    localParts.minute < 0 ||
-    localParts.minute > 59
+    year < 1970 ||
+    year > 9998 ||
+    typed.getUTCFullYear() !== year ||
+    typed.getUTCMonth() !== month - 1 ||
+    typed.getUTCDate() !== day ||
+    typed.getUTCHours() !== hour ||
+    typed.getUTCMinutes() !== minute
   ) {
     return {
       date: null,
@@ -179,21 +181,29 @@ export function parseNaturalLanguageSchedule(
       label: null,
     };
   }
-  const date = result.start.isCertain("timezoneOffset")
-    ? result.start.date()
-    : parseLocalDateTime(
-        [
-          String(localParts.year).padStart(4, "0"),
-          String(localParts.month).padStart(2, "0"),
-          String(localParts.day).padStart(2, "0"),
-        ].join("-") +
-          `T${String(localParts.hour).padStart(2, "0")}:${String(localParts.minute).padStart(2, "0")}`,
-        zone,
-      );
-  if (!date || !Number.isFinite(date.getTime())) {
+
+  // "Friday" and "3 September" mean the next one.
+  const nowThere =
+    offset === null
+      ? Date.parse(`${formatLocalDateTime(reference, zone)}:00Z`)
+      : reference.getTime() + offset * 60_000;
+  if (typed.getTime() <= nowThere && !/\b(?:last|past|previous)\b/i.test(text)) {
+    if (weekdayOnly) {
+      typed = new Date(typed.getTime() + 7 * 24 * 60 * 60_000);
+    } else if (!start.isCertain("year")) {
+      typed = new Date(Date.UTC(year + 1, month - 1, day, hour, minute));
+    }
+  }
+
+  const date =
+    offset === null
+      ? parseLocalDateTime(typed.toISOString().slice(0, 16), zone)
+      : new Date(typed.getTime() + (start.get("second") ?? 0) * 1_000 - offset * 60_000);
+  if (!date) {
     return {
       date: null,
-      error: "That local time does not exist in this timezone.",
+      error:
+        "The clocks change then, so that local time is skipped or happens twice. Choose another time, or add an offset such as +10:00.",
       label: null,
     };
   }
@@ -209,12 +219,9 @@ export function parseNaturalLanguageSchedule(
   if (requestedWeekday) {
     // Validate the weekday in the calendar the user typed, before converting
     // an explicit offset to their display timezone (which can change the day).
-    const calendarDate = new Date(
-      Date.UTC(localParts.year, localParts.month - 1, localParts.day),
-    );
-    const actualWeekday = utcWeekdayFormatter.format(calendarDate);
+    const actualWeekday = utcWeekdayFormatter.format(typed);
     if (requestedWeekday.toLowerCase() !== actualWeekday.toLowerCase()) {
-      const calendarLabel = utcCalendarFormatter.format(calendarDate);
+      const calendarLabel = utcCalendarFormatter.format(typed);
       return {
         date: null,
         error: `${calendarLabel} is ${actualWeekday}, not ${requestedWeekday}.`,
