@@ -2248,15 +2248,18 @@ class WebhooksApi
      * List one webhook&#39;s events
      *
      * @param  string $webhook_id Webhook UUID. (required)
+     * @param  string|null $status status (optional)
+     * @param  int|null $limit limit (optional, default to 100)
+     * @param  string|null $after The ID of the last event you received from this list, to continue with older ones. The last page has fewer events than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listWebhookEvents'] to see the possible values for this operation
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return \PaperBoy\OpenApi\Model\WebhookDeliveryListEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     * @return \PaperBoy\OpenApi\Model\WebhookDeliveryListEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
-    public function listWebhookEvents($webhook_id, string $contentType = self::contentTypes['listWebhookEvents'][0])
+    public function listWebhookEvents($webhook_id, $status = null, $limit = 100, $after = null, string $contentType = self::contentTypes['listWebhookEvents'][0])
     {
-        list($response) = $this->listWebhookEventsWithHttpInfo($webhook_id, $contentType);
+        list($response) = $this->listWebhookEventsWithHttpInfo($webhook_id, $status, $limit, $after, $contentType);
         return $response;
     }
 
@@ -2266,15 +2269,18 @@ class WebhooksApi
      * List one webhook&#39;s events
      *
      * @param  string $webhook_id Webhook UUID. (required)
+     * @param  string|null $status (optional)
+     * @param  int|null $limit (optional, default to 100)
+     * @param  string|null $after The ID of the last event you received from this list, to continue with older ones. The last page has fewer events than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listWebhookEvents'] to see the possible values for this operation
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return array of \PaperBoy\OpenApi\Model\WebhookDeliveryListEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     * @return array of \PaperBoy\OpenApi\Model\WebhookDeliveryListEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
-    public function listWebhookEventsWithHttpInfo($webhook_id, string $contentType = self::contentTypes['listWebhookEvents'][0])
+    public function listWebhookEventsWithHttpInfo($webhook_id, $status = null, $limit = 100, $after = null, string $contentType = self::contentTypes['listWebhookEvents'][0])
     {
-        $request = $this->listWebhookEventsRequest($webhook_id, $contentType);
+        $request = $this->listWebhookEventsRequest($webhook_id, $status, $limit, $after, $contentType);
 
         try {
             $options = $this->createHttpClientOption();
@@ -2319,6 +2325,12 @@ class WebhooksApi
                         $response,
                     );
                 case 404:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 422:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -2386,6 +2398,14 @@ class WebhooksApi
                     );
                     $e->setResponseObject($data);
                     throw $e;
+                case 422:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
                 case 500:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
@@ -2407,14 +2427,17 @@ class WebhooksApi
      * List one webhook&#39;s events
      *
      * @param  string $webhook_id Webhook UUID. (required)
+     * @param  string|null $status (optional)
+     * @param  int|null $limit (optional, default to 100)
+     * @param  string|null $after The ID of the last event you received from this list, to continue with older ones. The last page has fewer events than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listWebhookEvents'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Promise\PromiseInterface
      */
-    public function listWebhookEventsAsync($webhook_id, string $contentType = self::contentTypes['listWebhookEvents'][0])
+    public function listWebhookEventsAsync($webhook_id, $status = null, $limit = 100, $after = null, string $contentType = self::contentTypes['listWebhookEvents'][0])
     {
-        return $this->listWebhookEventsAsyncWithHttpInfo($webhook_id, $contentType)
+        return $this->listWebhookEventsAsyncWithHttpInfo($webhook_id, $status, $limit, $after, $contentType)
             ->then(
                 function ($response) {
                     return $response[0];
@@ -2428,15 +2451,18 @@ class WebhooksApi
      * List one webhook&#39;s events
      *
      * @param  string $webhook_id Webhook UUID. (required)
+     * @param  string|null $status (optional)
+     * @param  int|null $limit (optional, default to 100)
+     * @param  string|null $after The ID of the last event you received from this list, to continue with older ones. The last page has fewer events than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listWebhookEvents'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Promise\PromiseInterface
      */
-    public function listWebhookEventsAsyncWithHttpInfo($webhook_id, string $contentType = self::contentTypes['listWebhookEvents'][0])
+    public function listWebhookEventsAsyncWithHttpInfo($webhook_id, $status = null, $limit = 100, $after = null, string $contentType = self::contentTypes['listWebhookEvents'][0])
     {
         $returnType = '\PaperBoy\OpenApi\Model\WebhookDeliveryListEnvelope';
-        $request = $this->listWebhookEventsRequest($webhook_id, $contentType);
+        $request = $this->listWebhookEventsRequest($webhook_id, $status, $limit, $after, $contentType);
 
         return $this->client
             ->sendAsync($request, $this->createHttpClientOption())
@@ -2478,12 +2504,15 @@ class WebhooksApi
      * Create request for operation 'listWebhookEvents'
      *
      * @param  string $webhook_id Webhook UUID. (required)
+     * @param  string|null $status (optional)
+     * @param  int|null $limit (optional, default to 100)
+     * @param  string|null $after The ID of the last event you received from this list, to continue with older ones. The last page has fewer events than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listWebhookEvents'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Psr7\Request
      */
-    public function listWebhookEventsRequest($webhook_id, string $contentType = self::contentTypes['listWebhookEvents'][0])
+    public function listWebhookEventsRequest($webhook_id, $status = null, $limit = 100, $after = null, string $contentType = self::contentTypes['listWebhookEvents'][0])
     {
 
         // verify the required parameter 'webhook_id' is set
@@ -2494,6 +2523,15 @@ class WebhooksApi
         }
 
 
+        if ($limit !== null && $limit > 100) {
+            throw new \InvalidArgumentException('invalid value for "$limit" when calling WebhooksApi.listWebhookEvents, must be smaller than or equal to 100.');
+        }
+        if ($limit !== null && $limit < 1) {
+            throw new \InvalidArgumentException('invalid value for "$limit" when calling WebhooksApi.listWebhookEvents, must be bigger than or equal to 1.');
+        }
+        
+
+
         $resourcePath = '/api/v1/webhooks/{webhookId}/events';
         $formParams = [];
         $queryParams = [];
@@ -2501,6 +2539,33 @@ class WebhooksApi
         $httpBody = '';
         $multipart = false;
 
+        // query params
+        $queryParams = array_merge($queryParams, ObjectSerializer::toQueryValue(
+            $status,
+            'status', // param base name
+            'string', // openApiType
+            'form', // style
+            true, // explode
+            false // required
+        ) ?? []);
+        // query params
+        $queryParams = array_merge($queryParams, ObjectSerializer::toQueryValue(
+            $limit,
+            'limit', // param base name
+            'integer', // openApiType
+            'form', // style
+            true, // explode
+            false // required
+        ) ?? []);
+        // query params
+        $queryParams = array_merge($queryParams, ObjectSerializer::toQueryValue(
+            $after,
+            'after', // param base name
+            'string', // openApiType
+            'form', // style
+            true, // explode
+            false // required
+        ) ?? []);
 
 
         // path params

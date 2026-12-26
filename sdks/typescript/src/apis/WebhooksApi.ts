@@ -57,6 +57,9 @@ export interface ListWebhookEventAttemptsRequest {
 
 export interface ListWebhookEventsRequest {
     webhookId: string;
+    status?: ListWebhookEventsStatusEnum;
+    limit?: number;
+    after?: string;
 }
 
 export interface ReplayWebhookEventRequest {
@@ -431,6 +434,18 @@ export class WebhooksApi extends runtime.BaseAPI {
 
         const queryParameters: any = {};
 
+        if (requestParameters['status'] != null) {
+            queryParameters['status'] = requestParameters['status'];
+        }
+
+        if (requestParameters['limit'] != null) {
+            queryParameters['limit'] = requestParameters['limit'];
+        }
+
+        if (requestParameters['after'] != null) {
+            queryParameters['after'] = requestParameters['after'];
+        }
+
         const headerParameters: runtime.HTTPHeaders = {};
 
         if (this.configuration && this.configuration.accessToken) {
@@ -645,3 +660,14 @@ export class WebhooksApi extends runtime.BaseAPI {
     }
 
 }
+
+/**
+ * @export
+ */
+export const ListWebhookEventsStatusEnum = {
+    queued: 'queued',
+    sending: 'sending',
+    delivered: 'delivered',
+    failed: 'failed'
+} as const;
+export type ListWebhookEventsStatusEnum = typeof ListWebhookEventsStatusEnum[keyof typeof ListWebhookEventsStatusEnum];

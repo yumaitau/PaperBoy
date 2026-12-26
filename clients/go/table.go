@@ -176,7 +176,7 @@ func Resources() []Resource {
 				A("get", "Get one webhook", "GET", "/api/v1/webhooks/{webhookId}", "webhook-id"),
 				A("update", "Update one webhook", "PATCH", "/api/v1/webhooks/{webhookId}", "webhook-id").Body(),
 				A("delete", "Delete one webhook", "DELETE", "/api/v1/webhooks/{webhookId}", "webhook-id"),
-				A("events", "List one webhook's events", "GET", "/api/v1/webhooks/{webhookId}/events", "webhook-id"),
+				A("events", "List one webhook's events", "GET", "/api/v1/webhooks/{webhookId}/events", "webhook-id").Query(),
 				A("event", "Get one webhook event", "GET", "/api/v1/webhooks/{webhookId}/events/{eventId}", "webhook-id", "event-id"),
 				A("replay", "Replay one webhook event", "POST", "/api/v1/webhooks/{webhookId}/events/{eventId}/replay", "webhook-id", "event-id"),
 				A("attempts", "List one webhook event's attempts", "GET", "/api/v1/webhooks/{webhookId}/events/{eventId}/attempts", "webhook-id", "event-id"),

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, exists, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, inArray, ne, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import {
   events,
@@ -14,6 +14,7 @@ import {
 } from "@/lib/authorization";
 import { requestWebhookJob } from "@/lib/job-queue";
 import {
+  WEBHOOK_DELIVERY_STATUSES,
   WebhookError,
   configuredWebhookEncryptionKey,
   createWebhookSigningSecret,
@@ -591,8 +592,11 @@ function endpointByIdQuery(orgId: string, webhookId: string) {
 
 export async function listWebhookEvents(input: {
   actorUserId: string | null;
+  /** The ID of the last event already received from this list. */
+  after?: string;
   limit?: number;
   orgId: string;
+  status?: string;
   webhookId: string;
 }): Promise<WebhookEventRecord[]> {
   if (!input.actorUserId) {
@@ -605,6 +609,29 @@ export async function listWebhookEvents(input: {
   const limit = Number.isSafeInteger(input.limit)
     ? Math.max(1, Math.min(input.limit as number, 100))
     : 100;
+  const status = WEBHOOK_DELIVERY_STATUSES.find((value) => value === input.status);
+  const inScope = and(
+    eq(webhookDeliveries.orgId, input.orgId),
+    eq(webhookDeliveries.endpointId, input.webhookId),
+  );
+  let start: SQL | undefined;
+  if (input.after || (input.status !== undefined && !status)) {
+    const [[membership], [endpoint], [last]] = await db.batch([
+      membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+      endpointByIdQuery(input.orgId, input.webhookId),
+      db
+        .select({ createdAt: webhookDeliveries.createdAt, id: webhookDeliveries.id })
+        .from(webhookDeliveries)
+        .where(and(eq(webhookDeliveries.id, input.after ?? ""), inScope))
+        .limit(1),
+    ]);
+    assertWebhookPermission(membership, "webhooks.read");
+    if (!endpoint) throw new WebhookError("WEBHOOK_NOT_FOUND");
+    if (!last || (input.status !== undefined && !status)) {
+      throw new WebhookError("INVALID_LIST_FILTER");
+    }
+    start = sql`(${webhookDeliveries.createdAt}, ${webhookDeliveries.id}) < (${last.createdAt.getTime()}, ${last.id})`;
+  }
 
   const [[membership], [endpoint], rows] = await db.batch([
     membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
@@ -618,10 +645,7 @@ export async function listWebhookEvents(input: {
       .from(webhookDeliveries)
       .leftJoin(events, eq(events.id, webhookDeliveries.eventId))
       .where(
-        and(
-          eq(webhookDeliveries.orgId, input.orgId),
-          eq(webhookDeliveries.endpointId, input.webhookId),
-        ),
+        and(inScope, status ? eq(webhookDeliveries.status, status) : undefined, start),
       )
       .orderBy(desc(webhookDeliveries.createdAt), desc(webhookDeliveries.id))
       .limit(limit),

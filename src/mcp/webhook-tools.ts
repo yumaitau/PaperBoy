@@ -5,6 +5,7 @@ import { AuthorizationError } from "@/lib/authorization";
 import { protocolTimestamp } from "@/lib/time";
 import {
   WebhookError,
+  WEBHOOK_DELIVERY_STATUSES,
   WEBHOOK_URL_MAX_LENGTH,
 } from "@/lib/webhook-core";
 import type {
@@ -69,7 +70,7 @@ export const PAPERBOY_WEBHOOK_MCP_TOOL_DEFINITIONS = [
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
   },
   {
-    description: "List recent deliveries for one outbound webhook.",
+    description: "List deliveries for one outbound webhook, newest first, optionally by status. Returns up to 100; pass the last ID as after for older ones.",
     mutating: false,
     name: PAPERBOY_WEBHOOK_MCP_TOOL_NAMES[6],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
@@ -124,6 +125,7 @@ export type PaperBoyMcpWebhookServices = {
   listEvents: (
     principal: ApiKeyPrincipal,
     webhookId: string,
+    filter: { after?: string; limit?: number; status?: string },
   ) => Promise<WebhookEventRecord[]>;
   replayEvent: (
     principal: ApiKeyPrincipal,
@@ -257,6 +259,9 @@ function errorResult(error: unknown) {
         break;
       case "INVALID_INPUT":
         message = "Send only url and enabled (true or false), with at least one of them.";
+        break;
+      case "INVALID_LIST_FILTER":
+        message = "Pass the ID of the last event you received as after.";
         break;
       case "INVALID_URL":
         message =
@@ -561,16 +566,23 @@ export function registerPaperBoyWebhookTools(input: {
         readOnlyHint: true,
       },
       description: PAPERBOY_WEBHOOK_MCP_TOOL_DEFINITIONS[6].description,
-      inputSchema: webhookIdInput,
+      inputSchema: z
+        .object({
+          after: z.string().uuid().optional(),
+          limit: z.number().int().min(1).max(100).optional(),
+          status: z.enum(WEBHOOK_DELIVERY_STATUSES).optional(),
+          webhookId: z.string().uuid(),
+        })
+        .strict(),
       outputSchema: webhookEventsOutput,
       title: "List PaperBoy webhook events",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
-    async ({ webhookId }: { webhookId: string }) => {
+    async ({ webhookId, ...filter }) => {
       try {
         const principal = await input.authorize();
         if (!principal) return unauthorizedResult();
-        const events = await input.services.listEvents(principal, webhookId);
+        const events = await input.services.listEvents(principal, webhookId, filter);
         return successResult({
           ...metadata(),
           events: events.map(serializeEvent),

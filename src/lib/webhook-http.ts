@@ -43,6 +43,7 @@ export type WebhookHttpServices = {
   listEvents: (
     principal: ApiKeyPrincipal,
     webhookId: string,
+    filter: { after?: string; limit?: number; status?: string },
   ) => Promise<WebhookEventRecord[]>;
   replayEvent: (
     principal: ApiKeyPrincipal,
@@ -186,6 +187,19 @@ function failure(error: unknown): Response {
           },
         },
         409,
+      );
+    }
+
+    if (error.code === "INVALID_LIST_FILTER") {
+      return json(
+        {
+          error: {
+            code: "validation_error",
+            message:
+              "status must be queued, sending, delivered, or failed, and after must be the ID of the last event you received.",
+          },
+        },
+        422,
       );
     }
 
@@ -478,7 +492,13 @@ export async function handleListWebhookEventsRequest(
 
   try {
     requireKeyScope(authenticated.scopes, "webhooks.read");
-    const events = await dependencies.services.listEvents(authenticated, webhookId);
+    const query = new URL(request.url).searchParams;
+    const limit = query.get("limit") ?? "";
+    const events = await dependencies.services.listEvents(authenticated, webhookId, {
+      ...(query.get("after") ? { after: query.get("after") as string } : {}),
+      ...(/^\d+$/.test(limit) ? { limit: Number(limit) } : {}),
+      ...(query.get("status") ? { status: query.get("status") as string } : {}),
+    });
     return json({ data: events.map(serializeEvent) }, 200);
   } catch (error) {
     return failure(error);
