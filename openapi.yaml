@@ -353,8 +353,8 @@ paths:
       summary: Store one inbound email
       description: >-
         Accepts a raw RFC 822 `email` string or parsed from/to/subject/html/text
-        fields. Live keys require at least one recipient domain to be a verified
-        organization sending domain, including plus-addresses used by support
+        fields. Attachments are stored only from the raw form. Live keys require
+        at least one recipient domain to be a verified organization sending domain, including plus-addresses used by support
         desks. Returned mail such as out-of-office auto-replies and bounce
         reports is discarded without storage or `email.received`. A configured
         organization webhook receives `email.received` with routing metadata

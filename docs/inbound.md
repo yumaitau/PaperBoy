@@ -44,6 +44,8 @@ Parsed fields also work:
 }
 ```
 
+Parsed fields cannot carry attachments, and any that are sent this way are not stored. Post the raw message to keep them.
+
 A live key is accepted only when at least one `to` domain is a verified organization sending domain. Plus-addresses are valid. Test keys store into the test environment without live DNS checks. Identical content returns the original ID.
 
 Returned mail is a sinkhole. Out-of-office auto-replies, vacation notices, DSN bounces, and similar delivery reports are accepted (`202` on HTTP, silently discarded by the Cloudflare Email Routing handler) and never stored. They are recognised by their headers: a delivery report, an `Auto-Submitted` value of `auto-replied`, `auto-generated`, or `auto-notified`, a `mailer-daemon` or `postmaster` sender, and the like. A subject such as "Undeliverable: …" counts only beside such a header, so a customer who writes that a parcel was returned to sender is not discarded. Parsed fields have no headers, so there the exact subjects that mail systems use decide. They do not fire `email.received`. Correlate real bounce and complaint reports through the feedback ingest path instead.

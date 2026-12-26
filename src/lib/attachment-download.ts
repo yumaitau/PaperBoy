@@ -13,6 +13,8 @@ function safeContentType(value: string): string {
 /** Build a download response with an ASCII header and an RFC 8187 UTF-8 name. */
 export function attachmentDownloadResponse(attachment: {
   bytes: Uint8Array;
+  /** Signed-in downloads pass "no-store", so that none outlives the session. */
+  cacheControl?: "private, no-store";
   contentType: string;
   filename: string;
 }): Response {
@@ -34,7 +36,7 @@ export function attachmentDownloadResponse(attachment: {
   );
   return new Response(new Uint8Array(attachment.bytes), {
     headers: {
-      "Cache-Control": "private, max-age=3600",
+      "Cache-Control": attachment.cacheControl ?? "private, max-age=3600",
       "Content-Disposition": `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`,
       "Content-Security-Policy": "default-src 'none'; sandbox",
       "Content-Type": safeContentType(attachment.contentType),

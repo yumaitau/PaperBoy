@@ -22,14 +22,13 @@ export async function GET(
   const { organization, session } = await requireOrganization();
   const { attachmentId, emailId } = await context.params;
   try {
-    return attachmentDownloadResponse(
-      await readReceivedEmailAttachment({
-        actorUserId: session.user.id,
-        attachmentId,
-        orgId: organization.id,
-        receivedEmailId: emailId,
-      }),
-    );
+    const attachment = await readReceivedEmailAttachment({
+      actorUserId: session.user.id,
+      attachmentId,
+      orgId: organization.id,
+      receivedEmailId: emailId,
+    });
+    return attachmentDownloadResponse({ ...attachment, cacheControl: "private, no-store" });
   } catch (error) {
     if (error instanceof AuthorizationError) {
       return failure("Your role cannot read received mail.", 403);
