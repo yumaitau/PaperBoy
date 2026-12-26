@@ -351,3 +351,22 @@ test("link rewriting and extraction ignore fake tags and comment markers inside 
   );
   assert.deepEqual(extractHtmlLinks(html), ["https://real-after-attr.example/y"]);
 });
+
+test("letters that change length when lower-cased do not shift link positions", () => {
+  // "İ".toLowerCase() is two characters long.
+  const html =
+    '<P>İstanbul İİİ</P><A HREF="https://example.com/a">Bir</A><!-- İ --><a href="https://example.com/b">İki</a>';
+  assert.deepEqual(extractHtmlLinks(html), [
+    "https://example.com/a",
+    "https://example.com/b",
+  ]);
+  assert.deepEqual(
+    rewriteHtmlLinks({ html, rewrite: (to) => `${to}?tracked` }),
+    {
+      html: html
+        .replace("example.com/a", "example.com/a?tracked")
+        .replace("example.com/b", "example.com/b?tracked"),
+      rewritten: 2,
+    },
+  );
+});

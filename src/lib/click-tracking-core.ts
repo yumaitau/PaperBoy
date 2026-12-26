@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { decodeHTML } from "entities";
+import { asciiLower } from "./ascii";
 import {
   openTrackingPublicUrl,
   parseOpenTrackingSigningKey,
@@ -368,7 +369,7 @@ export function rewriteHtmlLinks(input: {
   rewrite: (targetUrl: string) => string;
 }): { html: string; rewritten: number } {
   const { html } = input;
-  const lower = html.toLowerCase();
+  const lower = asciiLower(html);
   let rewritten = 0;
   let out = "";
   let copied = 0;
@@ -531,7 +532,7 @@ function collectAnchorTagLinks(tagSlice: string, out: Set<string>): void {
  */
 export function extractHtmlLinks(html: string): string[] {
   const links = new Set<string>();
-  const lower = html.toLowerCase();
+  const lower = asciiLower(html);
   let i = 0;
 
   while (i < html.length) {

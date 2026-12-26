@@ -1,9 +1,5 @@
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
-
-/** Lower-case A-Z only, matching SQLite's `lower()` exactly. */
-function asciiLower(term: string): string {
-  return term.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
-}
+import { asciiLower } from "@/lib/ascii";
 
 /**
  * Case-insensitive "contains" for D1.

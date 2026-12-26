@@ -157,3 +157,17 @@ test("open-tracking URL is first-party and the pixel is inserted before body clo
   assert.ok(withAttrBody.indexOf("<img ") > withAttrBody.indexOf("</div>"));
   assert.ok(withAttrBody.indexOf("<img ") < withAttrBody.lastIndexOf("</body>"));
 });
+
+test("letters that change length when lower-cased do not shift the pixel", () => {
+  const url = createOpenTrackingUrl({
+    baseUrl: "https://mail.example.com",
+    key,
+    messageId,
+  });
+  // "İ".toLowerCase() is two characters long.
+  const html = appendOpenTrackingPixel({
+    html: "<html><body><p>İstanbul İİİ</p></BODY></html>",
+    url,
+  });
+  assert.match(html, /^<html><body><p>İstanbul İİİ<\/p><img [^>]+>\n<\/BODY><\/html>$/);
+});

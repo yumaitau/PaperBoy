@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { asciiLower } from "./ascii";
 
 const SIGNATURE_CONTEXT = "paperboy:open-tracking:v1";
 const UUID_PATTERN =
@@ -245,7 +246,7 @@ function findRawTextEnd(
 }
 
 function findLastBodyCloseIndex(html: string): number {
-  const lower = html.toLowerCase();
+  const lower = asciiLower(html);
   let lastIndex = -1;
   let i = 0;
   while (i < html.length) {
