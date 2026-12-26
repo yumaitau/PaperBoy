@@ -89,7 +89,14 @@ export type ContractCall = {
   status?: number | "documented";
 };
 
-export function createContractClient(options: { key: string; origin: string }) {
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i;
+
+export function createContractClient(options: {
+  key: string;
+  origin: string;
+  /** A key of another organisation, which must never reach this one's records. */
+  strangerKey: string;
+}) {
   const spec = Bun.YAML.parse(
     readFileSync(new URL("openapi.yaml", root), "utf8"),
   ) as Spec;
@@ -102,6 +109,7 @@ export function createContractClient(options: { key: string; origin: string }) {
   /** Compiling a schema takes far longer than using it. */
   const validators = new Map<object, z.ZodType>();
   const problems: string[] = [];
+  let strangersRefused = 0;
 
   function check(method: string, path: string, response: Response, text: string): void {
     const template = operations.find(({ regex }) => regex.test(path))?.template;
@@ -187,8 +195,26 @@ export function createContractClient(options: { key: string; origin: string }) {
     );
   }
 
+  /**
+   * Try a request with a stranger's key before its owner makes it. The owner's
+   * own success then shows that the request was sound and changed nothing.
+   */
+  async function refuseStranger(method: string, target: string, input: ContractCall) {
+    const mentioned = `${target} ${typeof input.body === "object" ? JSON.stringify(input.body) : (input.body ?? "")}`;
+    const key = input.key === undefined ? options.key : input.key;
+    if (!key || input.status !== undefined || !UUID.test(mentioned)) return;
+    const response = await send(method, target, { ...input, key: options.strangerKey });
+    const text = await response.text();
+    // A filter that names somebody else's record may also just match nothing.
+    const isFilter = method === "GET" && !UUID.test(target.split("?")[0]);
+    const empty = isFilter && response.ok && JSON.parse(text).data?.length === 0;
+    if (empty || (response.status >= 400 && response.status < 500)) strangersRefused += 1;
+    else problems.push(`${method} ${target}: another organisation got ${response.status}: ${text.slice(0, 240)}`);
+  }
+
   // Responses are loosely typed: their shape is what the spec check verifies.
   async function call(method: string, target: string, input: ContractCall = {}): Promise<any> {
+    await refuseStranger(method, target, input);
     const response = await send(method, target, input);
     const text = await response.text();
     check(method, new URL(target, options.origin).pathname, response, text);
@@ -232,6 +258,7 @@ export function createContractClient(options: { key: string; origin: string }) {
     problems,
     schemas: spec.components.schemas,
     send,
+    strangersRefused: () => strangersRefused,
     uncovered: () =>
       operations
         .flatMap(({ template }) =>

@@ -66,6 +66,7 @@ async function createKey(
   environment: "live" | "test",
   userId: string,
   scopes?: string[],
+  owner = orgId,
 ): Promise<string> {
   const generated = generateApiKey(environment);
   await local.db.insert(apiKeys).values({
@@ -74,7 +75,7 @@ async function createKey(
     keyHash: generated.keyHash,
     keyId: generated.keyId,
     name: `Contract ${environment}`,
-    orgId,
+    orgId: owner,
     scopes,
   });
   return generated.rawKey;
@@ -130,7 +131,17 @@ beforeAll(async () => {
   const memberId = await seedMember(local.db, [orgId]);
   await local.db.update(orgMembers).set({ role: "member" }).where(eq(orgMembers.userId, memberId));
   memberKey = await createKey("live", memberId);
-  client = createContractClient({ key: await createKey("live", userId), origin: ORIGIN });
+  const otherOrgId = await seedOrg(local.db);
+  await local.db
+    .update(orgs)
+    .set({ outboundProvider: "cloudflare-email" })
+    .where(eq(orgs.id, otherOrgId));
+  const strangerId = await seedMember(local.db, [otherOrgId], undefined, "owner");
+  client = createContractClient({
+    key: await createKey("live", userId),
+    origin: ORIGIN,
+    strangerKey: await createKey("live", strangerId, undefined, otherOrgId),
+  });
 });
 
 afterAll(async () => {
@@ -641,6 +652,8 @@ test("every example in the API guides works as written", async () => {
 
 test("every documented operation is exercised", () => {
   expect(client.uncovered()).toEqual([]);
+  // Each request that names a record was first refused to another organisation.
+  expect(client.strangersRefused()).toBeGreaterThan(80);
 });
 
 test("generated requests never get a server error or an undocumented answer", async () => {
