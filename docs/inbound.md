@@ -68,3 +68,5 @@ PaperBoy queues one `email.received` delivery per enabled webhook endpoint in th
 ```
 
 The body is not in the webhook. Fetch it with `GET /api/v1/received-emails/{email_id}` using the same API key. Signing stays the existing `webhook-id`, `webhook-timestamp`, and `webhook-signature` contract.
+
+If a webhook was missed, or none is set up, `GET /api/v1/received-emails` lists what arrived, newest first and without bodies. It returns 20 unless `limit` says otherwise, up to 100; pass the last `id` as `after` for older mail.

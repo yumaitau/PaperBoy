@@ -380,6 +380,29 @@ function parseInboundAttachments(attachments: Attachment[]): EmailAttachment[] {
   return parsed;
 }
 
+export function inboundEmailSummaryApiBody(record: {
+  attachmentCount: number;
+  cc: string[];
+  createdAt: Date;
+  from: string;
+  id: string;
+  messageId: string | null;
+  subject: string;
+  to: string[];
+}) {
+  return {
+    attachment_count: record.attachmentCount,
+    cc: record.cc,
+    created_at: record.createdAt.toISOString(),
+    from: mailboxAddress(record.from),
+    id: record.id,
+    message_id: record.messageId,
+    object: "email" as const,
+    subject: record.subject,
+    to: record.to.map(mailboxAddress),
+  };
+}
+
 export function inboundEmailApiBody(record: {
   bcc: string[];
   cc: string[];

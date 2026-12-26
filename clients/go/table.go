@@ -84,7 +84,7 @@ func Resources() []Resource {
 		{
 			Name: "audience-contacts", Desc: "Manage contacts inside an audience",
 			Actions: []Action{
-				A("list", "List audience contacts", "GET", "/api/v1/audiences/{audienceId}/contacts", "audience-id"),
+				A("list", "List audience contacts", "GET", "/api/v1/audiences/{audienceId}/contacts", "audience-id").Query(),
 				A("create", "Create one audience contact", "POST", "/api/v1/audiences/{audienceId}/contacts", "audience-id").Body(),
 				A("get", "Get one audience contact", "GET", "/api/v1/audiences/{audienceId}/contacts/{contactId}", "audience-id", "contact-id"),
 				A("update", "Update one audience contact", "PATCH", "/api/v1/audiences/{audienceId}/contacts/{contactId}", "audience-id", "contact-id").Body(),
@@ -251,6 +251,7 @@ func Resources() []Resource {
 		{
 			Name: "received", Desc: "Receive and read inbound email",
 			Actions: []Action{
+				A("list", "List inbound emails, newest first", "GET", "/api/v1/received-emails").Query(),
 				A("receive", "Receive one inbound email", "POST", "/api/v1/received-emails").Body(),
 				A("get", "Get one inbound email", "GET", "/api/v1/received-emails/{emailId}", "email-id"),
 				A("attachments", "List one inbound email's attachments", "GET", "/api/v1/received-emails/{emailId}/attachments", "email-id"),

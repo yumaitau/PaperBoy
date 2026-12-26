@@ -243,6 +243,9 @@ struct BroadcastUpdateArgs {
 #[derive(Subcommand)]
 enum SuppressionCommand {
     List {
+        /// ID of the last suppression already listed, to continue from there.
+        #[arg(long)]
+        after: Option<String>,
         #[arg(long)]
         limit: Option<u32>,
         #[arg(long)]
@@ -592,6 +595,7 @@ fn broadcast(client: &PaperBoyClient, command: BroadcastCommand) -> Result<Value
 fn suppression(client: &PaperBoyClient, command: SuppressionCommand) -> Result<Value> {
     match command {
         SuppressionCommand::List {
+            after,
             limit,
             query,
             reason,
@@ -606,6 +610,9 @@ fn suppression(client: &PaperBoyClient, command: SuppressionCommand) -> Result<V
             }
             if let Some(limit) = limit {
                 parts.push(format!("limit={limit}"));
+            }
+            if let Some(after) = after {
+                parts.push(format!("after={}", encode_query(&after)));
             }
             if !parts.is_empty() {
                 path.push('?');

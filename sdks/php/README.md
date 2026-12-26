@@ -146,6 +146,7 @@ Class | Method | HTTP request | Description
 *EmailsApi* | [**listEmailAttachments**](docs/Api/EmailsApi.md#listemailattachments) | **GET** /api/v1/emails/{emailId}/attachments | List one email&#39;s attachments
 *EmailsApi* | [**listEmails**](docs/Api/EmailsApi.md#listemails) | **GET** /api/v1/emails | List emails
 *EmailsApi* | [**listReceivedEmailAttachments**](docs/Api/EmailsApi.md#listreceivedemailattachments) | **GET** /api/v1/received-emails/{emailId}/attachments | List one inbound email&#39;s attachments
+*EmailsApi* | [**listReceivedEmails**](docs/Api/EmailsApi.md#listreceivedemails) | **GET** /api/v1/received-emails | List inbound emails
 *EmailsApi* | [**receiveInboundEmail**](docs/Api/EmailsApi.md#receiveinboundemail) | **POST** /api/v1/received-emails | Store one inbound email
 *EmailsApi* | [**rescheduleEmail**](docs/Api/EmailsApi.md#rescheduleemail) | **PATCH** /api/v1/emails/{emailId} | Reschedule a queued email
 *EmailsApi* | [**sendEmail**](docs/Api/EmailsApi.md#sendemail) | **POST** /api/v1/emails | Queue one email
@@ -302,6 +303,8 @@ Class | Method | HTTP request | Description
 - [ReceivedEmail](docs/Model/ReceivedEmail.md)
 - [ReceivedEmailAccepted](docs/Model/ReceivedEmailAccepted.md)
 - [ReceivedEmailDiscarded](docs/Model/ReceivedEmailDiscarded.md)
+- [ReceivedEmailListEnvelope](docs/Model/ReceivedEmailListEnvelope.md)
+- [ReceivedEmailSummary](docs/Model/ReceivedEmailSummary.md)
 - [Recipients](docs/Model/Recipients.md)
 - [RescheduleEmailInput](docs/Model/RescheduleEmailInput.md)
 - [RetrievedEmailAttachment](docs/Model/RetrievedEmailAttachment.md)

@@ -125,6 +125,7 @@ All URIs are relative to *http://localhost*
 *EmailsApi* | [**listEmailAttachments**](docs/EmailsApi.md#listemailattachments) | **GET** /api/v1/emails/{emailId}/attachments | List one email\&#39;s attachments
 *EmailsApi* | [**listEmails**](docs/EmailsApi.md#listemails) | **GET** /api/v1/emails | List emails
 *EmailsApi* | [**listReceivedEmailAttachments**](docs/EmailsApi.md#listreceivedemailattachments) | **GET** /api/v1/received-emails/{emailId}/attachments | List one inbound email\&#39;s attachments
+*EmailsApi* | [**listReceivedEmails**](docs/EmailsApi.md#listreceivedemails) | **GET** /api/v1/received-emails | List inbound emails
 *EmailsApi* | [**receiveInboundEmail**](docs/EmailsApi.md#receiveinboundemail) | **POST** /api/v1/received-emails | Store one inbound email
 *EmailsApi* | [**rescheduleEmail**](docs/EmailsApi.md#rescheduleemail) | **PATCH** /api/v1/emails/{emailId} | Reschedule a queued email
 *EmailsApi* | [**sendEmail**](docs/EmailsApi.md#sendemail) | **POST** /api/v1/emails | Queue one email
@@ -282,6 +283,8 @@ All URIs are relative to *http://localhost*
 - [ReceivedEmail](docs/ReceivedEmail.md)
 - [ReceivedEmailAccepted](docs/ReceivedEmailAccepted.md)
 - [ReceivedEmailDiscarded](docs/ReceivedEmailDiscarded.md)
+- [ReceivedEmailListEnvelope](docs/ReceivedEmailListEnvelope.md)
+- [ReceivedEmailSummary](docs/ReceivedEmailSummary.md)
 - [Recipients](docs/Recipients.md)
 - [RescheduleEmailInput](docs/RescheduleEmailInput.md)
 - [RetrievedEmailAttachment](docs/RetrievedEmailAttachment.md)

@@ -11,12 +11,14 @@ import {
 } from "@/lib/request-json";
 import {
   inboundEmailApiBody,
+  inboundEmailSummaryApiBody,
   isDiscardedInboundEmail,
   type DiscardedInboundEmail,
 } from "@/lib/inbound-core";
 import type {
   ReceivedEmailAttachmentRecord,
   ReceivedEmailRecord,
+  ReceivedEmailSummary,
 } from "@/lib/inbound";
 import { MessageStatusError } from "@/lib/message-status-core";
 import { ShareConfigurationError } from "@/lib/share-links";
@@ -27,6 +29,10 @@ export type InboundHttpDependencies = {
     principal: ApiKeyPrincipal,
     receivedEmailId: string,
   ) => Promise<ReceivedEmailRecord>;
+  list?: (
+    principal: ApiKeyPrincipal,
+    page: { after?: string; limit?: number },
+  ) => Promise<ReceivedEmailSummary[]>;
   listAttachments?: (
     principal: ApiKeyPrincipal,
     receivedEmailId: string,
@@ -177,6 +183,40 @@ export async function handleReceiveInboundEmailRequest(
       );
     }
     return emailJson({ id: email.id, object: "email" }, email.replayed ? 200 : 201);
+  } catch (error) {
+    return inboundFailure(error);
+  }
+}
+
+export async function handleListReceivedEmailsRequest(
+  request: Request,
+  dependencies: InboundHttpDependencies,
+): Promise<Response> {
+  const principal = await dependencies.authenticate(request);
+  if (!principal) return unauthorized();
+  const denied = scopeDenied(principal, "messages.read");
+  if (denied) return denied;
+
+  try {
+    const list =
+      dependencies.list ??
+      (async (actor, page) => {
+        const { listReceivedEmails } = await import("@/lib/inbound");
+        return listReceivedEmails({
+          ...page,
+          actorUserId: actor.actorUserId,
+          environment: actor.environment,
+          orgId: actor.orgId,
+        });
+      });
+    const query = new URL(request.url).searchParams;
+    const after = query.get("after");
+    const limit = query.get("limit");
+    const emails = await list(principal, {
+      ...(after ? { after } : {}),
+      ...(limit ? { limit: /^\d+$/.test(limit) ? Number(limit) : Number.NaN } : {}),
+    });
+    return emailJson({ data: emails.map(inboundEmailSummaryApiBody), object: "list" }, 200);
   } catch (error) {
     return inboundFailure(error);
   }

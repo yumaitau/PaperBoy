@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import {
   attachmentStorageKey,
@@ -26,6 +26,7 @@ import {
 import { DomainError } from "@/lib/domain-core";
 import { jsonValues } from "@/lib/d1-bulk";
 import { authorizeSendingDomain } from "@/lib/domains";
+import { EmailError } from "@/lib/email-core";
 import { MessageStatusError } from "@/lib/message-status-core";
 import {
   inboundRecipientDomains,
@@ -583,6 +584,90 @@ export async function receiveInboundEmail(input: {
     }
     throw error;
   }
+}
+
+/** A received email without its body, for lists. */
+export type ReceivedEmailSummary = {
+  attachmentCount: number;
+  cc: string[];
+  createdAt: Date;
+  from: string;
+  id: string;
+  messageId: string | null;
+  subject: string;
+  to: string[];
+};
+
+export const MAX_RECEIVED_EMAIL_LIST_LIMIT = 100;
+
+/** Received mail, newest first, for one environment. */
+export async function listReceivedEmails(input: {
+  actorUserId: string | null;
+  /** The ID of the last email already received from this list. */
+  after?: string;
+  environment: "live" | "test";
+  limit?: number;
+  orgId: string;
+}): Promise<ReceivedEmailSummary[]> {
+  if (!input.actorUserId) throw new AuthorizationError("messages.read");
+  const actor = { actorUserId: input.actorUserId, orgId: input.orgId };
+  const limit = input.limit ?? 20;
+  if (!(Number.isInteger(limit) && limit >= 1 && limit <= MAX_RECEIVED_EMAIL_LIST_LIMIT)) {
+    await requireInboundActor(actor, "messages.read");
+    throw new EmailError("VALIDATION_ERROR", [
+      {
+        field: "limit",
+        message: `Must be a whole number from 1 to ${MAX_RECEIVED_EMAIL_LIST_LIMIT}.`,
+      },
+    ]);
+  }
+
+  const inScope = and(
+    eq(receivedEmails.orgId, input.orgId),
+    eq(receivedEmails.environment, input.environment),
+  );
+  let start: SQL | undefined;
+  if (input.after) {
+    const [[membership], [last]] = await db.batch([
+      inboundActorMembershipQuery(actor),
+      db
+        .select({ createdAt: receivedEmails.createdAt, id: receivedEmails.id })
+        .from(receivedEmails)
+        .where(and(eq(receivedEmails.id, input.after), inScope))
+        .limit(1),
+    ]);
+    assertInboundActor(membership, "messages.read");
+    if (!last) {
+      throw new EmailError("VALIDATION_ERROR", [
+        { field: "after", message: "Use the ID of the last received email you were given." },
+      ]);
+    }
+    start = sql`(${receivedEmails.createdAt}, ${receivedEmails.id}) < (${last.createdAt.getTime()}, ${last.id})`;
+  }
+
+  const [[membership], rows] = await db.batch([
+    inboundActorMembershipQuery(actor),
+    db
+      .select({
+        attachmentCount: sql<number>`(select count(*) from ${receivedEmailAttachments}
+          where ${receivedEmailAttachments.receivedEmailId} = ${sql.raw('"received_emails"."id"')})`.as(
+          "attachment_count",
+        ),
+        cc: receivedEmails.cc,
+        createdAt: receivedEmails.createdAt,
+        from: receivedEmails.from,
+        id: receivedEmails.id,
+        messageId: receivedEmails.rfc822MessageId,
+        subject: receivedEmails.subject,
+        to: receivedEmails.to,
+      })
+      .from(receivedEmails)
+      .where(and(inScope, start))
+      .orderBy(desc(receivedEmails.createdAt), desc(receivedEmails.id))
+      .limit(limit),
+  ]);
+  assertInboundActor(membership, "messages.read");
+  return rows;
 }
 
 export async function getReceivedEmail(input: {

@@ -25,6 +25,7 @@ import type {
     ReceivedEmail,
     ReceivedEmailAccepted,
     ReceivedEmailDiscarded,
+    ReceivedEmailListEnvelope,
     RescheduleEmailInput,
     RetrievedEmailAttachment,
     RetrievedEmailAttachmentListEnvelope,
@@ -87,6 +88,11 @@ export interface ListEmailsRequest {
 
 export interface ListReceivedEmailAttachmentsRequest {
     emailId: string;
+}
+
+export interface ListReceivedEmailsRequest {
+    limit?: number;
+    after?: string;
 }
 
 export interface ReceiveInboundEmailRequest {
@@ -742,6 +748,61 @@ export class EmailsApi extends runtime.BaseAPI {
      */
     async listReceivedEmailAttachments(requestParameters: ListReceivedEmailAttachmentsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<RetrievedEmailAttachmentListEnvelope> {
         const response = await this.listReceivedEmailAttachmentsRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
+
+    /**
+     * Creates request options for listReceivedEmails without sending the request
+     */
+    async listReceivedEmailsRequestOpts(requestParameters: ListReceivedEmailsRequest): Promise<runtime.RequestOpts> {
+        const queryParameters: any = {};
+
+        if (requestParameters['limit'] != null) {
+            queryParameters['limit'] = requestParameters['limit'];
+        }
+
+        if (requestParameters['after'] != null) {
+            queryParameters['after'] = requestParameters['after'];
+        }
+
+        const headerParameters: runtime.HTTPHeaders = {};
+
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+
+        let urlPath = `/api/v1/received-emails`;
+
+        return {
+            path: urlPath,
+            method: 'GET',
+            headers: headerParameters,
+            query: queryParameters,
+        };
+    }
+
+    /**
+     * Mail received by the organization in the environment selected by the bearer key, newest first and without bodies. Use it to catch up on mail whose `email.received` webhook was missed.
+     * List inbound emails
+     */
+    async listReceivedEmailsRaw(requestParameters: ListReceivedEmailsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<ReceivedEmailListEnvelope>> {
+        const requestOptions = await this.listReceivedEmailsRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+
+        return new runtime.JSONApiResponse(response);
+    }
+
+    /**
+     * Mail received by the organization in the environment selected by the bearer key, newest first and without bodies. Use it to catch up on mail whose `email.received` webhook was missed.
+     * List inbound emails
+     */
+    async listReceivedEmails(requestParameters: ListReceivedEmailsRequest = {}, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<ReceivedEmailListEnvelope> {
+        const response = await this.listReceivedEmailsRaw(requestParameters, initOverrides);
         return await response.value();
     }
 

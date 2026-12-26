@@ -298,6 +298,48 @@ paths:
         '503':
           $ref: '#/components/responses/Unavailable'
   /api/v1/received-emails:
+    get:
+      operationId: listReceivedEmails
+      tags: [Emails]
+      summary: List inbound emails
+      description: >-
+        Mail received by the organization in the environment selected by the
+        bearer key, newest first and without bodies. Use it to catch up on mail
+        whose `email.received` webhook was missed.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: after
+          in: query
+          required: false
+          description: The ID of the last email you received from this list, to continue with older ones. The last page has fewer emails than `limit`.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Inbound email summaries.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceivedEmailListEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '500':
+          $ref: '#/components/responses/InternalError'
     post:
       operationId: receiveInboundEmail
       tags: [Emails]
@@ -5123,6 +5165,48 @@ components:
         reason:
           type: string
           enum: [auto_reply, bounce]
+    ReceivedEmailListEnvelope:
+      type: object
+      additionalProperties: false
+      required: [data, object]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReceivedEmailSummary'
+        object:
+          type: string
+          const: list
+    ReceivedEmailSummary:
+      type: object
+      additionalProperties: false
+      required: [attachment_count, cc, created_at, from, id, message_id, object, subject, to]
+      properties:
+        attachment_count:
+          type: integer
+          minimum: 0
+        cc:
+          type: array
+          items:
+            type: string
+        created_at:
+          $ref: '#/components/schemas/UtcDateTime'
+        from:
+          type: string
+        id:
+          type: string
+          format: uuid
+        message_id:
+          type: [string, 'null']
+        object:
+          type: string
+          const: email
+        subject:
+          type: string
+        to:
+          type: array
+          items:
+            type: string
     ReceivedEmail:
       type: object
       additionalProperties: false

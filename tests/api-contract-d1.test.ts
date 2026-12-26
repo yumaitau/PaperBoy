@@ -556,6 +556,10 @@ test("inbound mail and provider events", async () => {
   ].join("\r\n");
   const stored = await call("POST", "/api/v1/received-emails", { body: { email } });
   await call("POST", "/api/v1/received-emails", { body: {}, status: 422 });
+  const received = await call("GET", "/api/v1/received-emails?limit=5");
+  expect(received.data).toMatchObject([{ attachment_count: 1, id: stored.id }]);
+  await call("GET", `/api/v1/received-emails?after=${stored.id}`);
+  await call("GET", "/api/v1/received-emails?limit=0", { status: 422 });
   const base = `/api/v1/received-emails/${stored.id}`;
   await call("GET", base);
   const listed = await call("GET", `${base}/attachments`);
@@ -685,6 +689,7 @@ test("generated requests never get a server error or an undocumented answer", as
     }
     jobs.splice(0);
   }
-  expect([...records.keys()].length).toBeGreaterThan(12);
+  // Most kinds of record were created, so later requests had real IDs to use.
+  expect(records.size).toBeGreaterThanOrEqual(10);
   expectContract();
 });

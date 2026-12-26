@@ -130,6 +130,8 @@ src/Model/ReceiveInboundEmailInput.php
 src/Model/ReceivedEmail.php
 src/Model/ReceivedEmailAccepted.php
 src/Model/ReceivedEmailDiscarded.php
+src/Model/ReceivedEmailListEnvelope.php
+src/Model/ReceivedEmailSummary.php
 src/Model/Recipients.php
 src/Model/RescheduleEmailInput.php
 src/Model/RetrievedEmailAttachment.php

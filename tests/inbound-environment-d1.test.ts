@@ -4,10 +4,12 @@ import { installTestDatabase, type LocalDatabase } from "../src/db/local";
 import { receivedEmails } from "../src/db/schema";
 import {
   getReceivedEmail,
+  listReceivedEmails,
   receiveInboundEmail,
   type ReceivedEmailRecord,
 } from "../src/lib/inbound";
 import {
+  seedMember,
   seedOrg,
   seedVerifiedDomain,
   withLiveSmtpProvider,
@@ -94,4 +96,55 @@ test("received email deduplication and retrieval stay inside each environment", 
       .from(receivedEmails)
       .where(eq(receivedEmails.orgId, orgId)),
   ).toHaveLength(4);
+});
+
+test("received mail is listed newest first, a page at a time, for one environment", async () => {
+  const { db } = local;
+  const [orgId, otherOrgId] = [await seedOrg(db), await seedOrg(db)];
+  const actorUserId = await seedMember(db, [orgId]);
+  const outsiderId = await seedMember(db, [otherOrgId]);
+  const add = (index: number, owner = orgId, environment = "live") => ({
+    contentSha256: String(index).padStart(64, "0"),
+    // Three arrive in each second.
+    createdAt: new Date(Date.UTC(2026, 0, 1) + Math.floor(index / 3) * 1_000),
+    environment,
+    from: "Customer <customer@example.net>",
+    id: crypto.randomUUID(),
+    orgId: owner,
+    subject: `Message ${index}`,
+    textBody: "Private body",
+    to: ["help@example.org"],
+  });
+  const mine = Array.from({ length: 25 }, (_, index) => add(index));
+  for (let at = 0; at < mine.length; at += 5) {
+    await db.insert(receivedEmails).values(mine.slice(at, at + 5));
+  }
+  await db.insert(receivedEmails).values([add(90, orgId, "test"), add(91, otherOrgId)]);
+
+  const live = { actorUserId, environment: "live" as const, orgId };
+  const seen: Awaited<ReturnType<typeof listReceivedEmails>> = [];
+  for (;;) {
+    const page = await listReceivedEmails({ ...live, after: seen.at(-1)?.id, limit: 4 });
+    seen.push(...page);
+    if (page.length < 4) break;
+  }
+  const newestFirst = [...mine].sort(
+    (a, b) => b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : -1),
+  );
+  expect(seen.map((email) => email.id)).toEqual(newestFirst.map((email) => email.id));
+  expect(JSON.stringify(seen)).not.toContain("Private body");
+  expect(await listReceivedEmails(live)).toHaveLength(20);
+  expect(await listReceivedEmails({ ...live, environment: "test" })).toHaveLength(1);
+
+  const badCursor = { code: "VALIDATION_ERROR", issues: [{ field: "after" }] };
+  await expect(
+    listReceivedEmails({ ...live, after: seen[0].id, environment: "test" }),
+  ).rejects.toMatchObject(badCursor);
+  await expect(
+    listReceivedEmails({ ...live, actorUserId: outsiderId, after: seen[0].id, orgId: otherOrgId }),
+  ).rejects.toMatchObject(badCursor);
+  await expect(listReceivedEmails({ ...live, actorUserId: outsiderId })).rejects.toThrow();
+  await expect(listReceivedEmails({ ...live, limit: 101 })).rejects.toMatchObject({
+    issues: [{ field: "limit" }],
+  });
 });

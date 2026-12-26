@@ -3734,6 +3734,106 @@ export const ReceivedEmailDiscardedReasonEnum = {
 export type ReceivedEmailDiscardedReasonEnum = typeof ReceivedEmailDiscardedReasonEnum[keyof typeof ReceivedEmailDiscardedReasonEnum];
 
 /**
+ * 
+ * @export
+ * @interface ReceivedEmailListEnvelope
+ */
+export interface ReceivedEmailListEnvelope {
+    /**
+     * 
+     * @type {Array<ReceivedEmailSummary>}
+     * @memberof ReceivedEmailListEnvelope
+     */
+    data: Array<ReceivedEmailSummary>;
+    /**
+     * 
+     * @type {ReceivedEmailListEnvelopeObjectEnum}
+     * @memberof ReceivedEmailListEnvelope
+     */
+    object: ReceivedEmailListEnvelopeObjectEnum;
+}
+
+
+/**
+ * @export
+ */
+export const ReceivedEmailListEnvelopeObjectEnum = {
+    list: 'list'
+} as const;
+export type ReceivedEmailListEnvelopeObjectEnum = typeof ReceivedEmailListEnvelopeObjectEnum[keyof typeof ReceivedEmailListEnvelopeObjectEnum];
+
+/**
+ * 
+ * @export
+ * @interface ReceivedEmailSummary
+ */
+export interface ReceivedEmailSummary {
+    /**
+     * 
+     * @type {number}
+     * @memberof ReceivedEmailSummary
+     */
+    attachment_count: number;
+    /**
+     * 
+     * @type {Array<string>}
+     * @memberof ReceivedEmailSummary
+     */
+    cc: Array<string>;
+    /**
+     * RFC 3339 UTC instant. PaperBoy serializes this with a trailing `Z`.
+     * @type {string}
+     * @memberof ReceivedEmailSummary
+     */
+    created_at: string;
+    /**
+     * 
+     * @type {string}
+     * @memberof ReceivedEmailSummary
+     */
+    from: string;
+    /**
+     * 
+     * @type {string}
+     * @memberof ReceivedEmailSummary
+     */
+    id: string;
+    /**
+     * 
+     * @type {string}
+     * @memberof ReceivedEmailSummary
+     */
+    message_id: string | null;
+    /**
+     * 
+     * @type {ReceivedEmailSummaryObjectEnum}
+     * @memberof ReceivedEmailSummary
+     */
+    object: ReceivedEmailSummaryObjectEnum;
+    /**
+     * 
+     * @type {string}
+     * @memberof ReceivedEmailSummary
+     */
+    subject: string;
+    /**
+     * 
+     * @type {Array<string>}
+     * @memberof ReceivedEmailSummary
+     */
+    to: Array<string>;
+}
+
+
+/**
+ * @export
+ */
+export const ReceivedEmailSummaryObjectEnum = {
+    email: 'email'
+} as const;
+export type ReceivedEmailSummaryObjectEnum = typeof ReceivedEmailSummaryObjectEnum[keyof typeof ReceivedEmailSummaryObjectEnum];
+
+/**
  * @type Recipients
  * 
  * @export
