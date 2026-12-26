@@ -45,6 +45,16 @@ async function seed() {
     ["2026-10-04T00:00:00Z", "queued", messageId],
     ...Array.from({ length: 500 }, () => ["2026-10-04T00:00:00Z", "delivered", messageId]),
   ].map(([createdAt, type, id]) => ({ createdAt: new Date(createdAt), type: type as any, messageId: id }));
+  // The dashboard counts messages, so each repeated report belongs to its own.
+  const seen = new Set<string>();
+  for (const event of eventRows) {
+    const key = `${event.type} ${event.messageId}`;
+    if (seen.has(key)) event.messageId = randomUUID();
+    seen.add(key);
+  }
+  const repeats = eventRows
+    .map((event) => event.messageId)
+    .filter((id) => id !== messageId && id !== earlierMessageId);
   await local.seed.insert(orgs).values([{ id: orgId, name: "Performance test" }, { id: otherOrgId, name: "Other tenant" }]);
   await local.seed.insert(users).values({ id: actorUserId, email: `${actorUserId}@example.com`, name: "Owner" });
   await local.seed.insert(orgMembers).values({ orgId, userId: actorUserId, role: "owner" });
@@ -52,6 +62,7 @@ async function seed() {
   await local.seed.insert(messages).values([
     { id: messageId, orgId, domainId, from: "sender@example.com", to: ["reader@example.com"], subject: "Performance", textBody: "Hello", createdAt: now },
     { id: earlierMessageId, orgId, domainId, from: "sender@example.com", to: ["reader@example.com"], subject: "Earlier click", textBody: "Hello", createdAt: new Date("2026-09-25T12:00:00Z") },
+    ...repeats.map((id) => ({ id, orgId, domainId, from: "sender@example.com", to: ["reader@example.com"], subject: "Repeat", textBody: "Hello", createdAt: new Date("2025-01-01T00:00:00Z") })),
   ]);
   await local.seed.insert(events).values(eventRows);
   return { actorUserId, eventRows, now, orgId, otherOrgId };

@@ -239,9 +239,13 @@ try {
     assert.equal(await leave(first), 200);
     assert.equal(await suppressed(first), "unsubscribed");
     // What a Queues subscription to Email Service events delivers after a bounce.
-    const bouncedMail = await row(
-      `select id, provider_message_id, "to" from messages where tags like '%broadcast_id%' order by id desc limit 1`,
-    );
+    let bouncedMail;
+    await settle(async () => {
+      bouncedMail = await row(
+        `select provider_message_id, "to" from messages where tags like '%broadcast_id%' and status = 'sent' order by id desc limit 1`,
+      );
+      return bouncedMail;
+    }, "Broadcast delivery");
     const [recipient] = JSON.parse(bouncedMail.to);
     await (await mf.getQueueProducer("JOBS")).send({
       metadata: { eventSchemaVersion: 1, eventTimestamp: new Date().toISOString() },

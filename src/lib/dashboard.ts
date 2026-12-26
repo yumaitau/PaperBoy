@@ -8,8 +8,10 @@ import {
   gte,
   inArray,
   lt,
+  notExists,
   sql,
 } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import { db } from "@/db";
 import { events, messages, orgMembers } from "@/db/schema";
 import { isOrgRole, requirePermission } from "@/lib/authorization";
@@ -174,6 +176,7 @@ async function loadPaperBoyDashboard(input: {
   // slots in the range, not events. Batch the membership check alongside the
   // read queries to save a D1 round trip, verifying membership before returning
   // or using any row.
+  const earlier = alias(events, "earlier");
   const slot = sql<number>`cast(${events.createdAt} / ${DASHBOARD_SLOT_MS} as integer)`;
   const membershipQuery = db
     .select({ role: orgMembers.role })
@@ -199,6 +202,20 @@ async function loadPaperBoyDashboard(input: {
         inArray(events.type, EVENT_TYPES),
         previousStart ? gte(events.createdAt, previousStart) : undefined,
         lt(events.createdAt, end),
+        // Count messages, not reports: Amazon SES confirms a delivery that is
+        // already recorded, and a message to two people can bounce twice.
+        notExists(
+          db
+            .select({ id: earlier.id })
+            .from(earlier)
+            .where(
+              and(
+                eq(earlier.messageId, events.messageId),
+                eq(earlier.type, events.type),
+                lt(earlier.sequence, events.sequence),
+              ),
+            ),
+        ),
       ),
     )
     .groupBy(sql`slot`, events.type);
