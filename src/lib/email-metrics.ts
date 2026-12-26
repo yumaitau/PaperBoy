@@ -245,7 +245,7 @@ function parseUuidList(value: unknown, field: string, max = 100): string[] | nul
     ]);
   }
 
-  return [...new Set(items)];
+  return [...new Set(items.map((item) => item.toLowerCase()))];
 }
 
 export type MetricsQuery = {

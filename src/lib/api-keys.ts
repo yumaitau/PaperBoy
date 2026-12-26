@@ -116,7 +116,7 @@ export function apiKeyAuditStatement(
     insert into ${apiKeyAuditEvents}
       (id, org_id, api_key_id, action, actor_user_id, via_api_key_id, key_name,
        key_public_id, environment, scopes, expires_at, details, created_at)
-    select ${id}, ${event.orgId}, ${event.apiKeyId}, ${event.action},
+    select ${id}, ${event.orgId}, ${event.apiKeyId.toLowerCase()}, ${event.action},
       ${event.actorUserId ?? null}, ${event.viaApiKeyId ?? null}, ${event.keyName},
       ${event.keyPublicId}, ${event.environment}, ${scopes},
       ${event.expiresAt ? event.expiresAt.getTime() : null}, ${details}, ${createdAt}
@@ -181,7 +181,7 @@ function keyUnchanged(
 ): SQL {
   const scopes = snapshot.scopes === null ? null : JSON.stringify(snapshot.scopes);
   return sql`exists (select 1 from ${apiKeys}
-    where ${apiKeys.id} = ${apiKeyId}
+    where ${eq(apiKeys.id, apiKeyId)}
       and ${apiKeys.orgId} = ${snapshot.orgId}
       and ${apiKeys.deletedAt} is null
       and ${apiKeys.name} = ${snapshot.name}
@@ -942,7 +942,7 @@ async function tryRevokeApiKey(
     orgId: key.orgId,
   });
   const live = sql`exists (select 1 from ${apiKeys}
-    where ${apiKeys.id} = ${input.apiKeyId}
+    where ${eq(apiKeys.id, input.apiKeyId)}
       and ${apiKeys.orgId} = ${key.orgId}
       and ${apiKeys.revokedAt} is null
       and ${apiKeys.deletedAt} is null)
@@ -1082,12 +1082,12 @@ async function tryDeleteApiKey(input: Parameters<typeof deleteApiKey>[0]) {
   // Guard both statements on the state and role authorization just checked, so
   // a broadcast scheduled or membership revoked in between blocks the delete.
   const deletable = sql`exists (select 1 from ${apiKeys}
-      where ${apiKeys.id} = ${input.apiKeyId}
+      where ${eq(apiKeys.id, input.apiKeyId)}
         and ${apiKeys.orgId} = ${input.orgId}
         and ${apiKeys.deletedAt} is null
         and ${apiKeys.revokedAt} is not null)
     and not exists (select 1 from ${broadcasts}
-      where ${broadcasts.apiKeyId} = ${input.apiKeyId}
+      where ${eq(broadcasts.apiKeyId, input.apiKeyId)}
         and ${inArray(broadcasts.status, [...pendingStatuses])})
     and ${actorStillHasRole({
       actorUserId: input.actorUserId,

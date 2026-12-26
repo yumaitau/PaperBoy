@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   check,
+  customType,
   index,
   integer,
   sqliteTable,
@@ -45,8 +46,12 @@ const json = (name: string) => text(name, { mode: "json" });
 const timestamp = (name: string, _options?: unknown) =>
   integer(name, { mode: "timestamp_ms" });
 const boolean = (name: string) => integer(name, { mode: "boolean" });
-// UUIDs are stored as canonical lowercase text.
-const uuid = (name: string) => text(name);
+// UUIDs are stored as canonical lowercase text. SQLite compares text exactly,
+// so values are lowercased on the way in: callers may send either case.
+const uuid = customType<{ data: string; driverData: string }>({
+  dataType: () => "text",
+  toDriver: (value) => value.toLowerCase(),
+});
 const nowMs = sql`(cast(unixepoch('subsec') * 1000 as integer))`;
 
 export const orgs = sqliteTable("orgs", {

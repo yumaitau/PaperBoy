@@ -108,7 +108,7 @@ async function requireDkimRole(input: {
 /** SQL predicate: the domain still exists in this org. */
 function domainInOrg(input: { domainId: string; orgId: string }) {
   return sql`exists (select 1 from ${domains}
-    where ${domains.id} = ${input.domainId} and ${domains.orgId} = ${input.orgId})`;
+    where ${eq(domains.id, input.domainId)} and ${domains.orgId} = ${input.orgId})`;
 }
 
 /** SQL predicate: the actor still holds domains.manageDkim in this org. */
@@ -136,20 +136,20 @@ function insertPendingKeyStatement(input: {
   const now = (input.now ?? new Date()).getTime();
   const activeGuard = input.requireActive
     ? sql`and exists (select 1 from ${domainDkimKeys}
-        where ${domainDkimKeys.domainId} = ${input.domainId}
+        where ${eq(domainDkimKeys.domainId, input.domainId)}
           and ${domainDkimKeys.status} = 'active')
       and not exists (select 1 from ${domainDkimKeys}
-        where ${domainDkimKeys.domainId} = ${input.domainId}
+        where ${eq(domainDkimKeys.domainId, input.domainId)}
           and ${domainDkimKeys.status} in ('pending', 'retiring'))`
     : sql`and not exists (select 1 from ${domainDkimKeys}
-        where ${domainDkimKeys.domainId} = ${input.domainId}
+        where ${eq(domainDkimKeys.domainId, input.domainId)}
           and ${domainDkimKeys.status} <> 'retired')`;
   return db
     .values<[string]>(sql`
       insert into ${domainDkimKeys}
         (id, domain_id, selector, public_key, encrypted_private_key, status,
          dns_status, created_at, updated_at)
-      select ${input.prepared.id}, ${input.domainId}, ${input.prepared.selector},
+      select ${input.prepared.id}, ${input.domainId.toLowerCase()}, ${input.prepared.selector},
         ${input.prepared.publicKey}, ${input.prepared.encryptedPrivateKey},
         'pending', 'unchecked', ${now}, ${now}
       where ${actorHasDkimRole(input)} and ${domainInOrg(input)} ${activeGuard}
@@ -358,9 +358,9 @@ export async function finalizeDomainDkimRotation(input: {
           actorHasDkimRole(input),
           domainInOrg(input),
           sql`exists (select 1 from ${domainDkimKeys} as active_key
-            where active_key.domain_id = ${input.domainId} and active_key.status = 'active')`,
+            where active_key.domain_id = ${input.domainId.toLowerCase()} and active_key.status = 'active')`,
           sql`not exists (select 1 from ${domainDkimKeys} as pending_key
-            where pending_key.domain_id = ${input.domainId} and pending_key.status = 'pending')`,
+            where pending_key.domain_id = ${input.domainId.toLowerCase()} and pending_key.status = 'pending')`,
         ),
       )
       .returning({ id: domainDkimKeys.id }),

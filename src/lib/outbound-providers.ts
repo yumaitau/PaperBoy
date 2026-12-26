@@ -140,7 +140,10 @@ export function parseUpdateOutboundProvidersInput(
           });
           return;
         }
-        const domainId = candidate.domain_id;
+        const domainId =
+          typeof candidate.domain_id === "string"
+            ? candidate.domain_id.toLowerCase()
+            : candidate.domain_id;
         let isFreshDomainId = false;
         if (typeof domainId !== "string" || !UUID_PATTERN.test(domainId)) {
           issues.push({

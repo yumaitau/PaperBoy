@@ -466,10 +466,10 @@ export async function verifyDomain(input: {
   // IDs and states): if access was revoked or a rotation/finalisation raced
   // the lookup, no write applies.
   const keySetUnchanged = sql`(select count(*) from ${domainDkimKeys}
-      where ${domainDkimKeys.domainId} = ${input.domainId}
+      where ${eq(domainDkimKeys.domainId, input.domainId)}
         and ${domainDkimKeys.status} <> 'retired') = ${currentKeys.length}
     and (select count(*) from ${domainDkimKeys}
-      where ${domainDkimKeys.domainId} = ${input.domainId}
+      where ${eq(domainDkimKeys.domainId, input.domainId)}
         and ${domainDkimKeys.status} <> 'retired'
         and ${currentKeys.length > 0
           ? sql`(${domainDkimKeys.id} || ':' || ${domainDkimKeys.status}) in (${sql.join(
@@ -563,10 +563,10 @@ export async function verifyDomain(input: {
         : key.status,
   }));
   const keySetAsIntended = sql`(select count(*) from ${domainDkimKeys}
-      where ${domainDkimKeys.domainId} = ${input.domainId}
+      where ${eq(domainDkimKeys.domainId, input.domainId)}
         and ${domainDkimKeys.status} <> 'retired') = ${expectedAfter.length}
     and (select count(*) from ${domainDkimKeys}
-      where ${domainDkimKeys.domainId} = ${input.domainId}
+      where ${eq(domainDkimKeys.domainId, input.domainId)}
         and ${domainDkimKeys.status} <> 'retired'
         and ${expectedAfter.length > 0
           ? sql`(${domainDkimKeys.id} || ':' || ${domainDkimKeys.status}) in (${sql.join(

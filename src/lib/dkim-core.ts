@@ -67,7 +67,7 @@ type EncryptionContext = {
 
 function encryptionAad(context: EncryptionContext): Buffer {
   return Buffer.from(
-    `${ENCRYPTION_AAD_PREFIX}:${context.domainId}:${context.keyId}`,
+    `${ENCRYPTION_AAD_PREFIX}:${context.domainId.toLowerCase()}:${context.keyId}`,
     "utf8",
   );
 }

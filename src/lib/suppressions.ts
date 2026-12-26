@@ -406,7 +406,7 @@ export async function updateSuppression(input: {
                     eq(contacts.orgId, input.orgId),
                     eq(contacts.email, nextEmail),
                     actorCanUpdate,
-                    sql`exists (select 1 from ${emailSuppressions} where ${emailSuppressions.id} = ${input.suppressionId} and ${emailSuppressions.orgId} = ${input.orgId} and ${emailSuppressions.email} = ${nextEmail} and ${emailSuppressions.reason} = 'unsubscribed')`,
+                    sql`exists (select 1 from ${emailSuppressions} where ${eq(emailSuppressions.id, input.suppressionId)} and ${emailSuppressions.orgId} = ${input.orgId} and ${emailSuppressions.email} = ${nextEmail} and ${emailSuppressions.reason} = 'unsubscribed')`,
                   ),
                 ),
             ]

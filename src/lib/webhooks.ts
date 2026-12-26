@@ -824,9 +824,9 @@ export async function replayWebhookEvent(input: {
         eq(
           events.id,
           sql`(select "webhook_deliveries"."event_id" from "webhook_deliveries"
-            where "webhook_deliveries"."id" = ${input.eventId}
+            where "webhook_deliveries"."id" = ${input.eventId.toLowerCase()}
               and "webhook_deliveries"."org_id" = ${input.orgId}
-              and "webhook_deliveries"."endpoint_id" = ${input.webhookId}
+              and "webhook_deliveries"."endpoint_id" = ${input.webhookId.toLowerCase()}
             limit 1)`,
         ),
       )

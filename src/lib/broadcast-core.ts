@@ -167,7 +167,7 @@ export function parseCreateBroadcastInput(value: unknown): CreateBroadcastInput 
   }
 
   const templateId =
-    typeof value.template_id === "string" ? value.template_id : "";
+    typeof value.template_id === "string" ? value.template_id.toLowerCase() : "";
 
   if (!UUID_PATTERN.test(templateId)) {
     issues.push({
@@ -177,7 +177,7 @@ export function parseCreateBroadcastInput(value: unknown): CreateBroadcastInput 
   }
 
   const audienceId =
-    typeof value.audience_id === "string" ? value.audience_id : "";
+    typeof value.audience_id === "string" ? value.audience_id.toLowerCase() : "";
 
   if (!UUID_PATTERN.test(audienceId)) {
     issues.push({
@@ -343,7 +343,7 @@ export function parseUpdateBroadcastInput(value: unknown): UpdateBroadcastInput 
     ["audience_id", "audienceId"],
   ] as const) {
     if (!Object.hasOwn(value, field)) continue;
-    const id = typeof value[field] === "string" ? value[field] : "";
+    const id = typeof value[field] === "string" ? value[field].toLowerCase() : "";
     if (!UUID_PATTERN.test(id)) {
       issues.push({ field, message: `Provide a valid ${field.replace("_", " ")} UUID.` });
     } else {

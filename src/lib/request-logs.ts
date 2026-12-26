@@ -319,7 +319,7 @@ export async function listRequestLogs(input: {
     ]);
   }
 
-  const cursorId = input.after ?? input.before ?? null;
+  const cursorId = (input.after ?? input.before ?? null)?.toLowerCase();
   if (!cursorId) {
     const [[membership], rows] = await db.batch([
       membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
@@ -341,7 +341,7 @@ export async function listRequestLogs(input: {
     ]);
   }
 
-  const cursorCreatedAtSubquery = sql`(select ${requestLogs.createdAt} from ${requestLogs} where ${requestLogs.id} = ${cursorId} and ${requestLogs.orgId} = ${input.orgId} limit 1)`;
+  const cursorCreatedAtSubquery = sql`(select ${requestLogs.createdAt} from ${requestLogs} where ${eq(requestLogs.id, cursorId)} and ${requestLogs.orgId} = ${input.orgId} limit 1)`;
   const cursorCondition = input.after
     ? sql`(${requestLogs.createdAt}, ${requestLogs.id}) < (${cursorCreatedAtSubquery}, ${cursorId})`
     : sql`(${requestLogs.createdAt}, ${requestLogs.id}) > (${cursorCreatedAtSubquery}, ${cursorId})`;

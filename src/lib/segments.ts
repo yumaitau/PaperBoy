@@ -321,11 +321,11 @@ async function requireSegmentsAndTopics(
   segmentIds: readonly string[],
   topicIds: readonly string[],
 ): Promise<void> {
-  const uniqueSegmentIds = [...new Set(segmentIds)];
+  const uniqueSegmentIds = [...new Set(segmentIds.map((id) => id.toLowerCase()))];
   for (const segmentId of uniqueSegmentIds) {
     requireId(segmentId);
   }
-  const uniqueTopicIds = [...new Set(topicIds)];
+  const uniqueTopicIds = [...new Set(topicIds.map((id) => id.toLowerCase()))];
   for (const topicId of uniqueTopicIds) {
     if (!UUID_PATTERN.test(topicId)) {
       throw new SegmentError("TOPIC_NOT_FOUND");
@@ -441,7 +441,7 @@ function attachSegmentStatements(
       insert into ${contactSegments} (contact_id, segment_id, created_at)
       select ${contacts.id}, ${segments.id}, ${now.getTime()}
       from ${contacts} join ${segments} on ${segments.orgId} = ${contacts.orgId}
-      where ${segments.id} = ${segmentId} and ${segments.orgId} = ${orgId}
+      where ${eq(segments.id, segmentId)} and ${segments.orgId} = ${orgId}
         and ${inArray(contacts.id, sql`(select value from json_each(${chunk}))`)}
         ${onlyIf ? sql`and ${onlyIf}` : sql``}
       on conflict (contact_id, segment_id) do nothing
@@ -1868,7 +1868,7 @@ export async function updateContactTopics(input: {
       return null;
     }
 
-    return { id: entry["id"], subscription };
+    return { id: entry["id"].toLowerCase(), subscription };
   });
 
   if (refs.some((ref) => !ref)) {

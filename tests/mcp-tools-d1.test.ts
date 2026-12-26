@@ -70,11 +70,18 @@ async function rpc(method: string, params: object): Promise<Json> {
   return result;
 }
 
-/** Call a tool that must succeed, and return its structured result. */
+const UUID_VALUE =
+  /"[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"/g;
+
+/**
+ * Call a tool that must succeed, and return its structured result. IDs are sent
+ * in uppercase, as Swift and SQL Server write them, but stored in lowercase.
+ */
 async function call<Result = Json>(name: string, args: Json = {}): Promise<Result> {
   const tool = `paperboy_${name}`;
   called.add(tool);
-  const result = await rpc("tools/call", { arguments: args, name: tool });
+  const sent = JSON.stringify(args).replace(UUID_VALUE, (id) => id.toUpperCase());
+  const result = await rpc("tools/call", { arguments: JSON.parse(sent), name: tool });
   if (result.isError) {
     throw new Error(`${tool} ${JSON.stringify(args)}: ${JSON.stringify(result.content)}`);
   }

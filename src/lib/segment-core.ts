@@ -506,7 +506,7 @@ function parseSegmentRef(
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
     value.id,
   )
-    ? { id: value.id }
+    ? { id: value.id.toLowerCase() }
     : null;
 }
 
@@ -529,7 +529,7 @@ function parseTopicRef(
   ) {
     return null;
   }
-  return { id: value.id, subscription };
+  return { id: value.id.toLowerCase(), subscription };
 }
 
 export function parseTopLevelCreateContactInput(value: unknown): {

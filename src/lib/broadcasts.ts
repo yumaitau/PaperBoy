@@ -345,7 +345,7 @@ function failureCode(error: unknown): string {
 }
 
 const runningBroadcast = (broadcastId: string) =>
-  sql`exists (select 1 from ${broadcasts} where ${broadcasts.id} = ${broadcastId} and ${broadcasts.status} = 'running')`;
+  sql`exists (select 1 from ${broadcasts} where ${eq(broadcasts.id, broadcastId)} and ${broadcasts.status} = 'running')`;
 
 /**
  * The credential a broadcast sends with. API-key broadcasts act for the key's
@@ -651,7 +651,7 @@ async function deferRateLimitedBroadcast(input: {
   const runAt = new Date(input.now.getTime() + delaySeconds * 1000);
   // A pause or cancel may commit while queueEmail runs; never overwrite it.
   // The broadcast status is read inside each statement, not before the batch.
-  const cancelled = sql`(select ${broadcasts.status} from ${broadcasts} where ${broadcasts.id} = ${input.broadcastId}) = 'cancelled'`;
+  const cancelled = sql`(select ${broadcasts.status} from ${broadcasts} where ${eq(broadcasts.id, input.broadcastId)}) = 'cancelled'`;
   const [, updated] = await db.batch([
     db
       .update(broadcastRecipients)
@@ -941,7 +941,7 @@ export async function createBroadcast(
     { actorUserId, orgId: input.principal.orgId },
     BROADCAST_CREATE_ROLES,
   );
-  const broadcastCreated = sql`exists (select 1 from ${broadcasts} where ${broadcasts.id} = ${broadcastId} and ${broadcasts.orgId} = ${input.principal.orgId})`;
+  const broadcastCreated = sql`exists (select 1 from ${broadcasts} where ${eq(broadcasts.id, broadcastId)} and ${broadcasts.orgId} = ${input.principal.orgId})`;
   const initialStatus: BroadcastStatus = definition.scheduledFor
     ? "scheduled"
     : "running";
@@ -1121,7 +1121,7 @@ export async function updateScheduledBroadcast(
     const editTime = new Date(
       Math.max(now.getTime(), current.updatedAt.getTime() + 1),
     );
-    const applied = sql`exists (select 1 from ${broadcasts} where ${broadcasts.id} = ${input.broadcastId} and ${broadcasts.orgId} = ${input.orgId} and ${broadcasts.status} = 'scheduled' and ${broadcasts.updatedAt} = ${editTime.getTime()})`;
+    const applied = sql`exists (select 1 from ${broadcasts} where ${eq(broadcasts.id, input.broadcastId)} and ${broadcasts.orgId} = ${input.orgId} and ${broadcasts.status} = 'scheduled' and ${broadcasts.updatedAt} = ${editTime.getTime()})`;
     const batchResults = await db.batch([
       broadcastMembershipQuery({ actorUserId, orgId: input.orgId }),
       db
@@ -1497,7 +1497,7 @@ async function setBroadcastStatus(input: {
                   eq(broadcastRecipients.broadcastId, input.broadcastId),
                   eq(broadcastRecipients.status, "pending"),
                   actorCanControl,
-                  sql`exists (select 1 from ${broadcasts} where ${broadcasts.id} = ${input.broadcastId} and ${broadcasts.orgId} = ${input.orgId} and ${broadcasts.status} = 'cancelled')`,
+                  sql`exists (select 1 from ${broadcasts} where ${eq(broadcasts.id, input.broadcastId)} and ${broadcasts.orgId} = ${input.orgId} and ${broadcasts.status} = 'cancelled')`,
                 ),
               ),
           ]

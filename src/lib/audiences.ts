@@ -482,7 +482,7 @@ export async function createContact(input: {
         select ${contactId}, ${input.orgId}, ${audiences.id}, ${definition.email},
                ${definition.name}, ${now.getTime()}, ${now.getTime()}
         from ${audiences}
-        where ${audiences.id} = ${input.audienceId}
+        where ${eq(audiences.id, input.audienceId)}
           and ${audiences.orgId} = ${input.orgId}
           and ${actorCanManage}
       `),
@@ -804,7 +804,7 @@ export async function importContacts(input: {
         from json_each(${chunk}) as src
         where ${contacts.id} = json_extract(src.value, '$.i')
           and ${contacts.orgId} = ${input.orgId}
-          and ${contacts.audienceId} = ${input.audienceId}
+          and ${eq(contacts.audienceId, input.audienceId)}
           and ${actorCanManage}
       `),
     );
@@ -818,7 +818,7 @@ export async function importContacts(input: {
                json_extract(value, '$.e'), json_extract(value, '$.n'),
                json_extract(value, '$.u'), ${now.getTime()}, ${now.getTime()}
         from ${audiences}, json_each(${chunk})
-        where ${audiences.id} = ${input.audienceId}
+        where ${eq(audiences.id, input.audienceId)}
           and ${audiences.orgId} = ${input.orgId}
           and ${actorCanManage}
       `),
