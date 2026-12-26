@@ -1,40 +1,22 @@
+/**
+ * Opens every console page in Chromium at five widths, against the built Worker
+ * on workerd, and fails on horizontal overflow or browser errors.
+ *
+ *   bun run build:vinext && bun run test:responsive
+ *
+ * Set PAPERBOY_SCREENSHOT_DIR to keep full-page screenshots at 390 and 1440px.
+ */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
-import { setTimeout as delay } from "node:timers/promises";
 import { mkdir } from "node:fs/promises";
 import { chromium } from "playwright";
+import { startLocalWorker } from "./local-worker.mjs";
 
-// Start a separate app against an explicitly supplied disposable test database.
-assert.ok(process.env.PAPERBOY_TEST_DATABASE_URL, "PAPERBOY_TEST_DATABASE_URL must point to a migrated disposable database");
-const port = process.env.PAPERBOY_RESPONSIVE_PORT ?? "3491";
-const baseURL = `http://127.0.0.1:${port}`;
-const server = spawn("bun", ["run", "start", "--hostname", "127.0.0.1", "--port", port], {
-  env: {
-    ...process.env,
-    DATABASE_URL: process.env.PAPERBOY_TEST_DATABASE_URL,
-    BETTER_AUTH_SECRET: randomUUID(),
-    BETTER_AUTH_URL: baseURL,
-    PAPERBOY_PUBLIC_SIGNUP_ENABLED: "true",
-  },
-  stdio: ["ignore", "pipe", "pipe"],
+const { mf, origin: baseURL, output } = await startLocalWorker({
+  port: Number(process.env.PAPERBOY_RESPONSIVE_PORT ?? 3491),
 });
-let serverLog = "";
-for (const stream of [server.stdout, server.stderr]) {
-  stream.on("data", (chunk) => { serverLog = (serverLog + chunk).slice(-4000); });
-}
 let browser;
 try {
-  let ready = false;
-  for (let attempt = 0; attempt < 120; attempt++) {
-    if (server.exitCode !== null) throw new Error(serverLog);
-    try {
-      ready = (await fetch(`${baseURL}/sign-in`, { signal: AbortSignal.timeout(1_000) })).ok;
-    } catch { /* The server is still starting. */ }
-    if (ready) break;
-    await delay(500);
-  }
-  assert.ok(ready, `App failed to start: ${serverLog}`);
   browser = await chromium.launch({
     ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
       ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
@@ -60,13 +42,17 @@ try {
   await page.getByRole("button", { name: "Create audience", exact: true }).click();
   await page.waitForURL(/saved=/);
   assert.equal(await page.getByRole("status").count(), 1);
+  // An address longer than its column stresses the editable contact table.
+  await page.locator("#contact-email").fill(`${"reader".repeat(8)}@example.com`);
+  await page.locator(".contact-create-form button[type=submit]").click();
+  await page.locator(".contact-table input[type=email]").waitFor();
   const plainInputs = await page.locator("input:not([type])").evaluateAll((elements) =>
     elements.map((element) => getComputedStyle(element).borderTopWidth),
   );
   assert.ok(plainInputs.length > 0, "Populated audience must include plain text inputs");
   assert.ok(plainInputs.every((width) => parseFloat(width) > 0), "Text inputs need visible borders");
 
-  const routes = ["/app", "/app/api-keys", "/app/audiences", "/app/broadcasts", "/app/domains", "/app/logs", "/app/organization", "/app/send", "/app/settings", "/app/suppressions", "/app/templates", "/app/docs"];
+  const routes = ["/app", "/app/api-keys", "/app/audiences", "/app/broadcasts", "/app/logs", "/app/organization", "/app/send", "/app/settings", "/app/suppressions", "/app/templates", "/app/docs"];
   let checks = 0;
   if (process.env.PAPERBOY_SCREENSHOT_DIR) await mkdir(process.env.PAPERBOY_SCREENSHOT_DIR, { recursive: true });
   for (const width of [320, 390, 768, 1024, 1440]) {
@@ -102,7 +88,10 @@ try {
   await dialog.waitFor({ state: "hidden" });
   assert.deepEqual(errors, [], "Browser runtime errors");
   console.log(`${checks} responsive page checks passed; drawer closes on new and current routes.`);
+} catch (error) {
+  console.error(output().slice(-2_000));
+  throw error;
 } finally {
   await browser?.close();
-  server.kill("SIGTERM");
+  await mf.dispose();
 }

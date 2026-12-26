@@ -7,111 +7,16 @@
  * Bun and Node accept things Workers does not: fetch options workerd throws on,
  * LIKE patterns D1 rejects, batched joins whose columns D1 collapses. Each of
  * those has passed every unit test and would have failed in production.
- *
- * Nothing leaves this machine. Bindings are local, secrets are random, and
- * every outbound request is answered by `outbound` below.
  */
 import assert from "node:assert/strict";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
+import { SENDER_DOMAIN, startLocalWorker } from "./local-worker.mjs";
 
-const ROOT = fileURLToPath(new URL("../", import.meta.url));
-const ORIGIN = "http://localhost:8787";
-const SENDER_DOMAIN = "sender.example.com";
-const FROM = `Robot <robot@${SENDER_DOMAIN}>`;
 const LONG_EMAIL = "accounts-receivable.notifications@billing.example-company.com.au";
+const FROM = `Robot <robot@${SENDER_DOMAIN}>`;
 
-// Miniflare is a dependency of the Cloudflare Vite plugin, not of PaperBoy.
-const { Miniflare, convertV4MiniflareOptions } = createRequire(
-  import.meta.resolve("@cloudflare/vite-plugin"),
-)("miniflare");
-
-const files = (directory) =>
-  readdirSync(directory, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile())
-    .map((entry) => join(entry.parentPath, entry.name));
-
-const bundle = join(ROOT, ".cloudflare/output/v1/workers/default/bundle");
-const modules = files(bundle)
-  .filter((path) => /\.(?:js|mjs|json|wasm)$/.test(path))
-  .map((path) => ({
-    contents: readFileSync(path),
-    path: relative(bundle, path),
-    type: path.endsWith(".wasm")
-      ? "CompiledWasm"
-      : path.endsWith(".json")
-        ? "Text"
-        : "ESModule",
-  }))
-  .sort((a, b) => Number(b.path === "index.js") - Number(a.path === "index.js"));
-assert.equal(modules[0]?.path, "index.js", "Run `bun run build:vinext` first.");
-
-const webhooks = [];
-const lookups = [];
-const blocked = [];
-
-async function outbound(request) {
-  const url = new URL(request.url);
-  if (url.hostname === "hooks.example.com") {
-    webhooks.push({ body: await request.text(), headers: request.headers });
-    return new Response(null, { status: 204 });
-  }
-  if (url.hostname === "cloudflare-dns.com") {
-    const name = url.searchParams.get("name");
-    const type = url.searchParams.get("type");
-    lookups.push(`${type} ${name}`);
-    const data = { A: "93.184.216.34", TXT: '"unrelated"' }[type];
-    return new Response(
-      JSON.stringify({
-        Answer: data ? [{ TTL: 60, data, name, type: { A: 1, TXT: 16 }[type] }] : [],
-        Status: 0,
-      }),
-      { headers: { "content-type": "application/dns-json" } },
-    );
-  }
-  blocked.push(url.origin);
-  return new Response("blocked", { status: 502 });
-}
-
-const output = [];
-const secret = () => randomBytes(32).toString("base64");
-const mf = new Miniflare(
-  convertV4MiniflareOptions({
-    bindings: {
-      BETTER_AUTH_SECRET: secret(),
-      BETTER_AUTH_URL: ORIGIN,
-      PAPERBOY_ATTACHMENT_STORAGE_DRIVER: "r2",
-      PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS: SENDER_DOMAIN,
-      PAPERBOY_DKIM_ENCRYPTION_KEY: secret(),
-      PAPERBOY_OPEN_TRACKING_SIGNING_KEY: secret(),
-      PAPERBOY_PASSKEY_ORIGIN: ORIGIN,
-      PAPERBOY_PUBLIC_SIGNUP_ENABLED: "true",
-      PAPERBOY_PUBLIC_URL: "https://paperboy.example.com",
-      PAPERBOY_SHARE_SIGNING_KEY: secret(),
-      PAPERBOY_UNSUBSCRIBE_SIGNING_KEY: secret(),
-      PAPERBOY_WEBHOOK_ENCRYPTION_KEY: secret(),
-    },
-    compatibilityDate: "2026-12-08",
-    compatibilityFlags: ["nodejs_compat"],
-    d1Databases: { DB: "paperboy-check" },
-    email: { send_email: [{ name: "EMAIL" }] },
-    handleRuntimeStdio(stdout, stderr) {
-      for (const stream of [stdout, stderr]) {
-        stream.on("data", (chunk) => output.push(String(chunk)));
-      }
-    },
-    modules,
-    outboundService: outbound,
-    queueConsumers: { "paperboy-check-jobs": { maxBatchSize: 10, maxBatchTimeout: 1 } },
-    queueProducers: { JOBS: "paperboy-check-jobs" },
-    r2Buckets: { ATTACHMENTS: "paperboy-check" },
-    serviceBindings: { ASSETS: () => new Response(null, { status: 404 }) },
-    unsafeTriggerHandlers: true,
-  }),
-);
+const { db, mf, origin: ORIGIN, output, traffic, worker } = await startLocalWorker();
+const { blocked, lookups, webhooks } = traffic;
 
 const passed = [];
 async function check(name, run) {
@@ -122,8 +27,6 @@ async function check(name, run) {
 }
 
 try {
-  const db = await mf.getD1Database("DB");
-  const worker = await mf.getWorker();
   const row = (sql, ...values) => db.prepare(sql).bind(...values).first();
   const rows = async (sql, ...values) =>
     (await db.prepare(sql).bind(...values).all()).results;
@@ -180,19 +83,8 @@ try {
       if (attempt % 10 === 9) await worker.scheduled({ cron: "* * * * *" });
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
-    assert.fail(`${what} did not finish: ${output.join("").slice(-600)}`);
+    assert.fail(`${what} did not finish: ${output().slice(-600)}`);
   }
-
-  await check("migrations apply to D1", async () => {
-    const directory = join(ROOT, "migrations");
-    for (const file of readdirSync(directory).filter((name) => name.endsWith(".sql")).sort()) {
-      const statements = readFileSync(join(directory, file), "utf8")
-        .split("--> statement-breakpoint")
-        .map((statement) => statement.trim())
-        .filter(Boolean);
-      for (const statement of statements) await db.prepare(statement).run();
-    }
-  });
 
   await check("sign-up creates a workspace", async () => {
     const email = `owner-${randomUUID()}@example.com`;
@@ -357,11 +249,11 @@ try {
   );
   assert.deepEqual(failures, [], "Some jobs recorded an error");
   assert.deepEqual([...new Set(blocked)], [], "The Worker called an unexpected host");
-  const errors = output.join("").split("\n").filter((line) => /PaperBoy .*(?:failed|could not)/i.test(line));
+  const errors = output().split("\n").filter((line) => /PaperBoy .*(?:failed|could not)/i.test(line));
   assert.deepEqual(errors, [], "The Worker logged errors");
   console.log(`${passed.length} Worker checks passed on workerd.`);
 } catch (error) {
-  console.error(output.join("").slice(-2_000));
+  console.error(output().slice(-2_000));
   throw error;
 } finally {
   await mf.dispose();
