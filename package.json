@@ -88,6 +88,7 @@
     "@types/react-dom": "^19.1.9",
     "@vitejs/plugin-react": "^6.3.1",
     "@vitejs/plugin-rsc": "^0.5.41",
+    "axe-core": "4.13.0",
     "cf": "^1.0.0-rc.9",
     "drizzle-kit": "0.31.10",
     "eslint": "^9.35.0",

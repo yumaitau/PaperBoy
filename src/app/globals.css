@@ -504,6 +504,10 @@ select:focus-visible {
   padding-top: 16px;
 }
 
+.auth-switch a {
+  text-decoration: underline;
+}
+
 /* ---- Settings --------------------------------------------------------- */
 
 .settings-card {
@@ -2784,9 +2788,22 @@ body:has(.broadcast-workspace) {
 
 .message-drawer-backdrop {
   background: rgba(26, 26, 26, 0.42);
+  border: 0;
+  color: inherit;
+  height: 100%;
   inset: 0;
+  margin: 0;
+  max-height: none;
+  max-width: none;
+  overflow: hidden;
+  padding: 0;
   position: fixed;
-  z-index: 60;
+  width: 100%;
+}
+
+/* The page behind an open drawer must not scroll. */
+html:has(.message-drawer-backdrop) {
+  overflow: hidden;
 }
 
 .message-drawer {
@@ -2797,6 +2814,7 @@ body:has(.broadcast-workspace) {
   margin-left: auto;
   max-width: 760px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 24px;
   width: min(94vw, 760px);
 }

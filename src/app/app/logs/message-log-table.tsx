@@ -91,6 +91,7 @@ export function MessageLogTable({
     { state: "idle" | "sending" | "queued" } | { error: string; state: "refused" }
   >({ state: "idle" });
   const router = useRouter();
+  const drawer = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const triggerElement = useRef<HTMLElement | null>(null);
   const requestToken = useRef(0);
@@ -101,6 +102,8 @@ export function MessageLogTable({
     setResult(null);
     setLoading(false);
     setRetry({ state: "idle" });
+    // The page behind takes focus again only once the drawer is closed.
+    drawer.current?.close();
     const trigger = triggerElement.current;
     triggerElement.current = null;
     if (trigger?.isConnected) {
@@ -115,14 +118,9 @@ export function MessageLogTable({
   }, []);
 
   useEffect(() => {
-    if (!selected) return;
-    closeButton.current?.focus();
-    const closeOnEscape = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") close();
-    };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [close, selected]);
+    // Opened as a modal, the browser keeps focus and scrolling in the drawer.
+    if (selected && !drawer.current?.open) drawer.current?.showModal();
+  }, [selected]);
 
   async function open(row: MessageLogRow, trigger?: HTMLElement | null) {
     if (trigger) {
@@ -300,16 +298,20 @@ export function MessageLogTable({
       )}
 
       {selected ? (
-        <div className="message-drawer-backdrop" onMouseDown={close}>
-          <aside
-            aria-busy={loading}
-            aria-labelledby="message-drawer-title"
-            aria-modal="true"
-            className="message-drawer"
-            id="message-event-drawer"
-            onMouseDown={(event) => event.stopPropagation()}
-            role="dialog"
-          >
+        <dialog
+          aria-busy={loading}
+          aria-labelledby="message-drawer-title"
+          className="message-drawer-backdrop"
+          onCancel={(event) => {
+            event.preventDefault();
+            close();
+          }}
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) close();
+          }}
+          ref={drawer}
+        >
+          <div className="message-drawer">
             <div className="message-drawer-heading">
               <div>
                 <p className="eyebrow">Email</p>
@@ -536,8 +538,8 @@ export function MessageLogTable({
                 ) : null}
               </div>
             ) : null}
-          </aside>
-        </div>
+          </div>
+        </dialog>
       ) : null}
     </>
   );

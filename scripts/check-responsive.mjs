@@ -1,8 +1,9 @@
 /**
  * Opens every console page in Chromium at five widths, against the built Worker
- * on workerd, and fails on horizontal overflow, words broken across lines, or
- * browser errors. Then checks that a failed email can be sent again, and that a
- * missing page and a failed one both leave the console usable.
+ * on workerd, and fails on horizontal overflow, words broken across lines,
+ * accessibility problems axe can find, or browser errors. Then checks that a
+ * failed email can be sent again, and that a missing page and a failed one both
+ * leave the console usable.
  *
  *   bun run build:vinext && bun run test:responsive
  *
@@ -11,6 +12,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
+import axe from "axe-core";
 import { chromium } from "playwright";
 import { startLocalWorker } from "./local-worker.mjs";
 
@@ -32,6 +34,18 @@ function brokenWords() {
   return [...broken];
 }
 
+async function accessible(page, where) {
+  await page.evaluate(axe.source);
+  const problems = await page.evaluate(async () => {
+    const { violations } = await window.axe.run(document, {
+      resultTypes: ["violations"],
+      runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"],
+    });
+    return violations.map(({ help, nodes }) => `${help}: ${nodes.map((node) => node.target).join(", ")}`);
+  });
+  assert.deepEqual(problems, [], `${where} has accessibility problems`);
+}
+
 const { db, mf, origin: baseURL, output } = await startLocalWorker({
   port: Number(process.env.PAPERBOY_RESPONSIVE_PORT ?? 3491),
 });
@@ -43,6 +57,12 @@ try {
       : {}),
   });
   const context = await browser.newContext();
+  const visitor = await context.newPage();
+  for (const route of ["/", "/sign-in", "/sign-up", "/unsubscribe?status=done"]) {
+    await visitor.goto(`${baseURL}${route}`);
+    await accessible(visitor, route);
+  }
+  await visitor.close();
   const response = await context.request.post(`${baseURL}/api/auth/sign-up/email`, {
     headers: { Origin: baseURL },
     data: {
@@ -154,6 +174,7 @@ try {
       }));
       assert.ok(size.content <= size.viewport + 1, `${route} at ${width}px overflows: ${JSON.stringify(size)}`);
       assert.deepEqual(await page.evaluate(brokenWords), [], `${route} at ${width}px breaks words`);
+      if ([390, 1440].includes(width)) await accessible(page, `${route} at ${width}px`);
       if (process.env.PAPERBOY_SCREENSHOT_DIR && [390, 1440].includes(width)) {
         await page.screenshot({ path: `${process.env.PAPERBOY_SCREENSHOT_DIR}/${route.split("/").at(-1)}-${width}.png`, fullPage: true });
       }
@@ -165,6 +186,18 @@ try {
   await page.getByRole("row", { name: "Open Your order" }).click();
   await page.getByRole("button", { name: "Send again" }).waitFor();
   assert.deepEqual(await page.evaluate(brokenWords), [], "The email drawer breaks words");
+  await accessible(page, "The email drawer");
+  for (let press = 0; press < 12; press += 1) {
+    await page.keyboard.press("Tab");
+    const escaped = await page.evaluate(
+      () => document.activeElement !== document.body && !document.activeElement.closest("dialog"),
+    );
+    assert.ok(!escaped, "Tab must stay in the open drawer");
+  }
+  await page.keyboard.press("Escape");
+  await page.locator("dialog").waitFor({ state: "detached" });
+  assert.match(await page.evaluate(() => document.activeElement.ariaLabel ?? ""), /^Open Your order/, "Closing returns focus");
+  await page.keyboard.press("Enter");
   await page.getByRole("button", { name: "Send again" }).click();
   // The list is empty now, which must not close the drawer that says so.
   await page.getByText("No messages match these filters.").waitFor();
