@@ -17,5 +17,8 @@ export async function POST(request: Request): Promise<Response> {
   } catch (error) {
     return requestJsonErrorResponse(error);
   }
-  return handlers.POST(new Request(request, { body }));
+  // On Workers this is the framework's own kind of request, which cannot be copied whole.
+  return handlers.POST(
+    new Request(request.url, { body, headers: request.headers, method: request.method }),
+  );
 }
