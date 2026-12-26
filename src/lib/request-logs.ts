@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
-import { requestLogs } from "@/db/schema";
+import { orgs, requestLogs } from "@/db/schema";
 import {
   isOrgRole,
   requirePermission,
@@ -186,6 +186,49 @@ export async function recordApiLog(input: {
   } catch {
     return;
   }
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Rows removed per cron run, so clearing a backlog never holds up sending. */
+const RETENTION_BATCH = 1_000;
+
+/**
+ * Days to keep request logs, or null to keep them forever. That is the default,
+ * and also the answer to a setting that cannot be read as a whole number of
+ * days: a typo must not delete anything.
+ */
+export function requestLogRetentionDays(
+  environment: Readonly<Record<string, string | undefined>> = process.env,
+): number | null {
+  const raw = environment.PAPERBOY_REQUEST_LOG_RETENTION_DAYS;
+  if (!raw) return null;
+  const days = /^[1-9]\d{0,3}$/.test(raw) ? Number(raw) : null;
+  if (days === null) {
+    console.error(
+      "PAPERBOY_REQUEST_LOG_RETENTION_DAYS must be 1-9999; keeping all request logs.",
+    );
+  }
+  return days;
+}
+
+/** Delete one batch of request logs older than the retention setting. */
+export async function deleteExpiredRequestLogs(input: {
+  environment?: Readonly<Record<string, string | undefined>>;
+  now?: Date;
+} = {}): Promise<void> {
+  const days = requestLogRetentionDays(input.environment);
+  if (days === null) return;
+  const cutoff = (input.now ?? new Date()).getTime() - days * DAY_MS;
+  // Going through orgs lets the (org_id, created_at) index find old rows. CROSS
+  // JOIN fixes that order; SQLite would otherwise scan every log each minute.
+  await db.run(sql`
+    delete from ${requestLogs} where id in (
+      select log.id from ${orgs} as org
+      cross join ${requestLogs} as log on log.org_id = org.id
+      where log.created_at < ${cutoff}
+      limit ${RETENTION_BATCH}
+    )
+  `);
 }
 
 type ApiLogDependencies = {

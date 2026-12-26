@@ -12,6 +12,7 @@ import { createEnvironmentOutboundRouter } from "@/lib/outbound-provider-runtime
 import { postgresAwsSesQuotaGuard } from "@/lib/postgres-aws-ses-quota-guard";
 import { postgresWebhookStore as webhookStore } from "@/lib/postgres-webhook-store";
 import { postgresWorkerStore as workerStore } from "@/lib/postgres-worker-store";
+import { deleteExpiredRequestLogs } from "@/lib/request-logs";
 import { configuredWebhookEncryptionKey } from "@/lib/webhook-core";
 import { processNextWebhook } from "@/lib/webhook-worker-core";
 import { processNextMessage } from "@/lib/worker-core";
@@ -98,6 +99,9 @@ export async function reconcile(): Promise<void> {
     await touchJobHeartbeat({ workerId: "cf-cron" });
     await deleteExpiredAuthRateLimits().catch(() => {
       console.error("PaperBoy could not delete expired auth rate limits.");
+    });
+    await deleteExpiredRequestLogs().catch(() => {
+      console.error("PaperBoy could not delete expired request logs.");
     });
   } finally {
     await flushJobDispatches();

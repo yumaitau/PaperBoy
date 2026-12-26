@@ -1,3 +1,4 @@
+import "./support/d1-test-env";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { installTestDatabase, type LocalDatabase } from "../src/db/local";
 import {
@@ -6,6 +7,7 @@ import {
   listTopLevelContacts,
   updateTopLevelContact,
 } from "../src/lib/segments";
+import { deleteExpiredRequestLogs } from "../src/lib/request-logs";
 import { listSuppressions } from "../src/lib/suppressions";
 import { seedMember, seedOrg } from "./helpers/d1-seed";
 
@@ -22,12 +24,12 @@ beforeEach(async () => {
 });
 afterEach(() => local.close());
 
-/** Query plans of the SELECTs `run` issues that mention `table`. */
+/** Query plans of the statements `run` issues that read or delete from `table`. */
 async function plansFor(table: string, run: () => Promise<unknown>): Promise<string[]> {
   const sources = new Set<string>();
   const query = local.sqlite.query.bind(local.sqlite);
   local.sqlite.query = ((source: string) => {
-    if (/^\s*select/i.test(source) && source.includes(`from "${table}"`)) sources.add(source);
+    if (source.includes(`from "${table}"`)) sources.add(source);
     return query(source);
   }) as typeof local.sqlite.query;
   try {
@@ -79,4 +81,16 @@ test("contact and suppression lists read in index order", async () => {
   expect(suppressions).toContain("email_suppressions_org_id_updated_at_idx");
   // Only ties on updated_at are sorted, not the whole list.
   expect(suppressions).not.toContain("TEMP B-TREE FOR ORDER BY");
+});
+
+test("expiring request logs finds old rows by index", async () => {
+  const [plan] = await plansFor("request_logs", () =>
+    deleteExpiredRequestLogs({
+      environment: { PAPERBOY_REQUEST_LOG_RETENTION_DAYS: "30" },
+    }),
+  );
+  expect(plan).toContain(
+    "SEARCH log USING INDEX request_logs_org_id_created_at_idx (org_id=? AND created_at<?)",
+  );
+  expect(plan).not.toContain("SCAN log");
 });

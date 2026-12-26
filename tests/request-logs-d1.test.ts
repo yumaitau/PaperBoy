@@ -1,11 +1,12 @@
 import "./support/d1-test-env";
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import type { LocalDatabase } from "../src/db/local";
 import { requestLogs } from "../src/db/schema";
 import { createApiKey } from "../src/lib/api-keys";
 import { flushJobDispatches, runWithExecutionContext } from "../src/lib/job-queue";
 import {
+  deleteExpiredRequestLogs,
   listRequestLogs,
   recordApiLog,
   RequestLogError,
@@ -221,4 +222,46 @@ test("requests without a valid key are not stored", async () => {
   await flushJobDispatches();
   expect(response.status).toBe(401);
   expect(await local.db.select().from(requestLogs)).toHaveLength(0);
+});
+
+test("request logs are kept unless a valid retention is set, then aged out per batch", async () => {
+  const orgIds = [randomUUID(), randomUUID()];
+  await seedOrgUsers(local, {
+    members: orgIds.map((orgId) => ({ orgId, role: "admin", userId: randomUUID() })),
+    orgs: orgIds,
+  });
+  const now = new Date("2030-06-01T00:00:00Z");
+  const daysAgo = (days: number) => new Date(now.getTime() - days * 86_400_000);
+  const log = (orgId: string, days: number) => ({
+    createdAt: daysAgo(days),
+    durationMs: 1,
+    method: "GET",
+    orgId,
+    path: "/api/v1/emails",
+    status: 200,
+  });
+  await local.seed.insert(requestLogs).values([
+    ...Array.from({ length: 1_100 }, () => log(orgIds[0], 100)),
+    log(orgIds[0], 29),
+    log(orgIds[1], 31),
+  ]);
+  const remaining = async () => (await local.db.select().from(requestLogs)).length;
+  const run = (value?: string) =>
+    deleteExpiredRequestLogs({
+      environment: { PAPERBOY_REQUEST_LOG_RETENTION_DAYS: value },
+      now,
+    });
+
+  const logged = spyOn(console, "error").mockImplementation(() => {});
+  for (const value of [undefined, "", "0", "-1", "30 days", "1.5", "1e3"]) await run(value);
+  expect(await remaining()).toBe(1_102);
+  expect(logged).toHaveBeenCalledTimes(5);
+  logged.mockRestore();
+
+  await run("30");
+  expect(await remaining()).toBe(102);
+  await run("30");
+  const [kept, ...others] = await local.db.select().from(requestLogs);
+  expect(others).toEqual([]);
+  expect(kept.createdAt).toEqual(daysAgo(29));
 });
