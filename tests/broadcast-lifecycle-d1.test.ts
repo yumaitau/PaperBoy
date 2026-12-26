@@ -820,6 +820,9 @@ test("listBroadcasts runs in a single D1 batch and broadcast mutations fail clos
     expect(listed).toHaveLength(1);
     expect(listed[0]?.progress.pending).toBe(1);
     expect(listed[0]?.progress.total).toBe(1);
+    // Content can be megabytes each, and no list shows it.
+    expect(listed[0]).not.toHaveProperty("templateHtml");
+    expect(listed[0]).not.toHaveProperty("templateText");
     expect(batchCalls).toBe(1);
     expect(standaloneStatements).toBe(0);
   } finally {

@@ -5,6 +5,7 @@ import {
   desc,
   eq,
   exists,
+  getTableColumns,
   gt,
   inArray,
   isNotNull,
@@ -97,6 +98,9 @@ export type BroadcastRecord = {
   templateText: string | null;
   updatedAt: Date;
 };
+
+/** A broadcast without its content, which can be megabytes and lists never show. */
+export type BroadcastSummary = Omit<BroadcastRecord, "templateHtml" | "templateText">;
 
 export type BroadcastPrincipal = Omit<ApiKeyPrincipal, "apiKeyId"> & {
   apiKeyId: string | null;
@@ -270,10 +274,10 @@ async function requireOrganizationPermission(input: {
   return input.actorUserId;
 }
 
-function recordFromRow(
-  row: typeof broadcasts.$inferSelect,
+function summaryFromRow(
+  row: Omit<typeof broadcasts.$inferSelect, "templateHtml" | "templateText">,
   progress: BroadcastProgress,
-): BroadcastRecord {
+): BroadcastSummary {
   return {
     cancelledAt: row.cancelledAt,
     completedAt: row.completedAt,
@@ -288,12 +292,21 @@ function recordFromRow(
     sourceAudienceId: row.sourceAudienceId,
     sourceTemplateId: row.sourceTemplateId,
     status: row.status,
-    templateHtml: row.templateHtml,
     templateName: row.templateName,
     templateRequiredVariables: row.templateRequiredVariables,
     templateSubject: row.templateSubject,
-    templateText: row.templateText,
     updatedAt: row.updatedAt,
+  };
+}
+
+function recordFromRow(
+  row: typeof broadcasts.$inferSelect,
+  progress: BroadcastProgress,
+): BroadcastRecord {
+  return {
+    ...summaryFromRow(row, progress),
+    templateHtml: row.templateHtml,
+    templateText: row.templateText,
   };
 }
 
@@ -1311,17 +1324,22 @@ export async function processNextScheduledBroadcast(
 export async function listBroadcasts(input: {
   actorUserId: string | null;
   orgId: string;
-}): Promise<BroadcastRecord[]> {
+}): Promise<BroadcastSummary[]> {
   if (!input.actorUserId) {
     throw new BroadcastError("MEMBERSHIP_REQUIRED");
   }
+  const {
+    templateHtml: _html,
+    templateText: _text,
+    ...summaryColumns
+  } = getTableColumns(broadcasts);
   const [[membership], rows, progressRows] = await db.batch([
     broadcastMembershipQuery({
       actorUserId: input.actorUserId,
       orgId: input.orgId,
     }),
     db
-      .select()
+      .select(summaryColumns)
       .from(broadcasts)
       .where(eq(broadcasts.orgId, input.orgId))
       .orderBy(desc(broadcasts.createdAt), desc(broadcasts.id)),
@@ -1346,7 +1364,7 @@ export async function listBroadcasts(input: {
     progressById.set(entry.broadcastId, progress);
   }
   return rows.map((row) =>
-    recordFromRow(row, progressById.get(row.id) ?? emptyProgress()),
+    summaryFromRow(row, progressById.get(row.id) ?? emptyProgress()),
   );
 }
 

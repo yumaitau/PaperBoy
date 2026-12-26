@@ -13,6 +13,7 @@ import {
 import type {
   BroadcastClickedLink,
   BroadcastRecord,
+  BroadcastSummary,
   BroadcastRecipientView,
 } from "@/lib/broadcasts";
 import { TemplateError } from "@/lib/template-core";
@@ -35,7 +36,7 @@ export type BroadcastHttpServices = {
     principal: ApiKeyPrincipal,
     broadcastId: string,
   ) => Promise<BroadcastRecord>;
-  list: (principal: ApiKeyPrincipal) => Promise<BroadcastRecord[]>;
+  list: (principal: ApiKeyPrincipal) => Promise<BroadcastSummary[]>;
   listClickedLinks: (
     principal: ApiKeyPrincipal,
     broadcastId: string,
@@ -192,7 +193,7 @@ function failure(error: unknown): Response {
   );
 }
 
-export function serializeBroadcast(record: BroadcastRecord) {
+export function serializeBroadcast(record: BroadcastSummary) {
   return {
     cancelled_at: record.cancelledAt?.toISOString() ?? null,
     completed_at: record.completedAt?.toISOString() ?? null,

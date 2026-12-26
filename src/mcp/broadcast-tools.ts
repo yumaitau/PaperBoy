@@ -10,6 +10,7 @@ import {
 import type {
   BroadcastClickedLink,
   BroadcastRecord,
+  BroadcastSummary,
   BroadcastRecipientView,
 } from "@/lib/broadcasts";
 import { protocolTimestamp } from "@/lib/time";
@@ -127,7 +128,7 @@ export type PaperBoyMcpBroadcastServices = {
     principal: ApiKeyPrincipal,
     broadcastId: string,
   ) => Promise<BroadcastRecord>;
-  list: (principal: ApiKeyPrincipal) => Promise<BroadcastRecord[]>;
+  list: (principal: ApiKeyPrincipal) => Promise<BroadcastSummary[]>;
   pause: (
     principal: ApiKeyPrincipal,
     broadcastId: string,
@@ -348,7 +349,7 @@ function serializeClickedLink(link: BroadcastClickedLink) {
   };
 }
 
-function serialize(record: BroadcastRecord) {
+function serialize(record: BroadcastSummary) {
   return {
     cancelledAt: record.cancelledAt
       ? protocolTimestamp(record.cancelledAt)
