@@ -1369,6 +1369,7 @@ paths:
       operationId: updateWebhook
       tags: [Webhooks]
       summary: Update one webhook
+      description: Events still waiting to be delivered go to a changed URL.
       requestBody:
         required: true
         content:

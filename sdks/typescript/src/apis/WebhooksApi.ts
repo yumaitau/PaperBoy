@@ -642,6 +642,7 @@ export class WebhooksApi extends runtime.BaseAPI {
     }
 
     /**
+     * Events still waiting to be delivered go to a changed URL.
      * Update one webhook
      */
     async updateWebhookRaw(requestParameters: UpdateWebhookRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<WebhookUpdateEnvelope>> {
@@ -652,6 +653,7 @@ export class WebhooksApi extends runtime.BaseAPI {
     }
 
     /**
+     * Events still waiting to be delivered go to a changed URL.
      * Update one webhook
      */
     async updateWebhook(requestParameters: UpdateWebhookRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<WebhookUpdateEnvelope> {
