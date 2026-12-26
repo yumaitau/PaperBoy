@@ -74,6 +74,8 @@ The honest limit is that hashing protects the database copy, not an active beare
 
 A forged navigation cookie may pass the lightweight route guard, but protected data access still requires the server-side Better Auth session. Account takeover, a leaked Better Auth secret, or a compromised source-control/operator account remains capable of crossing the intended boundary.
 
+Auth requests are limited per client: three sign-in, sign-up, or password-change attempts in ten seconds. The client is identified by `CF-Connecting-IP`, which Cloudflare sets and callers cannot forge, and attempts are counted in D1 under a digest of the address so that every isolate shares one count. This slows guessing from one address; it does not stop an attacker with many addresses, so weak or reused passwords still need TOTP or a passkey.
+
 Password sign-in can require TOTP or one single-use recovery code. Five failed challenges lock the account for 15 minutes, and a user may explicitly trust the challenge device for 30 days. TOTP secrets and recovery codes are encrypted by Better Auth under the application secret before storage. Passkeys use WebAuthn public-key credentials and are bound to the configured exact HTTPS origin and relying-party ID; private keys remain with the authenticator. Passkey sign-in is an independent passwordless factor and is not followed by TOTP. A compromised active session, trusted-device cookie, authenticator, recovery-code copy, application secret, or HTTPS origin remains an account-takeover boundary.
 
 ### DKIM, SMTP, Cloudflare Email Service, and Amazon SES

@@ -15,6 +15,13 @@
       "when": 1798241887545,
       "tag": "0001_index_contact_and_suppression_lists",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1798246984234,
+      "tag": "0002_auth_rate_limits",
+      "breakpoints": true
     }
   ]
 }

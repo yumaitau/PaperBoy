@@ -1994,3 +1994,14 @@ export const jobHeartbeats = sqliteTable("job_heartbeats", {
   value: text("value").notNull(),
   expiresAt: integer("expires_at").notNull(),
 });
+
+/** Auth request counts per client and path; see src/lib/auth-rate-limits.ts. */
+export const authRateLimits = sqliteTable(
+  "auth_rate_limits",
+  {
+    key: text("key").primaryKey(),
+    count: integer("count").notNull(),
+    expiresAt: integer("expires_at").notNull(),
+  },
+  (table) => [index("auth_rate_limits_expires_at_idx").on(table.expiresAt)],
+);

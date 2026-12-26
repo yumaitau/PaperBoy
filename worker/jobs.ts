@@ -1,3 +1,4 @@
+import { deleteExpiredAuthRateLimits } from "@/lib/auth-rate-limits";
 import { processBroadcastJob } from "@/lib/broadcasts";
 import {
   enqueuePendingMessage,
@@ -95,6 +96,9 @@ export async function reconcile(): Promise<void> {
   try {
     await reconcilePendingJobs();
     await touchJobHeartbeat({ workerId: "cf-cron" });
+    await deleteExpiredAuthRateLimits().catch(() => {
+      console.error("PaperBoy could not delete expired auth rate limits.");
+    });
   } finally {
     await flushJobDispatches();
   }

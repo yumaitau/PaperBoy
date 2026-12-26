@@ -7,6 +7,7 @@ import { nextCookies } from "better-auth/next-js";
 import { twoFactor } from "better-auth/plugins";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
+import { consumeAuthRateLimit } from "@/lib/auth-rate-limits";
 import {
   canCreateAccountForEmail,
   ensureDefaultOrganization,
@@ -66,7 +67,7 @@ export const auth = betterAuth({
   },
   // Better Auth enables this only when NODE_ENV is "production" at run time,
   // which Workers does not set, so password guessing would be unlimited.
-  rateLimit: { enabled: true },
+  rateLimit: { customStorage: { consume: consumeAuthRateLimit }, enabled: true },
   databaseHooks: {
     user: {
       create: {

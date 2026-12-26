@@ -19,6 +19,8 @@ import { SQLiteTable } from "drizzle-orm/sqlite-core";
 import * as schema from "../src/db/schema";
 
 // Parents before children (foreign keys are enforced during import).
+/** Short-lived operational state that never existed in PostgreSQL. */
+const D1_ONLY = new Set(["auth_rate_limits", "job_heartbeats"]);
 const ORDER = [
   "orgs", "users", "two_factors", "passkeys", "org_members", "org_invites",
   "sessions", "accounts", "verifications", "api_keys", "api_key_audit_events",
@@ -402,7 +404,7 @@ export function convert(exportDir: string): { sql: string; counts: Record<string
   const counts: Record<string, number> = {};
   const known = new Set(ORDER);
   for (const table of columnsByTable.keys()) {
-    if (!known.has(table) && table !== "job_heartbeats") {
+    if (!known.has(table) && !D1_ONLY.has(table)) {
       throw new Error(`Table ${table} is missing from ORDER.`);
     }
   }
