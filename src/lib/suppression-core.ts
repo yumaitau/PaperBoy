@@ -8,6 +8,16 @@ export const SUPPRESSION_REASONS = [
 ] as const;
 export type SuppressionReason = (typeof SUPPRESSION_REASONS)[number];
 
+/** Why an email is not sent, without saying to whom. */
+export function suppressionMessage(reason: SuppressionReason): string {
+  return {
+    bounced: "Recipient is suppressed after a permanent bounce.",
+    complained: "Recipient is suppressed after a complaint.",
+    manual: "Recipient is on the organization suppression list.",
+    unsubscribed: "Recipient unsubscribed from organization mail.",
+  }[reason];
+}
+
 export const MAX_SUPPRESSION_CSV_BYTES = 1024 * 1024;
 export const MAX_SUPPRESSION_IMPORT_ROWS = 5_000;
 export const MAX_SUPPRESSION_LIST_LIMIT = 500;

@@ -54,6 +54,9 @@ Beyond that:
   and now prevents a second broadcast; batches of emails accept it too. A
   template that requires a variable no broadcast has, such as `first_name`, is
   refused (`422`); every recipient used to fail.
+- **Waiting mail.** An email that waits for its schedule or a provider limit is
+  checked against the suppression list again when it is due. If a recipient has
+  been added since, it ends as `failed` with the code `recipient_suppressed`.
 - **Paging.** Contact and suppression lists refuse an `after` that is not the ID
   of an item (`422`). It used to be ignored.
 - **Metrics.** An `end_date` includes that whole day, dates follow `timezone`,

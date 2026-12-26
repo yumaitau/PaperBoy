@@ -60,6 +60,7 @@ import {
   type MessageQueuePrincipal,
   type QueuedMessageRecord,
 } from "@/lib/messages";
+import { isPostgresErrorCode } from "@/lib/postgres-errors";
 import { containsInsensitive } from "@/lib/postgres-search";
 import { OpenTrackingConfigurationError } from "@/lib/open-tracking-core";
 import { OutboundProviderConfigurationError } from "@/lib/outbound-provider-configuration";
@@ -1022,16 +1023,41 @@ async function replayedBroadcast(input: {
   return record;
 }
 
+/**
+ * A contact, audience, or template can be deleted between reading it and writing
+ * a broadcast that refers to it. D1 then writes nothing, so begin again: this time
+ * the contact is left out, or the caller hears that the audience does not exist.
+ */
+async function startingOverIfDeleted<T>(run: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await run();
+    } catch (error) {
+      const foreignKeyViolation = "23503";
+      if (attempt === 3 || !isPostgresErrorCode(error, foreignKeyViolation)) throw error;
+    }
+  }
+}
+
+type CreateBroadcastRequest = {
+  /** Already validated; a retry with the same key returns the first broadcast. */
+  idempotencyKey?: string | null;
+  payload: unknown;
+  principal: BroadcastPrincipal;
+  /** Refuse variables that would be blank for everybody, not only required ones. */
+  refuseBlankVariables?: boolean;
+};
+
 export async function createBroadcast(
-  input: {
-    /** Already validated; a retry with the same key returns the first broadcast. */
-    idempotencyKey?: string | null;
-    payload: unknown;
-    principal: BroadcastPrincipal;
-    /** Refuse variables that would be blank for everybody, not only required ones. */
-    refuseBlankVariables?: boolean;
-  },
+  input: CreateBroadcastRequest,
   dependencies: ProcessBroadcastDependencies = {},
+): Promise<BroadcastRecord> {
+  return startingOverIfDeleted(() => createBroadcastOnce(input, dependencies));
+}
+
+async function createBroadcastOnce(
+  input: CreateBroadcastRequest,
+  dependencies: ProcessBroadcastDependencies,
 ): Promise<BroadcastRecord> {
   const actorUserId = await requireOrganizationPermission({
     actorUserId: input.principal.actorUserId,
@@ -1183,14 +1209,23 @@ const nobodyReached = (broadcastId: string) =>
     BROADCAST_RECIPIENT_STATUSES.filter((status) => status !== "pending"),
   )})`;
 
+type UpdateBroadcastRequest = {
+  actorUserId: string | null;
+  broadcastId: string;
+  orgId: string;
+  payload: unknown;
+};
+
 export async function updateScheduledBroadcast(
-  input: {
-    actorUserId: string | null;
-    broadcastId: string;
-    orgId: string;
-    payload: unknown;
-  },
+  input: UpdateBroadcastRequest,
   dependencies: Pick<ProcessBroadcastDependencies, "now" | "unsubscribeUrl"> = {},
+): Promise<BroadcastRecord> {
+  return startingOverIfDeleted(() => updateScheduledBroadcastOnce(input, dependencies));
+}
+
+async function updateScheduledBroadcastOnce(
+  input: UpdateBroadcastRequest,
+  dependencies: Pick<ProcessBroadcastDependencies, "now" | "unsubscribeUrl">,
 ): Promise<BroadcastRecord> {
   const actorUserId = await requireOrganizationPermission({
     ...input,

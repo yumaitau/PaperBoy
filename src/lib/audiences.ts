@@ -35,6 +35,7 @@ import {
 } from "@/lib/authorization";
 import { safeConsoleSearchQuery } from "@/lib/console-flash";
 import { jsonChunks } from "@/lib/d1-bulk";
+import { suppressBeforeDeleting } from "@/lib/deleted-opt-outs";
 import { isPostgresErrorCode } from "@/lib/postgres-errors";
 import { containsInsensitive } from "@/lib/postgres-search";
 
@@ -318,8 +319,15 @@ export async function deleteAudience(input: {
     await requireOrganizationPermission({ ...input, permission: "audiences.delete" });
     throw new AudienceError("AUDIENCE_NOT_FOUND");
   }
-  const [[membership], deleted] = await db.batch([
+  const [[membership], , deleted] = await db.batch([
     audienceMembershipQuery(input),
+    suppressBeforeDeleting(
+      and(
+        eq(contacts.audienceId, input.audienceId),
+        eq(contacts.orgId, input.orgId),
+        actorHasAudiencePermission(input, "audiences.delete"),
+      ),
+    ),
     db
       .delete(audiences)
       .where(
@@ -664,20 +672,17 @@ export async function deleteContact(input: {
     await requireOrganizationPermission({ ...input, permission: "audiences.delete" });
     throw new AudienceError("AUDIENCE_NOT_FOUND");
   }
-  const [[membership], [audience], deleted] = await db.batch([
+  const contact = and(
+    eq(contacts.id, input.contactId),
+    eq(contacts.audienceId, input.audienceId),
+    eq(contacts.orgId, input.orgId),
+    actorHasAudiencePermission(input, "audiences.delete"),
+  );
+  const [[membership], [audience], , deleted] = await db.batch([
     audienceMembershipQuery(input),
     audienceExistsQuery(input),
-    db
-      .delete(contacts)
-      .where(
-        and(
-          eq(contacts.id, input.contactId),
-          eq(contacts.audienceId, input.audienceId),
-          eq(contacts.orgId, input.orgId),
-          actorHasAudiencePermission(input, "audiences.delete"),
-        ),
-      )
-      .returning({ id: contacts.id }),
+    suppressBeforeDeleting(contact),
+    db.delete(contacts).where(contact).returning({ id: contacts.id }),
   ]);
   assertAudiencePermission(membership, "audiences.delete");
   if (!audience) throw new AudienceError("AUDIENCE_NOT_FOUND");
@@ -693,20 +698,17 @@ export async function deleteUnsubscribedContacts(input: {
     await requireOrganizationPermission({ ...input, permission: "audiences.delete" });
     throw new AudienceError("AUDIENCE_NOT_FOUND");
   }
-  const [[membership], [audience], deleted] = await db.batch([
+  const unsubscribed = and(
+    eq(contacts.audienceId, input.audienceId),
+    eq(contacts.orgId, input.orgId),
+    isNotNull(contacts.unsubscribedAt),
+    actorHasAudiencePermission(input, "audiences.delete"),
+  );
+  const [[membership], [audience], , deleted] = await db.batch([
     audienceMembershipQuery(input),
     audienceExistsQuery(input),
-    db
-      .delete(contacts)
-      .where(
-        and(
-          eq(contacts.audienceId, input.audienceId),
-          eq(contacts.orgId, input.orgId),
-          isNotNull(contacts.unsubscribedAt),
-          actorHasAudiencePermission(input, "audiences.delete"),
-        ),
-      )
-      .returning({ id: contacts.id }),
+    suppressBeforeDeleting(unsubscribed),
+    db.delete(contacts).where(unsubscribed).returning({ id: contacts.id }),
   ]);
   assertAudiencePermission(membership, "audiences.delete");
   if (!audience) throw new AudienceError("AUDIENCE_NOT_FOUND");

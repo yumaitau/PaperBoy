@@ -20,6 +20,7 @@ import {
 } from "@/lib/authorization";
 import { AudienceError, csvDataRows, parseCsvTable } from "@/lib/audience-core";
 import { jsonChunks, jsonValues } from "@/lib/d1-bulk";
+import { suppressBeforeDeleting } from "@/lib/deleted-opt-outs";
 import {
   MAX_CONTACT_TOPIC_REFS,
   SegmentError,
@@ -1622,48 +1623,22 @@ export async function deleteTopLevelContact(input: {
   contactId: string;
   orgId: string;
 }): Promise<string> {
-  if (UUID_PATTERN.test(input.contactId)) {
-    const [[membership], deleted] = await db.batch([
-      segmentMembershipQuery(input),
-      db
-        .delete(contacts)
-        .where(
-          and(
-            eq(contacts.id, input.contactId),
-            eq(contacts.orgId, input.orgId),
-            actorHasSegmentPermission(input, "audiences.delete"),
-          ),
-        )
-        .returning({ id: contacts.id }),
-    ]);
-    assertSegmentPermission(membership, "audiences.delete");
-    if (deleted.length !== 1) {
-      throw new SegmentError("CONTACT_NOT_FOUND");
-    }
-    return input.contactId;
+  let id = input.contactId;
+  if (!UUID_PATTERN.test(id)) {
+    await requireOrganizationPermission({ ...input, permission: "audiences.delete" });
+    id = await resolveContactId(input.orgId, input.contactId);
   }
-
-  await requireOrganizationPermission({
-    ...input,
-    permission: "audiences.delete",
-  });
-  const id = await resolveContactId(input.orgId, input.contactId);
-
-  const [[writeMembership], deleted] = await db.batch([
+  const contact = and(
+    eq(contacts.id, id),
+    eq(contacts.orgId, input.orgId),
+    actorHasSegmentPermission(input, "audiences.delete"),
+  );
+  const [[membership], , deleted] = await db.batch([
     segmentMembershipQuery(input),
-    db
-      .delete(contacts)
-      .where(
-        and(
-          eq(contacts.id, id),
-          eq(contacts.orgId, input.orgId),
-          actorHasSegmentPermission(input, "audiences.delete"),
-        ),
-      )
-      .returning({ id: contacts.id }),
+    suppressBeforeDeleting(contact),
+    db.delete(contacts).where(contact).returning({ id: contacts.id }),
   ]);
-  assertSegmentPermission(writeMembership, "audiences.delete");
-
+  assertSegmentPermission(membership, "audiences.delete");
   if (deleted.length !== 1) {
     throw new SegmentError("CONTACT_NOT_FOUND");
   }

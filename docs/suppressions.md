@@ -1,6 +1,6 @@
 # Suppression list
 
-PaperBoy keeps one suppression list per organization. Reasons are `manual`, `unsubscribed`, `bounced`, and `complained`. The same table is checked by single sends, idempotent replays, batches, broadcasts, HTTP, and MCP before a queue row is inserted. The gate is provider-neutral, so a suppressed address never reaches SMTP, Cloudflare Email Sending, or Amazon SES.
+PaperBoy keeps one suppression list per organization. Reasons are `manual`, `unsubscribed`, `bounced`, and `complained`. The same table is checked by single sends, idempotent replays, batches, broadcasts, HTTP, and MCP before a queue row is inserted, and once more when the email is handed over, since it may have waited for its schedule or a provider limit. One stopped then is `failed` with the code `recipient_suppressed`. The gate is provider-neutral, so a suppressed address never reaches SMTP, Cloudflare Email Sending, or Amazon SES.
 
 Owners and admins can create, update, delete, and import suppressions. Current organization members can read them. Tenant context always comes from the signed-in session or bearer key; callers never supply an organization ID.
 

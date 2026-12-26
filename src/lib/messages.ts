@@ -85,6 +85,7 @@ export {
   loadMessageAttachments,
   type LoadedMessageAttachment,
 } from "@/lib/stored-message-attachments";
+import { suppressionMessage } from "@/lib/suppression-core";
 
 export type QueuedMessageRecord = {
   createdAt: Date;
@@ -166,15 +167,6 @@ export function requireRecipientsNotSuppressed(
   const reasons = new Map(
     suppressions.map((suppression) => [suppression.email, suppression.reason]),
   );
-  /** Map a stored suppression reason to a safe field error without recipient data. */
-  const reasonMessage = (reason: RecipientSuppression["reason"]) =>
-    reason === "bounced"
-      ? "Recipient is suppressed after a permanent bounce."
-      : reason === "complained"
-        ? "Recipient is suppressed after a complaint."
-        : reason === "unsubscribed"
-          ? "Recipient unsubscribed from organization mail."
-          : "Recipient is on the organization suppression list.";
   const issues = (
     [
       ["to", recipients.to],
@@ -185,7 +177,7 @@ export function requireRecipientsNotSuppressed(
     addresses.flatMap((recipient, index) => {
       const reason = reasons.get(normalizeEmailAddress(recipient) ?? "");
       if (!reason) return [];
-      return [{ field: `${field}.${index}`, message: reasonMessage(reason) }];
+      return [{ field: `${field}.${index}`, message: suppressionMessage(reason) }];
     }),
   );
   if (issues.length > 0) {

@@ -1,11 +1,13 @@
 import { and, asc, eq, inArray, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { events, messages } from "@/db/schema";
-import type { MessageDeliveryMode } from "@/lib/email-core";
+import { broadcastRecipients, contacts, emailSuppressions, events, messages } from "@/db/schema";
+import { jsonValues } from "@/lib/d1-bulk";
+import { normalizeEmailAddress, type MessageDeliveryMode } from "@/lib/email-core";
 import { requestEventWebhookJobs } from "@/lib/job-queue";
 import { messageEventStatements } from "@/lib/message-events";
 import { isOutboundProvider } from "@/lib/outbound-provider-core";
 import { loadMessageAttachments } from "@/lib/stored-message-attachments";
+import { suppressionMessage, type SuppressionReason } from "@/lib/suppression-core";
 import { OutboundDeliveryError, type WorkerStore } from "@/lib/worker-core";
 
 function validWorkerId(workerId: string): boolean {
@@ -22,6 +24,42 @@ function deliveryMode(value: string): MessageDeliveryMode {
 
 function outboundProvider(value: string) {
   return isOutboundProvider(value) ? value : "test-sink";
+}
+
+/**
+ * Why this email must not go out after all, or null. Its recipients were checked
+ * when it was queued, but it may have waited since: for its schedule, or for a
+ * limit of the provider. Marking a contact as unsubscribed only stops broadcasts:
+ * those to its audience, or all of them if it is the organisation's own contact.
+ */
+async function deliveryRefusal(message: {
+  bcc: string[];
+  cc: string[];
+  id: string;
+  orgId: string;
+  to: string[];
+}): Promise<string | null> {
+  const recipients = jsonValues(
+    [...message.to, ...message.cc, ...message.bcc].flatMap(
+      (recipient) => normalizeEmailAddress(recipient) ?? [],
+    ),
+  );
+  const [refused] = await db.all<{ reason: SuppressionReason }>(sql`
+    select reason from ${emailSuppressions}
+    where org_id = ${message.orgId} and email in ${recipients}
+    union all
+    select 'unsubscribed' from ${broadcastRecipients} as recipient
+    join ${contacts} as contact on contact.id = recipient.contact_id
+    where recipient.message_id = ${message.id} and contact.unsubscribed_at is not null
+    union all
+    select 'unsubscribed' from ${broadcastRecipients} as recipient
+    join ${contacts} as contact
+      on contact.org_id = ${message.orgId} and contact.email = recipient.email
+    where recipient.message_id = ${message.id} and contact.unsubscribed_at is not null
+      and contact.audience_id is null
+    limit 1
+  `);
+  return refused ? suppressionMessage(refused.reason) : null;
 }
 
 async function markOwnedMessage(
@@ -112,6 +150,7 @@ export const postgresWorkerStore: WorkerStore = {
 
     return {
       ...claimed,
+      refusal: await deliveryRefusal(claimed),
       deliveryMode: deliveryMode(claimed.deliveryMode),
       environment: claimed.environment === "live" ? "live" : "test",
       provider: outboundProvider(claimed.provider),

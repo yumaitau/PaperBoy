@@ -39,7 +39,7 @@ export type WorkerStore = {
     messageId?: string;
     now: Date;
     workerId: string;
-  }) => Promise<Omit<WorkerClaim, "attachments"> | null>;
+  }) => Promise<(WorkerClaim & { refusal?: string | null }) | null>;
   loadAttachments: (messageId: string) => Promise<DeliveryAttachment[]>;
   markFailed: (input: {
     attemptCount: number;
@@ -331,6 +331,13 @@ export async function processNextMessage(input: {
 
   let delivery: Awaited<ReturnType<OutboundAdapter["send"]>>;
   try {
+    if (claim.refusal) {
+      throw new OutboundDeliveryError({
+        code: "recipient_suppressed",
+        reason: claim.refusal,
+        retryable: false,
+      });
+    }
     const attachments = await input.store.loadAttachments(claim.id);
     delivery = await input.adapter.send({
       ...claim,
