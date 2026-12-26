@@ -191,6 +191,13 @@ function toPropertyRecord(row: {
   return { ...row, type: row.type as "string" | "number" };
 }
 
+/** Far longer than any import runs: the whole of one happens in one request. */
+const IMPORT_ABANDONED_MS = 15 * 60_000;
+
+/**
+ * Contacts and the finished status are saved together, so an import still in
+ * progress long after it began was cut off and changed nothing.
+ */
 function toImportRecord(row: {
   createdAt: Date;
   createdRows: number;
@@ -203,6 +210,16 @@ function toImportRecord(row: {
   updatedAt: Date;
   updatedRows: number;
 }): ContactImportRecord {
+  if (
+    row.status === "in_progress" &&
+    Date.now() - row.updatedAt.getTime() > IMPORT_ABANDONED_MS
+  ) {
+    return {
+      ...row,
+      error: "The import was interrupted and changed no contacts. Send it again.",
+      status: "failed",
+    };
+  }
   return {
     ...row,
     status: row.status as ContactImportRecord["status"],
@@ -2426,6 +2443,8 @@ export async function createContactImport(input: {
         and(
           eq(contactImports.id, record.id),
           eq(contactImports.orgId, input.orgId),
+          // The contacts may be in even though the answer was lost.
+          eq(contactImports.status, "in_progress"),
         ),
       );
 

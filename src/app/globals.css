@@ -3257,9 +3257,9 @@ body:has(.broadcast-workspace) {
 
 /* Only the name from the top of the picture, so nothing is cut through. */
 .paperboy-logo-compact .paperboy-logo-image {
-  background-position: 50% 3.5%;
+  background-position: 53% 3%;
   background-size: 208px auto;
-  height: 42px;
+  height: 38px;
   transform: none;
   width: 128px;
 }
