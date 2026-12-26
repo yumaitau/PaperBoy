@@ -146,7 +146,7 @@ Fork pull requests are skipped. Same-repository writers can still alter workflow
 
 For a suspected secret leak:
 
-1. Revoke or rotate the API key, webhook secret, DKIM key, SMTP password, Cloudflare token, Better Auth secret, or encryption/signing key at its authority before treating source cleanup as containment.
+1. Revoke or rotate the API key, webhook secret, DKIM key, SMTP password, Cloudflare token, Better Auth secret, or encryption/signing key at its authority before treating source cleanup as containment. [Changing secrets](secrets.md) says what breaks, and how to avoid locking people out or breaking the opt-out links in sent mail.
 2. Identify affected organizations, environments, provider submissions, runner jobs, logs, and MCP clients without copying the secret into tickets or chat.
 3. Redeploy protected values, invalidate sessions/links where applicable, and verify old credentials fail.
 4. Preserve scoped evidence and follow the operator incident process. Rewrite Git history only with explicit coordination because clones and caches retain old objects.

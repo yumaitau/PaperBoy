@@ -11,7 +11,7 @@ PAPERBOY_PUBLIC_URL=https://paperboy.example
 PAPERBOY_OPEN_TRACKING_SIGNING_KEY=<Base64-encoded 32-byte key>
 ```
 
-Do not reuse the unsubscribe, webhook, DKIM, Better Auth, SMTP, or Cloudflare secret. The public origin must use HTTPS; plain HTTP is accepted only for loopback development outside production. Enabling fails safely when either value is missing or invalid. Rotation invalidates pixels in already-sent messages. Stored and protocol instants remain UTC; console views format timestamps in each signed-in user's IANA timezone (defaulting to `Australia/Sydney`).
+Do not reuse the unsubscribe, webhook, DKIM, Better Auth, SMTP, or Cloudflare secret. The public origin must use HTTPS; plain HTTP is accepted only for loopback development outside production. Enabling fails safely when either value is missing or invalid. Replacing the key breaks pixels and tracked links in mail already sent, unless you [keep the old key next to it](secrets.md#keys-for-links-in-sent-mail). Stored and protocol instants remain UTC; console views format timestamps in each signed-in user's IANA timezone (defaulting to `Australia/Sydney`).
 
 ## Message and event behavior
 

@@ -1,10 +1,12 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { decodeHTMLAttribute } from "entities";
 import { asciiLower } from "./ascii";
 import {
   openTrackingPublicUrl,
+  openTrackingSigningKeys,
   parseOpenTrackingSigningKey,
 } from "./open-tracking-core";
+import { sameSignature } from "./signing-keys";
 
 const SIGNATURE_CONTEXT = "paperboy:click-tracking:v1";
 const UUID_PATTERN =
@@ -155,14 +157,15 @@ export function verifyClickTrackingSignature(input: {
     return false;
   }
   if (actual.toString("base64url") !== input.signature) return false;
-  let key: Buffer;
+  let keys: Buffer[];
   try {
-    key = input.key ?? parseOpenTrackingSigningKey();
+    keys = input.key ? [input.key] : openTrackingSigningKeys();
   } catch {
     return false;
   }
-  const expected = signature(input.messageId, input.targetUrl, key);
-  return actual.length === expected.length && timingSafeEqual(actual, expected);
+  return keys.some((key) =>
+    sameSignature(actual, signature(input.messageId, input.targetUrl, key)),
+  );
 }
 
 export function createClickTrackingUrl(input: {

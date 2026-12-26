@@ -98,3 +98,8 @@ All are off unless set.
 | `PAPERBOY_EMAIL_CONTENT_RETENTION_DAYS` | Removes the bodies of old sent and cancelled emails. D1 stops accepting writes at 10 GB, and bodies are most of it. |
 | `PAPERBOY_WEBHOOK_LOG_RETENTION_DAYS` | Deletes old records of webhook events that were accepted or failed for good. |
 | `PAPERBOY_REQUEST_LOG_RETENTION_DAYS` | Deletes old API request logs. |
+
+The two keys that sign links in mail, `PAPERBOY_UNSUBSCRIBE_SIGNING_KEY` and
+`PAPERBOY_OPEN_TRACKING_SIGNING_KEY`, now take older keys as well, so they can be
+changed without breaking mail already sent. See [Secrets](secrets.md) before you
+change any secret, and [Restoring the database](restoring.md) before you do that.

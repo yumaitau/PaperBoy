@@ -1,5 +1,6 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { asciiLower } from "./ascii";
+import { parseSigningKeys, sameSignature } from "./signing-keys";
 
 const SIGNATURE_CONTEXT = "paperboy:open-tracking:v1";
 const UUID_PATTERN =
@@ -64,24 +65,17 @@ export function parseUpdateOpenTrackingInput(value: unknown): {
   return { enabled: value.enabled as boolean };
 }
 
-export function parseOpenTrackingSigningKey(
+/** The key that signs new links and pixels, then those that are still accepted. */
+export function openTrackingSigningKeys(
   raw = process.env.PAPERBOY_OPEN_TRACKING_SIGNING_KEY,
-): Buffer {
-  if (!raw || raw.length > 64) throw new OpenTrackingConfigurationError();
-  const hasStandard = /[+/=]/.test(raw);
-  const hasUrlSafe = /[-_]/.test(raw);
-  if (hasStandard && hasUrlSafe) {
-    throw new OpenTrackingConfigurationError();
-  }
-  const encoding = hasUrlSafe ? "base64url" : "base64";
-  const key = Buffer.from(raw, encoding);
-  if (
-    key.length !== 32 ||
-    (key.toString("base64") !== raw && key.toString("base64url") !== raw)
-  ) {
-    throw new OpenTrackingConfigurationError();
-  }
-  return key;
+): [Buffer, ...Buffer[]] {
+  const keys = parseSigningKeys(raw);
+  if (!keys) throw new OpenTrackingConfigurationError();
+  return keys;
+}
+
+export function parseOpenTrackingSigningKey(raw?: string): Buffer {
+  return openTrackingSigningKeys(raw)[0];
 }
 
 export function openTrackingPublicUrl(
@@ -158,14 +152,13 @@ export function verifyOpenTrackingSignature(input: {
     return false;
   }
   if (actual.toString("base64url") !== input.signature) return false;
-  let key: Buffer;
+  let keys: Buffer[];
   try {
-    key = input.key ?? parseOpenTrackingSigningKey();
+    keys = input.key ? [input.key] : openTrackingSigningKeys();
   } catch {
     return false;
   }
-  const expected = signature(input.messageId, key);
-  return actual.length === expected.length && timingSafeEqual(actual, expected);
+  return keys.some((key) => sameSignature(actual, signature(input.messageId, key)));
 }
 
 export function createOpenTrackingUrl(input: {

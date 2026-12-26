@@ -469,7 +469,7 @@ const openTrackingDocument = `# PaperBoy open tracking
 - When enabled, PaperBoy adds one signed first-party pixel to each future HTML message. Plain-text messages are never tracked, and queued messages retain the setting captured at creation.
 - Two or more valid pixel requests create at most one opened event per message. The event contains no recipient, IP address, user agent, or provider payload.
 - An opened event means the pixel was fetched. Security scanners, privacy proxies, and prefetchers can trigger it, so it does not prove a person read the message.
-- PAPERBOY_OPEN_TRACKING_SIGNING_KEY is a dedicated Base64-encoded 32-byte key. Rotation invalidates outstanding pixels. PAPERBOY_PUBLIC_URL supplies their public origin.
+- PAPERBOY_OPEN_TRACKING_SIGNING_KEY is a dedicated Base64-encoded 32-byte key. To replace it, put the new key before the old one with a comma between, or pixels and tracked links in mail already sent stop working. PAPERBOY_PUBLIC_URL supplies their public origin.
 - Pixel URLs and stored HTML are provider-neutral. SMTP and Cloudflare Email Service receive the same body; Cloudflare remains its own DKIM and ARC authority.
 - Event instants and MCP timestamps are RFC 3339 UTC. Console presentation uses the signed-in user's IANA timezone.
 `;

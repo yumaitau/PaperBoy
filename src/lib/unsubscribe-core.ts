@@ -3,8 +3,8 @@ import {
   createDecipheriv,
   createHmac,
   randomBytes,
-  timingSafeEqual,
 } from "node:crypto";
+import { parseSigningKeys, sameSignature } from "./signing-keys";
 
 const TOKEN_PREFIX = "pbunsub_v2";
 const TOKEN_CONTEXT = "paperboy:unsubscribe:v2";
@@ -24,23 +24,17 @@ export class UnsubscribeConfigurationError extends Error {
   }
 }
 
-export function parseUnsubscribeSigningKey(
+/** The key that signs new links, then those whose links are still accepted. */
+export function unsubscribeSigningKeys(
   raw = process.env.PAPERBOY_UNSUBSCRIBE_SIGNING_KEY,
-): Buffer {
-  if (!raw || raw.length > 64) throw new UnsubscribeConfigurationError();
-  if (/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) {
-    const key = Buffer.from(raw, "base64");
-    if (key.length === 32 && key.toString("base64") === raw) {
-      return key;
-    }
-  }
-  if (/^[A-Za-z0-9_-]+$/.test(raw)) {
-    const key = Buffer.from(raw, "base64url");
-    if (key.length === 32 && key.toString("base64url") === raw) {
-      return key;
-    }
-  }
-  throw new UnsubscribeConfigurationError();
+): [Buffer, ...Buffer[]] {
+  const keys = parseSigningKeys(raw);
+  if (!keys) throw new UnsubscribeConfigurationError();
+  return keys;
+}
+
+export function parseUnsubscribeSigningKey(raw?: string): Buffer {
+  return unsubscribeSigningKeys(raw)[0];
 }
 
 /** Who a link was sent to. Links from before version 2 only name the contact. */
@@ -112,21 +106,25 @@ export function readUnsubscribeToken(input: {
   ) {
     return null;
   }
-  const decipher = createDecipheriv(
-    ENCRYPTION_ALGORITHM,
-    encryptionKey(input.key ?? parseUnsubscribeSigningKey()),
-    bytes.subarray(0, IV_BYTES),
-  );
-  decipher.setAuthTag(bytes.subarray(IV_BYTES, headerBytes));
-  let content: Buffer;
-  try {
-    content = Buffer.concat([
-      decipher.update(bytes.subarray(headerBytes)),
-      decipher.final(),
-    ]);
-  } catch {
-    return null;
+  let content: Buffer | undefined;
+  for (const key of input.key ? [input.key] : unsubscribeSigningKeys()) {
+    const decipher = createDecipheriv(
+      ENCRYPTION_ALGORITHM,
+      encryptionKey(key),
+      bytes.subarray(0, IV_BYTES),
+    );
+    decipher.setAuthTag(bytes.subarray(IV_BYTES, headerBytes));
+    try {
+      content = Buffer.concat([
+        decipher.update(bytes.subarray(headerBytes)),
+        decipher.final(),
+      ]);
+      break;
+    } catch {
+      // Not made with this key.
+    }
   }
+  if (!content) return null;
   return {
     contactId: uuidText(content.subarray(UUID_BYTES, 2 * UUID_BYTES)),
     mailed: {
@@ -164,10 +162,8 @@ function readLegacyToken(input: { key?: Buffer; token: string }): string | null 
     return null;
   }
   if (actual.toString("base64url") !== encodedSignature) return null;
-  const expected = legacySignature(payload, input.key ?? parseUnsubscribeSigningKey());
-  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
-    return null;
-  }
+  const keys = input.key ? [input.key] : unsubscribeSigningKeys();
+  if (!keys.some((key) => sameSignature(actual, legacySignature(payload, key)))) return null;
 
   try {
     const payloadBytes = Buffer.from(payload, "base64url");
