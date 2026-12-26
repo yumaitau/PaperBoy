@@ -12,7 +12,7 @@ For a PaperBoy-signed self-hosted MTA, identify the public IP address that the r
 
 ## SPF for a PaperBoy-signed MTA
 
-Set `PAPERBOY_SPF_RECORD` to the complete record before adding or checking the domain. Restart the PaperBoy process after changing its environment. The console and MCP then show and verify that exact value.
+Set `PAPERBOY_SPF_RECORD` to the complete record before adding or checking the domain. Restart the PaperBoy process after changing its environment. PaperBoy then shows and verifies that exact value.
 
 IPv4 only:
 
@@ -104,7 +104,7 @@ Do not publish a second DMARC record. If Cloudflare Email Sending already manage
 ## Publish and verify
 
 1. Configure and restart PaperBoy with the complete `PAPERBOY_SPF_RECORD`.
-2. Add the sending domain in the console or with `paperboy_create_domain`.
+2. Add the sending domain with the MCP tool `paperboy_create_domain`.
 3. Publish the exact ownership, SPF, and pending DKIM TXT records PaperBoy returns.
 4. Publish the starter DMARC record after confirming its reporting mailbox.
 5. Query the public records from outside your private network:
@@ -116,7 +116,7 @@ dig +short TXT _paperboy.mail.example.com
 dig +short TXT <selector>._domainkey.mail.example.com
 ```
 
-6. Run Check DNS in the console or `paperboy_verify_domain`. Live sending remains blocked until ownership, the exact configured SPF value, and an active PaperBoy DKIM selector match.
+6. Run `paperboy_verify_domain`. Live sending remains blocked until ownership, the exact configured SPF value, and an active PaperBoy DKIM selector match.
 
 DNS caches may delay a new result. PaperBoy reports timestamps over MCP in UTC and displays console timestamps in each user's chosen IANA timezone; timezone policy does not change DNS values.
 

@@ -11,6 +11,7 @@ import {
 import {
   OutboundProviderConfigurationError,
   providerConfigurationErrorMessage,
+  startingProvider,
   providerRuntimeStatus,
   requireProviderConfigured,
 } from "../src/lib/outbound-provider-configuration";
@@ -252,6 +253,21 @@ test("without the binding, cloudflare-email falls back to SMTP config off Worker
   const adapter = createConfiguredOutboundProvider({ environment: cloudflareSmtp, orgId, provider: "cloudflare-email", runtime });
   expect(adapter.provider).toBe("cloudflare-email");
   adapter.close?.();
+});
+
+test("a new workspace starts on the first provider that can send here", () => {
+  const smtp = { SMTP_TLS_MODE: "disabled", SMTP_URL: "smtp://127.0.0.1:1025" };
+  const start = (environment: Record<string, string>, workers: boolean, bound: boolean) =>
+    startingProvider({
+      environment,
+      orgId,
+      runtime: { emailBinding: bound ? ({ send: async () => ({ messageId: "x" }) }) : null, workers },
+    });
+  expect(start(smtp, false, false)).toBe("smtp");
+  expect(start({}, true, true)).toBe("cloudflare-email");
+  expect(start(smtp, true, true)).toBe("cloudflare-email");
+  expect(start({}, true, false)).toBe("smtp");
+  expect(start({}, false, false)).toBe("smtp");
 });
 
 test("SMTP fails readiness on Workers with a clear configuration error", async () => {

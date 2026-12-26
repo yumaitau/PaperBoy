@@ -74,6 +74,7 @@
 
 html {
   color-scheme: light;
+  scroll-padding-top: 16px;
 }
 
 body {
@@ -4040,6 +4041,11 @@ html:has(.message-drawer-backdrop) {
 
   .dashboard-stage {
     margin-left: 0;
+  }
+
+  /* Keeps linked headings and focused fields clear of the header below. */
+  html:has(.dashboard-mobile-header) {
+    scroll-padding-top: 80px;
   }
 
   .dashboard-mobile-header {

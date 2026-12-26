@@ -9,6 +9,7 @@ import {
   type CloudflareEmailBinding,
 } from "@/lib/workers-runtime";
 import {
+  LIVE_OUTBOUND_PROVIDERS,
   type LiveOutboundProvider,
   providerLabel,
 } from "@/lib/outbound-provider-core";
@@ -546,6 +547,19 @@ export function providerRuntimeStatus(input: {
   };
 }
 
+/** What a new workspace sends through: the first provider that can send here. */
+export function startingProvider(input: {
+  environment?: Readonly<Record<string, string | undefined>>;
+  orgId: string;
+  runtime?: ProviderRuntime;
+}): LiveOutboundProvider {
+  return (
+    LIVE_OUTBOUND_PROVIDERS.find(
+      (provider) => providerRuntimeStatus({ ...input, provider }).configured,
+    ) ?? "smtp"
+  );
+}
+
 export function requireProviderConfigured(input: {
   environment?: Readonly<Record<string, string | undefined>>;
   orgId: string;
@@ -585,6 +599,9 @@ export function providerConfigurationErrorMessage(
   }
   if (error.code === "CONNECTION_FAILED") {
     return `${label} did not accept the provider connection test.`;
+  }
+  if (error.provider === "smtp" && isWorkersRuntime()) {
+    return "SMTP delivery cannot run on Cloudflare Workers. Choose Cloudflare Email Service instead.";
   }
   return `The operator must add ${label} credentials to the PaperBoy secret store.`;
 }

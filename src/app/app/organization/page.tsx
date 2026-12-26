@@ -373,7 +373,7 @@ export default async function OrganizationPage({
         )}
       </div>
 
-      <div className="card">
+      <div className="card" id="outbound-providers">
         <h2>Outbound providers</h2>
         <p>
           Every live message snapshots one provider before entering the queue.
@@ -547,7 +547,10 @@ export default async function OrganizationPage({
           per message. Plain-text messages are never rewritten.
         </p>
         {sendingDomains.length === 0 ? (
-          <p>No sending domains yet. Add one before enabling click tracking.</p>
+          <p>
+            Click tracking needs a domain whose DNS PaperBoy checks. Add one with
+            the MCP tool <code>paperboy_create_domain</code>.
+          </p>
         ) : (
           <TableScroll label="Click tracking by domain">
             <table className="table">

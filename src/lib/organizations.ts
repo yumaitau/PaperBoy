@@ -132,10 +132,13 @@ export async function ensureDefaultOrganization(
   const unprovisioned = sql`exists (select 1 from ${users}
     where ${users.id} = ${user.id} and ${users.defaultOrgId} is null)`;
   const now = Date.now();
+  // Loaded here because every signed-in page needs this file, but few sign-ins
+  // create a workspace, and this brings in the SMTP client.
+  const { startingProvider } = await import("@/lib/outbound-provider-configuration");
   const [, , provisioned] = await db.batch([
     db.run(sql`
-      insert into ${orgs} (id, name, created_at, updated_at)
-      select ${orgId}, ${defaultOrganizationName(current.name)}, ${now}, ${now}
+      insert into ${orgs} (id, name, outbound_provider, created_at, updated_at)
+      select ${orgId}, ${defaultOrganizationName(current.name)}, ${startingProvider({ orgId })}, ${now}, ${now}
       where ${unprovisioned}
     `),
     db.run(sql`
