@@ -42,7 +42,9 @@ contacts, and contact imports.
   `GET /api/v1/contacts/imports/{importId}`. POST accepts JSON
   `{csv, column_map, on_conflict, segments, topics, file_name}` or
   `multipart/form-data` with a `file` field. Imports run synchronously and
-  the outcome is stored on the import record.
+  the outcome is stored on the import record. The `unsubscribed` column takes
+  `true`, `false`, or blank (also `t`, `yes`, `y`, `1` and their opposites). Any
+  other value refuses the file, so an opt-out is never read as a subscription.
 
 ## MCP
 

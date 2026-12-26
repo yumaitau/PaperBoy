@@ -284,6 +284,16 @@ export function parseCsvTable(value: string): string[][] {
   return parseCsvRows(value.replace(/^\uFEFF/, ""));
 }
 
+/**
+ * The rows below the header with their row numbers in the file. Blank rows are
+ * left out, including the ",," rows that Excel adds after deleted cells.
+ */
+export function csvDataRows(rows: string[][]): { cells: string[]; row: number }[] {
+  return rows.flatMap((cells, index) =>
+    cells.some((cell) => cell.trim().length > 0) ? [{ cells, row: index + 2 }] : [],
+  );
+}
+
 export function parseContactCsv(value: string): ContactCsvImport {
   if (Buffer.byteLength(value, "utf8") > MAX_CONTACT_CSV_BYTES) {
     throw new AudienceError("CSV_TOO_LARGE");
@@ -291,12 +301,9 @@ export function parseContactCsv(value: string): ContactCsvImport {
 
   const rows = parseCsvRows(value.replace(/^\uFEFF/, ""));
   const header = rows.shift()?.map((cell) => cell.trim().toLowerCase()) ?? [];
-  if (
-    header.length < 1 ||
-    header.length > 2 ||
-    header[0] !== "email" ||
-    (header.length === 2 && header[1] !== "name")
-  ) {
+  const emailColumn = header.indexOf("email");
+  const nameColumn = header.indexOf("name");
+  if (emailColumn === -1 || header.length !== (nameColumn === -1 ? 1 : 2)) {
     throw new AudienceError("VALIDATION_ERROR", [
       {
         field: "csv.header",
@@ -305,9 +312,7 @@ export function parseContactCsv(value: string): ContactCsvImport {
     ]);
   }
 
-  const dataRows = rows.filter(
-    (row) => !(row.length === 1 && row[0].trim().length === 0),
-  );
+  const dataRows = csvDataRows(rows);
   if (dataRows.length === 0) {
     throw new AudienceError("VALIDATION_ERROR", [
       { field: "csv", message: "Include at least one contact row." },
@@ -315,14 +320,14 @@ export function parseContactCsv(value: string): ContactCsvImport {
   }
   const issues: AudienceValidationIssue[] = [];
   const deduplicated = new Map<string, ContactCsvRow>();
-  dataRows.forEach((row, index) => {
-    const field = `csv.rows.${index + 2}`;
-    if (row.length !== header.length) {
+  dataRows.forEach(({ cells, row }) => {
+    const field = `csv.rows.${row}`;
+    if (cells.length !== header.length) {
       issues.push({ field, message: `Must contain exactly ${header.length} columns.` });
       return;
     }
-    const email = contactEmail(row[0]);
-    const name = header.length === 1 ? null : contactName(row[1]);
+    const email = contactEmail(cells[emailColumn]);
+    const name = nameColumn === -1 ? null : contactName(cells[nameColumn]);
     if (!email) issues.push({ field: `${field}.email`, message: "Must be one plain email address." });
     if (name === undefined) {
       issues.push({
@@ -337,7 +342,7 @@ export function parseContactCsv(value: string): ContactCsvImport {
     throw new AudienceError("VALIDATION_ERROR", issues.slice(0, 100));
   }
   return {
-    hasNames: header.length === 2,
+    hasNames: nameColumn !== -1,
     inputRows: dataRows.length,
     rows: [...deduplicated.values()],
   };

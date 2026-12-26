@@ -264,6 +264,34 @@ test("email lookup deterministically prefers the top-level contact even with mor
   expect(resolved.firstName).toBe("TopLevel");
 });
 
+test("contact imports read opt-outs strictly and never guess that someone is subscribed", async () => {
+  const run = (rows: string[]) =>
+    createContactImport({
+      actorUserId: adminId,
+      orgId,
+      payload: { csv: ["email,unsubscribed", ...rows].join("\n") },
+    });
+  await run(["yes@example.net,TRUE", "t@example.net,t", "no@example.net,false", "blank@example.net,"]);
+  const stored = await local.db
+    .select({ at: contacts.unsubscribedAt, email: contacts.email })
+    .from(contacts)
+    .where(eq(contacts.orgId, orgId));
+  expect(
+    Object.fromEntries(stored.map((contact) => [contact.email, contact.at !== null])),
+  ).toMatchObject({
+    "blank@example.net": false,
+    "no@example.net": false,
+    "t@example.net": true,
+    "yes@example.net": true,
+  });
+
+  for (const value of ["unsubscribed", "opted out", "2026-05-01T00:00:00Z", "x"]) {
+    await expect(run(["", `someone@example.net,${value}`])).rejects.toMatchObject({
+      issues: [{ field: "csv.rows.3.unsubscribed", message: "Must be true, false, or blank." }],
+    });
+  }
+});
+
 test("malformed CSV in contact imports throws SegmentError VALIDATION_ERROR and returns HTTP 422", async () => {
   const error = await rejection(
     createContactImport({

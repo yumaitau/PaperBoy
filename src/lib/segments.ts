@@ -17,7 +17,7 @@ import {
   rolesWithPermission,
   type OrgPermission,
 } from "@/lib/authorization";
-import { AudienceError, parseCsvTable } from "@/lib/audience-core";
+import { AudienceError, csvDataRows, parseCsvTable } from "@/lib/audience-core";
 import { jsonChunks, jsonValues } from "@/lib/d1-bulk";
 import {
   MAX_CONTACT_TOPIC_REFS,
@@ -2053,6 +2053,12 @@ type ImportRow = {
   unsubscribed: boolean;
 };
 
+/** Anything else is refused: guessing "subscribed" would undo an opt-out. */
+const IMPORT_FLAGS = new Map([
+  ...["true", "t", "1", "yes", "y"].map((value) => [value, true] as const),
+  ...["false", "f", "0", "no", "n", ""].map((value) => [value, false] as const),
+]);
+
 function parseImportRows(
   csv: string,
   columnMap: Record<string, string>,
@@ -2100,9 +2106,7 @@ function parseImportRows(
     ]);
   }
 
-  const rows = table.filter(
-    (row) => !(row.length === 1 && row[0].trim().length === 0),
-  );
+  const rows = csvDataRows(table);
 
   if (rows.length === 0) {
     throw new SegmentError("VALIDATION_ERROR", [
@@ -2113,30 +2117,27 @@ function parseImportRows(
   const issues: { field: string; message: string }[] = [];
   const parsed: ImportRow[] = [];
 
-  rows.forEach((row, index) => {
-    const field = `csv.rows.${index + 2}`;
-    const email = contactEmail(row[columns.get("email") as number] ?? "");
+  rows.forEach(({ cells, row }) => {
+    const field = `csv.rows.${row}`;
+    const cell = (column: string) => cells[columns.get(column) ?? -1]?.trim() ?? "";
+    const email = contactEmail(cell("email"));
 
     if (!email) {
       issues.push({ field: `${field}.email`, message: "Must be one plain email address." });
       return;
     }
 
-    const firstRaw = columns.has("first_name")
-      ? (row[columns.get("first_name") as number] ?? "").trim()
-      : "";
-    const lastRaw = columns.has("last_name")
-      ? (row[columns.get("last_name") as number] ?? "").trim()
-      : "";
-    const unsubRaw = columns.has("unsubscribed")
-      ? (row[columns.get("unsubscribed") as number] ?? "").trim().toLowerCase()
-      : "";
+    const unsubscribed = IMPORT_FLAGS.get(cell("unsubscribed").toLowerCase());
+    if (unsubscribed === undefined) {
+      issues.push({ field: `${field}.unsubscribed`, message: "Must be true, false, or blank." });
+      return;
+    }
 
     parsed.push({
       email,
-      firstName: truncateName(firstRaw),
-      lastName: truncateName(lastRaw),
-      unsubscribed: ["true", "1", "yes", "y"].includes(unsubRaw),
+      firstName: truncateName(cell("first_name")),
+      lastName: truncateName(cell("last_name")),
+      unsubscribed,
     });
   });
 

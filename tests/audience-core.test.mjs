@@ -95,6 +95,31 @@ test("contact CSV validates atomically, supports quotes, and deduplicates by nor
   }
 });
 
+test("contact CSV takes either column order and skips the blank rows Excel leaves", () => {
+  assert.deepEqual(parseContactCsv("Name,Email\r\nAda,ada@example.net\r\n,\r\n\r\n,bo@example.net\r\n,\r\n"), {
+    hasNames: true,
+    inputRows: 2,
+    rows: [
+      { email: "ada@example.net", name: "Ada" },
+      { email: "bo@example.net", name: null },
+    ],
+  });
+  for (const header of ["name", "email,email", "email,name,name", "email,phone", "name,phone"]) {
+    assert.throws(
+      () => parseContactCsv(`${header}\na@example.net`),
+      (error) => error.issues[0].field === "csv.header",
+      header,
+    );
+  }
+});
+
+test("contact CSV errors name the row in the file, counting blank rows", () => {
+  assert.throws(
+    () => parseContactCsv("email\nada@example.net\n\n\nnot-an-address"),
+    (error) => error.issues[0].field === "csv.rows.5.email",
+  );
+});
+
 test("contact CSV has no fixed row-count cap", () => {
   const rows = Array.from(
     { length: 1_000 },
