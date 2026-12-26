@@ -36,6 +36,12 @@ try {
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  // PaperBoy is self-hosted: opening it must not tell anyone else.
+  const elsewhere = new Set();
+  context.on("request", (request) => {
+    const { origin, protocol } = new URL(request.url());
+    if (protocol.startsWith("http") && origin !== baseURL) elsewhere.add(request.url());
+  });
 
   // Populate a real detail view, including an unbroken name that stresses grids.
   await page.goto(`${baseURL}/app/audiences`);
@@ -141,6 +147,8 @@ try {
   await page.getByRole("heading", { name: "Suppressions" }).first().waitFor();
   assert.equal((await page.goto(`${baseURL}/no-such-page`)).status(), 404);
   await page.getByRole("heading", { name: "Page not found" }).waitFor();
+  await page.goto(`${baseURL}/unsubscribe?status=done`, { waitUntil: "networkidle" });
+  assert.deepEqual([...elsewhere], [], "Pages must load nothing from other sites");
   console.log(`${checks} responsive page checks passed; drawer closes on new and current routes; missing and failed pages keep the menu.`);
 } catch (error) {
   console.error(output().slice(-2_000));

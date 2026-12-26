@@ -3246,7 +3246,7 @@ body:has(.broadcast-workspace) {
 }
 
 .paperboy-logo-image {
-  background: url("https://raw.githubusercontent.com/jusso-dev/PaperBoy/main/docs/banner.jpg") center / cover no-repeat;
+  background: url("../../docs/banner.jpg") center / cover no-repeat;
   border: 1px solid rgba(23, 74, 116, 0.24);
   box-shadow: 0 2px 4px rgba(55, 45, 30, 0.08);
   display: block;
@@ -3255,18 +3255,21 @@ body:has(.broadcast-workspace) {
   width: 228px;
 }
 
-.paperboy-logo-compact {
-  height: 46px;
-  overflow: hidden;
-  width: 120px;
+/* Only the name from the top of the picture, so nothing is cut through. */
+.paperboy-logo-compact .paperboy-logo-image {
+  background-position: 50% 3.5%;
+  background-size: 208px auto;
+  height: 42px;
+  transform: none;
+  width: 128px;
 }
 
-.paperboy-logo-compact .paperboy-logo-image {
-  height: 80px;
-  object-fit: cover;
-  object-position: center 8%;
-  transform: none;
-  width: 120px;
+.auth-card > .paperboy-logo {
+  margin-bottom: 18px;
+}
+
+.page-error-reference {
+  margin-bottom: 14px;
 }
 
 .dashboard-nav {

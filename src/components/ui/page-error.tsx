@@ -12,7 +12,7 @@ export function PageError({ error }: { error: unknown }) {
         Nothing you had saved is lost.
       </p>
       {digest ? (
-        <p className="field-help">
+        <p className="field-help page-error-reference">
           If it keeps happening, give the operator this reference:{" "}
           <code>{String(digest)}</code>
         </p>
