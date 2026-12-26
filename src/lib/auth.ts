@@ -18,6 +18,7 @@ import {
   defaultApplicationTimeZone,
   effectiveUserTimeZone,
 } from "@/lib/timezone-policy";
+import { checkedProfile } from "@/lib/user-profile";
 
 const secret = process.env.BETTER_AUTH_SECRET;
 const baseURL = process.env.BETTER_AUTH_URL;
@@ -70,10 +71,13 @@ export const auth = betterAuth({
   rateLimit: { customStorage: { consume: consumeAuthRateLimit }, enabled: true },
   databaseHooks: {
     user: {
+      update: {
+        before: async (changes) => ({ data: checkedProfile(changes) }),
+      },
       create: {
         before: async (user, context) => {
           if (await canCreateAccountForEmail(user.email, signUpInvitationToken(context))) {
-            return { data: user };
+            return { data: checkedProfile(user) };
           }
 
           return false;
