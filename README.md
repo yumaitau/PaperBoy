@@ -88,8 +88,6 @@ Generate a migration after changing `src/db/schema.ts` with `bun run db:generate
 
 All stored instants and public protocol timestamps are UTC. PaperBoy persists each user's IANA timezone and uses it for every user-facing calendar, console, log, and scheduling surface. New accounts default to `Australia/Sydney` until they choose another zone in Settings.
 
-The matching SQL in `drizzle/down/` exists only to prove rollback on a throwaway database. Do not run it against a database containing PaperBoy data.
-
 ## API keys
 
 The console mints `pb_live_` and `pb_test_` bearer keys. A key contains a public identifier and a 256-bit secret; the database stores the identifier and SHA-256 hash, never the raw key. The raw value is shown once. Revocation is enforced by the shared HTTP/MCP authentication boundary on the next request. A key can carry an expiry set at creation (`expires_at` over REST, `expiresAt` over MCP, or the console's Expires menu); keys never expire by default, and an expiry cannot be extended afterwards.
@@ -220,6 +218,8 @@ SDK, CLI, and MCP timestamps remain UTC, with explicit IANA timezones applied on
 ## Jobs
 
 The same Worker runs jobs. Sends, broadcasts and webhooks are dispatched to the Cloudflare Queue `paperboy-jobs` (dead-letter `paperboy-jobs-dlq`); delays over the Queues 24-hour limit are picked up by a per-minute Cron reconcile, which also re-dispatches anything due and writes the jobs heartbeat that `/app/logs` checks. D1 remains the authoritative message, broadcast, webhook, lease, retry, and delivery state.
+
+SMTP does not work on Cloudflare Workers, where these jobs run: a live send whose provider is SMTP is refused there with a 422. Choose Cloudflare Email Service or Amazon SES for a deployment. The SMTP settings below apply to a runtime with raw TCP sockets.
 
 Set `SMTP_URL` to provide the operator-default SMTP credential. PaperBoy accepts `smtp://` submission and `smtps://` implicit TLS URLs. `SMTP_TLS_MODE` defaults to `required`: an `smtp://` connection must upgrade with STARTTLS or fail safely. `opportunistic` permits a failed upgrade to continue and `disabled` sends plaintext, so use either weaker mode only on a trusted development network. `smtps://` always requires implicit TLS. Inject URL credentials through the deployment secret store; PaperBoy never writes the URL, credentials, or raw relay response to the database, REST, console, MCP, delivery status, or logs.
 
