@@ -10,6 +10,7 @@ import { can } from "@/lib/authorization";
 import { firstSearchParam, safeNonNegativeIntParam } from "@/lib/console-flash";
 import { listDomains } from "@/lib/domains";
 import { MESSAGE_STATUSES, type MessageStatus } from "@/lib/email-core";
+import { databaseBytes, databaseNearlyFull } from "@/lib/database-size";
 import { jobsWorkerIsLive } from "@/lib/job-heartbeat";
 import {
   MESSAGE_LOG_PAGE_SIZE,
@@ -188,7 +189,7 @@ export default async function Logs({ searchParams }: LogsPageProps) {
     sortDirection: order,
     status,
   };
-  const [domains, firstPage, jobsLive] = await Promise.all([
+  const [domains, firstPage, jobsLive, fullPercent] = await Promise.all([
     listDomains({
       actorUserId: session.user.id,
       orgId: organization.id,
@@ -198,6 +199,7 @@ export default async function Logs({ searchParams }: LogsPageProps) {
       offset: (requestedPage - 1) * MESSAGE_LOG_PAGE_SIZE,
     }),
     jobsWorkerIsLive(),
+    databaseBytes().then(databaseNearlyFull, () => null),
   ]);
   const totalPages = Math.max(
     1,
@@ -299,6 +301,16 @@ export default async function Logs({ searchParams }: LogsPageProps) {
             Queued mail is not going out. The background job has not run in the
             last few minutes. Ask the operator to check the Worker&apos;s
             per-minute Cron Trigger and its <code>JOBS</code> queue.
+          </p>
+        </div>
+      ) : null}
+
+      {fullPercent !== null ? (
+        <div className="form-error delivery-jobs-alert" role="alert">
+          <p>
+            The database is {fullPercent}% full, and nothing can be sent or saved once it is
+            full. Ask the operator to set <code>PAPERBOY_EMAIL_CONTENT_RETENTION_DAYS</code>,
+            which removes the bodies of old emails.
           </p>
         </div>
       ) : null}

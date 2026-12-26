@@ -1,3 +1,4 @@
+import { databaseBytes, databaseNearlyFull } from "@/lib/database-size";
 import { deleteExpiredAuthRateLimits } from "@/lib/auth-rate-limits";
 import { processBroadcastJob } from "@/lib/broadcasts";
 import { isCloudflareEmailEvent } from "@/lib/cloudflare-email-event-core";
@@ -102,6 +103,16 @@ export async function runJob(job: JobMessage): Promise<void> {
   }
 }
 
+/** Once an hour, tell whoever reads the logs that the database is filling up. */
+async function warnWhenNearlyFull(now = new Date()): Promise<void> {
+  if (now.getUTCMinutes() !== 0) return;
+  const percent = databaseNearlyFull(await databaseBytes());
+  if (percent === null) return;
+  console.error(
+    `PaperBoy's database is ${percent}% full, and every write fails once it is full. Set PAPERBOY_EMAIL_CONTENT_RETENTION_DAYS to remove the bodies of old emails.`,
+  );
+}
+
 /** Per-minute maintenance: re-dispatch due work and recover expired leases. */
 export async function reconcile(): Promise<void> {
   try {
@@ -116,6 +127,7 @@ export async function reconcile(): Promise<void> {
     await clearExpiredEmailContent().catch(() => {
       console.error("PaperBoy could not remove expired email content.");
     });
+    await warnWhenNearlyFull().catch(() => undefined);
   } finally {
     await flushJobDispatches();
   }
