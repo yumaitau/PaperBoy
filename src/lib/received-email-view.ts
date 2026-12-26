@@ -1,0 +1,43 @@
+import { randomUUID } from "node:crypto";
+import type { ReceivedEmailAttachmentRecord } from "@/lib/inbound";
+import { rewriteMimeCidReferences } from "@/lib/mime-content-ids";
+
+/** Pictures a browser draws without running anything. */
+const PICTURE_TYPES = new Set(["image/gif", "image/jpeg", "image/png", "image/webp"]);
+/** They become part of the page, so only as much as a page should carry. */
+export const MAX_INLINE_PICTURE_BYTES = 1024 * 1024;
+
+/**
+ * An email's HTML with the pictures that came inside it put in place. One that
+ * is too large or cannot be read is left out; it is still in the attachments.
+ */
+export async function withInlinePictures(input: {
+  attachments: readonly ReceivedEmailAttachmentRecord[];
+  html: string;
+  read: (attachmentId: string) => Promise<Uint8Array>;
+}): Promise<string> {
+  let room = MAX_INLINE_PICTURE_BYTES;
+  const pictures = input.attachments.flatMap(({ byteSize, contentId, contentType, id }) => {
+    const type = contentType.split(";")[0].trim().toLowerCase();
+    if (!contentId || !PICTURE_TYPES.has(type) || byteSize > room) return [];
+    room -= byteSize;
+    return [{ contentId, id, token: randomUUID(), type }];
+  });
+  if (pictures.length === 0 || !/cid:/i.test(input.html)) return input.html;
+
+  // First to tokens that cannot occur in the message, then to the pictures.
+  let html = rewriteMimeCidReferences(
+    input.html,
+    new Map(pictures.map(({ contentId, token }) => [contentId, token])),
+  );
+  await Promise.all(
+    pictures.map(async ({ id, token, type }) => {
+      if (!html.includes(`cid:${token}`)) return;
+      const bytes = await input.read(id).catch(() => null);
+      if (!bytes) return;
+      const data = Buffer.from(bytes).toString("base64");
+      html = html.replaceAll(`cid:${token}`, `data:${type};base64,${data}`);
+    }),
+  );
+  return html;
+}

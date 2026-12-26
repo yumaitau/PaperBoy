@@ -4,8 +4,9 @@ import { notFound } from "next/navigation";
 import { can } from "@/lib/authorization";
 import { byteSize } from "@/lib/byte-size";
 import { firstSearchParam } from "@/lib/console-flash";
-import { openReceivedEmail } from "@/lib/inbound";
+import { openReceivedEmail, readReceivedEmailAttachment } from "@/lib/inbound";
 import { MessageStatusError } from "@/lib/message-status-core";
+import { withInlinePictures } from "@/lib/received-email-view";
 import { requireOrganization } from "@/lib/session";
 import {
   hasRemoteContent,
@@ -31,14 +32,23 @@ export default async function ReceivedEmailPage({
   ]);
   if (!can(organization.role, "messages.read")) notFound();
 
+  const reader = { actorUserId: session.user.id, orgId: organization.id };
   const { attachments, email } = await openReceivedEmail({
-    actorUserId: session.user.id,
-    orgId: organization.id,
+    ...reader,
     receivedEmailId: emailId,
   }).catch((error: unknown) => {
     if (error instanceof MessageStatusError) notFound();
     throw error;
   });
+  const html =
+    email.html &&
+    (await withInlinePictures({
+      attachments,
+      html: email.html,
+      read: async (attachmentId) =>
+        (await readReceivedEmailAttachment({ ...reader, attachmentId, receivedEmailId: email.id }))
+          .bytes,
+    }));
   const subject = email.subject.trim() || "(no subject)";
   const showPictures = firstSearchParam(query.pictures) === "shown";
   const people = [
@@ -77,9 +87,9 @@ export default async function ReceivedEmailPage({
 
       <div className="card">
         <h2>Message</h2>
-        {email.html ? (
+        {html ? (
           <>
-            {!showPictures && hasRemoteContent(email.html) ? (
+            {!showPictures && hasRemoteContent(html) ? (
               <p className="field-help received-privacy">
                 Pictures from the internet are hidden, so the sender cannot tell that this was
                 opened.{" "}
@@ -90,7 +100,7 @@ export default async function ReceivedEmailPage({
               className="received-frame"
               referrerPolicy="no-referrer"
               sandbox="allow-popups allow-popups-to-escape-sandbox"
-              srcDoc={templateBrowserPreviewDocument(email.html, {
+              srcDoc={templateBrowserPreviewDocument(html, {
                 received: true,
                 remoteContent: showPictures,
               })}
