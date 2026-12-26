@@ -1,6 +1,7 @@
 /**
  * Opens every console page in Chromium at five widths, against the built Worker
- * on workerd, and fails on horizontal overflow or browser errors.
+ * on workerd, and fails on horizontal overflow or browser errors. Then checks
+ * that a missing page and a failed one both leave the console usable.
  *
  *   bun run build:vinext && bun run test:responsive
  *
@@ -12,7 +13,7 @@ import { mkdir } from "node:fs/promises";
 import { chromium } from "playwright";
 import { startLocalWorker } from "./local-worker.mjs";
 
-const { mf, origin: baseURL, output } = await startLocalWorker({
+const { db, mf, origin: baseURL, output } = await startLocalWorker({
   port: Number(process.env.PAPERBOY_RESPONSIVE_PORT ?? 3491),
 });
 let browser;
@@ -126,7 +127,21 @@ try {
   await dialog.getByRole("link", { name: "Templates", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
   assert.deepEqual(errors, [], "Browser runtime errors");
-  console.log(`${checks} responsive page checks passed; drawer closes on new and current routes.`);
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const menu = page.locator(".dashboard-sidebar").getByRole("link", { name: "Suppressions" });
+  const missing = await page.goto(`${baseURL}/app/broadcasts/${randomUUID()}/preview`);
+  assert.equal(missing.status(), 404);
+  await page.getByRole("heading", { name: "Not found" }).waitFor();
+  await db.prepare("alter table email_suppressions rename to unavailable").run();
+  await menu.click();
+  await page.getByRole("heading", { name: "This page could not be loaded" }).waitFor();
+  await db.prepare("alter table unavailable rename to email_suppressions").run();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("heading", { name: "Suppressions" }).first().waitFor();
+  assert.equal((await page.goto(`${baseURL}/no-such-page`)).status(), 404);
+  await page.getByRole("heading", { name: "Page not found" }).waitFor();
+  console.log(`${checks} responsive page checks passed; drawer closes on new and current routes; missing and failed pages keep the menu.`);
 } catch (error) {
   console.error(output().slice(-2_000));
   throw error;

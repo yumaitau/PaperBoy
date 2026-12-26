@@ -38,10 +38,9 @@ export default async function UnsubscribePage({ searchParams }: Props) {
         {status === "done" ? (
           <>
             <p className="form-success" role="status">
-              You have been unsubscribed. PaperBoy blocked future organisation
-              sends before SMTP or Cloudflare delivery.
+              You have been unsubscribed. This sender can no longer email you.
             </p>
-            <p>No sign-in is required and no further action is needed.</p>
+            <p>There is nothing more to do. You can close this page.</p>
           </>
         ) : status === "error" ? (
           <p className="form-error" role="alert">
@@ -56,8 +55,8 @@ export default async function UnsubscribePage({ searchParams }: Props) {
         ) : (
           <>
             <p>
-              Confirm that you no longer want messages sent to this contact by
-              the organisation that emailed you.
+              Confirm that you no longer want any email from the organisation
+              that sent you this link.
             </p>
             <form action={unsubscribeAction}>
               <input name="token" type="hidden" value={token} />
@@ -66,8 +65,8 @@ export default async function UnsubscribePage({ searchParams }: Props) {
               </button>
             </form>
             <p className="field-help">
-              Opening this page does not change your preference. Confirmation
-              is required so email security scanners cannot unsubscribe you.
+              Nothing changes until you confirm, because some mail filters open
+              links before you do.
             </p>
           </>
         )}
