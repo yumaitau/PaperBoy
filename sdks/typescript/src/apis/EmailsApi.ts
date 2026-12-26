@@ -402,7 +402,7 @@ export class EmailsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Totals always cover the range; data rows appear when a dimension is requested. Email and broadcast dimensions cannot be combined.
+     * Totals always cover the range; data rows appear when a dimension is requested. Email and broadcast dimensions cannot be combined. Messages are counted by creation time once PaperBoy has tried to send them, so queued, scheduled, and cancelled messages are left out.
      * Aggregate email metrics
      */
     async getEmailMetricsRaw(requestParameters: GetEmailMetricsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<EmailMetrics>> {
@@ -413,7 +413,7 @@ export class EmailsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Totals always cover the range; data rows appear when a dimension is requested. Email and broadcast dimensions cannot be combined.
+     * Totals always cover the range; data rows appear when a dimension is requested. Email and broadcast dimensions cannot be combined. Messages are counted by creation time once PaperBoy has tried to send them, so queued, scheduled, and cancelled messages are left out.
      * Aggregate email metrics
      */
     async getEmailMetrics(requestParameters: GetEmailMetricsRequest = {}, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<EmailMetrics> {

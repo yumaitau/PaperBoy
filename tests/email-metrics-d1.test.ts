@@ -317,3 +317,135 @@ test("100-UUID ID filters stay within D1's 100-parameter limit and reject non-st
     ),
   ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
 });
+
+test("calendar dates cover whole days in the requested time zone", () => {
+  const range = (query: Record<string, string>) => {
+    const { endDate, startDate } = parseMetricsQuery(query);
+    return [startDate.toISOString(), endDate.toISOString()];
+  };
+  expect(range({ end_date: "2026-10-02", start_date: "2026-10-01" })).toEqual([
+    "2026-10-01T00:00:00.000Z",
+    "2026-10-02T23:59:59.999Z",
+  ]);
+  expect(range({ end_date: "2026-10-02", start_date: "2026-10-02" })).toEqual([
+    "2026-10-02T00:00:00.000Z",
+    "2026-10-02T23:59:59.999Z",
+  ]);
+  // Sydney's clocks go forward on 4 October: a 23-hour day.
+  expect(
+    range({ end_date: "2026-10-04", start_date: "2026-10-04", timezone: "Australia/Sydney" }),
+  ).toEqual(["2026-10-03T14:00:00.000Z", "2026-10-04T12:59:59.999Z"]);
+  // Midnight does not exist here on the day the clocks go forward.
+  expect(
+    range({ end_date: "2026-09-06", start_date: "2026-09-06", timezone: "America/Santiago" }),
+  ).toEqual(["2026-09-06T04:00:00.000Z", "2026-09-07T02:59:59.999Z"]);
+  expect(range({ end_date: "2026-10-07", timezone: "US/Pacific" })).toEqual([
+    "2026-10-01T07:00:00.000Z",
+    "2026-10-08T06:59:59.999Z",
+  ]);
+  expect(range({ end_date: "2026-10-07T12:00:00Z" })).toEqual([
+    "2026-10-01T12:00:00.000Z",
+    "2026-10-07T12:00:00.000Z",
+  ]);
+});
+
+test("metrics match a plain count over random mail", async () => {
+  const fixture = await metricsFixture();
+  const statuses = ["queued", "sending", "sent", "sent", "sent", "failed", "cancelled"] as const;
+  const eventTypes = ["delivered", "opened", "clicked", "bounced", "complained"] as const;
+  const zone = "Australia/Sydney";
+  let seed = 7;
+  const pick = (below: number) => {
+    seed = (seed * 48271) % 2147483647;
+    return seed % below;
+  };
+  // Three days either side of the change to daylight saving on 4 October.
+  const base = Date.parse("2026-10-01T00:00:00Z");
+  const mail = Array.from({ length: 400 }, () => ({
+    createdAt: new Date(base + pick(7 * 24 * 60) * 60_000),
+    domain: ["alpha.example.net", "BETA.example.net"][pick(2)],
+    events: eventTypes.filter(() => pick(3) === 0),
+    id: randomUUID(),
+    status: statuses[pick(statuses.length)],
+  }));
+  await local.seed.insert(messages).values(
+    mail.map((message) => ({
+      createdAt: message.createdAt,
+      ...{
+        cancelled: { cancelledAt: message.createdAt },
+        failed: { failedAt: message.createdAt, failureReason: "Rejected" },
+        queued: {},
+        sending: {
+          attemptCount: 1,
+          lastAttemptAt: message.createdAt,
+          leaseExpiresAt: message.createdAt,
+          workerId: "worker",
+        },
+        sent: { sentAt: message.createdAt },
+      }[message.status],
+      from: `News <news@${message.domain}>`,
+      id: message.id,
+      orgId: fixture.orgId,
+      status: message.status,
+      subject: "Random",
+      textBody: "Random",
+      to: ["reader@example.net"],
+    })) as never,
+  );
+  await local.seed.insert(events).values(
+    mail.flatMap((message) =>
+      message.events.map((type, sequence) => ({ messageId: message.id, sequence, type })),
+    ) as never,
+  );
+
+  const localDay = (date: Date) => date.toLocaleDateString("en-CA", { timeZone: zone });
+  const ids = mail.map((message) => message.id);
+  const counted = mail.filter(
+    (message) =>
+      !["queued", "cancelled"].includes(message.status) &&
+      localDay(message.createdAt) >= "2026-10-03" &&
+      localDay(message.createdAt) <= "2026-10-05",
+  );
+  const count = (rows: typeof mail) => ({
+    ...Object.fromEntries(
+      eventTypes.map((type) => [type, rows.filter((row) => row.events.includes(type)).length]),
+    ),
+    failed: rows.filter((row) => row.status === "failed").length,
+    sent: rows.length,
+  });
+
+  const totals: Record<string, number> = {};
+  const byDay = new Map<string, Record<string, number>>();
+  for (let start = 0; start < ids.length; start += 100) {
+    const result = await fixture.metrics({
+      dimensions: "period,domain",
+      email_id: ids.slice(start, start + 100).join(","),
+      end_date: "2026-10-05",
+      metrics: undefined,
+      start_date: "2026-10-03",
+      timezone: zone,
+    });
+    for (const [metric, value] of Object.entries(result.totals)) {
+      totals[metric] = (totals[metric] ?? 0) + value;
+    }
+    for (const row of result.data) {
+      const day = new Date(row.dimensions.period!).toISOString().slice(0, 10);
+      const key = `${day} ${row.dimensions.domain}`;
+      const entry = byDay.get(key) ?? {};
+      for (const { metric, value } of row.data) entry[metric] = (entry[metric] ?? 0) + value;
+      byDay.set(key, entry);
+    }
+  }
+  expect(counted.length).toBeGreaterThan(50);
+  expect(totals).toEqual(count(counted));
+  expect(byDay.size).toBe(6);
+  for (const [key, entry] of byDay) {
+    expect(entry, key).toEqual(
+      count(
+        counted.filter(
+          (message) => key === `${localDay(message.createdAt)} ${message.domain.toLowerCase()}`,
+        ),
+      ),
+    );
+  }
+});

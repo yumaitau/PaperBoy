@@ -1490,9 +1490,9 @@ class EmailsApi
      *
      * Aggregate email metrics
      *
-     * @param  string|null $start_date start_date (optional)
-     * @param  string|null $end_date end_date (optional)
-     * @param  string|null $timezone timezone (optional, default to 'UTC')
+     * @param  string|null $start_date A date such as 2026-10-01, from the start of that day in the requested time zone, or a datetime with an offset. Defaults to six days before the end. (optional)
+     * @param  string|null $end_date A date, to the end of that day in the requested time zone, or a datetime with an offset. Defaults to now. (optional)
+     * @param  string|null $timezone IANA time zone for calendar dates and periods. (optional, default to 'UTC')
      * @param  string|null $granularity granularity (optional, default to 'daily')
      * @param  string|null $metrics metrics (optional)
      * @param  string|null $dimensions dimensions (optional)
@@ -1516,9 +1516,9 @@ class EmailsApi
      *
      * Aggregate email metrics
      *
-     * @param  string|null $start_date (optional)
-     * @param  string|null $end_date (optional)
-     * @param  string|null $timezone (optional, default to 'UTC')
+     * @param  string|null $start_date A date such as 2026-10-01, from the start of that day in the requested time zone, or a datetime with an offset. Defaults to six days before the end. (optional)
+     * @param  string|null $end_date A date, to the end of that day in the requested time zone, or a datetime with an offset. Defaults to now. (optional)
+     * @param  string|null $timezone IANA time zone for calendar dates and periods. (optional, default to 'UTC')
      * @param  string|null $granularity (optional, default to 'daily')
      * @param  string|null $metrics (optional)
      * @param  string|null $dimensions (optional)
@@ -1665,9 +1665,9 @@ class EmailsApi
      *
      * Aggregate email metrics
      *
-     * @param  string|null $start_date (optional)
-     * @param  string|null $end_date (optional)
-     * @param  string|null $timezone (optional, default to 'UTC')
+     * @param  string|null $start_date A date such as 2026-10-01, from the start of that day in the requested time zone, or a datetime with an offset. Defaults to six days before the end. (optional)
+     * @param  string|null $end_date A date, to the end of that day in the requested time zone, or a datetime with an offset. Defaults to now. (optional)
+     * @param  string|null $timezone IANA time zone for calendar dates and periods. (optional, default to 'UTC')
      * @param  string|null $granularity (optional, default to 'daily')
      * @param  string|null $metrics (optional)
      * @param  string|null $dimensions (optional)
@@ -1694,9 +1694,9 @@ class EmailsApi
      *
      * Aggregate email metrics
      *
-     * @param  string|null $start_date (optional)
-     * @param  string|null $end_date (optional)
-     * @param  string|null $timezone (optional, default to 'UTC')
+     * @param  string|null $start_date A date such as 2026-10-01, from the start of that day in the requested time zone, or a datetime with an offset. Defaults to six days before the end. (optional)
+     * @param  string|null $end_date A date, to the end of that day in the requested time zone, or a datetime with an offset. Defaults to now. (optional)
+     * @param  string|null $timezone IANA time zone for calendar dates and periods. (optional, default to 'UTC')
      * @param  string|null $granularity (optional, default to 'daily')
      * @param  string|null $metrics (optional)
      * @param  string|null $dimensions (optional)
@@ -1752,9 +1752,9 @@ class EmailsApi
     /**
      * Create request for operation 'getEmailMetrics'
      *
-     * @param  string|null $start_date (optional)
-     * @param  string|null $end_date (optional)
-     * @param  string|null $timezone (optional, default to 'UTC')
+     * @param  string|null $start_date A date such as 2026-10-01, from the start of that day in the requested time zone, or a datetime with an offset. Defaults to six days before the end. (optional)
+     * @param  string|null $end_date A date, to the end of that day in the requested time zone, or a datetime with an offset. Defaults to now. (optional)
+     * @param  string|null $timezone IANA time zone for calendar dates and periods. (optional, default to 'UTC')
      * @param  string|null $granularity (optional, default to 'daily')
      * @param  string|null $metrics (optional)
      * @param  string|null $dimensions (optional)

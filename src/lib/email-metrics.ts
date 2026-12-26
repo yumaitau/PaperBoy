@@ -69,7 +69,24 @@ function isRealCalendarDate(year: number, month: number, day: number): boolean {
   );
 }
 
-function parseDate(value: unknown, field: string): Date | null {
+type CalendarDay = { day: number; month: number; year: number };
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** The first instant of a local calendar day, `offset` days after `date`. */
+function startOfLocalDay(date: CalendarDay, offset: number, timeZone: string): number {
+  const midnight = Date.UTC(date.year, date.month - 1, date.day + offset);
+  // Local midnight is within 14 hours of UTC midnight. Clocks may skip it, so
+  // take the first slot that falls on the day.
+  const earliest = midnight - 14 * 60 * 60 * 1000;
+  for (let instant = earliest; instant < midnight + DAY_MS; instant += PERIOD_SLOT_MS) {
+    if (localPeriodStart(instant, timeZone, "daily") >= midnight) return instant;
+  }
+  return midnight;
+}
+
+/** An instant, or the calendar day named by a value without a time. */
+function parseDate(value: unknown, field: string): CalendarDay | Date | null {
   if (value === undefined || value === null || value === "") return null;
   if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
     throw new EmailMetricsError("VALIDATION_ERROR", [
@@ -88,7 +105,7 @@ function parseDate(value: unknown, field: string): Date | null {
         { field, message: "Use a valid ISO 8601 calendar date." },
       ]);
     }
-    return new Date(Date.UTC(year, month - 1, day));
+    return { day, month, year };
   }
 
   const dateTime = ISO_DATETIME_PATTERN.exec(trimmed);
@@ -256,33 +273,6 @@ export type RawMetricsQueryInput = {
 };
 
 export function parseMetricsQuery(value: RawMetricsQueryInput): MetricsQuery {
-  const now = new Date();
-  const endDate = parseDate(value.end_date, "end_date") ?? now;
-  const defaultStart = new Date(endDate.getTime() - 6 * 24 * 60 * 60 * 1000);
-  const startDate = parseDate(value.start_date, "start_date") ?? defaultStart;
-
-  if (startDate > endDate) {
-    throw new EmailMetricsError("VALIDATION_ERROR", [
-      { field: "start_date", message: "Start date must be on or before end date." },
-    ]);
-  }
-
-  const granularity =
-    value.granularity === undefined ||
-    value.granularity === null ||
-    value.granularity === ""
-      ? "daily"
-      : value.granularity;
-
-  if (
-    typeof granularity !== "string" ||
-    !(METRIC_GRANULARITIES as readonly string[]).includes(granularity)
-  ) {
-    throw new EmailMetricsError("VALIDATION_ERROR", [
-      { field: "granularity", message: "Use hourly, daily, weekly, or monthly." },
-    ]);
-  }
-
   const timezone =
     value.timezone === undefined || value.timezone === null || value.timezone === ""
       ? "UTC"
@@ -304,6 +294,42 @@ export function parseMetricsQuery(value: RawMetricsQueryInput): MetricsQuery {
   } catch {
     throw new EmailMetricsError("VALIDATION_ERROR", [
       { field: "timezone", message: "Use an IANA timezone name." },
+    ]);
+  }
+
+  const end = parseDate(value.end_date, "end_date") ?? new Date();
+  const start = parseDate(value.start_date, "start_date");
+  // A calendar date covers the whole local day, so the end date is included.
+  const endDate =
+    end instanceof Date ? end : new Date(startOfLocalDay(end, 1, timezone) - 1);
+  const startDate =
+    start instanceof Date
+      ? start
+      : start
+        ? new Date(startOfLocalDay(start, 0, timezone))
+        : end instanceof Date
+          ? new Date(end.getTime() - 6 * DAY_MS)
+          : new Date(startOfLocalDay(end, -6, timezone));
+
+  if (startDate > endDate) {
+    throw new EmailMetricsError("VALIDATION_ERROR", [
+      { field: "start_date", message: "Start date must be on or before end date." },
+    ]);
+  }
+
+  const granularity =
+    value.granularity === undefined ||
+    value.granularity === null ||
+    value.granularity === ""
+      ? "daily"
+      : value.granularity;
+
+  if (
+    typeof granularity !== "string" ||
+    !(METRIC_GRANULARITIES as readonly string[]).includes(granularity)
+  ) {
+    throw new EmailMetricsError("VALIDATION_ERROR", [
+      { field: "granularity", message: "Use hourly, daily, weekly, or monthly." },
     ]);
   }
 
@@ -391,6 +417,8 @@ export async function getEmailMetrics(
   const query = input.query ?? parseMetricsQuery(input.rawQuery);
 
   const conditions = [
+    // A message that is waiting or was cancelled in time was never sent.
+    sql`"messages"."status" NOT IN ('queued', 'cancelled')`,
     sql`"messages"."org_id" = ${input.orgId}`,
     sql`"messages"."environment" = ${input.environment}`,
     sql`"messages"."created_at" >= ${query.startDate.getTime()}`,
@@ -594,7 +622,7 @@ function localPeriodStart(
     case "weekly": {
       const day = Date.UTC(p.year, p.month - 1, p.day);
       const mondayOffset = (new Date(day).getUTCDay() + 6) % 7;
-      return day - mondayOffset * 24 * 60 * 60 * 1000;
+      return day - mondayOffset * DAY_MS;
     }
     case "monthly":
       return Date.UTC(p.year, p.month - 1, 1);

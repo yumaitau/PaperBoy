@@ -545,21 +545,31 @@ paths:
       summary: Aggregate email metrics
       description: >-
         Totals always cover the range; data rows appear when a dimension is
-        requested. Email and broadcast dimensions cannot be combined.
+        requested. Email and broadcast dimensions cannot be combined. Messages
+        are counted by creation time once PaperBoy has tried to send them, so
+        queued, scheduled, and cancelled messages are left out.
       parameters:
         - name: start_date
           in: query
           required: false
+          description: >-
+            A date such as 2026-10-01, from the start of that day in the
+            requested time zone, or a datetime with an offset. Defaults to six
+            days before the end.
           schema:
             type: string
         - name: end_date
           in: query
           required: false
+          description: >-
+            A date, to the end of that day in the requested time zone, or a
+            datetime with an offset. Defaults to now.
           schema:
             type: string
         - name: timezone
           in: query
           required: false
+          description: IANA time zone for calendar dates and periods.
           schema:
             type: string
             default: UTC
