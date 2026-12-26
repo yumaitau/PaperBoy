@@ -2245,6 +2245,9 @@ paths:
       operationId: createTopic
       tags: [Topics]
       summary: Create one topic
+      description: >-
+        PaperBoy stores who has opted in to or out of a topic for your own use.
+        Broadcasts do not look at topics.
       requestBody:
         required: true
         content:
@@ -2893,6 +2896,9 @@ paths:
       operationId: updateContactTopics
       tags: [Contacts]
       summary: Replace one contact's topic subscriptions
+      description: >-
+        Opting out of a topic does not stop broadcasts, which do not look at
+        topics. To stop those, set `unsubscribed` on the contact.
       requestBody:
         required: true
         content:

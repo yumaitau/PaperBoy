@@ -8,6 +8,10 @@ contacts, and contact imports.
 
 - Audiences still own their contacts through `/api/v1/audiences`. Nothing
   about that path changed.
+- **Nothing is sent by segment or topic yet.** A broadcast goes to an audience
+  and looks only at `unsubscribed` and the suppression list, so somebody who has
+  opted out of a topic still gets it. PaperBoy keeps both for your own code: read
+  a contact's topics before you send about one.
 - Segments are named org-level lists. Topics carry an immutable
   `default_subscription` (`opt_in` or `opt_out`), an optional description,
   and `public` or `private` visibility.

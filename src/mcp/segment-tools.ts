@@ -193,7 +193,7 @@ export const PAPERBOY_SEGMENT_MCP_TOOL_DEFINITIONS = [
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
   },
   {
-    description: "Replace one contact's topic subscriptions in bulk.",
+    description: "Replace one contact's topic subscriptions in bulk. Broadcasts do not look at topics; set unsubscribed to stop those.",
     mutating: true,
     name: PAPERBOY_SEGMENT_MCP_TOOL_NAMES[24],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
