@@ -3227,15 +3227,16 @@ class EmailsApi
      *
      * @param  int|null $page page (optional, default to 1)
      * @param  int|null $limit limit (optional, default to 20)
+     * @param  string|null $status List only emails with this status, such as those that failed. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listEmails'] to see the possible values for this operation
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
      * @return \PaperBoy\OpenApi\Model\EmailListEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
-    public function listEmails($page = 1, $limit = 20, string $contentType = self::contentTypes['listEmails'][0])
+    public function listEmails($page = 1, $limit = 20, $status = null, string $contentType = self::contentTypes['listEmails'][0])
     {
-        list($response) = $this->listEmailsWithHttpInfo($page, $limit, $contentType);
+        list($response) = $this->listEmailsWithHttpInfo($page, $limit, $status, $contentType);
         return $response;
     }
 
@@ -3246,15 +3247,16 @@ class EmailsApi
      *
      * @param  int|null $page (optional, default to 1)
      * @param  int|null $limit (optional, default to 20)
+     * @param  string|null $status List only emails with this status, such as those that failed. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listEmails'] to see the possible values for this operation
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
      * @return array of \PaperBoy\OpenApi\Model\EmailListEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
-    public function listEmailsWithHttpInfo($page = 1, $limit = 20, string $contentType = self::contentTypes['listEmails'][0])
+    public function listEmailsWithHttpInfo($page = 1, $limit = 20, $status = null, string $contentType = self::contentTypes['listEmails'][0])
     {
-        $request = $this->listEmailsRequest($page, $limit, $contentType);
+        $request = $this->listEmailsRequest($page, $limit, $status, $contentType);
 
         try {
             $options = $this->createHttpClientOption();
@@ -3402,14 +3404,15 @@ class EmailsApi
      *
      * @param  int|null $page (optional, default to 1)
      * @param  int|null $limit (optional, default to 20)
+     * @param  string|null $status List only emails with this status, such as those that failed. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listEmails'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Promise\PromiseInterface
      */
-    public function listEmailsAsync($page = 1, $limit = 20, string $contentType = self::contentTypes['listEmails'][0])
+    public function listEmailsAsync($page = 1, $limit = 20, $status = null, string $contentType = self::contentTypes['listEmails'][0])
     {
-        return $this->listEmailsAsyncWithHttpInfo($page, $limit, $contentType)
+        return $this->listEmailsAsyncWithHttpInfo($page, $limit, $status, $contentType)
             ->then(
                 function ($response) {
                     return $response[0];
@@ -3424,15 +3427,16 @@ class EmailsApi
      *
      * @param  int|null $page (optional, default to 1)
      * @param  int|null $limit (optional, default to 20)
+     * @param  string|null $status List only emails with this status, such as those that failed. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listEmails'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Promise\PromiseInterface
      */
-    public function listEmailsAsyncWithHttpInfo($page = 1, $limit = 20, string $contentType = self::contentTypes['listEmails'][0])
+    public function listEmailsAsyncWithHttpInfo($page = 1, $limit = 20, $status = null, string $contentType = self::contentTypes['listEmails'][0])
     {
         $returnType = '\PaperBoy\OpenApi\Model\EmailListEnvelope';
-        $request = $this->listEmailsRequest($page, $limit, $contentType);
+        $request = $this->listEmailsRequest($page, $limit, $status, $contentType);
 
         return $this->client
             ->sendAsync($request, $this->createHttpClientOption())
@@ -3475,12 +3479,13 @@ class EmailsApi
      *
      * @param  int|null $page (optional, default to 1)
      * @param  int|null $limit (optional, default to 20)
+     * @param  string|null $status List only emails with this status, such as those that failed. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listEmails'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Psr7\Request
      */
-    public function listEmailsRequest($page = 1, $limit = 20, string $contentType = self::contentTypes['listEmails'][0])
+    public function listEmailsRequest($page = 1, $limit = 20, $status = null, string $contentType = self::contentTypes['listEmails'][0])
     {
 
         if ($page !== null && $page < 1) {
@@ -3494,6 +3499,7 @@ class EmailsApi
             throw new \InvalidArgumentException('invalid value for "$limit" when calling EmailsApi.listEmails, must be bigger than or equal to 1.');
         }
         
+
 
         $resourcePath = '/api/v1/emails';
         $formParams = [];
@@ -3516,6 +3522,15 @@ class EmailsApi
             $limit,
             'limit', // param base name
             'integer', // openApiType
+            'form', // style
+            true, // explode
+            false // required
+        ) ?? []);
+        // query params
+        $queryParams = array_merge($queryParams, ObjectSerializer::toQueryValue(
+            $status,
+            'status', // param base name
+            'string', // openApiType
             'form', // style
             true, // explode
             false // required

@@ -83,6 +83,7 @@ export const messageApiServices: MessageHttpServices = {
       limit,
       offset: (page - 1) * limit,
       orgId: principal.orgId,
+      status: query.status,
     });
     return {
       limit,

@@ -84,6 +84,7 @@ export interface ListEmailAttachmentsRequest {
 export interface ListEmailsRequest {
     page?: number;
     limit?: number;
+    status?: ListEmailsStatusEnum;
 }
 
 export interface ListReceivedEmailAttachmentsRequest {
@@ -661,6 +662,10 @@ export class EmailsApi extends runtime.BaseAPI {
             queryParameters['limit'] = requestParameters['limit'];
         }
 
+        if (requestParameters['status'] != null) {
+            queryParameters['status'] = requestParameters['status'];
+        }
+
         const headerParameters: runtime.HTTPHeaders = {};
 
         if (this.configuration && this.configuration.accessToken) {
@@ -1175,3 +1180,14 @@ export const GetEmailMetricsGranularityEnum = {
     monthly: 'monthly'
 } as const;
 export type GetEmailMetricsGranularityEnum = typeof GetEmailMetricsGranularityEnum[keyof typeof GetEmailMetricsGranularityEnum];
+/**
+ * @export
+ */
+export const ListEmailsStatusEnum = {
+    queued: 'queued',
+    sending: 'sending',
+    sent: 'sent',
+    failed: 'failed',
+    cancelled: 'cancelled'
+} as const;
+export type ListEmailsStatusEnum = typeof ListEmailsStatusEnum[keyof typeof ListEmailsStatusEnum];

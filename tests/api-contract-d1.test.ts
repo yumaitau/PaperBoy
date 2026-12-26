@@ -283,6 +283,10 @@ test("sending, delivery, events, attachments, sharing, and metrics", async () =>
     .update(messages)
     .set({ failedAt: new Date(), failureReason: "Provider was down.", sentAt: null, status: "failed" })
     .where(eq(messages.id, first.id));
+  const failed = await call("GET", "/api/v1/emails?status=failed");
+  expect(failed.data.map((row: { id: string }) => row.id)).toEqual([first.id]);
+  expect(failed.total).toBe(1);
+  await call("GET", "/api/v1/emails?status=lost", { status: 422 });
   const again = await call("POST", `/api/v1/emails/${first.id}/retry`);
   expect(again.status).toBe("queued");
   await runJobs();

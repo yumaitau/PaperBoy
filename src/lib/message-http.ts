@@ -4,7 +4,11 @@ import {
   MAX_CONTROL_JSON_BYTES,
   readBoundedJsonOrResponse,
 } from "@/lib/request-json";
-import { EmailError } from "@/lib/email-core";
+import {
+  EmailError,
+  MESSAGE_STATUSES,
+  type MessageStatus,
+} from "@/lib/email-core";
 import {
   EmailMetricsError,
   type EmailMetricsResult,
@@ -32,7 +36,7 @@ export type MessageHttpServices = {
   ) => Promise<MessageDetailRecord>;
   list: (
     principal: ApiKeyPrincipal,
-    query: { limit?: unknown; page?: unknown },
+    query: { limit?: unknown; page?: unknown; status?: MessageStatus },
   ) => Promise<{
     limit: number;
     messages: MessageDeliveryOverviewRecord[];
@@ -412,10 +416,27 @@ export async function handleListMessagesRequest(
 
   try {
     requireKeyScope(authenticated.scopes, "messages.read");
-    const url = new URL(request.url);
+    const query = new URL(request.url).searchParams;
+    const asked = query.get("status");
+    const status = MESSAGE_STATUSES.find((value) => value === asked);
+    if (asked !== null && !status) {
+      return json(
+        {
+          error: {
+            code: "validation_error",
+            fields: [
+              { field: "status", message: `Must be one of ${MESSAGE_STATUSES.join(", ")}.` },
+            ],
+            message: "Correct the status and try again.",
+          },
+        },
+        422,
+      );
+    }
     const result = await dependencies.services.list(authenticated, {
-      limit: url.searchParams.get("limit"),
-      page: url.searchParams.get("page"),
+      limit: query.get("limit"),
+      page: query.get("page"),
+      ...(status ? { status } : {}),
     });
     return json(
       {

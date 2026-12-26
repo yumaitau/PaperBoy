@@ -200,6 +200,13 @@ paths:
             minimum: 1
             maximum: 100
             default: 20
+        - name: status
+          in: query
+          required: false
+          description: List only emails with this status, such as those that failed.
+          schema:
+            type: string
+            enum: [queued, sending, sent, failed, cancelled]
       responses:
         '200':
           description: One page of message summaries and the matching total.

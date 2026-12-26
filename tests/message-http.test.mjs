@@ -274,6 +274,23 @@ test("GET emails lists one page of summaries with totals", async () => {
   assert.equal(body.data[0].object, "email");
   assert.equal(body.data[0].scheduled_at, "2026-08-24T10:00:00.000Z");
   assert.equal("html" in body.data[0], false);
+
+  const filtered = (status) =>
+    handleListMessagesRequest(
+      new Request(`http://paperboy.test/api/v1/emails?status=${status}`, {
+        headers: { Authorization: "Bearer test-key" },
+      }),
+      deps,
+    );
+  assert.equal((await filtered("failed")).status, 200);
+  assert.deepEqual(receivedQuery[1], { limit: null, page: null, status: "failed" });
+  receivedQuery = undefined;
+  for (const status of ["bounced", "", "Failed"]) {
+    const refused = await filtered(status);
+    assert.equal(refused.status, 422);
+    assert.equal((await refused.json()).error.fields[0].field, "status");
+  }
+  assert.equal(receivedQuery, undefined);
 });
 
 test("PATCH emails reschedules a queued message", async () => {
