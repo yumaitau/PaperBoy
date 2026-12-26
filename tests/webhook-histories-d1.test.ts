@@ -23,6 +23,7 @@ import { postWebhook, type WebhookClaim } from "../src/lib/webhook-worker-core";
 import {
   createWebhook,
   deleteWebhook,
+  replayFailedWebhookEvents,
   replayWebhookEvent,
   updateWebhook,
 } from "../src/lib/webhooks";
@@ -83,15 +84,15 @@ afterAll(() => {
 
 const STEPS = [
   "event", "event", "event", "work", "work", "work", "work", "work", "work", "wait", "wait",
-  "cron", "cron", "add", "off", "on", "on", "move", "delete", "send again", "worker dies",
-  "worker returns", "worker returns",
+  "cron", "cron", "add", "off", "on", "on", "move", "delete", "send again", "send failed again",
+  "worker dies",  "worker returns", "worker returns",
 ] as const;
-const CHANGES = ["off", "on", "move", "delete", "send again"] as const;
+const CHANGES = ["off", "on", "move", "delete", "send again", "send failed again"] as const;
 const ANSWERS = [204, 204, 204, 200, 503, 500, 429, 408, 400, 410, 302, "no answer"] as const;
 const OUTAGE = [503, 503, "no answer", 429, 204] as const;
 
 test("whatever happens to its endpoint, an event arrives where it should and is not repeated", async () => {
-  const seen = { accepted: 0, late: 0, midway: 0, moved: 0, refused: 0, repeated: 0, spent: 0 };
+  const seen = { accepted: 0, late: 0, midway: 0, moved: 0, refused: 0, repeated: 0, rescued: 0, spent: 0 };
 
   for (let run = 0; run < HISTORIES; run += 1) {
     const { below, pick } = generator(SEED + run * 7_919);
@@ -149,6 +150,21 @@ test("whatever happens to its endpoint, an event arrives where it should and is 
         for (const name of expected.keys()) {
           if (name.startsWith(`${endpoint.number} `)) expected.delete(name);
         }
+      } else if (step === "send failed again") {
+        const outcome = await replayFailedWebhookEvents(target).then(
+          ({ replayed }) => replayed,
+          (error: { code?: string }) => error.code,
+        );
+        const refused = [...expected].filter(
+          ([name, event]) => name.startsWith(`${endpoint.number} `) && event.heard === "refused",
+        );
+        const allowed = endpoint.on ? refused.length : "ENDPOINT_DISABLED";
+        if (outcome !== allowed) faults.push(`send failed again gave ${outcome}, not ${allowed}`);
+        if (!endpoint.on) return;
+        seen.rescued += refused.length;
+        for (const [name] of refused) {
+          expected.set(name, { attempts: 0, heard: "nothing", notBefore: clock });
+        }
       } else {
         const rows = (await local.db.select().from(webhookDeliveries)).filter(
           (row) => row.endpointId === endpoint.id,
@@ -202,6 +218,14 @@ test("whatever happens to its endpoint, an event arrives where it should and is 
       });
       if (!signed) faults.push("the signature did not match");
 
+      // Someone changes the endpoint while its receiver is still thinking.
+      if (!settling && !dying && !midway && below(6) === 0) {
+        midway = true;
+        seen.midway += 1;
+        await change(pick(CHANGES));
+        midway = false;
+      }
+
       event.attempts += 1;
       delete event.heldBy;
       const answer = healthy ? 204 : pick(outage ? OUTAGE : ANSWERS);
@@ -221,13 +245,6 @@ test("whatever happens to its endpoint, an event arrives where it should and is 
           event.heard = "refused";
           seen.spent += 1;
         }
-      }
-      // Someone changes the endpoint while its receiver is still thinking.
-      if (!settling && !dying && !midway && below(6) === 0) {
-        midway = true;
-        seen.midway += 1;
-        await change(pick(CHANGES));
-        midway = false;
       }
       if (answer === "no answer") throw new TypeError("connection refused");
       return new Response(null, { status: answer });

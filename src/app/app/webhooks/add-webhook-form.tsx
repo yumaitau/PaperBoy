@@ -16,6 +16,8 @@ export function AddWebhookForm() {
         <div className="field">
           <label htmlFor="webhook-url">Endpoint address</label>
           <input
+            aria-describedby={state.error ? "webhook-url-error" : undefined}
+            aria-invalid={state.error ? true : undefined}
             autoComplete="off"
             defaultValue={state.error ? state.url : ""}
             id="webhook-url"
@@ -31,7 +33,7 @@ export function AddWebhookForm() {
         </SubmitButton>
       </form>
       {state.error ? (
-        <p className="form-error" role="alert">
+        <p className="form-error" id="webhook-url-error" role="alert">
           {state.error}
         </p>
       ) : null}

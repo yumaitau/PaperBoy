@@ -196,6 +196,49 @@ try {
     await page.waitForTimeout(250);
   }
 
+  // After an outage: a corrected address, and everything that failed sent to it at once.
+  const missed = Array.from({ length: 3 }, () => randomUUID());
+  await db.batch(
+    missed.flatMap((id) => [
+      db
+        .prepare(
+          `insert into received_emails (id, org_id, environment, "from", "to", subject, text, content_sha256)
+           values (?, ?, 'live', 'Ann <ann@example.net>', '["help@example.com"]', 'Hello', 'Hi', ?)`,
+        )
+        .bind(id, orgId, id.replaceAll("-", "").repeat(2)),
+      db
+        .prepare(
+          `insert into webhook_deliveries (id, org_id, endpoint_id, received_email_id, url, encrypted_secret, body, status,
+             attempt_count, last_attempt_at, failed_at, response_status, last_error_code, failure_reason)
+           select ?1, org_id, id, ?1, url, encrypted_secret, '{}', 'failed', 1, ?2, ?2, 404, 'webhook_http_404',
+             'Webhook endpoint returned 404.'
+           from webhook_endpoints`,
+        )
+        .bind(id, Date.now()),
+    ]),
+  );
+  await page.goto(`${baseURL}/app/webhooks`, { waitUntil: "networkidle" });
+  await page.getByText("Change address").click();
+  const address = page.locator(".webhook-address input[type=url]");
+  await address.fill("https://10.0.0.4/paperboy");
+  await page.getByRole("button", { name: "Save address" }).click();
+  await page.locator(".webhook-address [role=alert]").waitFor();
+  assert.equal(await address.inputValue(), "https://10.0.0.4/paperboy", "A refused address stays to be corrected");
+  await address.fill("https://hooks.example.com/moved");
+  await page.getByRole("button", { name: "Save address" }).click();
+  await page.getByText("Events now go to https://hooks.example.com/moved").waitFor();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Send all 3 failed events again" }).click();
+  await page.getByText("3 events are back in the queue.").waitFor();
+  const arrived = () =>
+    db
+      .prepare("select count(*) as events from webhook_deliveries where status = 'delivered' and url like '%/moved'")
+      .first();
+  for (let wait = 0; (await arrived()).events < missed.length; wait += 1) {
+    assert.ok(wait < 60, "Not every failed event was delivered to the new address");
+    await page.waitForTimeout(250);
+  }
+
   // Impatient clicks while the server is thinking must not send a broadcast twice.
   const audienceId = randomUUID();
   const templateId = randomUUID();

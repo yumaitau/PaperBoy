@@ -9,6 +9,7 @@ import {
   inArray,
   isNotNull,
   max,
+  min,
   ne,
   or,
   sql,
@@ -27,7 +28,7 @@ import {
   rolesWithPermission,
   type OrgPermission,
 } from "@/lib/authorization";
-import { requestWebhookJob } from "@/lib/job-queue";
+import { requestWebhookJob, requestWebhookJobs } from "@/lib/job-queue";
 import {
   WEBHOOK_DELIVERY_STATUSES,
   WebhookError,
@@ -826,6 +827,40 @@ export async function getWebhookEvent(input: {
   );
 }
 
+/** A delivery as it was before its first attempt, so it gets all of them again. */
+function startOver(endpoint: { encryptedSecret: string; url: string }, now: Date) {
+  return {
+    attemptCount: 0,
+    deliveredAt: null,
+    encryptedSecret: endpoint.encryptedSecret,
+    failedAt: null,
+    failureReason: null,
+    lastErrorCode: null,
+    leaseExpiresAt: null,
+    nextAttemptAt: now,
+    responseStatus: null,
+    status: "queued" as const,
+    updatedAt: now,
+    url: endpoint.url,
+    workerId: null,
+  };
+}
+
+function endpointIsOn(input: { orgId: string; webhookId: string }) {
+  return exists(
+    db
+      .select({ one: sql`1` })
+      .from(webhookEndpoints)
+      .where(
+        and(
+          eq(webhookEndpoints.id, input.webhookId),
+          eq(webhookEndpoints.orgId, input.orgId),
+          eq(webhookEndpoints.enabled, true),
+        ),
+      ),
+  );
+}
+
 export async function replayWebhookEvent(input: {
   actorUserId: string | null;
   eventId: string;
@@ -877,38 +912,13 @@ export async function replayWebhookEvent(input: {
   const [[requeued], [eventRow]] = await db.batch([
     db
       .update(webhookDeliveries)
-      .set({
-        attemptCount: 0,
-        deliveredAt: null,
-        encryptedSecret: endpoint.encryptedSecret,
-        failedAt: null,
-        failureReason: null,
-        lastErrorCode: null,
-        leaseExpiresAt: null,
-        nextAttemptAt: now,
-        responseStatus: null,
-        status: "queued",
-        updatedAt: now,
-        url: endpoint.url,
-        workerId: null,
-      })
+      .set(startOver(endpoint, now))
       .where(
         and(
           scoped,
           actorAuthorized,
           ne(webhookDeliveries.status, "sending"),
-          exists(
-            db
-              .select({ one: sql`1` })
-              .from(webhookEndpoints)
-              .where(
-                and(
-                  eq(webhookEndpoints.id, input.webhookId),
-                  eq(webhookEndpoints.orgId, input.orgId),
-                  eq(webhookEndpoints.enabled, true),
-                ),
-              ),
-          ),
+          endpointIsOn(input),
         ),
       )
       .returning({
@@ -992,6 +1002,79 @@ export async function replayWebhookEvent(input: {
     },
     eventType,
   );
+}
+
+/** As many as go back on the queue at once, so a long outage is not one huge write. */
+export const REPLAY_FAILED_LIMIT = 1_000;
+
+function failedEvents(input: { orgId: string; webhookId: string }) {
+  return and(
+    eq(webhookDeliveries.orgId, input.orgId),
+    eq(webhookDeliveries.endpointId, input.webhookId),
+    eq(webhookDeliveries.status, "failed"),
+  );
+}
+
+/** How many events an endpoint has failed to take, however long ago. */
+export async function countFailedWebhookEvents(input: {
+  actorUserId: string;
+  orgId: string;
+  webhookId: string;
+}): Promise<{ events: number; oldest: Date | null }> {
+  const [[membership], [failed]] = await db.batch([
+    membershipQuery(input),
+    db
+      .select({ events: count(), oldest: min(webhookDeliveries.createdAt) })
+      .from(webhookDeliveries)
+      .where(failedEvents(input)),
+  ]);
+  assertWebhookPermission(membership, "webhooks.read");
+  return failed ?? { events: 0, oldest: null };
+}
+
+/**
+ * Send an endpoint everything it has failed to take, oldest first, such as after
+ * an outage longer than the retries. `remaining` counts those left for next time.
+ */
+export async function replayFailedWebhookEvents(input: {
+  actorUserId: string;
+  now?: Date;
+  orgId: string;
+  webhookId: string;
+}): Promise<{ remaining: number; replayed: number }> {
+  const now = input.now ?? new Date();
+  const [[membership], [endpoint]] = await db.batch([
+    membershipQuery(input),
+    endpointByIdQuery(input.orgId, input.webhookId),
+  ]);
+  assertWebhookPermission(membership, "webhooks.manage");
+  if (!endpoint) throw new WebhookError("WEBHOOK_NOT_FOUND");
+  if (!endpoint.enabled) throw new WebhookError("ENDPOINT_DISABLED");
+
+  const oldest = db
+    .select({ id: webhookDeliveries.id })
+    .from(webhookDeliveries)
+    .where(failedEvents(input))
+    .orderBy(asc(webhookDeliveries.createdAt), asc(webhookDeliveries.id))
+    .limit(REPLAY_FAILED_LIMIT);
+  // The guards are read again with the write, as they are for a single event.
+  const [replayed, [left]] = await db.batch([
+    db
+      .update(webhookDeliveries)
+      .set(startOver(endpoint, now))
+      .where(
+        and(
+          inArray(webhookDeliveries.id, oldest),
+          failedEvents(input),
+          actorHasWebhookPermission(input, "webhooks.manage"),
+          endpointIsOn(input),
+        ),
+      )
+      .returning({ id: webhookDeliveries.id }),
+    db.select({ events: count() }).from(webhookDeliveries).where(failedEvents(input)),
+  ]);
+  requestWebhookJobs(replayed.map(({ id }) => id));
+  return { remaining: left?.events ?? 0, replayed: replayed.length };
 }
 
 export async function listWebhookEventAttempts(input: {

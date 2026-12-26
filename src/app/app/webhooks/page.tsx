@@ -3,10 +3,12 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import {
   deleteWebhookAction,
+  replayFailedWebhookEventsAction,
   replayWebhookEventAction,
   setWebhookEnabledAction,
 } from "./actions";
 import { AddWebhookForm } from "./add-webhook-form";
+import { ChangeAddressForm } from "./change-address-form";
 import { ConfirmForm } from "@/components/ui/confirm-form";
 import { TableScroll } from "@/components/ui/table-scroll";
 import { TableTime } from "@/components/ui/table-time";
@@ -16,14 +18,17 @@ import {
   firstSearchParam,
   lookupFlashMessage,
   safeConsoleErrorMessage,
+  safeNonNegativeIntParam,
 } from "@/lib/console-flash";
 import { requireOrganization } from "@/lib/session";
 import { formatDateTime } from "@/lib/time";
 import { WebhookError } from "@/lib/webhook-core";
 import {
+  countFailedWebhookEvents,
   getWebhookHealth,
   listWebhookEvents,
   listWebhooks,
+  REPLAY_FAILED_LIMIT,
   type WebhookEventRecord,
   type WebhookHealth,
 } from "@/lib/webhooks";
@@ -42,7 +47,9 @@ const SAVED_MESSAGES: Record<string, string> = {
 type WebhooksQuery = {
   after?: string | string[];
   error?: string | string[];
+  left?: string | string[];
   saved?: string | string[];
+  sent?: string | string[];
   show?: string | string[];
   webhook?: string | string[];
 };
@@ -52,6 +59,18 @@ function webhooksHref(query: { after?: string; problems: boolean; webhook: strin
   if (query.problems) search.set("show", "problems");
   if (query.after) search.set("after", query.after);
   return `/app/webhooks?${search}`;
+}
+
+const number = (value: number) => value.toLocaleString("en-AU");
+
+/** After "send all failed again": how many went, and whether any are left. */
+function sentAgainMessage(query: WebhooksQuery): string | null {
+  const sent = safeNonNegativeIntParam(firstSearchParam(query.sent));
+  const left = safeNonNegativeIntParam(firstSearchParam(query.left));
+  if (firstSearchParam(query.saved) !== "replayed-all" || sent === null) return null;
+  if (sent === 0) return "No failed events were left to send again.";
+  const back = `${sent === 1 ? "1 event is" : `${number(sent)} events are`} back in the queue`;
+  return `${back}${left ? `, oldest first, and ${number(left)} more can follow` : ""}. Reload this page to see how they went.`;
 }
 
 /** What became of an event. "Delivered" would read as an email's own state. */
@@ -126,8 +145,19 @@ export default async function WebhooksPage({
       })
     : [];
   const shown = events.slice(0, PAGE_SIZE);
+  // Newer events soon push an outage off the first page. Counting reads the whole
+  // history, so an endpoint with no sign of a failure is spared it.
+  const mayHaveFailed =
+    problems ||
+    Boolean(open && health.get(open.id)?.failed) ||
+    shown.some(({ status }) => status === "failed");
+  const failed =
+    open?.enabled && canManage && mayHaveFailed
+      ? await countFailedWebhookEvents({ ...actor, webhookId: open.id })
+      : { events: 0, oldest: null };
   const errorMessage = safeConsoleErrorMessage(firstSearchParam(query.error));
-  const savedMessage = lookupFlashMessage(SAVED_MESSAGES, firstSearchParam(query.saved));
+  const savedMessage =
+    lookupFlashMessage(SAVED_MESSAGES, firstSearchParam(query.saved)) ?? sentAgainMessage(query);
 
   return (
     <section className="dashboard-wide">
@@ -222,6 +252,8 @@ export default async function WebhooksPage({
             ) : null}
           </div>
 
+          {canManage ? <ChangeAddressForm url={endpoint.url} webhookId={endpoint.id} /> : null}
+
           {endpoint.id === open?.id ? (
             <div className="webhook-events">
               <div className="received-summary">
@@ -230,6 +262,21 @@ export default async function WebhooksPage({
                   {problems ? "Show all events" : "Show problems only"}
                 </Link>
               </div>
+              {failed.events > 1 && failed.oldest ? (
+                <ConfirmForm
+                  action={replayFailedWebhookEventsAction}
+                  className="webhook-replay-all"
+                  message={`Send ${number(Math.min(failed.events, REPLAY_FAILED_LIMIT))} failed events, the oldest from ${formatDateTime(failed.oldest, session.user.timezone)}, to ${endpoint.url} again?`}
+                >
+                  <input name="webhookId" type="hidden" value={endpoint.id} />
+                  {problems ? <input name="show" type="hidden" value="problems" /> : null}
+                  <ActionButton className="btn btn-compact">
+                    {failed.events > REPLAY_FAILED_LIMIT
+                      ? `Send the oldest ${number(REPLAY_FAILED_LIMIT)} of ${number(failed.events)} failed events again`
+                      : `Send all ${number(failed.events)} failed events again`}
+                  </ActionButton>
+                </ConfirmForm>
+              ) : null}
               {shown.length === 0 ? (
                 <p className="empty-state">
                   {after

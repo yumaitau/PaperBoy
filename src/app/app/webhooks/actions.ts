@@ -8,6 +8,7 @@ import { WebhookError } from "@/lib/webhook-core";
 import {
   createWebhook,
   deleteWebhook,
+  replayFailedWebhookEvents,
   replayWebhookEvent,
   updateWebhook,
 } from "@/lib/webhooks";
@@ -69,22 +70,48 @@ export async function addWebhookAction(
   }
 }
 
+export type ChangeAddressState = {
+  error: string | null;
+  saved: boolean;
+  /** The address asked for. A refused one goes back in the form. */
+  url: string;
+};
+
+export async function changeAddressAction(
+  _previousState: ChangeAddressState,
+  formData: FormData,
+): Promise<ChangeAddressState> {
+  const { organization, session } = await requireOrganization();
+  const url = formString(formData, "url");
+  try {
+    const { endpoint } = await updateWebhook({
+      actorUserId: session.user.id,
+      orgId: organization.id,
+      payload: { url },
+      webhookId: formString(formData, "webhookId"),
+    });
+    revalidatePath("/app/webhooks");
+    return { error: null, saved: true, url: endpoint.url };
+  } catch (error) {
+    return { error: webhookErrorMessage(error), saved: false, url };
+  }
+}
+
 /** Run one change, then return to the endpoint it was made on. */
 async function change(
   formData: FormData,
-  saved: "deleted" | "off" | "on" | "replayed",
-  apply: (input: {
-    actorUserId: string;
-    orgId: string;
-    webhookId: string;
-  }) => Promise<unknown>,
+  saved: "deleted" | "off" | "on" | "replayed" | "replayed-all",
+  apply: (
+    input: { actorUserId: string; orgId: string; webhookId: string },
+    query: URLSearchParams,
+  ) => Promise<unknown>,
 ): Promise<never> {
   const { organization, session } = await requireOrganization();
   const webhookId = formString(formData, "webhookId");
   const query = new URLSearchParams(saved === "deleted" ? {} : { webhook: webhookId });
   if (formString(formData, "show") === "problems") query.set("show", "problems");
   try {
-    await apply({ actorUserId: session.user.id, orgId: organization.id, webhookId });
+    await apply({ actorUserId: session.user.id, orgId: organization.id, webhookId }, query);
     query.set("saved", saved);
   } catch (error) {
     query.set("error", webhookErrorMessage(error));
@@ -108,4 +135,12 @@ export async function replayWebhookEventAction(formData: FormData) {
   return change(formData, "replayed", (input) =>
     replayWebhookEvent({ ...input, eventId: formString(formData, "eventId") }),
   );
+}
+
+export async function replayFailedWebhookEventsAction(formData: FormData) {
+  return change(formData, "replayed-all", async (input, query) => {
+    const { remaining, replayed } = await replayFailedWebhookEvents(input);
+    query.set("sent", String(replayed));
+    query.set("left", String(remaining));
+  });
 }

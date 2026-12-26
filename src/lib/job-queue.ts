@@ -329,6 +329,25 @@ export function requestWebhookJob(input: {
   );
 }
 
+/** Dispatch many deliveries that are due now, in as few queue calls as possible. */
+export function requestWebhookJobs(deliveryIds: readonly string[]): void {
+  if (!jobQueueConfigured() || deliveryIds.length === 0) return;
+  const now = new Date();
+  track(
+    dispatchBatch(
+      deliveryIds.map((deliveryId) => ({
+        body: { deliveryId, kind: "webhook" as const },
+        runAt: now,
+      })),
+      now,
+    ).catch(() => {
+      console.error(
+        `PaperBoy could not dispatch ${deliveryIds.length} webhook jobs; the cron reconcile will retry them.`,
+      );
+    }),
+  );
+}
+
 export function requestPendingWebhook(deliveryId: string): void {
   if (!jobQueueConfigured()) return;
   track(

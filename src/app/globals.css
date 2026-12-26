@@ -2342,6 +2342,30 @@ body:has(.broadcast-workspace) {
   margin-top: 8px;
 }
 
+.webhook-replay-all {
+  margin-bottom: 12px;
+}
+
+.webhook-address {
+  margin-top: 14px;
+}
+
+.webhook-address summary {
+  cursor: pointer;
+  font-size: 13px;
+  text-decoration: underline;
+}
+
+.webhook-address-saved {
+  overflow-wrap: anywhere;
+}
+
+.webhook-address-help {
+  color: var(--ink-soft);
+  font-size: 13px;
+  margin: 8px 0 0;
+}
+
 .table.webhook-events-table td:first-child {
   width: 26%;
 }
