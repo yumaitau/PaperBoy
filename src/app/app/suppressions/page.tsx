@@ -8,6 +8,7 @@ import {
   importSuppressionsAction,
   updateSuppressionAction,
 } from "./actions";
+import { ActionButton } from "@/components/ui/submit-button";
 import { can } from "@/lib/authorization";
 import {
   firstSearchParam,
@@ -129,9 +130,9 @@ export default async function SuppressionsPage({
                 ))}
               </select>
             </div>
-            <button className="btn btn-primary" type="submit">
+            <ActionButton className="btn btn-primary">
               Suppress address
-            </button>
+            </ActionButton>
           </form>
         ) : (
           <p>Owners and admins manage suppressions.</p>
@@ -160,9 +161,9 @@ export default async function SuppressionsPage({
                 strongest reason: complaint, then bounce, unsubscribe, then manual.
               </p>
             </div>
-            <button className="btn" type="submit">
+            <ActionButton className="btn">
               Import suppressions
-            </button>
+            </ActionButton>
           </form>
         ) : (
           <p>Owners and admins import suppressions.</p>
@@ -290,9 +291,9 @@ export default async function SuppressionsPage({
                                   type="hidden"
                                   value={suppression.id}
                                 />
-                                <button className="btn btn-compact" type="submit">
+                                <ActionButton className="btn btn-compact">
                                   Save
-                                </button>
+                                </ActionButton>
                               </form>
                             ) : null}
                             {canDelete ? (
@@ -314,12 +315,11 @@ export default async function SuppressionsPage({
                                   />
                                   Confirm removal
                                 </label>
-                                <button
+                                <ActionButton
                                   className="btn btn-danger btn-compact"
-                                  type="submit"
                                 >
                                   Remove
-                                </button>
+                                </ActionButton>
                               </form>
                             ) : null}
                           </div>

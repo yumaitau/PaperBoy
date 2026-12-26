@@ -15,6 +15,7 @@ import {
   updateRateLimitsAction,
 } from "./actions";
 import Link from "next/link";
+import { ActionButton } from "@/components/ui/submit-button";
 import { can, isOrgRole } from "@/lib/authorization";
 import { firstSearchParam, lookupFlashMessage } from "@/lib/console-flash";
 import {
@@ -256,9 +257,9 @@ export default async function OrganizationPage({
                     type="hidden"
                     value={invitation.id}
                   />
-                  <button className="btn btn-primary" type="submit">
+                  <ActionButton className="btn btn-primary">
                     Accept invitation
-                  </button>
+                  </ActionButton>
                 </form>
               ) : (
                 <p className="field-help">
@@ -289,9 +290,9 @@ export default async function OrganizationPage({
                     </option>
                   ))}
                 </select>
-                <button className="btn" type="submit">
+                <ActionButton className="btn">
                   Switch
-                </button>
+                </ActionButton>
               </div>
             </form>
           ) : null}
@@ -308,9 +309,9 @@ export default async function OrganizationPage({
                 required
               />
             </div>
-            <button className="btn btn-primary" type="submit">
+            <ActionButton className="btn btn-primary">
               Save organisation name
-            </button>
+            </ActionButton>
           </form>
         ) : null}
       </div>
@@ -364,9 +365,9 @@ export default async function OrganizationPage({
               />
               <p className="field-help">Must remain higher than the effective live cap.</p>
             </div>
-            <button className="btn btn-primary" type="submit">
+            <ActionButton className="btn btn-primary">
               Save rate limits
-            </button>
+            </ActionButton>
           </form>
         ) : (
           <p>Owners and admins manage rate limits.</p>
@@ -415,9 +416,9 @@ export default async function OrganizationPage({
                 ))}
               </select>
             </div>
-            <button className="btn btn-primary" type="submit">
+            <ActionButton className="btn btn-primary">
               Save default provider
-            </button>
+            </ActionButton>
           </form>
         ) : (
           <p>Owners and admins manage outbound providers.</p>
@@ -467,9 +468,9 @@ export default async function OrganizationPage({
                     <td>
                       <form action={testOutboundProviderAction}>
                         <input name="provider" type="hidden" value={provider.id} />
-                        <button className="btn btn-compact" type="submit">
+                        <ActionButton className="btn btn-compact">
                           Test provider
-                        </button>
+                        </ActionButton>
                       </form>
                     </td>
                   ) : null}
@@ -677,13 +678,12 @@ export default async function OrganizationPage({
                                   type="hidden"
                                   value={member.id}
                                 />
-                                <button
+                                <ActionButton
                                   aria-label={`Remove ${member.name}`}
                                   className="btn btn-danger btn-compact"
-                                  type="submit"
                                 >
                                   Remove
-                                </button>
+                                </ActionButton>
                               </ConfirmForm>
                             ) : (
                               "—"
@@ -735,9 +735,9 @@ export default async function OrganizationPage({
                       <option value="admin">Admin</option>
                     </select>
                   </div>
-                  <button className="btn btn-primary" type="submit">
+                  <ActionButton waitForScripts className="btn btn-primary">
                     Send invitation
-                  </button>
+                  </ActionButton>
                 </form>
               </>
             ) : (
@@ -767,13 +767,12 @@ export default async function OrganizationPage({
                             type="hidden"
                             value={invitation.id}
                           />
-                          <button
+                          <ActionButton
                             aria-label={`Withdraw the invitation to ${invitation.email}`}
                             className="btn btn-danger btn-compact"
-                            type="submit"
                           >
                             Withdraw
-                          </button>
+                          </ActionButton>
                         </ConfirmForm>
                       ) : null}
                     </li>

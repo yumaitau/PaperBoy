@@ -8,6 +8,7 @@ import {
 import Link from "next/link";
 import { ConfirmForm } from "@/components/ui/confirm-form";
 import { KeepFormInput } from "@/components/ui/keep-form-input";
+import { ActionButton } from "@/components/ui/submit-button";
 import { can } from "@/lib/authorization";
 import { firstSearchParam, lookupFlashMessage } from "@/lib/console-flash";
 import { listAudiences } from "@/lib/audiences";
@@ -244,9 +245,9 @@ export default async function BroadcastsPage({
             <p className="field-help">
               PaperBoy adds a public signed unsubscribe link and suppresses opted-out recipients.
             </p>
-            <button className="btn btn-primary" type="submit">
+            <ActionButton className="btn btn-primary" waitForScripts>
               Send or schedule broadcast
-            </button>
+            </ActionButton>
           </form>
         )}
       </div>
@@ -370,12 +371,12 @@ export default async function BroadcastsPage({
                     {shown === "running" ? (
                       <form action={pauseBroadcastAction}>
                         <input name="broadcastId" type="hidden" value={record.id} />
-                        <button className="btn btn-compact" type="submit">Pause</button>
+                        <ActionButton className="btn btn-compact">Pause</ActionButton>
                       </form>
                     ) : record.status === "paused" ? (
                       <form action={resumeBroadcastAction}>
                         <input name="broadcastId" type="hidden" value={record.id} />
-                        <button className="btn btn-compact" type="submit">Resume</button>
+                        <ActionButton className="btn btn-compact">Resume</ActionButton>
                       </form>
                     ) : null}
                     <ConfirmForm
@@ -383,9 +384,9 @@ export default async function BroadcastsPage({
                       message={`Permanently cancel "${record.name}"? Pending recipients will never be queued.`}
                     >
                       <input name="broadcastId" type="hidden" value={record.id} />
-                      <button className="btn btn-danger btn-compact" type="submit">
+                      <ActionButton className="btn btn-danger btn-compact">
                         Cancel broadcast
-                      </button>
+                      </ActionButton>
                     </ConfirmForm>
                     </>
                   ) : null}
@@ -400,9 +401,9 @@ export default async function BroadcastsPage({
                         <input name="confirm" required type="checkbox" value="yes" />{" "}
                         Permanently delete {record.name} and its recipient list
                       </label>
-                      <button className="btn btn-danger btn-compact" type="submit">
+                      <ActionButton className="btn btn-danger btn-compact">
                         Delete permanently
-                      </button>
+                      </ActionButton>
                     </form>
                   </details>
                 ) : null}

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { sendTestEmailAction } from "./actions";
 import { TemplateHtmlEditor } from "@/components/templates/template-html-editor";
 import { KeepFormInput } from "@/components/ui/keep-form-input";
+import { ActionButton } from "@/components/ui/submit-button";
 import { can } from "@/lib/authorization";
 import { firstSearchParam, safeConsoleErrorMessage } from "@/lib/console-flash";
 import { listDomains } from "@/lib/domains";
@@ -251,9 +252,9 @@ export default async function Send({ searchParams }: SendPageProps) {
               This sends a real email. Follow it under{" "}
               <Link href="/app/logs">Delivery</Link>.
             </p>
-            <button className="btn btn-primary" type="submit">
+            <ActionButton className="btn btn-primary" waitForScripts>
               Send test email
-            </button>
+            </ActionButton>
           </div>
         </form>
       )}

@@ -6,6 +6,7 @@ import {
   type DashboardNavItem,
 } from "@/components/dashboard/dashboard-navigation";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { ActionButton } from "@/components/ui/submit-button";
 
 type DashboardSidebarProps = {
   email: string;
@@ -93,10 +94,10 @@ export function DashboardSidebar({
             <p>Signed in as {name}</p>
             <Link href="/app/organization">Manage organisation</Link>
             <form action={signOutAction}>
-              <button type="submit">
+              <ActionButton>
                 <LogOut aria-hidden="true" strokeWidth={1.6} />
                 Sign out
-              </button>
+              </ActionButton>
             </form>
           </div>
         </details>

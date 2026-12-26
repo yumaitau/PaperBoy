@@ -196,6 +196,38 @@ try {
     await page.waitForTimeout(250);
   }
 
+  // Impatient clicks while the server is thinking must not send a broadcast twice.
+  const audienceId = randomUUID();
+  const templateId = randomUUID();
+  await db.batch([
+    db.prepare("insert into audiences (id, org_id, name) values (?, ?, 'Readers')").bind(audienceId, orgId),
+    db
+      .prepare("insert into contacts (id, org_id, audience_id, email) values (?, ?, ?, 'reader@example.net')")
+      .bind(randomUUID(), orgId, audienceId),
+    db
+      .prepare(
+        `insert into email_templates (id, org_id, name, subject, text, status, published_at, published_version)
+         values (?, ?, 'Edition', 'Hello', 'Hello', 'published', ?, 1)`,
+      )
+      .bind(templateId, orgId, Date.now()),
+  ]);
+  await page.goto(`${baseURL}/app/broadcasts`, { waitUntil: "networkidle" });
+  await page.locator("#broadcast-name").fill("Once only");
+  await page.locator("#broadcast-audience").selectOption(audienceId);
+  await page.locator("#broadcast-template").selectOption(templateId);
+  await page.locator("#broadcast-from").fill("news@sender.example.com");
+  await page.locator("[name=consentConfirmed]").check();
+  const slowly = async (route) => {
+    if (route.request().method() === "POST") await new Promise((done) => setTimeout(done, 700));
+    await route.continue();
+  };
+  await page.route("**/app/broadcasts*", slowly);
+  await page.getByRole("button", { name: "Send or schedule broadcast" }).click({ clickCount: 3, delay: 60 });
+  await page.waitForURL(/success=created/);
+  await page.unroute("**/app/broadcasts*", slowly);
+  const made = await db.prepare("select count(*) as n from broadcasts where name = 'Once only'").first();
+  assert.equal(made.n, 1, "Three clicks must make one broadcast");
+
   const routes = ["/app", "/app/api-keys", "/app/audiences", "/app/broadcasts", "/app/logs", "/app/organization", "/app/received", "/app/send", "/app/settings", "/app/suppressions", "/app/templates", "/app/webhooks", "/app/docs"];
   let checks = 0;
   if (process.env.PAPERBOY_SCREENSHOT_DIR) await mkdir(process.env.PAPERBOY_SCREENSHOT_DIR, { recursive: true });

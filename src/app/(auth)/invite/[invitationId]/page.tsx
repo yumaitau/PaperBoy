@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AuthForm } from "@/components/auth-form";
+import { ActionButton } from "@/components/ui/submit-button";
 import { firstSearchParam } from "@/lib/console-flash";
 import { findOrganizationInvitationForLink } from "@/lib/organizations";
 import { organizationInvitePath } from "@/lib/organization-invite-access";
@@ -107,9 +108,9 @@ export default async function InvitePage({
         ) : null}
         <form action={acceptInvitationFromLinkAction}>
           <input name="invitationToken" type="hidden" value={invitationId} />
-          <button className="btn btn-primary auth-submit" type="submit">
+          <ActionButton className="btn btn-primary auth-submit">
             Accept invitation
-          </button>
+          </ActionButton>
         </form>
       </section>
     );
@@ -126,9 +127,9 @@ export default async function InvitePage({
         </p>
         <form action={switchInvitationAccountAction}>
           <input name="invitationToken" type="hidden" value={invitationId} />
-          <button className="btn btn-primary auth-submit" type="submit">
+          <ActionButton className="btn btn-primary auth-submit">
             Sign out and continue
-          </button>
+          </ActionButton>
         </form>
       </section>
     );

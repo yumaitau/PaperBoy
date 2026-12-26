@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { unsubscribeAction } from "./actions";
 import { PaperboyLogo } from "@/components/brand/paperboy-logo";
+import { ActionButton } from "@/components/ui/submit-button";
 import { firstSearchParam } from "@/lib/console-flash";
 import {
   readUnsubscribeToken,
@@ -60,9 +61,9 @@ export default async function UnsubscribePage({ searchParams }: Props) {
             </p>
             <form action={unsubscribeAction}>
               <input name="token" type="hidden" value={token} />
-              <button className="btn btn-primary" type="submit">
+              <ActionButton className="btn btn-primary">
                 Unsubscribe me
-              </button>
+              </ActionButton>
             </form>
             <p className="field-help">
               Nothing changes until you confirm, because some mail filters open

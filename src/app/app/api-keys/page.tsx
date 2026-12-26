@@ -3,6 +3,7 @@ import { TableTime } from "@/components/ui/table-time";
 import { ConfirmForm } from "@/components/ui/confirm-form";
 import { deleteApiKeyAction, revokeApiKeyAction } from "./actions";
 import { ApiKeyForm } from "./api-key-form";
+import { ActionButton } from "@/components/ui/submit-button";
 import { listApiKeyAuditEvents, listApiKeys } from "@/lib/api-keys";
 import type { ApiKeyAuditDetails } from "@/lib/api-key-audit-core";
 import {
@@ -212,13 +213,12 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
                                   type="hidden"
                                   value={key.id}
                                 />
-                                <button
+                                <ActionButton
                                   aria-label={`Revoke API key ${key.name}`}
                                   className="btn btn-danger btn-compact"
-                                  type="submit"
                                 >
                                   Revoke
-                                </button>
+                                </ActionButton>
                               </ConfirmForm>
                             ) : (
                               <ConfirmForm
@@ -230,13 +230,12 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
                                   type="hidden"
                                   value={key.id}
                                 />
-                                <button
+                                <ActionButton
                                   aria-label={`Delete API key ${key.name}`}
                                   className="btn btn-danger btn-compact"
-                                  type="submit"
                                 >
                                   Delete
-                                </button>
+                                </ActionButton>
                               </ConfirmForm>
                             )}
                           </td>

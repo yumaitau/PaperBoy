@@ -2,6 +2,7 @@ import { updateTimeZoneAction } from "./actions";
 import { DeviceTimeZone } from "./device-time-zone";
 import { SecuritySettings } from "./security-settings";
 import { headers } from "next/headers";
+import { ActionButton } from "@/components/ui/submit-button";
 import { auth } from "@/lib/auth";
 import { firstSearchParam } from "@/lib/console-flash";
 import { requireSession } from "@/lib/session";
@@ -80,9 +81,9 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
               ))}
             </select>
           </div>
-          <button className="btn btn-primary" type="submit">
+          <ActionButton className="btn btn-primary">
             Save timezone
-          </button>
+          </ActionButton>
         </form>
       </div>
 

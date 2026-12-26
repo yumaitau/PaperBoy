@@ -22,6 +22,7 @@ import {
   sendBroadcastTestEmailAction,
   updateBroadcastAction,
 } from "@/app/app/broadcasts/actions";
+import { ActionButton } from "@/components/ui/submit-button";
 import {
   defaultBroadcastWindowLayout,
   type BroadcastWindowLayout,
@@ -392,9 +393,9 @@ export function BroadcastPreviewWorkspace({
                     </div>
                     <div className="broadcast-edit-footer">
                       <p>Signed unsubscribe link stays attached.</p>
-                      <button className="btn btn-primary btn-compact" type="submit">
+                      <ActionButton className="btn btn-primary btn-compact">
                         Save changes
-                      </button>
+                      </ActionButton>
                     </div>
                   </form>
                   {canCancel ? (
@@ -404,9 +405,9 @@ export function BroadcastPreviewWorkspace({
                       message={`Permanently cancel "${name}"? Pending recipients will never be queued.`}
                     >
                       <input name="broadcastId" type="hidden" value={broadcastId} />
-                      <button className="btn btn-danger btn-compact" type="submit">
+                      <ActionButton className="btn btn-danger btn-compact">
                         Cancel broadcast
-                      </button>
+                      </ActionButton>
                     </ConfirmForm>
                   ) : null}
                 </>
@@ -422,9 +423,9 @@ export function BroadcastPreviewWorkspace({
                   {canCancel && status === "paused" ? (
                     <form action={resumeBroadcastAction} className="broadcast-preview-cancel">
                       <input name="broadcastId" type="hidden" value={broadcastId} />
-                      <button className="btn btn-compact" type="submit">
+                      <ActionButton className="btn btn-compact">
                         Resume broadcast
-                      </button>
+                      </ActionButton>
                     </form>
                   ) : null}
                   {canCancel ? (
@@ -434,9 +435,9 @@ export function BroadcastPreviewWorkspace({
                       message={`Permanently cancel "${name}"? Pending recipients will never be queued.`}
                     >
                       <input name="broadcastId" type="hidden" value={broadcastId} />
-                      <button className="btn btn-danger btn-compact" type="submit">
+                      <ActionButton className="btn btn-danger btn-compact">
                         Cancel broadcast
-                      </button>
+                      </ActionButton>
                     </ConfirmForm>
                   ) : null}
                 </>

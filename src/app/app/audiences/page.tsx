@@ -15,6 +15,7 @@ import {
   createSegmentAction,
   deleteSegmentAction,
 } from "./actions";
+import { ActionButton } from "@/components/ui/submit-button";
 import {
   AudienceError,
   MAX_AUDIENCE_SEARCH_LENGTH,
@@ -198,7 +199,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
               <label htmlFor="audience-name">Name</label>
               <input id="audience-name" maxLength={120} name="name" placeholder="Weekly readers" required type="text" />
             </div>
-            <button className="btn btn-primary" type="submit">Create audience</button>
+            <ActionButton className="btn btn-primary">Create audience</ActionButton>
           </form>
         ) : <p>Owners and admins manage audiences.</p>}
       </div>
@@ -276,14 +277,14 @@ export default async function AudiencesPage({ searchParams }: Props) {
                         <label htmlFor="selected-audience-name">Audience name</label>
                         <input defaultValue={selected.name} id="selected-audience-name" maxLength={120} name="name" required />
                       </div>
-                      <button className="btn btn-compact" type="submit">Save name</button>
+                      <ActionButton className="btn btn-compact">Save name</ActionButton>
                     </form>
                   ) : null}
                   {canDelete ? (
                     <form action={deleteAudienceAction} className="audience-delete-form">
                       <input name="audienceId" type="hidden" value={selected.id} />
                       <label className="confirmation-control"><input name="confirm" required type="checkbox" value="yes" /> Delete this audience and all contacts</label>
-                      <button className="btn btn-danger btn-compact" type="submit">Delete audience</button>
+                      <ActionButton className="btn btn-danger btn-compact">Delete audience</ActionButton>
                     </form>
                   ) : null}
                 </div>
@@ -302,7 +303,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
                         <label htmlFor="contact-name">Name</label>
                         <input id="contact-name" maxLength={200} name="name" />
                       </div>
-                      <button className="btn btn-primary" type="submit">Add contact</button>
+                      <ActionButton className="btn btn-primary">Add contact</ActionButton>
                     </form>
                   </div>
                 ) : null}
@@ -319,7 +320,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
                           UTF-8, at most 1 MiB per import. Header: <code>email</code> with optional <code>name</code>. PaperBoy has no audience or contact-count cap. Import only recipients who gave permission; PaperBoy has no purchased-list marketplace.
                         </p>
                       </div>
-                      <button className="btn" type="submit">Import contacts</button>
+                      <ActionButton className="btn">Import contacts</ActionButton>
                     </form>
                   </div>
                 ) : null}
@@ -425,7 +426,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
                                       <input name="contactId" type="hidden" value={contact.id} />
                                       <input name="contactPage" type="hidden" value={contactPage.page} />
                                       <input name="contactQuery" type="hidden" value={contactQuery ?? ""} />
-                                      <button className="btn btn-compact" type="submit">Save</button>
+                                      <ActionButton className="btn btn-compact">Save</ActionButton>
                                     </form>
                                   ) : null}
                                   {canDelete ? (
@@ -437,7 +438,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
                                         <input name="contactPage" type="hidden" value={contactPage.page} />
                                         <input name="contactQuery" type="hidden" value={contactQuery ?? ""} />
                                         <label className="confirmation-control"><input name="confirm" required type="checkbox" value="yes" /> Remove {contact.email}</label>
-                                        <button className="btn btn-danger btn-compact" type="submit">Remove contact</button>
+                                        <ActionButton className="btn btn-danger btn-compact">Remove contact</ActionButton>
                                       </form>
                                     </details>
                                   ) : null}
@@ -477,7 +478,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
                 <label htmlFor="segment-name">Name</label>
                 <input id="segment-name" maxLength={120} name="name" placeholder="VIP readers" required type="text" />
               </div>
-              <button className="btn btn-primary" type="submit">Create segment</button>
+              <ActionButton className="btn btn-primary">Create segment</ActionButton>
             </form>
           ) : null}
           {segments.length === 0 ? (
@@ -509,9 +510,9 @@ export default async function AudiencesPage({ searchParams }: Props) {
                                 <input name="confirm" required type="checkbox" value="yes" />{" "}
                                 Delete {segment.name}
                               </label>
-                              <button className="btn btn-danger btn-compact" type="submit">
+                              <ActionButton className="btn btn-danger btn-compact">
                                 Delete segment
-                              </button>
+                              </ActionButton>
                             </form>
                           </details>
                         </td>

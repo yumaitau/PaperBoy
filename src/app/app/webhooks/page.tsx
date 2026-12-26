@@ -10,6 +10,7 @@ import { AddWebhookForm } from "./add-webhook-form";
 import { ConfirmForm } from "@/components/ui/confirm-form";
 import { TableScroll } from "@/components/ui/table-scroll";
 import { TableTime } from "@/components/ui/table-time";
+import { ActionButton } from "@/components/ui/submit-button";
 import { can } from "@/lib/authorization";
 import {
   firstSearchParam,
@@ -197,13 +198,12 @@ export default async function WebhooksPage({
               <form action={setWebhookEnabledAction}>
                 <input name="webhookId" type="hidden" value={endpoint.id} />
                 <input name="enabled" type="hidden" value={endpoint.enabled ? "no" : "yes"} />
-                <button
+                <ActionButton
                   aria-label={`${endpoint.enabled ? "Turn off" : "Turn on"} ${endpoint.url}`}
                   className="btn btn-compact"
-                  type="submit"
                 >
                   {endpoint.enabled ? "Turn off" : "Turn on"}
-                </button>
+                </ActionButton>
               </form>
             ) : null}
             {canDelete ? (
@@ -212,13 +212,12 @@ export default async function WebhooksPage({
                 message={`Delete ${endpoint.url}? Its signing secret stops working for good, and events waiting for it are dropped.`}
               >
                 <input name="webhookId" type="hidden" value={endpoint.id} />
-                <button
+                <ActionButton
                   aria-label={`Delete ${endpoint.url}`}
                   className="btn btn-danger btn-compact"
-                  type="submit"
                 >
                   Delete
-                </button>
+                </ActionButton>
               </ConfirmForm>
             ) : null}
           </div>
@@ -287,13 +286,12 @@ export default async function WebhooksPage({
                                   {problems ? (
                                     <input name="show" type="hidden" value="problems" />
                                   ) : null}
-                                  <button
+                                  <ActionButton
                                     aria-label={`Send again: ${name}, ${happened}`}
                                     className="btn btn-compact"
-                                    type="submit"
                                   >
                                     Send again
-                                  </button>
+                                  </ActionButton>
                                 </form>
                               ) : null}
                             </td>

@@ -5,6 +5,7 @@ import {
   type MessageLogRow,
 } from "./message-log-table";
 import { Pager } from "@/components/ui/pager";
+import { ActionButton } from "@/components/ui/submit-button";
 import { can } from "@/lib/authorization";
 import { firstSearchParam, safeNonNegativeIntParam } from "@/lib/console-flash";
 import { listDomains } from "@/lib/domains";
@@ -329,9 +330,9 @@ export default async function Logs({ searchParams }: LogsPageProps) {
             {firstPage.counts.queued === 1 ? "" : "s"} queued. Dispatch up to 25
             to the jobs queue now.
           </p>
-          <button className="btn btn-primary" type="submit">
+          <ActionButton className="btn btn-primary">
             Send queued now
-          </button>
+          </ActionButton>
         </form>
       ) : null}
 

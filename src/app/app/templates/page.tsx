@@ -9,6 +9,7 @@ import { TemplateHtmlEditor } from "@/components/templates/template-html-editor"
 import { KeepFormInput } from "@/components/ui/keep-form-input";
 import { TableScroll } from "@/components/ui/table-scroll";
 import { TableTime } from "@/components/ui/table-time";
+import { ActionButton } from "@/components/ui/submit-button";
 import { can } from "@/lib/authorization";
 import {
   firstSearchParam,
@@ -158,13 +159,12 @@ export default async function TemplatesPage({
                           {canUpdate && template.status === "draft" ? (
                             <form action={publishTemplateAction}>
                               <input name="templateId" type="hidden" value={template.id} />
-                              <button
+                              <ActionButton
                                 aria-label={`Publish ${template.name}`}
                                 className="btn btn-compact"
-                                type="submit"
                               >
                                 Publish
-                              </button>
+                              </ActionButton>
                             </form>
                           ) : null}
                         </div>
@@ -215,9 +215,9 @@ export default async function TemplatesPage({
               {canUpdate && selected.status === "draft" ? (
                 <form action={publishTemplateAction}>
                   <input name="templateId" type="hidden" value={selected.id} />
-                  <button className="btn btn-compact" type="submit">
+                  <ActionButton className="btn btn-compact">
                     Publish saved version
-                  </button>
+                  </ActionButton>
                 </form>
               ) : null}
               <Link
@@ -290,9 +290,9 @@ export default async function TemplatesPage({
                   rows={5}
                 />
               </div>
-              <button className="btn btn-primary" type="submit">
+              <ActionButton className="btn btn-primary">
                 Save changes
-              </button>
+              </ActionButton>
             </form>
         ) : (
           <div className="template-readonly">
@@ -334,9 +334,9 @@ export default async function TemplatesPage({
                 <input name="confirm" required type="checkbox" value="yes" />{" "}
                 Permanently delete {selected.name}
               </label>
-              <button className="btn btn-danger" type="submit">
+              <ActionButton className="btn btn-danger">
                 Delete permanently
-              </button>
+              </ActionButton>
             </form>
           </details>
         ) : null}
@@ -401,9 +401,9 @@ export default async function TemplatesPage({
                 />
                 <p className="field-help">Provide HTML, plain text, or both.</p>
               </div>
-              <button className="btn btn-primary" type="submit">
+              <ActionButton className="btn btn-primary">
                 Create template
-              </button>
+              </ActionButton>
             </form>
           ) : (
             <p>Owners and admins create templates.</p>

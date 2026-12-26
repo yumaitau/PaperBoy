@@ -1,6 +1,7 @@
 "use client";
 
 import { type ComponentProps, useSyncExternalStore } from "react";
+import { useFormStatus } from "react-dom";
 
 const subscribe = () => () => undefined;
 
@@ -21,6 +22,33 @@ export function SubmitButton({ disabled, ...props }: ComponentProps<"button">) {
       {...props}
       data-starting={hydrated ? undefined : ""}
       disabled={disabled || !hydrated}
+      type="submit"
+    />
+  );
+}
+
+/**
+ * The submit button of a form with a server action. It ignores clicks until the
+ * last one is answered: two clicks on "Send" would otherwise send twice. Give it
+ * `waitForScripts` where that matters most, as the browser by itself does not
+ * count clicks either.
+ */
+export function ActionButton({
+  disabled,
+  waitForScripts = false,
+  ...props
+}: ComponentProps<"button"> & { waitForScripts?: boolean }) {
+  const { pending } = useFormStatus();
+  const starting = !useHydrated() && waitForScripts;
+  return (
+    <button
+      {...props}
+      aria-disabled={pending || undefined}
+      data-starting={starting ? "" : undefined}
+      disabled={disabled || starting}
+      onClick={(event) => {
+        if (pending) event.preventDefault();
+      }}
       type="submit"
     />
   );
