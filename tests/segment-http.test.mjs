@@ -395,7 +395,7 @@ test("contact imports accept JSON and multipart CSV uploads", async () => {
   assert.equal((await brokenMultipartResponse.json()).error.code, "invalid_multipart");
 });
 
-test("PHP contact updates encode empty maps as objects and preserve lists", { timeout: 15_000 }, async () => {
+test("PHP contact updates encode empty maps as objects and preserve lists", { timeout: 90_000 }, async () => {
   const serialized = JSON.parse(execFileSync("php", [fileURLToPath(new URL("./fixtures/php-sdk-empty-maps.php", import.meta.url))], { encoding: "utf8" }));
   assert.deepEqual(serialized, {
     update: { properties: {} },

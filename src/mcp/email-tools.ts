@@ -174,7 +174,9 @@ const attachment = z
       .string()
       .min(3)
       .max(127)
-      .regex(/^[A-Z0-9!#$&^_.+-]+\/[A-Z0-9!#$&^_.+-]+$/i),
+      .regex(/^[A-Z0-9!#$&^_.+-]+\/[A-Z0-9!#$&^_.+-]+$/i)
+      .optional()
+      .describe("Derived from the filename when omitted."),
     filename: z.string().min(1).max(255),
   })
   .strict();

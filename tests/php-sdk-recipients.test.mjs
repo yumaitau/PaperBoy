@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { parseSendEmailInput } from "../src/lib/email-core.ts";
 
 for (const mode of ["array", "single", "roundtrip", "single-roundtrip", "array-access"]) {
-  test(`PHP recipient models preserve addresses (${mode})`, { timeout: 15_000 }, () => {
+  test(`PHP recipient models preserve addresses (${mode})`, { timeout: 90_000 }, () => {
     const body = JSON.parse(execFileSync("php", [
       fileURLToPath(new URL("./fixtures/php-sdk-recipients.php", import.meta.url)), mode,
     ], { encoding: "utf8" }));

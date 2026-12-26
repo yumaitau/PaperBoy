@@ -2005,11 +2005,11 @@ export interface EmailAttachment {
      */
     filename: string;
     /**
-     * 
+     * Derived from the filename extension when omitted, or application/octet-stream if the extension is unknown.
      * @type {string}
      * @memberof EmailAttachment
      */
-    content_type: string;
+    content_type?: string;
 }
 /**
  * 

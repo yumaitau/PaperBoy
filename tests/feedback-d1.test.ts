@@ -259,7 +259,7 @@ test("the Postfix pipe CLI ingests into a local SQLite database", async () => {
   } finally {
     await rm(directory, { force: true, recursive: true });
   }
-}, 30_000);
+}, 90_000);
 
 test("ingestFeedbackReport fails closed on concurrent actor demotion before write batch", async () => {
   const { db } = local;

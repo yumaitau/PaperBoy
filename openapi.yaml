@@ -4935,7 +4935,7 @@ components:
     EmailAttachment:
       type: object
       additionalProperties: false
-      required: [content, filename, content_type]
+      required: [content, filename]
       properties:
         content:
           type: string
@@ -4957,6 +4957,7 @@ components:
           minLength: 3
           maxLength: 127
           pattern: '^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$'
+          description: Derived from the filename extension when omitted, or application/octet-stream if the extension is unknown.
     QueuedEmail:
       type: object
       additionalProperties: false

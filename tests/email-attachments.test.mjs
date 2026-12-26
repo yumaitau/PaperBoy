@@ -159,6 +159,24 @@ test("content_id marks one attachment as an inline CID image", async () => {
   );
 });
 
+test("content_type is derived from the filename only when it is omitted", () => {
+  const typeOf = (filename, content_type) =>
+    parseSendEmailInput(
+      input([{ content: "aGk=", ...(content_type ? { content_type } : {}), filename }]),
+    ).attachments[0].contentType;
+
+  assert.equal(typeOf("Invoice.PDF"), "application/pdf");
+  assert.equal(typeOf("report.final.csv"), "text/csv");
+  assert.equal(typeOf("archive.unknown"), "application/octet-stream");
+  assert.equal(typeOf("README"), "application/octet-stream");
+  assert.equal(typeOf("odd.constructor"), "application/octet-stream");
+  assert.equal(typeOf("data.pdf", "Application/X-Custom"), "application/x-custom");
+  // The same file with and without an explicit type is the same request.
+  const hash = (attachment) => emailRequestHash(parseSendEmailInput(input([attachment])));
+  const file = { content: "aGk=", filename: "a.txt" };
+  assert.equal(hash(file), hash({ ...file, content_type: "text/plain" }));
+});
+
 test("attachment validation rejects paths, malformed MIME types, and bad Base64", () => {  assert.throws(
     () =>
       parseSendEmailInput(

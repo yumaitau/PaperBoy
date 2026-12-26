@@ -233,7 +233,6 @@ test("sending, delivery, events, attachments, sharing, and metrics", async () =>
     attachments: [
       {
         content: Buffer.from("hello").toString("base64"),
-        content_type: "text/plain",
         filename: "hello.txt",
       },
     ],
@@ -288,6 +287,7 @@ test("sending, delivery, events, attachments, sharing, and metrics", async () =>
     "GET",
     `/api/v1/emails/${email.id}/attachments/${listed.data[0].id}`,
   );
+  expect(attachment.content_type).toBe("text/plain");
   expect(await call("GET", attachment.download_url, { key: null })).toBe("hello");
   await call("GET", "/api/v1/attachments/download?token=nope", { key: null, status: 404 });
 

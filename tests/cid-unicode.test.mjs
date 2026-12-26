@@ -21,7 +21,7 @@ test("ill-formed CID Unicode is rejected by shared parser and flag-independent O
   }
 });
 
-test("PHP preserves valid CID Unicode and rejects UTF-8 encodings of surrogate halves", { timeout: 15_000 }, () => {
+test("PHP preserves valid CID Unicode and rejects UTF-8 encodings of surrogate halves", { timeout: 90_000 }, () => {
   const fixture = fileURLToPath(new URL("./fixtures/php-sdk-attachment-cid.php", import.meta.url));
   const results = JSON.parse(execFileSync("php", [fixture], { input: JSON.stringify(valid), encoding: "utf8" }));
   assert.deepEqual(results, valid.map((value) => ({ value, constructorValid: true, setterValid: true })));

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { contentTypeForFilename } from "@/lib/attachment-content-type";
 import { normalizeSendingDomain } from "@/lib/domain-core";
 
 export const MESSAGE_STATUSES = [
@@ -560,8 +561,11 @@ function parseAttachments(
 
     const content = candidate.content;
     const contentId = candidate.content_id;
-    const contentType = candidate.content_type;
     const filename = candidate.filename;
+    // Optional, as in Resend: derived from the filename when absent.
+    const contentType =
+      candidate.content_type ??
+      contentTypeForFilename(typeof filename === "string" ? filename : "");
     let decoded: Buffer | null = null;
 
     if (typeof content !== "string" || content.length === 0) {
