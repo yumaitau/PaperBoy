@@ -14,21 +14,32 @@ beforeAll(() => {
 });
 afterAll(() => local.close());
 
+/** What a route gets on Workers: the framework's wrapper, which cannot be copied whole. */
+const wrapped = (request: Request) =>
+  new Proxy(request, {
+    get(target, name) {
+      const value = Reflect.get(target, name, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+
 async function post(path: string, body: object, cookie = "") {
   const { POST } = await import("../src/app/api/auth/[...all]/route");
   const origin = new URL(process.env.BETTER_AUTH_URL!).origin;
   const response = await POST(
-    new Request(`${origin}/api/auth${path}`, {
-      body: JSON.stringify(body),
-      headers: {
-        // Each from its own address, as the limit on attempts is not the point.
-        "cf-connecting-ip": `192.0.2.${(client += 1)}`,
-        "content-type": "application/json",
-        cookie,
-        origin,
-      },
-      method: "POST",
-    }),
+    wrapped(
+      new Request(`${origin}/api/auth${path}`, {
+        body: JSON.stringify(body),
+        headers: {
+          // Each from its own address, as the limit on attempts is not the point.
+          "cf-connecting-ip": `192.0.2.${(client += 1)}`,
+          "content-type": "application/json",
+          cookie,
+          origin,
+        },
+        method: "POST",
+      }),
+    ),
   );
   return {
     cookie: response.headers.getSetCookie().map((value) => value.split(";")[0]).join("; "),
