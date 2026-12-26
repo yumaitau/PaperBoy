@@ -17,9 +17,16 @@ import {
  * Renders the mobile header and supplied navigation children in a left drawer whose
  * open state this component controls. Bubbling clicks on any anchor with an href,
  * including its descendants or an already-current destination, dismiss the drawer
- * without waiting for a route change. The header also provides a send-email shortcut.
+ * without waiting for a route change. The header also has a send-email shortcut for
+ * those who may send.
  */
-export function MobileDashboardNavigation({ children }: { children: ReactNode }) {
+export function MobileDashboardNavigation({
+  canSend,
+  children,
+}: {
+  canSend: boolean;
+  children: ReactNode;
+}) {
   const [open, setOpen] = useState(false);
 
   return (
@@ -45,12 +52,16 @@ export function MobileDashboardNavigation({ children }: { children: ReactNode })
         </SheetContent>
       </Sheet>
       <PaperboyLogo compact />
-      <Button asChild className="dashboard-mobile-send" size="sm">
-        <Link href="/app/send">
-          <span>Send</span>
-          <Send aria-hidden="true" strokeWidth={1.6} />
-        </Link>
-      </Button>
+      {canSend ? (
+        <Button asChild className="dashboard-mobile-send" size="sm">
+          <Link href="/app/send">
+            <span>Send</span>
+            <Send aria-hidden="true" strokeWidth={1.6} />
+          </Link>
+        </Button>
+      ) : (
+        <span className="dashboard-mobile-spacer" />
+      )}
     </header>
   );
 }

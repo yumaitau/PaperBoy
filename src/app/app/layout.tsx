@@ -2,6 +2,7 @@ import { signOutAction } from "./actions";
 import { DashboardSidebar } from "@/components/dashboard/dashboard-sidebar";
 import { MobileDashboardNavigation } from "@/components/dashboard/mobile-dashboard-navigation";
 import { AirmailEdge } from "@/components/paper/airmail-edge";
+import { can } from "@/lib/authorization";
 import { requireOrganization } from "@/lib/session";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
@@ -11,6 +12,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     image: session.user.image,
     name: session.user.name,
     organizationName: organization.name,
+    role: organization.role,
     signOutAction,
   };
 
@@ -22,7 +24,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <DashboardSidebar {...sidebarProps} />
       </aside>
       <div className="dashboard-stage">
-        <MobileDashboardNavigation>
+        <MobileDashboardNavigation canSend={can(organization.role, "messages.send")}>
           <DashboardSidebar {...sidebarProps} />
         </MobileDashboardNavigation>
         <main className="dashboard-main" id="dashboard-content">{children}</main>

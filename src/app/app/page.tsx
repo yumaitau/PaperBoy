@@ -4,6 +4,7 @@ import { EmailActivityPanel } from "@/components/dashboard/email-activity-panel"
 import { MetricsGrid } from "@/components/dashboard/metrics-grid";
 import { RecentEmails } from "@/components/dashboard/recent-emails";
 import { WelcomeNote } from "@/components/dashboard/welcome-note";
+import { can } from "@/lib/authorization";
 import { firstSearchParam } from "@/lib/console-flash";
 import {
   dashboardRangeLabel,
@@ -32,6 +33,7 @@ export default async function Overview({ searchParams }: OverviewProps) {
   ]);
   const range = parseDashboardRange(firstSearchParam(query.range));
   const now = new Date();
+  const canSend = can(organization.role, "messages.send");
   const dashboard = await getPaperBoyDashboard({
     actorUserId: session.user.id,
     now,
@@ -47,7 +49,7 @@ export default async function Overview({ searchParams }: OverviewProps) {
 
   return (
     <section className="dashboard-overview">
-      <DashboardHeader />
+      <DashboardHeader canSend={canSend} />
 
       <div className="dashboard-welcome-row">
         <WelcomeNote organizationName={organization.name} />
@@ -68,7 +70,7 @@ export default async function Overview({ searchParams }: OverviewProps) {
 
       <div className="dashboard-analytics-grid">
         <EmailActivityPanel bucket={dashboard.bucket} data={dashboard.activity} />
-        <RecentEmails emails={dashboard.recentEmails} now={now} />
+        <RecentEmails canSend={canSend} emails={dashboard.recentEmails} now={now} />
       </div>
     </section>
   );

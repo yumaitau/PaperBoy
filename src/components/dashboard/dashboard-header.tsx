@@ -2,7 +2,7 @@ import { CircleHelp, Send } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 
-export function DashboardHeader() {
+export function DashboardHeader({ canSend }: { canSend: boolean }) {
   return (
     <header className="dashboard-page-header">
       <h1>Overview</h1>
@@ -23,12 +23,14 @@ export function DashboardHeader() {
             Docs
           </Link>
         </Button>
-        <Button asChild className="dashboard-send-button">
-          <Link href="/app/send">
-            Send Email
-            <Send aria-hidden="true" strokeWidth={1.6} />
-          </Link>
-        </Button>
+        {canSend ? (
+          <Button asChild className="dashboard-send-button">
+            <Link href="/app/send">
+              Send Email
+              <Send aria-hidden="true" strokeWidth={1.6} />
+            </Link>
+          </Button>
+        ) : null}
       </div>
     </header>
   );

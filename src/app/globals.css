@@ -4129,6 +4129,12 @@ html:has(.message-drawer-backdrop) {
     flex: none;
   }
 
+  /* As wide as the menu button opposite, so that the logo stays in the middle. */
+  .dashboard-mobile-spacer {
+    flex: none;
+    width: 40px;
+  }
+
   .dashboard-mobile-sheet {
     overflow: hidden;
     padding: 0;

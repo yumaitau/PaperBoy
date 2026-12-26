@@ -373,6 +373,28 @@ try {
   await page.getByRole("link", { name: "Back to received mail" }).click();
   await page.waitForURL(`${baseURL}/app/received?q=stranger`);
   assert.ok(!elsewhere.has(`${remote}/k.js`), "Scripts must never load");
+
+  // Somebody who may only read is not shown the way to pages that would turn them away.
+  await db.prepare("update org_members set role = 'member'").run();
+  const offered = new Set();
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${baseURL}/app`);
+    const links = await page.locator("a[href^='/app']").evaluateAll((all) => all.map((link) => link.getAttribute("href")));
+    for (const link of links) if (!link.includes("/export")) offered.add(link);
+    if (process.env.PAPERBOY_SCREENSHOT_DIR) {
+      await page.screenshot({ path: `${process.env.PAPERBOY_SCREENSHOT_DIR}/member-${width}.png` });
+    }
+  }
+  assert.ok(offered.size >= 8, `A member is offered only ${[...offered]}`);
+  for (const link of offered) {
+    await page.goto(`${baseURL}${link}`);
+    assert.doesNotMatch(
+      await page.locator("main").innerText(),
+      /Your role can(?:not| inspect)|can view API key metadata/,
+      `${link} turns away the member who was offered it`,
+    );
+  }
   console.log(`${checks} responsive page checks passed; drawer closes on new and current routes; missing and failed pages keep the menu; a failed email sends again.`);
 } catch (error) {
   console.error(output().slice(-2_000));

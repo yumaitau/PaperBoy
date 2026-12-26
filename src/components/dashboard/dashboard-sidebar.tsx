@@ -7,16 +7,19 @@ import {
 } from "@/components/dashboard/dashboard-navigation";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { ActionButton } from "@/components/ui/submit-button";
+import { can, type OrgPermission, type OrgRole } from "@/lib/authorization";
 
 type DashboardSidebarProps = {
   email: string;
   image?: string | null;
   name: string;
   organizationName: string;
+  role: OrgRole;
   signOutAction: () => Promise<void>;
 };
 
-const navItems: DashboardNavItem[] = [
+/** `needs` leaves out a page that would only turn this person away. */
+const navItems: (DashboardNavItem & { needs?: OrgPermission })[] = [
   { href: "/app", icon: "overview", label: "Overview" },
   { href: "/app/logs", icon: "emails", label: "Emails" },
   { href: "/app/received", icon: "received", label: "Received" },
@@ -24,8 +27,8 @@ const navItems: DashboardNavItem[] = [
   { href: "/app/audiences", icon: "audiences", label: "Lists" },
   { href: "/app/broadcasts", icon: "broadcasts", label: "Broadcasts" },
   { href: "/app/suppressions", icon: "suppressions", label: "Suppressions" },
-  { href: "/app/api-keys", icon: "keys", label: "API Keys" },
-  { href: "/app/webhooks", icon: "webhooks", label: "Webhooks" },
+  { href: "/app/api-keys", icon: "keys", label: "API Keys", needs: "apiKeys.read" },
+  { href: "/app/webhooks", icon: "webhooks", label: "Webhooks", needs: "webhooks.read" },
   { href: "/app/docs", icon: "docs", label: "API docs" },
   { href: "/app/settings", icon: "settings", label: "Settings" },
 ];
@@ -68,13 +71,15 @@ export function DashboardSidebar({
   image,
   name,
   organizationName,
+  role,
   signOutAction,
 }: DashboardSidebarProps) {
   const avatarSrc = safeAvatarSrc(image);
+  const items = navItems.filter(({ needs }) => !needs || can(role, needs));
   return (
     <div className="dashboard-sidebar-inner">
       <PaperboyLogo />
-      <DashboardNavigation items={navItems} />
+      <DashboardNavigation items={items} />
 
       <div className="dashboard-sidebar-lower">
 
