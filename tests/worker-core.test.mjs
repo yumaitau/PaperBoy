@@ -192,7 +192,7 @@ test("an accepted message that cannot be recorded is reported, not marked failed
   // Well inside the lease, so no other worker can pick the message up meanwhile.
   assert.ok(waits.reduce((sum, wait) => sum + wait, 0) < DELIVERY_LEASE_MS / 4);
   assert.equal(logged.length, 1);
-  assert.match(logged[0], /accepted by the provider/);
+  assert.match(logged[0], /could not record message .* as accepted/);
   assert.ok(logged[0].includes(message().id));
 });
 

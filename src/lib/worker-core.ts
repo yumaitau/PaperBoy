@@ -268,30 +268,36 @@ export function routeOutboundProviders(
 
 export const routeOutboundAdapters = routeOutboundProviders;
 
-const RECORD_SENT_DELAYS_MS = [200, 1_000, 3_000, 8_000];
+const RECORD_DELAYS_MS = [200, 1_000, 3_000, 8_000];
+
+function wait(delayMs: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, delayMs));
+}
 
 /**
- * Record a message the provider has accepted. A database fault here must not
- * reach the delivery failure path, which would send the message again. Repeating
- * the write is safe: it applies only while this worker still holds the lease.
+ * Record that a remote server accepted a delivery. A database fault here must
+ * not reach the delivery failure path, which would deliver it again. `write`
+ * must be safe to repeat, such as one that applies only while this worker still
+ * holds the lease.
  */
-async function recordSent(
-  store: WorkerStore,
-  receipt: Parameters<WorkerStore["markSent"]>[0],
-  sleep: (delayMs: number) => Promise<void>,
-): Promise<boolean> {
-  for (const delayMs of RECORD_SENT_DELAYS_MS) {
+export async function recordAccepted(input: {
+  sleep?: (delayMs: number) => Promise<void>;
+  what: string;
+  write: () => Promise<boolean>;
+}): Promise<boolean> {
+  const sleep = input.sleep ?? wait;
+  for (const delayMs of RECORD_DELAYS_MS) {
     try {
-      return await store.markSent(receipt);
+      return await input.write();
     } catch {
       await sleep(delayMs * (0.75 + Math.random() / 2));
     }
   }
   try {
-    return await store.markSent(receipt);
+    return await input.write();
   } catch (error) {
     console.error(
-      `PaperBoy could not record message ${receipt.messageId} as accepted by the provider. It may be sent again when its lease ends.`,
+      `PaperBoy could not record ${input.what} as accepted. It may be sent again when its lease ends.`,
     );
     throw error;
   }
@@ -375,17 +381,18 @@ export async function processNextMessage(input: {
       state: updated ? "failed" : "lease-lost",
     };
   }
-  const updated = await recordSent(
-    input.store,
-    {
-      attemptCount: claim.attemptCount,
-      messageId: claim.id,
-      now: now(),
-      providerMessageId: safeProviderMessageId(delivery?.providerMessageId),
-      workerId: input.workerId,
-    },
-    input.sleep ?? ((delayMs) => new Promise((resolve) => setTimeout(resolve, delayMs))),
-  );
+  const receipt = {
+    attemptCount: claim.attemptCount,
+    messageId: claim.id,
+    now: now(),
+    providerMessageId: safeProviderMessageId(delivery?.providerMessageId),
+    workerId: input.workerId,
+  };
+  const updated = await recordAccepted({
+    sleep: input.sleep,
+    what: `message ${claim.id}`,
+    write: () => input.store.markSent(receipt),
+  });
   return {
     messageId: claim.id,
     state: updated ? "sent" : "lease-lost",

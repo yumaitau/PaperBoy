@@ -162,6 +162,49 @@ test("local receiver verifies retries and 2xx stops delivery", async () => {
   }
 });
 
+test("a fault while recording a delivered webhook does not deliver it again", async () => {
+  const encryptionKey = Buffer.alloc(32, 4);
+  const endpointId = "66666666-6666-4666-8666-666666666666";
+  const orgId = "77777777-7777-4777-8777-777777777777";
+  const { calls, store } = fakeStore({
+    body: "{}",
+    encryptedSecret: encryptWebhookSigningSecret({
+      context: { endpointId, orgId },
+      encryptionKey,
+      secret: createWebhookSigningSecret(),
+    }),
+    endpointId,
+    eventId: "88888888-8888-4888-8888-888888888888",
+    id: "99999999-9999-4999-8999-999999999999",
+    orgId,
+    url: "https://hooks.example.com/paperboy",
+  });
+  let faults = 2;
+  const markDelivered = store.markDelivered;
+  store.markDelivered = async (input) => {
+    if (faults-- > 0) throw new Error("D1_ERROR: Network connection lost.");
+    return markDelivered(input);
+  };
+  let posts = 0;
+  const result = await processNextWebhook({
+    encryptionKey,
+    fetch: async () => {
+      posts += 1;
+      return new Response(null, { status: 204 });
+    },
+    resolve: async () => ["93.184.216.34"],
+    sleep: async () => {},
+    store,
+    workerId: "webhook-worker",
+  });
+  assert.equal(result.state, "delivered");
+  assert.equal(posts, 1);
+  assert.deepEqual(
+    calls.map(([operation]) => operation),
+    ["claim", "markDelivered"],
+  );
+});
+
 test("4xx fails once without retry", async () => {
   const encryptionKey = Buffer.alloc(32, 4);
   const endpointId = "66666666-6666-4666-8666-666666666666";

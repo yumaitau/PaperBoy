@@ -12,6 +12,7 @@ import {
   DELIVERY_LEASE_MS,
   MAX_DELIVERY_ATTEMPTS,
   nextRetryAt,
+  recordAccepted,
 } from "@/lib/worker-core";
 
 export const WEBHOOK_HTTP_TIMEOUT_MS = 10_000;
@@ -405,6 +406,7 @@ export async function processNextWebhook(input: {
   fetch?: typeof fetch;
   now?: () => Date;
   resolve?: HostResolver;
+  sleep?: (delayMs: number) => Promise<void>;
   store: WebhookStore;
   workerId: string;
 }): Promise<WebhookWorkerResult> {
@@ -424,25 +426,15 @@ export async function processNextWebhook(input: {
     return { state: "idle" };
   }
 
+  let responseStatus: number;
   try {
-    const responseStatus = await postWebhook({
+    responseStatus = await postWebhook({
       claim,
       encryptionKey: input.encryptionKey,
       fetch: input.fetch,
       now: claimedAt,
       resolve: input.resolve,
     });
-    const updated = await input.store.markDelivered({
-      attemptCount: claim.attemptCount,
-      deliveryId: claim.id,
-      now: now(),
-      responseStatus,
-      workerId: input.workerId,
-    });
-    return {
-      deliveryId: claim.id,
-      state: updated ? "delivered" : "lease-lost",
-    };
   } catch (error) {
     const failure = deliveryFailure(error);
     const failedAt = now();
@@ -486,4 +478,20 @@ export async function processNextWebhook(input: {
       state: updated ? "failed" : "lease-lost",
     };
   }
+  const receipt = {
+    attemptCount: claim.attemptCount,
+    deliveryId: claim.id,
+    now: now(),
+    responseStatus,
+    workerId: input.workerId,
+  };
+  const updated = await recordAccepted({
+    sleep: input.sleep,
+    what: `webhook delivery ${claim.id}`,
+    write: () => input.store.markDelivered(receipt),
+  });
+  return {
+    deliveryId: claim.id,
+    state: updated ? "delivered" : "lease-lost",
+  };
 }
