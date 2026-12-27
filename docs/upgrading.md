@@ -87,6 +87,9 @@ Beyond that:
   audience's contact a `ContactUpdateInput`. No field in them is required. They used
   to demand a name and subject, or an address, that the API never needed. `reason` of
   a new suppression may be left out as well.
+- **A key that expires** can create only keys that expire by the same time, and must
+  say when: without `expires_at` it now gets `422`. A key lent for a day could make
+  a permanent one.
 - **Test keys** can no longer change live broadcasts (`404`) or report bounces of
   live mail.
 - **Received mail** that repeats a `Message-ID` with different content is stored,

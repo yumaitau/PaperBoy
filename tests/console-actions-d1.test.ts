@@ -607,6 +607,31 @@ test("each does its job for the owner", async () => {
   expect(wrong).toEqual([]);
 });
 
+test("none fails on something no form would send", async () => {
+  const awkward: Record<string, Field | undefined> = {
+    "a file": new File(["x"], "x.bin"),
+    "a lone surrogate": "a\ud800b",
+    "a NUL": "a\0b",
+    nothing: undefined,
+    "too much": "x".repeat(70_000),
+  };
+  const wrong: string[] = [];
+  for (const [name, { fields = {} }] of Object.entries(actions)) {
+    for (const field of Object.keys(fields)) {
+      for (const [what, value] of Object.entries(awkward)) {
+        const sent = Object.entries({ ...fields, [field]: value }).filter(([, given]) => given !== undefined);
+        logged.mockClear();
+        await as(owner, name, () => {}, Object.fromEntries(sent) as Record<string, Field>).catch((error) => {
+          wrong.push(`${name}: ${what} as ${field}: ${error}`);
+        });
+        // An error that the code did not expect is logged, and the person told only to try again.
+        if (logged.mock.calls.length > 0) wrong.push(`${name}: ${what} as ${field}: ${logged.mock.calls[0]}`);
+      }
+    }
+  }
+  expect(wrong).toEqual([]);
+});
+
 test("none does anything for somebody who is signed out", async () => {
   const wrong: string[] = [];
   for (const [name, { open }] of Object.entries(actions)) {

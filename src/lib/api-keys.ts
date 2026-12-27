@@ -29,6 +29,7 @@ export { authenticateApiKey } from "@/lib/api-key-auth";
 export type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 
 export type ApiKeyErrorCode =
+  | "EXPIRES_AFTER_CALLING_KEY"
   | "INVALID_ENVIRONMENT"
   | "INVALID_EXPIRY"
   | "INVALID_INPUT"
@@ -64,6 +65,11 @@ export function apiKeyIssue(code: ApiKeyErrorCode): { field: string; message: st
       };
     case "INVALID_EXPIRY":
       return { field: "expires_at", message: "Must be a time in the future, such as 2030-01-31T00:00:00Z." };
+    case "EXPIRES_AFTER_CALLING_KEY":
+      return {
+        field: "expires_at",
+        message: "The key making this request expires, so a key it creates must expire by the same time.",
+      };
     case "INVALID_INPUT":
       return {
         field: "body",
@@ -490,6 +496,17 @@ export async function createApiKey(input: {
 
     const now = new Date();
     const expiresAt = normalizeExpiresAt(input.expiresAt, now);
+    if (input.callingKey?.apiKeyId) {
+      // Otherwise a key lent for a day could make itself a permanent one.
+      const [caller] = await db
+        .select({ expiresAt: apiKeys.expiresAt })
+        .from(apiKeys)
+        .where(eq(apiKeys.id, input.callingKey.apiKeyId))
+        .limit(1);
+      if (caller?.expiresAt && (!expiresAt || expiresAt > caller.expiresAt)) {
+        throw new ApiKeyError("EXPIRES_AFTER_CALLING_KEY");
+      }
+    }
     const scopes = boundByCallingKey(
       normalizeScopes(input.scopes, actorRole),
       input.callingKey,

@@ -4,6 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { installTestDatabase, type LocalDatabase } from "../src/db/local";
 import { apiKeyAuditEvents, apiKeys, orgMembers, orgs, users } from "../src/db/schema";
 import { generateApiKey } from "../src/lib/api-key-crypto";
+import { apiKeyApiServices } from "../src/lib/api-key-http";
 import { AuthorizationError } from "../src/lib/authorization";
 import {
   ApiKeyError,
@@ -336,4 +337,23 @@ test("API key mutations block concurrent demotion or membership removal atomical
   const auditActions = (await db.select().from(apiKeyAuditEvents).where(eq(apiKeyAuditEvents.apiKeyId, existing.id)))
     .map((row) => row.action);
   expect(auditActions).toEqual(["created", "revoked"]);
+});
+
+test("a key lent for a while cannot make one that lasts longer", async () => {
+  const { orgId, ownerId } = await seed();
+  const actor = { actorUserId: ownerId, orgId };
+  const inDays = (days: number) => new Date(Date.now() + days * 86_400_000);
+  const principalOf = async (rawKey: string) => (await authenticateApiKey(rawKey))!;
+  const lent = await createApiKey({ ...actor, environment: "live", expiresAt: inDays(1), name: "Lent" });
+  const own = await createApiKey({ ...actor, environment: "live", name: "Own" });
+  const make = async (rawKey: string, expires_at?: string | null) =>
+    apiKeyApiServices.create(await principalOf(rawKey), { expires_at, name: "Made" });
+
+  for (const later of [undefined, null, inDays(2).toISOString()]) {
+    await expect(make(lent.rawKey, later)).rejects.toMatchObject({ code: "EXPIRES_AFTER_CALLING_KEY" });
+  }
+  expect(await listApiKeys(actor)).toHaveLength(2);
+  const made = await make(lent.rawKey, lent.expiresAt!.toISOString());
+  await expect(make(made.rawKey)).rejects.toMatchObject({ code: "EXPIRES_AFTER_CALLING_KEY" });
+  expect((await make(own.rawKey)).expiresAt).toBeNull();
 });

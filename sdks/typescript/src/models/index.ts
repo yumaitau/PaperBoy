@@ -85,13 +85,13 @@ export type ApiKeyEnvironmentEnum = typeof ApiKeyEnvironmentEnum[keyof typeof Ap
  */
 export interface ApiKeyInput {
     /**
-     * 
+     * The same as that of the key making the request, which is also the default.
      * @type {ApiKeyInputEnvironmentEnum}
      * @memberof ApiKeyInput
      */
     environment?: ApiKeyInputEnvironmentEnum;
     /**
-     * Future time after which the key stops working. Omit or null for a key that never expires. Expiry cannot be changed after creation.
+     * Future time after which the key stops working. Omit or null for a key that never expires. Required, and no later than its own, if the key making the request expires. Expiry cannot be changed after creation.
      * @type {string}
      * @memberof ApiKeyInput
      */
@@ -103,7 +103,7 @@ export interface ApiKeyInput {
      */
     name: string;
     /**
-     * Subset of the creator role's permissions. Omit for full role access.
+     * Permissions that the creator's role and the key making the request both have. Omit for all of them.
      * @type {Array<string>}
      * @memberof ApiKeyInput
      */
