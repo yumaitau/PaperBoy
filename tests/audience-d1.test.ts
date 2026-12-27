@@ -428,7 +428,7 @@ test("audiences unsubscribe atomically before SMTP or Cloudflare queueing", asyn
   expect(completedScheduled.status).toBe("completed");
   expect(completedScheduled.progress.queued).toBe(1);
 
-  const unrestrictedSchedule = new Date("2028-01-15T04:00:00.000Z");
+  const unrestrictedSchedule = new Date("2090-01-15T04:00:00.000Z");
   const unrestricted = await createBroadcast(
     {
       payload: {
@@ -443,7 +443,7 @@ test("audiences unsubscribe atomically before SMTP or Cloudflare queueing", asyn
     { now: () => fixedNow, unsubscribeUrl },
   );
   expect(unrestricted.progress.total).toBe(1);
-  const movedSchedule = new Date("2029-02-20T03:30:00.000Z");
+  const movedSchedule = new Date("2091-02-20T03:30:00.000Z");
   const updatedUnrestricted = await updateScheduledBroadcast(
     {
       actorUserId: adminId,

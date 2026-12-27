@@ -593,8 +593,10 @@ test("setting up the one webhook never takes away an address of several", async 
   const { db } = local;
   const orgId = await seedOrg(db);
   const actor = { actorUserId: await seedMember(db, [orgId]), encryptionKey: Buffer.alloc(32, 11), orgId };
+  // The first is the older one, however fast this runs.
+  const now = new Date("2026-08-24T01:00:00.000Z");
   const configure = (path: string) =>
-    configureWebhookEndpoint({ ...actor, payload: { url: `https://hooks.example.com/${path}` } });
+    configureWebhookEndpoint({ ...actor, now, payload: { url: `https://hooks.example.com/${path}` } });
   const addresses = async () => (await listWebhooks(actor)).map(({ url }) => new URL(url).pathname);
 
   const { endpoint } = await configure("orders");
