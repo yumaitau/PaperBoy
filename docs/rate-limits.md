@@ -11,7 +11,7 @@ PAPERBOY_LIVE_RATE_LIMIT_PER_MINUTE=60
 PAPERBOY_TEST_RATE_LIMIT_PER_MINUTE=600
 ```
 
-The test default must be higher than live. Both variables must be present with the same values in every web and MCP process that can queue mail. Invalid or reversed values fail closed with `rate_limit_unavailable` instead of silently disabling protection.
+The test default must be higher than live. Both variables must be present with the same values in every web and MCP process that can queue mail. Invalid or reversed values fail closed with `rate_limit_unavailable` instead of silently disabling protection. If a default you change later no longer fits an organization's own limit, that organization goes on sending: its live limit applies as it is, and its test limit moves to just above it.
 
 Owners and admins can set nullable organization overrides in the Organization console. A blank field restores the operator default. Current members can read the effective settings. The console renders `updated_at` in the signed-in user's timezone; storage and protocol output remain UTC.
 

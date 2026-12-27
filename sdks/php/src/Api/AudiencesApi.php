@@ -3764,16 +3764,16 @@ class AudiencesApi
      *
      * @param  string $audience_id audience_id (required)
      * @param  string $contact_id Contact UUID or email address. (required)
-     * @param  \PaperBoy\OpenApi\Model\ContactInput $contact_input contact_input (required)
+     * @param  \PaperBoy\OpenApi\Model\ContactUpdateInput $contact_update_input contact_update_input (required)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['updateContact'] to see the possible values for this operation
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
      * @return \PaperBoy\OpenApi\Model\Contact|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
-    public function updateContact($audience_id, $contact_id, $contact_input, string $contentType = self::contentTypes['updateContact'][0])
+    public function updateContact($audience_id, $contact_id, $contact_update_input, string $contentType = self::contentTypes['updateContact'][0])
     {
-        list($response) = $this->updateContactWithHttpInfo($audience_id, $contact_id, $contact_input, $contentType);
+        list($response) = $this->updateContactWithHttpInfo($audience_id, $contact_id, $contact_update_input, $contentType);
         return $response;
     }
 
@@ -3784,16 +3784,16 @@ class AudiencesApi
      *
      * @param  string $audience_id (required)
      * @param  string $contact_id Contact UUID or email address. (required)
-     * @param  \PaperBoy\OpenApi\Model\ContactInput $contact_input (required)
+     * @param  \PaperBoy\OpenApi\Model\ContactUpdateInput $contact_update_input (required)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['updateContact'] to see the possible values for this operation
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
      * @return array of \PaperBoy\OpenApi\Model\Contact|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
-    public function updateContactWithHttpInfo($audience_id, $contact_id, $contact_input, string $contentType = self::contentTypes['updateContact'][0])
+    public function updateContactWithHttpInfo($audience_id, $contact_id, $contact_update_input, string $contentType = self::contentTypes['updateContact'][0])
     {
-        $request = $this->updateContactRequest($audience_id, $contact_id, $contact_input, $contentType);
+        $request = $this->updateContactRequest($audience_id, $contact_id, $contact_update_input, $contentType);
 
         try {
             $options = $this->createHttpClientOption();
@@ -3983,15 +3983,15 @@ class AudiencesApi
      *
      * @param  string $audience_id (required)
      * @param  string $contact_id Contact UUID or email address. (required)
-     * @param  \PaperBoy\OpenApi\Model\ContactInput $contact_input (required)
+     * @param  \PaperBoy\OpenApi\Model\ContactUpdateInput $contact_update_input (required)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['updateContact'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Promise\PromiseInterface
      */
-    public function updateContactAsync($audience_id, $contact_id, $contact_input, string $contentType = self::contentTypes['updateContact'][0])
+    public function updateContactAsync($audience_id, $contact_id, $contact_update_input, string $contentType = self::contentTypes['updateContact'][0])
     {
-        return $this->updateContactAsyncWithHttpInfo($audience_id, $contact_id, $contact_input, $contentType)
+        return $this->updateContactAsyncWithHttpInfo($audience_id, $contact_id, $contact_update_input, $contentType)
             ->then(
                 function ($response) {
                     return $response[0];
@@ -4006,16 +4006,16 @@ class AudiencesApi
      *
      * @param  string $audience_id (required)
      * @param  string $contact_id Contact UUID or email address. (required)
-     * @param  \PaperBoy\OpenApi\Model\ContactInput $contact_input (required)
+     * @param  \PaperBoy\OpenApi\Model\ContactUpdateInput $contact_update_input (required)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['updateContact'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Promise\PromiseInterface
      */
-    public function updateContactAsyncWithHttpInfo($audience_id, $contact_id, $contact_input, string $contentType = self::contentTypes['updateContact'][0])
+    public function updateContactAsyncWithHttpInfo($audience_id, $contact_id, $contact_update_input, string $contentType = self::contentTypes['updateContact'][0])
     {
         $returnType = '\PaperBoy\OpenApi\Model\Contact';
-        $request = $this->updateContactRequest($audience_id, $contact_id, $contact_input, $contentType);
+        $request = $this->updateContactRequest($audience_id, $contact_id, $contact_update_input, $contentType);
 
         return $this->client
             ->sendAsync($request, $this->createHttpClientOption())
@@ -4058,13 +4058,13 @@ class AudiencesApi
      *
      * @param  string $audience_id (required)
      * @param  string $contact_id Contact UUID or email address. (required)
-     * @param  \PaperBoy\OpenApi\Model\ContactInput $contact_input (required)
+     * @param  \PaperBoy\OpenApi\Model\ContactUpdateInput $contact_update_input (required)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['updateContact'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Psr7\Request
      */
-    public function updateContactRequest($audience_id, $contact_id, $contact_input, string $contentType = self::contentTypes['updateContact'][0])
+    public function updateContactRequest($audience_id, $contact_id, $contact_update_input, string $contentType = self::contentTypes['updateContact'][0])
     {
 
         // verify the required parameter 'audience_id' is set
@@ -4081,10 +4081,10 @@ class AudiencesApi
             );
         }
 
-        // verify the required parameter 'contact_input' is set
-        if ($contact_input === null || (is_array($contact_input) && count($contact_input) === 0)) {
+        // verify the required parameter 'contact_update_input' is set
+        if ($contact_update_input === null || (is_array($contact_update_input) && count($contact_update_input) === 0)) {
             throw new \InvalidArgumentException(
-                'Missing the required parameter $contact_input when calling updateContact'
+                'Missing the required parameter $contact_update_input when calling updateContact'
             );
         }
 
@@ -4123,12 +4123,12 @@ class AudiencesApi
         );
 
         // for model (json/xml)
-        if (isset($contact_input)) {
+        if (isset($contact_update_input)) {
             if (stripos($headers['Content-Type'], 'application/json') !== false) {
                 # if Content-Type contains "application/json", json_encode the body
-                $httpBody = \GuzzleHttp\Utils::jsonEncode(ObjectSerializer::sanitizeForSerialization($contact_input));
+                $httpBody = \GuzzleHttp\Utils::jsonEncode(ObjectSerializer::sanitizeForSerialization($contact_update_input));
             } else {
-                $httpBody = $contact_input;
+                $httpBody = $contact_update_input;
             }
         } elseif (count($formParams) > 0) {
             if ($multipart) {

@@ -47,7 +47,7 @@ export const PAPERBOY_EVENT_MCP_TOOL_DEFINITIONS = [
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
   },
   {
-    description: "Delete one custom event definition. Past occurrences are kept.",
+    description: "Delete one custom event definition. Past occurrences are kept. Requires confirm=true.",
     mutating: true,
     name: PAPERBOY_EVENT_MCP_TOOL_NAMES[4],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
@@ -372,7 +372,7 @@ export function registerPaperBoyEventTools(input: {
         readOnlyHint: false,
       },
       description: PAPERBOY_EVENT_MCP_TOOL_DEFINITIONS[4].description,
-      inputSchema: identifierInput,
+      inputSchema: identifierInput.extend({ confirm: z.literal(true) }),
       outputSchema: deleteOutput,
       title: "Delete PaperBoy event",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },

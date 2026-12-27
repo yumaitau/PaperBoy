@@ -109,7 +109,33 @@ export function createContractClient(options: {
   /** Compiling a schema takes far longer than using it. */
   const validators = new Map<object, z.ZodType>();
   const problems: string[] = [];
+  /** The last JSON body that each operation accepted. */
+  const accepted = new Map<string, { body: JsonSchema; schema: FuzzSchema; target: string }>();
   let strangersRefused = 0;
+
+  function mistakes(value: unknown, holder: { schema?: unknown }): string[] {
+    let validator = validators.get(holder);
+    if (!validator) {
+      validator = z.fromJSONSchema({ ...(toZodInput(holder.schema) as JsonSchema), $defs } as never);
+      validators.set(holder, validator);
+    }
+    const issues = validator.safeParse(value).error?.issues ?? [];
+    return issues.map((issue) => `${issue.path.join(".") || "body"}: ${issue.message}`);
+  }
+
+  /** What PaperBoy accepts, a client made from the spec has to be able to send. */
+  function checkAccepted(method: string, target: string, body: unknown): void {
+    const path = new URL(target, options.origin).pathname;
+    const template = operations.find(({ regex }) => regex.test(path))?.template;
+    const media = template
+      ? spec.paths[template][method.toLowerCase() as (typeof METHODS)[number]]?.requestBody?.content["application/json"]
+      : undefined;
+    if (!media?.schema) return;
+    accepted.set(`${method} ${template}`, { body: body as JsonSchema, schema: media.schema, target });
+    for (const mistake of mistakes(body, media)) {
+      problems.push(`${method} ${template}: accepted, but the spec does not allow it: ${mistake}`);
+    }
+  }
 
   function check(method: string, path: string, response: Response, text: string): void {
     const template = operations.find(({ regex }) => regex.test(path))?.template;
@@ -147,18 +173,7 @@ export function createContractClient(options: {
       return;
     }
     if (type !== "application/json" || !media.schema) return;
-    let validator = validators.get(media);
-    if (!validator) {
-      validator = z.fromJSONSchema({
-        ...(toZodInput(media.schema) as JsonSchema),
-        $defs,
-      } as never);
-      validators.set(media, validator);
-    }
-    const result = validator.safeParse(JSON.parse(text));
-    for (const issue of result.error?.issues ?? []) {
-      problems.push(`${label}: ${issue.path.join(".") || "body"}: ${issue.message}`);
-    }
+    problems.push(...mistakes(JSON.parse(text), media).map((mistake) => `${label}: ${mistake}`));
   }
 
   async function send(method: string, target: string, input: ContractCall = {}): Promise<Response> {
@@ -218,6 +233,10 @@ export function createContractClient(options: {
     const response = await send(method, target, input);
     const text = await response.text();
     check(method, new URL(target, options.origin).pathname, response, text);
+    const { body } = input;
+    if (response.ok && body && Object.getPrototypeOf(body) === Object.prototype) {
+      checkAccepted(method, target, body);
+    }
     const expected =
       input.status === undefined
         ? response.ok
@@ -233,8 +252,24 @@ export function createContractClient(options: {
     return json && text ? JSON.parse(text) : text;
   }
 
+  /** Leaves out each field that the spec requires, which should then be refused. */
+  async function checkRequired(): Promise<number> {
+    let refused = 0;
+    for (const [operation, { body, schema, target }] of [...accepted]) {
+      const [method] = operation.split(" ");
+      const named = schema.$ref ? spec.components.schemas[schema.$ref.split("/").at(-1)!] : schema;
+      for (const field of (named.required as string[] | undefined) ?? []) {
+        const response = await send(method, target, { body: { ...body, [field]: undefined } });
+        if (response.ok) problems.push(`${operation}: ${field} is required by the spec but not by PaperBoy`);
+        else refused += 1;
+      }
+    }
+    return refused;
+  }
+
   return {
     call,
+    checkRequired,
     /** Every documented operation, with placeholder path parameters filled in. */
     operations: operations.flatMap(({ template }) =>
       METHODS.flatMap((method) => {

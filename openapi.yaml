@@ -1784,7 +1784,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/TemplateInput'
+              $ref: '#/components/schemas/TemplateUpdateInput'
       responses:
         '200':
           description: Updated template.
@@ -3735,7 +3735,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ContactInput'
+              $ref: '#/components/schemas/ContactUpdateInput'
       responses:
         '200':
           description: Updated contact.
@@ -6124,6 +6124,26 @@ components:
           type: string
         text:
           type: [string, 'null']
+    TemplateUpdateInput:
+      type: object
+      description: The fields to change. Those left out stay as they are.
+      additionalProperties: false
+      properties:
+        html:
+          type: [string, 'null']
+        name:
+          type: string
+        react:
+          type: [string, 'null']
+          maxLength: 524288
+        required_variables:
+          type: array
+          items:
+            type: string
+        subject:
+          type: string
+        text:
+          type: [string, 'null']
     TemplatePreviewInput:
       type: object
       additionalProperties: false
@@ -6959,6 +6979,16 @@ components:
           format: email
         name:
           type: [string, 'null']
+    ContactUpdateInput:
+      type: object
+      description: The fields to change. Those left out stay as they are.
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+        name:
+          type: [string, 'null']
     BroadcastProgress:
       type: object
       additionalProperties: false
@@ -7216,13 +7246,15 @@ components:
     SuppressionInput:
       type: object
       additionalProperties: false
-      required: [email, reason]
+      required: [email]
       properties:
         email:
           type: string
           format: email
         reason:
-          $ref: '#/components/schemas/SuppressionReason'
+          description: '`manual` if left out.'
+          allOf:
+            - $ref: '#/components/schemas/SuppressionReason'
     SuppressionUpdateInput:
       type: object
       additionalProperties: false

@@ -387,3 +387,34 @@ test("a capped broadcast is scheduled for the next window", async () => {
   expect(cappedBroadcast.progress.failed).toBe(0);
   expect(cappedBroadcast.progress.queued).toBe(0);
 });
+
+test("an operator's new default does not stop an organisation that set its own limit", async () => {
+  const previous = process.env.PAPERBOY_TEST_RATE_LIMIT_PER_MINUTE;
+  const orgId = randomUUID();
+  const actorUserId = randomUUID();
+  await local.db.insert(orgs).values({ id: orgId, name: "Busy" });
+  await local.db.insert(users).values({ email: "busy@example.com", id: actorUserId, name: "Busy" });
+  await local.db.insert(orgMembers).values({ orgId, role: "owner", userId: actorUserId });
+  await updateRateLimitSettings({ actorUserId, orgId, payload: { live_limit_per_minute: 500 } });
+  try {
+    process.env.PAPERBOY_TEST_RATE_LIMIT_PER_MINUTE = "300";
+    // The Organization page shows this, and would not open without it.
+    expect(await getRateLimitSettings({ actorUserId, orgId })).toMatchObject({
+      liveLimitPerMinute: 500,
+      testLimitPerMinute: 501,
+      testOverridePerMinute: null,
+    });
+    const { id } = await queueEmail({
+      payload: { from: "a@example.org", subject: "S", text: "Hi", to: "b@example.net" },
+      principal: { actorUserId, apiKeyId: null, environment: "test", orgId, scopes: null },
+    });
+    expect(id).toBeString();
+    // Setting limits in the wrong order is still refused.
+    await expect(
+      updateRateLimitSettings({ actorUserId, orgId, payload: { test_limit_per_minute: 400 } }),
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+  } finally {
+    if (previous === undefined) delete process.env.PAPERBOY_TEST_RATE_LIMIT_PER_MINUTE;
+    else process.env.PAPERBOY_TEST_RATE_LIMIT_PER_MINUTE = previous;
+  }
+});

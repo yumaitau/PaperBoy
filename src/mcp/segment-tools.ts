@@ -71,7 +71,7 @@ export const PAPERBOY_SEGMENT_MCP_TOOL_DEFINITIONS = [
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
   },
   {
-    description: "Delete one organization segment. Contact rows are kept.",
+    description: "Delete one organization segment. Contact rows are kept. Requires confirm=true.",
     mutating: true,
     name: PAPERBOY_SEGMENT_MCP_TOOL_NAMES[4],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
@@ -102,7 +102,7 @@ export const PAPERBOY_SEGMENT_MCP_TOOL_DEFINITIONS = [
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
   },
   {
-    description: "Delete one organization topic. Contact rows are kept.",
+    description: "Delete one organization topic. Contact rows are kept. Requires confirm=true.",
     mutating: true,
     name: PAPERBOY_SEGMENT_MCP_TOOL_NAMES[9],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
@@ -132,7 +132,7 @@ export const PAPERBOY_SEGMENT_MCP_TOOL_DEFINITIONS = [
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
   },
   {
-    description: "Delete one contact property definition. Contact values are kept.",
+    description: "Delete one contact property definition. Contact values are kept. Requires confirm=true.",
     mutating: true,
     name: PAPERBOY_SEGMENT_MCP_TOOL_NAMES[14],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
@@ -163,7 +163,7 @@ export const PAPERBOY_SEGMENT_MCP_TOOL_DEFINITIONS = [
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
   },
   {
-    description: "Delete one organization contact by ID or email.",
+    description: "Delete one organization contact by ID or email. Requires confirm=true.",
     mutating: true,
     name: PAPERBOY_SEGMENT_MCP_TOOL_NAMES[19],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
@@ -426,6 +426,8 @@ const propertyIdInput = z.object({ propertyId: z.string().uuid() }).strict();
 const contactIdInput = z
   .object({ contactId: z.string().min(3).max(254) })
   .strict();
+/** Deleting cannot be undone, so an agent has to say that it means it. */
+const confirmed = { confirm: z.literal(true) };
 const importIdInput = z.object({ importId: z.string().uuid() }).strict();
 
 const topicInput = z
@@ -790,7 +792,7 @@ export function registerPaperBoySegmentTools(input: {
     PAPERBOY_SEGMENT_MCP_TOOL_NAMES[4],
     "Delete a PaperBoy segment",
     { destructive: true, readOnly: false },
-    segmentIdInput,
+    segmentIdInput.extend(confirmed),
     deleteOutput,
     async (principal, args) => {
       await input.services.deleteSegment(principal, args.segmentId);
@@ -846,7 +848,7 @@ export function registerPaperBoySegmentTools(input: {
     PAPERBOY_SEGMENT_MCP_TOOL_NAMES[9],
     "Delete a PaperBoy topic",
     { destructive: true, readOnly: false },
-    topicIdInput,
+    topicIdInput.extend(confirmed),
     deleteOutput,
     async (principal, args) => {
       await input.services.deleteTopic(principal, args.topicId);
@@ -909,7 +911,7 @@ export function registerPaperBoySegmentTools(input: {
     PAPERBOY_SEGMENT_MCP_TOOL_NAMES[14],
     "Delete a PaperBoy contact property",
     { destructive: true, readOnly: false },
-    propertyIdInput,
+    propertyIdInput.extend(confirmed),
     deleteOutput,
     async (principal, args) => {
       await input.services.deleteContactProperty(principal, args.propertyId);
@@ -973,7 +975,7 @@ export function registerPaperBoySegmentTools(input: {
     PAPERBOY_SEGMENT_MCP_TOOL_NAMES[19],
     "Delete a PaperBoy contact",
     { destructive: true, readOnly: false },
-    contactIdInput,
+    contactIdInput.extend(confirmed),
     deleteOutput,
     async (principal, args) => {
       const id = await input.services.deleteContact(principal, args.contactId);

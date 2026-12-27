@@ -50,7 +50,7 @@ export const PAPERBOY_AUTOMATION_MCP_TOOL_DEFINITIONS = [
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
   },
   {
-    description: "Delete one automation and its run history.",
+    description: "Delete one automation and its run history. Requires confirm=true.",
     mutating: true,
     name: PAPERBOY_AUTOMATION_MCP_TOOL_NAMES[4],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
@@ -407,7 +407,7 @@ export function registerPaperBoyAutomationTools(input: {
         readOnlyHint: false,
       },
       description: PAPERBOY_AUTOMATION_MCP_TOOL_DEFINITIONS[4].description,
-      inputSchema: automationIdInput,
+      inputSchema: automationIdInput.extend({ confirm: z.literal(true) }),
       outputSchema: deleteOutput,
       title: "Delete PaperBoy automation",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },

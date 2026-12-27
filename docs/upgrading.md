@@ -81,6 +81,12 @@ Beyond that:
 - **`PUT /api/v1/webhooks`** and `paperboy_configure_webhook` answer `422
   several_webhooks` when an organisation has more than one. They used to change the
   address of the oldest. Change one by its ID instead.
+- **Agent tools that delete** segments, topics, contact properties, organisation
+  contacts, events, and automations now need `confirm: true`, as the others did.
+- **Generated clients:** changing a template takes a `TemplateUpdateInput` and an
+  audience's contact a `ContactUpdateInput`. No field in them is required. They used
+  to demand a name and subject, or an address, that the API never needed. `reason` of
+  a new suppression may be left out as well.
 - **Test keys** can no longer change live broadcasts (`404`) or report bounces of
   live mail.
 - **Received mail** that repeats a `Message-ID` with different content is stored,

@@ -672,6 +672,11 @@ test("every example in the API guides works as written", async () => {
   expectContract();
 });
 
+test("what the spec requires is required, and nothing else", async () => {
+  expect(await client.checkRequired()).toBeGreaterThan(20);
+  expectContract();
+});
+
 test("every documented operation is exercised", () => {
   expect(client.uncovered()).toEqual([]);
   // Each request that names a record was first refused to another organisation.

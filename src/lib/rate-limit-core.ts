@@ -169,7 +169,8 @@ export function effectiveRateLimits(input: {
 }): { live: number; test: number } {
   const defaults = input.defaults ?? configuredRateLimitDefaults();
   const live = input.liveOverride ?? defaults.live;
-  const test = input.testOverride ?? defaults.test;
-  if (test <= live) throw new RateLimitConfigurationError();
+  // A default that the operator changes later can fall on the wrong side of an
+  // organisation's own limit. That is no reason to stop all of its mail.
+  const test = Math.max(input.testOverride ?? defaults.test, live + 1);
   return { live, test };
 }

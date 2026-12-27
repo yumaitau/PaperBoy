@@ -1618,6 +1618,25 @@ export interface ContactTopicsUpdateInput {
     topics: Array<OrgContactInputTopicsInner>;
 }
 /**
+ * The fields to change. Those left out stay as they are.
+ * @export
+ * @interface ContactUpdateInput
+ */
+export interface ContactUpdateInput {
+    /**
+     * 
+     * @type {string}
+     * @memberof ContactUpdateInput
+     */
+    email?: string;
+    /**
+     * 
+     * @type {string}
+     * @memberof ContactUpdateInput
+     */
+    name?: string | null;
+}
+/**
  * 
  * @export
  * @interface CustomEvent
@@ -4223,11 +4242,11 @@ export interface SuppressionInput {
      */
     email: string;
     /**
-     * 
+     * `manual` if left out.
      * @type {SuppressionReason}
      * @memberof SuppressionInput
      */
-    reason: SuppressionReason;
+    reason?: SuppressionReason;
 }
 
 
@@ -4574,6 +4593,49 @@ export interface TemplatePreviewInput {
      * @memberof TemplatePreviewInput
      */
     data?: { [key: string]: any; };
+}
+/**
+ * The fields to change. Those left out stay as they are.
+ * @export
+ * @interface TemplateUpdateInput
+ */
+export interface TemplateUpdateInput {
+    /**
+     * 
+     * @type {string}
+     * @memberof TemplateUpdateInput
+     */
+    html?: string | null;
+    /**
+     * 
+     * @type {string}
+     * @memberof TemplateUpdateInput
+     */
+    name?: string;
+    /**
+     * 
+     * @type {string}
+     * @memberof TemplateUpdateInput
+     */
+    react?: string | null;
+    /**
+     * 
+     * @type {Array<string>}
+     * @memberof TemplateUpdateInput
+     */
+    required_variables?: Array<string>;
+    /**
+     * 
+     * @type {string}
+     * @memberof TemplateUpdateInput
+     */
+    subject?: string;
+    /**
+     * 
+     * @type {string}
+     * @memberof TemplateUpdateInput
+     */
+    text?: string | null;
 }
 /**
  * 

@@ -20,6 +20,7 @@ import type {
     Contact,
     ContactInput,
     ContactListEnvelope,
+    ContactUpdateInput,
     DeletedResource,
     ErrorEnvelope,
 } from '../models/index';
@@ -70,7 +71,7 @@ export interface UpdateAudienceRequest {
 export interface UpdateContactRequest {
     audienceId: string;
     contactId: string;
-    contactInput: ContactInput;
+    contactUpdateInput: ContactUpdateInput;
 }
 
 /**
@@ -678,10 +679,10 @@ export class AudiencesApi extends runtime.BaseAPI {
             );
         }
 
-        if (requestParameters['contactInput'] == null) {
+        if (requestParameters['contactUpdateInput'] == null) {
             throw new runtime.RequiredError(
-                'contactInput',
-                'Required parameter "contactInput" was null or undefined when calling updateContact().'
+                'contactUpdateInput',
+                'Required parameter "contactUpdateInput" was null or undefined when calling updateContact().'
             );
         }
 
@@ -709,7 +710,7 @@ export class AudiencesApi extends runtime.BaseAPI {
             method: 'PATCH',
             headers: headerParameters,
             query: queryParameters,
-            body: requestParameters['contactInput'],
+            body: requestParameters['contactUpdateInput'],
         };
     }
 

@@ -479,10 +479,10 @@ test("organisation contacts, segments, topics, and properties", async () => {
   });
   await call("get_contact_import", { importId: contactImport.id });
   await call("list_contact_imports");
-  await call("delete_org_contact", { contactId });
-  await call("delete_contact_property", { propertyId });
-  await call("delete_topic", { topicId });
-  await call("delete_segment", { segmentId });
+  await call("delete_org_contact", { confirm: true, contactId });
+  await call("delete_contact_property", { confirm: true, propertyId });
+  await call("delete_topic", { confirm: true, topicId });
+  await call("delete_segment", { confirm: true, segmentId });
 });
 
 test("events, automations, and request logs", async () => {
@@ -515,9 +515,9 @@ test("events, automations, and request logs", async () => {
   const copy = await call<{ automation: Entity }>("duplicate_automation", { automationId });
   await call("stop_automation", { automationId });
   await call("list_automations", { status: "disabled" });
-  await call("delete_automation", { automationId: copy.automation.id });
+  await call("delete_automation", { automationId: copy.automation.id, confirm: true });
   await call("list_events");
-  await call("delete_event", { identifier: "user.created" });
+  await call("delete_event", { confirm: true, identifier: "user.created" });
 
   const { GET } = await import("../src/app/api/v1/audiences/route");
   const listed = await GET(
@@ -558,6 +558,16 @@ test("a refused call names each field that is wrong", async () => {
   };
   const createKey = tools.find(({ name }) => name === "paperboy_create_api_key");
   expect(JSON.stringify(createKey?.inputSchema)).toContain('"messages.send"');
+});
+
+test("nothing is deleted without saying so twice", async () => {
+  type Tool = { annotations: { destructiveHint: boolean }; inputSchema: { required?: string[] }; name: string };
+  const { tools } = (await rpc("tools/list", {})) as { tools: Tool[] };
+  const irreversible = tools.filter(({ annotations, name }) => annotations.destructiveHint || /_delete_/.test(name));
+  expect(irreversible.length).toBeGreaterThan(15);
+  expect(
+    irreversible.filter(({ inputSchema }) => !inputSchema.required?.includes("confirm")).map(({ name }) => name),
+  ).toEqual([]);
 });
 
 test("every registered tool was called", async () => {

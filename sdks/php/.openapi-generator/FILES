@@ -73,6 +73,7 @@ src/Model/ContactSegmentRef.php
 src/Model/ContactTopicListEnvelope.php
 src/Model/ContactTopicRef.php
 src/Model/ContactTopicsUpdateInput.php
+src/Model/ContactUpdateInput.php
 src/Model/CustomEvent.php
 src/Model/CustomEventInput.php
 src/Model/CustomEventListEnvelope.php
@@ -157,6 +158,7 @@ src/Model/TemplateInput.php
 src/Model/TemplateListEnvelope.php
 src/Model/TemplatePreview.php
 src/Model/TemplatePreviewInput.php
+src/Model/TemplateUpdateInput.php
 src/Model/Topic.php
 src/Model/TopicInput.php
 src/Model/TopicListEnvelope.php
