@@ -35,7 +35,7 @@ export const PAPERBOY_INVITATION_MCP_TOOL_NAMES = [
 export const PAPERBOY_INVITATION_MCP_TOOL_DEFINITIONS = [
   {
     description:
-      "List pending organization invitations for the authenticated organization. Does not return invite email bodies.",
+      "List pending organization invitations for the authenticated organization, also those older than 30 days, whose links no longer work. Does not return invite email bodies.",
     mutating: false,
     name: PAPERBOY_INVITATION_MCP_TOOL_NAMES[0],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,

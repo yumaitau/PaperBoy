@@ -231,6 +231,7 @@ export default async function OrganizationPage({
   } catch {
     openTrackingOrigin = null;
   }
+  const now = new Date();
   const queuedInviteId =
     typeof queued === "string" && UUID_PATTERN.test(queued) ? queued : null;
 
@@ -807,10 +808,10 @@ export default async function OrganizationPage({
                     <li key={invitation.id}>
                       <span>{invitation.email}</span>
                       <span>
-                        {invitation.role} · {formatDateTime(
-                          invitation.createdAt,
-                          session.user.timezone,
-                        )}
+                        {invitation.role} ·{" "}
+                        {invitation.expiresAt <= now
+                          ? "expired, invite them again to send a new link"
+                          : `expires ${formatDateTime(invitation.expiresAt, session.user.timezone)}`}
                       </span>
                       {canInvite ? (
                         <ConfirmForm

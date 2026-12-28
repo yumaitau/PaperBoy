@@ -35,11 +35,15 @@ export default async function InvitePage({
   const requestedMode = firstSearchParam(status.mode);
   const invitation = await findOrganizationInvitationForLink(invitationId);
 
-  if (!invitation || invitation.revokedAt) {
+  if (!invitation || invitation.revokedAt || invitation.expired) {
     return (
       <section className="auth-card">
         <p className="auth-kicker">Invitation</p>
-        <h1>This invitation is no longer available</h1>
+        <h1>
+          {invitation?.expired && !invitation.revokedAt
+            ? "This invitation has expired"
+            : "This invitation is no longer available"}
+        </h1>
         <p className="auth-intro">
           Ask an owner or admin to send a new PaperBoy invitation to your
           email address.

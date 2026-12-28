@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import {
   apiKeys,
@@ -335,13 +335,24 @@ export async function listOrganizationMembers(orgId: string) {
     .orderBy(byName(users.name), asc(orgMembers.id));
 }
 
+/** An invitation left in a mailbox is a way in for whoever reads that one day. */
+export const INVITATION_DAYS = 30;
+const INVITATION_MS = INVITATION_DAYS * 24 * 60 * 60 * 1000;
+
+/**
+ * Counted from when it was last sent. That is `updated_at`, as sending one again
+ * did not always change `created_at`, and nothing else touches an open one.
+ */
+const notExpired = (now = Date.now()) => gt(orgInvites.updatedAt, new Date(now - INVITATION_MS));
+
 export async function listOrganizationInvitations(orgId: string) {
-  return db
+  const rows = await db
     .select({
       createdAt: orgInvites.createdAt,
       email: orgInvites.email,
       id: orgInvites.id,
       role: orgInvites.role,
+      updatedAt: orgInvites.updatedAt,
     })
     .from(orgInvites)
     .where(
@@ -352,6 +363,10 @@ export async function listOrganizationInvitations(orgId: string) {
       ),
     )
     .orderBy(asc(orgInvites.createdAt), asc(orgInvites.id));
+  return rows.map(({ updatedAt, ...invitation }) => ({
+    ...invitation,
+    expiresAt: new Date(updatedAt.getTime() + INVITATION_MS),
+  }));
 }
 
 export async function listPendingInvitationsForUser(email: string) {
@@ -369,6 +384,7 @@ export async function listPendingInvitationsForUser(email: string) {
         eq(orgInvites.email, email.trim().toLowerCase()),
         isNull(orgInvites.acceptedAt),
         isNull(orgInvites.revokedAt),
+        notExpired(),
       ),
     )
     .orderBy(byName(orgs.name), asc(orgInvites.id));
@@ -398,14 +414,19 @@ export async function findOrganizationInvitationForLink(token: string) {
       revokedAt: orgInvites.revokedAt,
       role: orgInvites.role,
       tokenHash: orgInvites.tokenHash,
+      updatedAt: orgInvites.updatedAt,
     })
     .from(orgInvites)
     .innerJoin(orgs, eq(orgs.id, orgInvites.orgId))
     .where(invitationLinkCondition(token))
     .limit(1);
   if (!invitation) return null;
-  const { tokenHash, ...record } = invitation;
-  return { ...record, requiresVerifiedEmail: tokenHash === null };
+  const { tokenHash, updatedAt, ...record } = invitation;
+  return {
+    ...record,
+    expired: !record.acceptedAt && updatedAt.getTime() + INVITATION_MS <= Date.now(),
+    requiresVerifiedEmail: tokenHash === null,
+  };
 }
 
 /** Only an independent emailed token may authorize invite-only sign-up. */
@@ -424,6 +445,7 @@ export async function canCreateAccountForEmail(
       eq(orgInvites.tokenHash, invitationTokenHash(invitationToken)),
       isNull(orgInvites.acceptedAt),
       isNull(orgInvites.revokedAt),
+      notExpired(),
     ))
     .limit(1);
   return Boolean(invitation);
@@ -663,6 +685,7 @@ export async function acceptOrganizationInvitation(input: {
     eq(orgInvites.id, invitation.id),
     isNull(orgInvites.acceptedAt),
     isNull(orgInvites.revokedAt),
+    notExpired(),
     eq(orgInvites.email, invitation.email),
     eq(orgInvites.role, invitation.role),
     invitation.tokenHash === null

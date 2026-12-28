@@ -78,11 +78,13 @@ export function organizationInviteMessage(input: {
     input.acceptUrl,
     "",
     "If you do not have a PaperBoy account yet, create one from that link with this same address.",
+    "",
+    "The link works for 30 days.",
   ].join("\n");
 
   return {
     from: input.from,
-    html: `<p>You've been invited to join <strong>${escapeHtml(input.orgName)}</strong> on PaperBoy as ${escapeHtml(input.role)}.</p><p><a href="${escapeHtml(input.acceptUrl)}">Accept the invitation</a> with this email address.</p><p>If you do not have a PaperBoy account yet, create one from that link with this same address.</p>`,
+    html: `<p>You've been invited to join <strong>${escapeHtml(input.orgName)}</strong> on PaperBoy as ${escapeHtml(input.role)}.</p><p><a href="${escapeHtml(input.acceptUrl)}">Accept the invitation</a> with this email address.</p><p>If you do not have a PaperBoy account yet, create one from that link with this same address.</p><p>The link works for 30 days.</p>`,
     subject,
     tags: [
       { name: "invitation_id", value: input.invitationId },
