@@ -4,7 +4,7 @@ import { queueBroadcastTestEmail } from "../src/lib/broadcast-test-send.ts";
 
 const broadcastId = "99999999-9999-4999-8999-999999999999";
 const orgId = "11111111-1111-4111-8111-111111111111";
-const recipient = "justin@example.net";
+const recipient = "ada@example.net";
 
 const broadcast = {
   cancelledAt: null,
@@ -74,6 +74,7 @@ test("broadcast test send uses the broadcast from-address and rendered body", as
   assert.doesNotMatch(queued[0].payload.from, /PaperBoy <test@/);
   assert.doesNotMatch(queued[0].payload.html, /PaperBoy test email/);
   assert.equal(queued[0].principal.environment, "live");
+  assert.equal(queued[0].enforceActorSendPermission, true);
 });
 
 test("broadcast test send keeps an edited from-address instead of test@domain", async () => {
@@ -111,4 +112,20 @@ test("broadcast test send keeps an edited from-address instead of test@domain", 
   assert.equal(queued[0].payload.html, `<p>Updated ${recipient}</p>`);
   assert.equal(queued[0].payload.subject, `Proof for ${recipient}`);
   assert.doesNotMatch(queued[0].payload.from, /test@paperboy\.test/);
+});
+
+test("a test shows what a broadcast leaves blank", async () => {
+  const queued = [];
+  await queueBroadcastTestEmail(
+    { actorUserId: "user", broadcastId, orgId, to: recipient },
+    {
+      authorize: async () => undefined,
+      loadBroadcast: async () => ({ ...broadcast, templateHtml: null, templateText: "Hi {{first_name}}, {{name}}" }),
+      queue: async (input) => {
+        queued.push(input.payload);
+        return { id: "sent" };
+      },
+    },
+  );
+  assert.equal(queued[0].text, `Hi , ${recipient}`);
 });

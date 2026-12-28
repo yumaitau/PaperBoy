@@ -41,6 +41,9 @@ function sendErrorMessage(error: unknown): string {
   }
 
   if (error instanceof EmailError) {
+    if (error.code === "RECIPIENT_SUPPRESSED") {
+      return "That recipient is on the organisation's suppression list.";
+    }
     return error.issues[0]?.message ?? "Check the recipient and message fields.";
   }
 
@@ -60,7 +63,8 @@ function sendErrorMessage(error: unknown): string {
     return providerConfigurationErrorMessage(error);
   }
 
-  throw error;
+  console.error("PaperBoy console test send failed.");
+  return "The test email could not be queued. Try again.";
 }
 
 function errorRedirect(error: unknown): never {
@@ -86,6 +90,7 @@ export async function sendTestEmailAction(formData: FormData) {
     errorRedirect(error);
   }
 
+  revalidatePath("/app");
   revalidatePath("/app/logs");
   revalidatePath("/app/send");
   redirect(`/app/send?queued=${messageId}`);

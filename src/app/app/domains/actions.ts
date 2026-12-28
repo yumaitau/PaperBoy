@@ -17,6 +17,7 @@ import {
 } from "@/lib/domains";
 import { ClickTrackingError } from "@/lib/click-tracking-core";
 import { updateDomainClickTracking } from "@/lib/click-tracking";
+import { OpenTrackingConfigurationError } from "@/lib/open-tracking-core";
 import { requireOrganization } from "@/lib/session";
 
 function domainErrorMessage(error: unknown): string {
@@ -30,7 +31,7 @@ function domainErrorMessage(error: unknown): string {
     }
 
     if (error.code === "DOMAIN_EXISTS") {
-      return "That domain is already in this organization.";
+      return "That domain is already in this organisation.";
     }
 
     if (error.code === "DNS_CONFIGURATION_INVALID") {
@@ -48,7 +49,8 @@ function domainErrorMessage(error: unknown): string {
     return "That domain action is no longer available.";
   }
 
-  if (error instanceof DkimError) {    if (error.code === "CONFIGURATION_INVALID") {
+  if (error instanceof DkimError) {
+    if (error.code === "CONFIGURATION_INVALID") {
       return "The operator must set a valid PAPERBOY_DKIM_ENCRYPTION_KEY before managing DKIM.";
     }
 
@@ -67,7 +69,13 @@ function domainErrorMessage(error: unknown): string {
     return "That DKIM action could not be completed.";
   }
 
-  throw error;
+  console.error("PaperBoy console domain action failed.");
+  return "That domain action could not be completed. Try again.";
+}
+
+function formString(formData: FormData, key: string): string {
+  const value = formData.get(key);
+  return typeof value === "string" ? value : "";
 }
 
 function errorRedirect(error: unknown): never {
@@ -88,6 +96,9 @@ export async function createDomainAction(formData: FormData) {
   }
 
   revalidatePath("/app/domains");
+  revalidatePath("/app/organization");
+  revalidatePath("/app/send");
+  revalidatePath("/app/broadcasts");
   redirect("/app/domains?saved=created");
 }
 
@@ -98,7 +109,7 @@ export async function verifyDomainAction(formData: FormData) {
   try {
     const result = await verifyDomain({
       actorUserId: session.user.id,
-      domainId: String(formData.get("domainId")),
+      domainId: formString(formData, "domainId"),
       orgId: organization.id,
     });
     verified = result.domain.status === "verified";
@@ -107,6 +118,9 @@ export async function verifyDomainAction(formData: FormData) {
   }
 
   revalidatePath("/app/domains");
+  revalidatePath("/app/organization");
+  revalidatePath("/app/send");
+  revalidatePath("/app/broadcasts");
   redirect(`/app/domains?saved=${verified ? "verified" : "checked"}`);
 }
 
@@ -116,7 +130,7 @@ export async function deleteDomainAction(formData: FormData) {
   try {
     await deleteDomain({
       actorUserId: session.user.id,
-      domainId: String(formData.get("domainId")),
+      domainId: formString(formData, "domainId"),
       orgId: organization.id,
     });
   } catch (error) {
@@ -124,6 +138,9 @@ export async function deleteDomainAction(formData: FormData) {
   }
 
   revalidatePath("/app/domains");
+  revalidatePath("/app/organization");
+  revalidatePath("/app/send");
+  revalidatePath("/app/broadcasts");
   redirect("/app/domains?saved=deleted");
 }
 
@@ -133,7 +150,7 @@ export async function setupDkimAction(formData: FormData) {
   try {
     await setupDomainDkim({
       actorUserId: session.user.id,
-      domainId: String(formData.get("domainId")),
+      domainId: formString(formData, "domainId"),
       orgId: organization.id,
     });
   } catch (error) {
@@ -141,6 +158,9 @@ export async function setupDkimAction(formData: FormData) {
   }
 
   revalidatePath("/app/domains");
+  revalidatePath("/app/organization");
+  revalidatePath("/app/send");
+  revalidatePath("/app/broadcasts");
   redirect("/app/domains?saved=dkim-ready");
 }
 
@@ -150,7 +170,7 @@ export async function rotateDkimAction(formData: FormData) {
   try {
     await rotateDomainDkim({
       actorUserId: session.user.id,
-      domainId: String(formData.get("domainId")),
+      domainId: formString(formData, "domainId"),
       orgId: organization.id,
     });
   } catch (error) {
@@ -158,6 +178,9 @@ export async function rotateDkimAction(formData: FormData) {
   }
 
   revalidatePath("/app/domains");
+  revalidatePath("/app/organization");
+  revalidatePath("/app/send");
+  revalidatePath("/app/broadcasts");
   redirect("/app/domains?saved=rotation-started");
 }
 
@@ -167,7 +190,7 @@ export async function finalizeDkimRotationAction(formData: FormData) {
   try {
     await finalizeDomainDkimRotation({
       actorUserId: session.user.id,
-      domainId: String(formData.get("domainId")),
+      domainId: formString(formData, "domainId"),
       orgId: organization.id,
     });
   } catch (error) {
@@ -175,6 +198,9 @@ export async function finalizeDkimRotationAction(formData: FormData) {
   }
 
   revalidatePath("/app/domains");
+  revalidatePath("/app/organization");
+  revalidatePath("/app/send");
+  revalidatePath("/app/broadcasts");
   redirect("/app/domains?saved=rotation-finalised");
 }
 
@@ -182,13 +208,15 @@ export async function updateDomainClickTrackingAction(formData: FormData) {
   const { organization, session } = await requireOrganization();
 
   try {
+    const rawTrackingSubdomain = formData.get("trackingSubdomain");
     await updateDomainClickTracking({
       actorUserId: session.user.id,
-      domainId: String(formData.get("domainId")),
+      domainId: formString(formData, "domainId"),
       orgId: organization.id,
       payload: {
         enabled: formData.get("enabled") === "on",
-        tracking_subdomain: String(formData.get("trackingSubdomain") ?? ""),
+        tracking_subdomain:
+          rawTrackingSubdomain === null ? "" : rawTrackingSubdomain,
       },
     });
   } catch (error) {
@@ -204,6 +232,10 @@ export async function updateDomainClickTrackingAction(formData: FormData) {
       );
     }
 
+    if (error instanceof OpenTrackingConfigurationError) {
+      redirect("/app/organization?error=open_tracking_configuration");
+    }
+
     if (error instanceof ClickTrackingError) {
       redirect(
         error.code === "NOT_FOUND"
@@ -214,9 +246,12 @@ export async function updateDomainClickTrackingAction(formData: FormData) {
       );
     }
 
-    throw error;
+    console.error("PaperBoy console domain click-tracking action failed.");
+    redirect("/app/organization?error=unexpected");
   }
 
+  revalidatePath("/app/domains");
   revalidatePath("/app/organization");
+  revalidatePath("/app/broadcasts");
   redirect("/app/organization?saved=click-tracking");
 }

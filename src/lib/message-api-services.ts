@@ -1,17 +1,19 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { requireKeyScope } from "@/lib/authorization";
-import { parseMetricsQuery, getEmailMetrics } from "@/lib/email-metrics";
+import { getEmailMetrics } from "@/lib/email-metrics";
 import type { MessageHttpServices } from "@/lib/message-http";
 import {
   getMessageDetail,
   listMessageEvents,
 } from "@/lib/message-events";
-import { cancelEmail, rescheduleEmail } from "@/lib/message-lifecycle";
+import { cancelEmail, rescheduleEmail, retryEmail } from "@/lib/message-lifecycle";
 import {
   attachmentDownloadUrl,
   getMessageAttachment,
   listMessageAttachments,
+  resolveShareOrigin,
   shareEmail,
+  signMessageAttachmentDownloadUrl,
 } from "@/lib/message-sharing";
 import {
   getMessageDeliveryOverview,
@@ -27,14 +29,25 @@ function context(principal: ApiKeyPrincipal, messageId: string) {
   };
 }
 
+const MAX_LIST_PAGE = 1_000_000;
+const UNSIGNED_INT_PATTERN = /^\d+$/;
+
 function boundedPage(value: unknown): number {
-  const page = typeof value === "string" ? Number(value) : NaN;
-  return Number.isInteger(page) && page >= 1 ? page : 1;
+  if (typeof value !== "string") return 1;
+  const trimmed = value.trim();
+  if (!UNSIGNED_INT_PATTERN.test(trimmed)) return 1;
+  const page = Number(trimmed);
+  return Number.isSafeInteger(page) && page >= 1
+    ? Math.min(page, MAX_LIST_PAGE)
+    : 1;
 }
 
 function boundedLimit(value: unknown): number {
-  const limit = typeof value === "string" ? Number(value) : NaN;
-  if (!Number.isInteger(limit)) return 20;
+  if (typeof value !== "string") return 20;
+  const trimmed = value.trim();
+  if (!UNSIGNED_INT_PATTERN.test(trimmed)) return 20;
+  const limit = Number(trimmed);
+  if (!Number.isSafeInteger(limit)) return 20;
   return Math.max(1, Math.min(limit, 100));
 }
 
@@ -42,6 +55,10 @@ export const messageApiServices: MessageHttpServices = {
   cancel: (principal, messageId) => {
     requireKeyScope(principal.scopes, "messages.send");
     return cancelEmail({ messageId, principal });
+  },
+  retry: (principal, messageId) => {
+    requireKeyScope(principal.scopes, "messages.send");
+    return retryEmail({ messageId, principal });
   },
   get: (principal, messageId) => {
     requireKeyScope(principal.scopes, "messages.read");
@@ -62,9 +79,11 @@ export const messageApiServices: MessageHttpServices = {
     const overview = await getMessageDeliveryOverview({
       actorUserId: principal.actorUserId,
       environment: principal.environment,
+      includeCounts: false,
       limit,
       offset: (page - 1) * limit,
       orgId: principal.orgId,
+      status: query.status,
     });
     return {
       limit,
@@ -93,14 +112,20 @@ export const messageApiServices: MessageHttpServices = {
     return attachmentDownloadUrl({
       ...context(principal, messageId),
       attachmentId,
-      baseUrl: origin,
+      baseUrl: resolveShareOrigin(origin),
     });
   },
+  signAttachmentDownloadUrl: (messageId, attachmentId, origin) =>
+    signMessageAttachmentDownloadUrl({
+      attachmentId,
+      baseUrl: resolveShareOrigin(origin),
+      messageId,
+    }),
   share: (principal, messageId, input) => {
     requireKeyScope(principal.scopes, "emails.share");
     return shareEmail({
       ...context(principal, messageId),
-      baseUrl: input.origin,
+      baseUrl: resolveShareOrigin(input.origin),
       expiresIn: input.expiresIn,
     });
   },
@@ -110,7 +135,7 @@ export const messageApiServices: MessageHttpServices = {
       actorUserId: principal.actorUserId,
       environment: principal.environment,
       orgId: principal.orgId,
-      query: parseMetricsQuery({
+      rawQuery: {
         broadcast_id: query["broadcast_id"],
         dimensions: query["dimensions"],
         domain_id: query["domain_id"],
@@ -120,7 +145,7 @@ export const messageApiServices: MessageHttpServices = {
         metrics: query["metrics"],
         start_date: query["start_date"],
         timezone: query["timezone"],
-      }),
+      },
     });
   },
   reschedule: (principal, messageId, payload) => {

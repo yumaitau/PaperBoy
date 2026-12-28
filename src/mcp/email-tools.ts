@@ -20,6 +20,7 @@ import type {
   QueuedMessageBatchItem,
   QueuedMessageRecord,
 } from "@/lib/messages";
+import { MessageStatusError } from "@/lib/message-status-core";
 import { OpenTrackingConfigurationError } from "@/lib/open-tracking-core";
 import {
   OutboundProviderConfigurationError,
@@ -29,9 +30,11 @@ import {
   RateLimitConfigurationError,
   RateLimitError,
 } from "@/lib/rate-limit-core";
+import { ShareConfigurationError } from "@/lib/share-links";
 import { TemplateError } from "@/lib/template-core";
 import { protocolTimestamp } from "@/lib/time";
 import { PAPERBOY_MCP_SCHEMA_VERSION } from "@/mcp/contract";
+import { issueText } from "@/mcp/issue-text";
 
 export const PAPERBOY_EMAIL_MCP_TOOL_NAMES = [
   "paperboy_send_email",
@@ -94,6 +97,7 @@ export type PaperBoyMcpEmailServices = {
   queueBatch: (
     principal: ApiKeyPrincipal,
     payloads: unknown[],
+    idempotencyKey?: unknown,
   ) => Promise<QueuedMessageBatchItem[]>;
   share: (
     principal: ApiKeyPrincipal,
@@ -115,6 +119,11 @@ export type PaperBoyMcpEmailServices = {
     attachmentId: string,
     origin: string,
   ) => Promise<{ expiresAt: Date; url: string }>;
+  signAttachmentDownloadUrl?: (
+    messageId: string,
+    attachmentId: string,
+    origin: string,
+  ) => { expiresAt: Date; url: string };
   metrics: (
     principal: ApiKeyPrincipal,
     query: Record<string, string>,
@@ -167,7 +176,9 @@ const attachment = z
       .string()
       .min(3)
       .max(127)
-      .regex(/^[A-Z0-9!#$&^_.+-]+\/[A-Z0-9!#$&^_.+-]+$/i),
+      .regex(/^[A-Z0-9!#$&^_.+-]+\/[A-Z0-9!#$&^_.+-]+$/i)
+      .optional()
+      .describe("Derived from the filename when omitted."),
     filename: z.string().min(1).max(255),
   })
   .strict();
@@ -225,7 +236,7 @@ const headers = z
   // Custom checks are not emitted as JSON Schema constraints.
   .meta({ maxProperties: MAX_HEADERS })
   .optional();
-const scheduledAt = z.string().datetime({ offset: true }).optional();
+const scheduledAt = z.iso.datetime({ offset: true }).optional();
 
 const templateData = z.record(z.string(), z.unknown());
 const recipientLimitDescription =
@@ -343,6 +354,13 @@ const sendEmailInputSchema = z
 const sendEmailBatchInputSchema = z
   .object({
     emails: z.array(sendEmailPayloadSchema).min(1).max(100),
+    idempotencyKey: z
+      .string()
+      .regex(/^[\x21-\x7e]{1,256}$/)
+      .describe(
+        "API-key-scoped for 24 hours. Sending the same list again with it returns what was accepted and queues only what was not.",
+      )
+      .optional(),
   })
   .strict();
 
@@ -490,7 +508,12 @@ function errorDetails(error: unknown) {
             message: "Correct the invalid email fields and try again.",
         };
   } else if (error instanceof TemplateError) {
-    if (error.code === "TEMPLATE_NOT_FOUND") {
+    if (error.code === "MEMBERSHIP_REQUIRED") {
+      details = {
+        code: "membership_required",
+        message: "Create a new API key from a current organization member.",
+      };
+    } else if (error.code === "TEMPLATE_NOT_FOUND") {
       details = {
         code: "template_not_found",
         message: "No template with that ID exists in this organization.",
@@ -515,28 +538,82 @@ function errorDetails(error: unknown) {
       };
     }
   } else if (error instanceof DomainError) {
-    details = {
-      code:
-        error.code === "INVALID_DOMAIN"
-          ? "invalid_from_domain"
-          : "domain_not_verified",
-      message:
-        error.code === "INVALID_DOMAIN"
-          ? "The From address must use a valid sending domain."
-          : "Verify the From domain before sending with a live API key.",
-    };
+    details =
+      error.code === "INVALID_DOMAIN"
+        ? {
+            code: "invalid_from_domain",
+            message: "The From address must use a valid sending domain.",
+          }
+        : error.code === "MEMBERSHIP_REQUIRED"
+          ? {
+              code: "membership_required",
+              message:
+                "Create a new API key from a current organization member.",
+            }
+          : error.code === "DNS_CONFIGURATION_INVALID"
+            ? {
+                code: "dns_configuration_invalid",
+                message:
+                  "The PaperBoy operator must correct PAPERBOY_SPF_RECORD.",
+              }
+            : {
+                code: "domain_not_verified",
+                message:
+                  "Verify the From domain before sending with a live API key.",
+              };
   } else if (error instanceof AttachmentStorageError) {
     details = {
       code: "attachment_storage_unavailable",
       message:
         "Attachment storage is unavailable. Ask the PaperBoy operator to check its private storage configuration.",
     };
+  } else if (error instanceof MessageStatusError) {
+    details =
+      error.code === "MESSAGE_NOT_FOUND"
+        ? {
+            code: "message_not_found",
+            message: "No email or attachment with that ID exists in this organization.",
+          }
+        : {
+            code: "membership_required",
+            message: "Create a new API key from a current organization member.",
+          };
+  } else if (error instanceof ShareConfigurationError) {
+    details = {
+      code: "share_unavailable",
+      message:
+        "Share link signing is unavailable. Ask the PaperBoy operator to check PAPERBOY_SHARE_SIGNING_KEY.",
+    };
+  } else if (
+    error instanceof Error &&
+    error.name === "EmailMetricsError" &&
+    "code" in error
+  ) {
+    const metricsError = error as Error & {
+      code?: string;
+      issues?: { field: string; message: string }[];
+    };
+    details =
+      metricsError.code === "MEMBERSHIP_REQUIRED"
+        ? {
+            code: "membership_required",
+            message: "Create a new API key from a current organization member.",
+          }
+        : {
+            code: "validation_error",
+            fields: Array.isArray(metricsError.issues) ? metricsError.issues : [],
+            message: "Correct the invalid metrics fields and try again.",
+          };
   } else if (error instanceof AuthorizationError) {
     details = {
       code: "forbidden",
       message:
-        "This API key is not granted the messages.send scope required to send email.",
+        error.permission === "messages.send"
+          ? "This API key is not granted the messages.send scope required to send email."
+          : `The API key or creator's current role does not grant ${error.permission}.`,
     };
+  } else {
+    console.error("PaperBoy MCP email operation failed.");
   }
 
   return details;
@@ -546,7 +623,12 @@ function errorResult(error: unknown) {
   const details = errorDetails(error);
 
   return {
-    content: [{ text: details.message, type: "text" as const }],
+    content: [
+      {
+        text: [details.message, issueText(details.fields, "")].filter(Boolean).join("\n"),
+        type: "text" as const,
+      },
+    ],
     isError: true,
   };
 }
@@ -565,9 +647,11 @@ function queuedOutput(message: QueuedMessageRecord) {
 
 export function registerPaperBoyEmailTools(input: {
   authorize: () => Promise<ApiKeyPrincipal | null>;
+  now?: () => Date;
   server: McpServer;
   services: PaperBoyMcpEmailServices;
 }) {
+  const now = input.now ?? (() => new Date());
   input.server.registerTool(
     PAPERBOY_EMAIL_MCP_TOOL_NAMES[0],
     {
@@ -584,13 +668,11 @@ export function registerPaperBoyEmailTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ idempotencyKey, ...payload }) => {
-      const principal = await input.authorize();
-
-      if (!principal) {
-        return unauthorizedResult();
-      }
-
       try {
+        const principal = await input.authorize();
+        if (!principal) {
+          return unauthorizedResult();
+        }
         const message = await input.services.queue(
           principal,
           payload,
@@ -629,15 +711,13 @@ export function registerPaperBoyEmailTools(input: {
       title: "Queue a PaperBoy email batch",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
-    async ({ emails }) => {
-      const principal = await input.authorize();
-
-      if (!principal) {
-        return unauthorizedResult();
-      }
-
+    async ({ emails, idempotencyKey }) => {
       try {
-        const batch = await input.services.queueBatch(principal, emails);
+        const principal = await input.authorize();
+        if (!principal) {
+          return unauthorizedResult();
+        }
+        const batch = await input.services.queueBatch(principal, emails, idempotencyKey);
         const output = {
           data: batch.map((item, index) =>
             item.ok
@@ -661,7 +741,7 @@ export function registerPaperBoyEmailTools(input: {
   );
 
   const metadata = () => ({
-    observedAt: protocolTimestamp(new Date()),
+    observedAt: protocolTimestamp(now()),
     protocolTimeZone: "UTC" as const,
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
   });
@@ -729,13 +809,20 @@ export function registerPaperBoyEmailTools(input: {
     principal: ApiKeyPrincipal,
     messageId: string,
     attachment: McpAttachmentRecord,
+    origin = publicOrigin(),
   ) {
-    const download = await input.services.attachmentDownloadUrl(
-      principal,
-      messageId,
-      attachment.id,
-      publicOrigin(),
-    );
+    const download = input.services.signAttachmentDownloadUrl
+      ? input.services.signAttachmentDownloadUrl(
+          messageId,
+          attachment.id,
+          origin,
+        )
+      : await input.services.attachmentDownloadUrl(
+          principal,
+          messageId,
+          attachment.id,
+          origin,
+        );
     return {
       contentId: attachment.contentId,
       contentType: attachment.contentType,
@@ -766,17 +853,16 @@ export function registerPaperBoyEmailTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ expiresIn, messageId }: { expiresIn?: string; messageId: string }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const shared = await input.services.share(principal, messageId, {
           expiresIn,
           origin: publicOrigin(),
         });
         return successResult({
           ...metadata(),
-          expiresAt: shared.expiresAt.toISOString(),
+          expiresAt: protocolTimestamp(shared.expiresAt),
           id: shared.id,
           url: shared.url,
         });
@@ -802,19 +888,19 @@ export function registerPaperBoyEmailTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ messageId }: { messageId: string }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const attachments = await input.services.listAttachments(
           principal,
           messageId,
         );
+        const origin = publicOrigin();
         return successResult({
           ...metadata(),
           attachments: await Promise.all(
             attachments.map((attachment) =>
-              attachmentOutput(principal, messageId, attachment),
+              attachmentOutput(principal, messageId, attachment, origin),
             ),
           ),
         });
@@ -848,10 +934,9 @@ export function registerPaperBoyEmailTools(input: {
       attachmentId: string;
       messageId: string;
     }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const attachment = await input.services.getAttachment(
           principal,
           messageId,
@@ -867,6 +952,22 @@ export function registerPaperBoyEmailTools(input: {
     },
   );
 
+  const metricsInputSchema = z
+    .object({
+      broadcastId: z.string().max(4000).optional(),
+      dimensions: z.string().max(200).optional(),
+      domainId: z.string().max(4000).optional(),
+      emailId: z.string().max(4000).optional(),
+      endDate: z.string().max(64).optional(),
+      granularity: z
+        .enum(["hourly", "daily", "weekly", "monthly"])
+        .optional(),
+      metrics: z.string().max(200).optional(),
+      startDate: z.string().max(64).optional(),
+      timezone: z.string().max(100).optional(),
+    })
+    .strict();
+
   input.server.registerTool(
     PAPERBOY_EMAIL_MCP_TOOL_NAMES[5],
     {
@@ -877,31 +978,15 @@ export function registerPaperBoyEmailTools(input: {
         readOnlyHint: true,
       },
       description: PAPERBOY_EMAIL_MCP_TOOL_DEFINITIONS[5].description,
-      inputSchema: z
-        .object({
-          broadcastId: z.string().uuid().optional(),
-          dimensions: z.string().optional(),
-          domainId: z.string().optional(),
-          emailId: z.string().optional(),
-          endDate: z.string().optional(),
-          granularity: z
-            .enum(["hourly", "daily", "weekly", "monthly"])
-            .optional(),
-          metrics: z.string().optional(),
-          startDate: z.string().optional(),
-          timezone: z.string().optional(),
-        })
-        .strict(),
+      inputSchema: metricsInputSchema,
       outputSchema: metricsOutputSchema,
       title: "Get PaperBoy email metrics",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
-     
-    async (args: any) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
+    async (args: z.infer<typeof metricsInputSchema>) => {
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const keyMap: Record<string, string> = {
           broadcastId: "broadcast_id",
           dimensions: "dimensions",
@@ -914,8 +999,10 @@ export function registerPaperBoyEmailTools(input: {
           timezone: "timezone",
         };
         const query: Record<string, string> = {};
-        for (const [key, value] of Object.entries(args ?? {})) {
-          const mappedKey = keyMap[key];
+        for (const [key, value] of Object.entries(args)) {
+          const mappedKey = Object.hasOwn(keyMap, key)
+            ? keyMap[key]
+            : undefined;
           if (mappedKey && typeof value === "string") {
             query[mappedKey] = value;
           }
@@ -924,9 +1011,9 @@ export function registerPaperBoyEmailTools(input: {
         return successResult({
           ...metadata(),
           data: result.data,
-          endDate: result.endDate.toISOString(),
+          endDate: protocolTimestamp(result.endDate),
           granularity: result.granularity,
-          startDate: result.startDate.toISOString(),
+          startDate: protocolTimestamp(result.startDate),
           timezone: result.timezone,
           totals: result.totals,
         });
@@ -939,8 +1026,39 @@ export function registerPaperBoyEmailTools(input: {
 
 function publicOrigin(): string {
   const raw =
-    process.env.PAPERBOY_PUBLIC_URL ??
-    process.env.BETTER_AUTH_URL ??
-    "http://localhost";
-  return raw.replace(/\/$/, "");
+    process.env.PAPERBOY_PUBLIC_URL !== undefined
+      ? process.env.PAPERBOY_PUBLIC_URL
+      : process.env.BETTER_AUTH_URL;
+  if (raw === undefined) {
+    if (process.env.NODE_ENV === "production") {
+      throw new ShareConfigurationError();
+    }
+    return "http://localhost";
+  }
+  if (!raw || raw.trim() !== raw || /[\u0000-\u001f\u007f]/.test(raw)) {
+    throw new ShareConfigurationError();
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new ShareConfigurationError();
+  }
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(
+    parsed.hostname.toLowerCase(),
+  );
+  const insecureLoopback =
+    parsed.protocol === "http:" &&
+    loopback &&
+    process.env.NODE_ENV !== "production";
+  if (
+    !(parsed.protocol === "https:" || insecureLoopback) ||
+    parsed.username ||
+    parsed.password ||
+    parsed.search ||
+    parsed.hash
+  ) {
+    throw new ShareConfigurationError();
+  }
+  return parsed.origin;
 }

@@ -107,10 +107,16 @@ class EmailsApi
         'listReceivedEmailAttachments' => [
             'application/json',
         ],
+        'listReceivedEmails' => [
+            'application/json',
+        ],
         'receiveInboundEmail' => [
             'application/json',
         ],
         'rescheduleEmail' => [
+            'application/json',
+        ],
+        'retryEmail' => [
             'application/json',
         ],
         'sendEmail' => [
@@ -180,7 +186,7 @@ class EmailsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return \PaperBoy\OpenApi\Model\Email|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     * @return \PaperBoy\OpenApi\Model\Email|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
     public function cancelEmail($email_id, string $contentType = self::contentTypes['cancelEmail'][0])
     {
@@ -198,7 +204,7 @@ class EmailsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return array of \PaperBoy\OpenApi\Model\Email|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     * @return array of \PaperBoy\OpenApi\Model\Email|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
     public function cancelEmailWithHttpInfo($email_id, string $contentType = self::contentTypes['cancelEmail'][0])
     {
@@ -247,6 +253,12 @@ class EmailsApi
                         $response,
                     );
                 case 404:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 422:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -307,6 +319,14 @@ class EmailsApi
                     $e->setResponseObject($data);
                     throw $e;
                 case 404:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 422:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
@@ -568,7 +588,7 @@ class EmailsApi
                         $request,
                         $response,
                     );
-                case 500:
+                case 503:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -614,7 +634,7 @@ class EmailsApi
                     );
                     $e->setResponseObject($data);
                     throw $e;
-                case 500:
+                case 503:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
@@ -743,7 +763,7 @@ class EmailsApi
 
 
         $headers = $this->headerSelector->selectHeaders(
-            ['application/octet-stream', 'application/json', ],
+            ['*/*', 'application/json', ],
             $contentType,
             $multipart
         );
@@ -1134,7 +1154,7 @@ class EmailsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return \PaperBoy\OpenApi\Model\EmailAttachment|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     * @return \PaperBoy\OpenApi\Model\RetrievedEmailAttachment|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
     public function getEmailAttachment($email_id, $attachment_id, string $contentType = self::contentTypes['getEmailAttachment'][0])
     {
@@ -1153,7 +1173,7 @@ class EmailsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return array of \PaperBoy\OpenApi\Model\EmailAttachment|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     * @return array of \PaperBoy\OpenApi\Model\RetrievedEmailAttachment|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
     public function getEmailAttachmentWithHttpInfo($email_id, $attachment_id, string $contentType = self::contentTypes['getEmailAttachment'][0])
     {
@@ -1185,7 +1205,7 @@ class EmailsApi
             switch($statusCode) {
                 case 200:
                     return $this->handleResponseWithDataType(
-                        '\PaperBoy\OpenApi\Model\EmailAttachment',
+                        '\PaperBoy\OpenApi\Model\RetrievedEmailAttachment',
                         $request,
                         $response,
                     );
@@ -1231,7 +1251,7 @@ class EmailsApi
             }
 
             return $this->handleResponseWithDataType(
-                '\PaperBoy\OpenApi\Model\EmailAttachment',
+                '\PaperBoy\OpenApi\Model\RetrievedEmailAttachment',
                 $request,
                 $response,
             );
@@ -1240,7 +1260,7 @@ class EmailsApi
                 case 200:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
-                        '\PaperBoy\OpenApi\Model\EmailAttachment',
+                        '\PaperBoy\OpenApi\Model\RetrievedEmailAttachment',
                         $e->getResponseHeaders()
                     );
                     $e->setResponseObject($data);
@@ -1320,7 +1340,7 @@ class EmailsApi
      */
     public function getEmailAttachmentAsyncWithHttpInfo($email_id, $attachment_id, string $contentType = self::contentTypes['getEmailAttachment'][0])
     {
-        $returnType = '\PaperBoy\OpenApi\Model\EmailAttachment';
+        $returnType = '\PaperBoy\OpenApi\Model\RetrievedEmailAttachment';
         $request = $this->getEmailAttachmentRequest($email_id, $attachment_id, $contentType);
 
         return $this->client
@@ -1476,9 +1496,9 @@ class EmailsApi
      *
      * Aggregate email metrics
      *
-     * @param  string|null $start_date start_date (optional)
-     * @param  string|null $end_date end_date (optional)
-     * @param  string|null $timezone timezone (optional, default to 'UTC')
+     * @param  string|null $start_date A date such as 2026-10-01, from the start of that day in the requested time zone, or a datetime with an offset. Defaults to six days before the end. (optional)
+     * @param  string|null $end_date A date, to the end of that day in the requested time zone, or a datetime with an offset. Defaults to now. (optional)
+     * @param  string|null $timezone IANA time zone for calendar dates and periods. (optional, default to 'UTC')
      * @param  string|null $granularity granularity (optional, default to 'daily')
      * @param  string|null $metrics metrics (optional)
      * @param  string|null $dimensions dimensions (optional)
@@ -1502,9 +1522,9 @@ class EmailsApi
      *
      * Aggregate email metrics
      *
-     * @param  string|null $start_date (optional)
-     * @param  string|null $end_date (optional)
-     * @param  string|null $timezone (optional, default to 'UTC')
+     * @param  string|null $start_date A date such as 2026-10-01, from the start of that day in the requested time zone, or a datetime with an offset. Defaults to six days before the end. (optional)
+     * @param  string|null $end_date A date, to the end of that day in the requested time zone, or a datetime with an offset. Defaults to now. (optional)
+     * @param  string|null $timezone IANA time zone for calendar dates and periods. (optional, default to 'UTC')
      * @param  string|null $granularity (optional, default to 'daily')
      * @param  string|null $metrics (optional)
      * @param  string|null $dimensions (optional)
@@ -1651,9 +1671,9 @@ class EmailsApi
      *
      * Aggregate email metrics
      *
-     * @param  string|null $start_date (optional)
-     * @param  string|null $end_date (optional)
-     * @param  string|null $timezone (optional, default to 'UTC')
+     * @param  string|null $start_date A date such as 2026-10-01, from the start of that day in the requested time zone, or a datetime with an offset. Defaults to six days before the end. (optional)
+     * @param  string|null $end_date A date, to the end of that day in the requested time zone, or a datetime with an offset. Defaults to now. (optional)
+     * @param  string|null $timezone IANA time zone for calendar dates and periods. (optional, default to 'UTC')
      * @param  string|null $granularity (optional, default to 'daily')
      * @param  string|null $metrics (optional)
      * @param  string|null $dimensions (optional)
@@ -1680,9 +1700,9 @@ class EmailsApi
      *
      * Aggregate email metrics
      *
-     * @param  string|null $start_date (optional)
-     * @param  string|null $end_date (optional)
-     * @param  string|null $timezone (optional, default to 'UTC')
+     * @param  string|null $start_date A date such as 2026-10-01, from the start of that day in the requested time zone, or a datetime with an offset. Defaults to six days before the end. (optional)
+     * @param  string|null $end_date A date, to the end of that day in the requested time zone, or a datetime with an offset. Defaults to now. (optional)
+     * @param  string|null $timezone IANA time zone for calendar dates and periods. (optional, default to 'UTC')
      * @param  string|null $granularity (optional, default to 'daily')
      * @param  string|null $metrics (optional)
      * @param  string|null $dimensions (optional)
@@ -1738,9 +1758,9 @@ class EmailsApi
     /**
      * Create request for operation 'getEmailMetrics'
      *
-     * @param  string|null $start_date (optional)
-     * @param  string|null $end_date (optional)
-     * @param  string|null $timezone (optional, default to 'UTC')
+     * @param  string|null $start_date A date such as 2026-10-01, from the start of that day in the requested time zone, or a datetime with an offset. Defaults to six days before the end. (optional)
+     * @param  string|null $end_date A date, to the end of that day in the requested time zone, or a datetime with an offset. Defaults to now. (optional)
+     * @param  string|null $timezone IANA time zone for calendar dates and periods. (optional, default to 'UTC')
      * @param  string|null $granularity (optional, default to 'daily')
      * @param  string|null $metrics (optional)
      * @param  string|null $dimensions (optional)
@@ -1924,7 +1944,7 @@ class EmailsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return \PaperBoy\OpenApi\Model\ReceivedEmail|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     * @return \PaperBoy\OpenApi\Model\ReceivedEmail|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
     public function getReceivedEmail($email_id, string $contentType = self::contentTypes['getReceivedEmail'][0])
     {
@@ -1942,7 +1962,7 @@ class EmailsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return array of \PaperBoy\OpenApi\Model\ReceivedEmail|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     * @return array of \PaperBoy\OpenApi\Model\ReceivedEmail|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
     public function getReceivedEmailWithHttpInfo($email_id, string $contentType = self::contentTypes['getReceivedEmail'][0])
     {
@@ -1979,6 +1999,12 @@ class EmailsApi
                         $response,
                     );
                 case 401:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 403:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -2023,6 +2049,14 @@ class EmailsApi
                     $e->setResponseObject($data);
                     throw $e;
                 case 401:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 403:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
@@ -2225,7 +2259,7 @@ class EmailsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return \PaperBoy\OpenApi\Model\EmailAttachment|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     * @return \PaperBoy\OpenApi\Model\RetrievedEmailAttachment|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
     public function getReceivedEmailAttachment($email_id, $attachment_id, string $contentType = self::contentTypes['getReceivedEmailAttachment'][0])
     {
@@ -2244,7 +2278,7 @@ class EmailsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return array of \PaperBoy\OpenApi\Model\EmailAttachment|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     * @return array of \PaperBoy\OpenApi\Model\RetrievedEmailAttachment|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
     public function getReceivedEmailAttachmentWithHttpInfo($email_id, $attachment_id, string $contentType = self::contentTypes['getReceivedEmailAttachment'][0])
     {
@@ -2276,11 +2310,17 @@ class EmailsApi
             switch($statusCode) {
                 case 200:
                     return $this->handleResponseWithDataType(
-                        '\PaperBoy\OpenApi\Model\EmailAttachment',
+                        '\PaperBoy\OpenApi\Model\RetrievedEmailAttachment',
                         $request,
                         $response,
                     );
                 case 401:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 403:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -2316,7 +2356,7 @@ class EmailsApi
             }
 
             return $this->handleResponseWithDataType(
-                '\PaperBoy\OpenApi\Model\EmailAttachment',
+                '\PaperBoy\OpenApi\Model\RetrievedEmailAttachment',
                 $request,
                 $response,
             );
@@ -2325,12 +2365,20 @@ class EmailsApi
                 case 200:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
-                        '\PaperBoy\OpenApi\Model\EmailAttachment',
+                        '\PaperBoy\OpenApi\Model\RetrievedEmailAttachment',
                         $e->getResponseHeaders()
                     );
                     $e->setResponseObject($data);
                     throw $e;
                 case 401:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 403:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
@@ -2397,7 +2445,7 @@ class EmailsApi
      */
     public function getReceivedEmailAttachmentAsyncWithHttpInfo($email_id, $attachment_id, string $contentType = self::contentTypes['getReceivedEmailAttachment'][0])
     {
-        $returnType = '\PaperBoy\OpenApi\Model\EmailAttachment';
+        $returnType = '\PaperBoy\OpenApi\Model\RetrievedEmailAttachment';
         $request = $this->getReceivedEmailAttachmentRequest($email_id, $attachment_id, $contentType);
 
         return $this->client
@@ -3179,15 +3227,16 @@ class EmailsApi
      *
      * @param  int|null $page page (optional, default to 1)
      * @param  int|null $limit limit (optional, default to 20)
+     * @param  string|null $status List only emails with this status, such as those that failed. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listEmails'] to see the possible values for this operation
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
      * @return \PaperBoy\OpenApi\Model\EmailListEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
-    public function listEmails($page = 1, $limit = 20, string $contentType = self::contentTypes['listEmails'][0])
+    public function listEmails($page = 1, $limit = 20, $status = null, string $contentType = self::contentTypes['listEmails'][0])
     {
-        list($response) = $this->listEmailsWithHttpInfo($page, $limit, $contentType);
+        list($response) = $this->listEmailsWithHttpInfo($page, $limit, $status, $contentType);
         return $response;
     }
 
@@ -3198,15 +3247,16 @@ class EmailsApi
      *
      * @param  int|null $page (optional, default to 1)
      * @param  int|null $limit (optional, default to 20)
+     * @param  string|null $status List only emails with this status, such as those that failed. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listEmails'] to see the possible values for this operation
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
      * @return array of \PaperBoy\OpenApi\Model\EmailListEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
-    public function listEmailsWithHttpInfo($page = 1, $limit = 20, string $contentType = self::contentTypes['listEmails'][0])
+    public function listEmailsWithHttpInfo($page = 1, $limit = 20, $status = null, string $contentType = self::contentTypes['listEmails'][0])
     {
-        $request = $this->listEmailsRequest($page, $limit, $contentType);
+        $request = $this->listEmailsRequest($page, $limit, $status, $contentType);
 
         try {
             $options = $this->createHttpClientOption();
@@ -3354,14 +3404,15 @@ class EmailsApi
      *
      * @param  int|null $page (optional, default to 1)
      * @param  int|null $limit (optional, default to 20)
+     * @param  string|null $status List only emails with this status, such as those that failed. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listEmails'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Promise\PromiseInterface
      */
-    public function listEmailsAsync($page = 1, $limit = 20, string $contentType = self::contentTypes['listEmails'][0])
+    public function listEmailsAsync($page = 1, $limit = 20, $status = null, string $contentType = self::contentTypes['listEmails'][0])
     {
-        return $this->listEmailsAsyncWithHttpInfo($page, $limit, $contentType)
+        return $this->listEmailsAsyncWithHttpInfo($page, $limit, $status, $contentType)
             ->then(
                 function ($response) {
                     return $response[0];
@@ -3376,15 +3427,16 @@ class EmailsApi
      *
      * @param  int|null $page (optional, default to 1)
      * @param  int|null $limit (optional, default to 20)
+     * @param  string|null $status List only emails with this status, such as those that failed. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listEmails'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Promise\PromiseInterface
      */
-    public function listEmailsAsyncWithHttpInfo($page = 1, $limit = 20, string $contentType = self::contentTypes['listEmails'][0])
+    public function listEmailsAsyncWithHttpInfo($page = 1, $limit = 20, $status = null, string $contentType = self::contentTypes['listEmails'][0])
     {
         $returnType = '\PaperBoy\OpenApi\Model\EmailListEnvelope';
-        $request = $this->listEmailsRequest($page, $limit, $contentType);
+        $request = $this->listEmailsRequest($page, $limit, $status, $contentType);
 
         return $this->client
             ->sendAsync($request, $this->createHttpClientOption())
@@ -3427,12 +3479,13 @@ class EmailsApi
      *
      * @param  int|null $page (optional, default to 1)
      * @param  int|null $limit (optional, default to 20)
+     * @param  string|null $status List only emails with this status, such as those that failed. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listEmails'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Psr7\Request
      */
-    public function listEmailsRequest($page = 1, $limit = 20, string $contentType = self::contentTypes['listEmails'][0])
+    public function listEmailsRequest($page = 1, $limit = 20, $status = null, string $contentType = self::contentTypes['listEmails'][0])
     {
 
         if ($page !== null && $page < 1) {
@@ -3446,6 +3499,7 @@ class EmailsApi
             throw new \InvalidArgumentException('invalid value for "$limit" when calling EmailsApi.listEmails, must be bigger than or equal to 1.');
         }
         
+
 
         $resourcePath = '/api/v1/emails';
         $formParams = [];
@@ -3468,6 +3522,15 @@ class EmailsApi
             $limit,
             'limit', // param base name
             'integer', // openApiType
+            'form', // style
+            true, // explode
+            false // required
+        ) ?? []);
+        // query params
+        $queryParams = array_merge($queryParams, ObjectSerializer::toQueryValue(
+            $status,
+            'status', // param base name
+            'string', // openApiType
             'form', // style
             true, // explode
             false // required
@@ -3543,7 +3606,7 @@ class EmailsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return \PaperBoy\OpenApi\Model\RetrievedEmailAttachmentListEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     * @return \PaperBoy\OpenApi\Model\RetrievedEmailAttachmentListEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
     public function listReceivedEmailAttachments($email_id, string $contentType = self::contentTypes['listReceivedEmailAttachments'][0])
     {
@@ -3561,7 +3624,7 @@ class EmailsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return array of \PaperBoy\OpenApi\Model\RetrievedEmailAttachmentListEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     * @return array of \PaperBoy\OpenApi\Model\RetrievedEmailAttachmentListEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
     public function listReceivedEmailAttachmentsWithHttpInfo($email_id, string $contentType = self::contentTypes['listReceivedEmailAttachments'][0])
     {
@@ -3598,6 +3661,12 @@ class EmailsApi
                         $response,
                     );
                 case 401:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 403:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -3648,6 +3717,14 @@ class EmailsApi
                     $e->setResponseObject($data);
                     throw $e;
                 case 401:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 403:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
@@ -3848,6 +3925,350 @@ class EmailsApi
     }
 
     /**
+     * Operation listReceivedEmails
+     *
+     * List inbound emails
+     *
+     * @param  int|null $limit limit (optional, default to 20)
+     * @param  string|null $after The ID of the last email you received from this list, to continue with older ones. The last page has fewer emails than &#x60;limit&#x60;. (optional)
+     * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listReceivedEmails'] to see the possible values for this operation
+     *
+     * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
+     * @throws \InvalidArgumentException
+     * @return \PaperBoy\OpenApi\Model\ReceivedEmailListEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     */
+    public function listReceivedEmails($limit = 20, $after = null, string $contentType = self::contentTypes['listReceivedEmails'][0])
+    {
+        list($response) = $this->listReceivedEmailsWithHttpInfo($limit, $after, $contentType);
+        return $response;
+    }
+
+    /**
+     * Operation listReceivedEmailsWithHttpInfo
+     *
+     * List inbound emails
+     *
+     * @param  int|null $limit (optional, default to 20)
+     * @param  string|null $after The ID of the last email you received from this list, to continue with older ones. The last page has fewer emails than &#x60;limit&#x60;. (optional)
+     * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listReceivedEmails'] to see the possible values for this operation
+     *
+     * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
+     * @throws \InvalidArgumentException
+     * @return array of \PaperBoy\OpenApi\Model\ReceivedEmailListEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     */
+    public function listReceivedEmailsWithHttpInfo($limit = 20, $after = null, string $contentType = self::contentTypes['listReceivedEmails'][0])
+    {
+        $request = $this->listReceivedEmailsRequest($limit, $after, $contentType);
+
+        try {
+            $options = $this->createHttpClientOption();
+            try {
+                $response = $this->client->send($request, $options);
+            } catch (RequestException $e) {
+                throw new ApiException(
+                    "[{$e->getCode()}] {$e->getMessage()}",
+                    (int) $e->getCode(),
+                    $e->getResponse() ? $e->getResponse()->getHeaders() : null,
+                    $e->getResponse() ? (string) $e->getResponse()->getBody() : null
+                );
+            } catch (ConnectException $e) {
+                throw new ApiException(
+                    "[{$e->getCode()}] {$e->getMessage()}",
+                    (int) $e->getCode(),
+                    null,
+                    null
+                );
+            }
+
+            $statusCode = $response->getStatusCode();
+
+
+            switch($statusCode) {
+                case 200:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ReceivedEmailListEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 401:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 403:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 422:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 500:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+            }
+
+            
+
+            if ($statusCode < 200 || $statusCode > 299) {
+                throw new ApiException(
+                    sprintf(
+                        '[%d] Error connecting to the API (%s)',
+                        $statusCode,
+                        (string) $request->getUri()
+                    ),
+                    $statusCode,
+                    $response->getHeaders(),
+                    (string) $response->getBody()
+                );
+            }
+
+            return $this->handleResponseWithDataType(
+                '\PaperBoy\OpenApi\Model\ReceivedEmailListEnvelope',
+                $request,
+                $response,
+            );
+        } catch (ApiException $e) {
+            switch ($e->getCode()) {
+                case 200:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ReceivedEmailListEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 401:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 403:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 422:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 500:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+            }
+        
+
+            throw $e;
+        }
+    }
+
+    /**
+     * Operation listReceivedEmailsAsync
+     *
+     * List inbound emails
+     *
+     * @param  int|null $limit (optional, default to 20)
+     * @param  string|null $after The ID of the last email you received from this list, to continue with older ones. The last page has fewer emails than &#x60;limit&#x60;. (optional)
+     * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listReceivedEmails'] to see the possible values for this operation
+     *
+     * @throws \InvalidArgumentException
+     * @return \GuzzleHttp\Promise\PromiseInterface
+     */
+    public function listReceivedEmailsAsync($limit = 20, $after = null, string $contentType = self::contentTypes['listReceivedEmails'][0])
+    {
+        return $this->listReceivedEmailsAsyncWithHttpInfo($limit, $after, $contentType)
+            ->then(
+                function ($response) {
+                    return $response[0];
+                }
+            );
+    }
+
+    /**
+     * Operation listReceivedEmailsAsyncWithHttpInfo
+     *
+     * List inbound emails
+     *
+     * @param  int|null $limit (optional, default to 20)
+     * @param  string|null $after The ID of the last email you received from this list, to continue with older ones. The last page has fewer emails than &#x60;limit&#x60;. (optional)
+     * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listReceivedEmails'] to see the possible values for this operation
+     *
+     * @throws \InvalidArgumentException
+     * @return \GuzzleHttp\Promise\PromiseInterface
+     */
+    public function listReceivedEmailsAsyncWithHttpInfo($limit = 20, $after = null, string $contentType = self::contentTypes['listReceivedEmails'][0])
+    {
+        $returnType = '\PaperBoy\OpenApi\Model\ReceivedEmailListEnvelope';
+        $request = $this->listReceivedEmailsRequest($limit, $after, $contentType);
+
+        return $this->client
+            ->sendAsync($request, $this->createHttpClientOption())
+            ->then(
+                function ($response) use ($returnType) {
+                    if ($returnType === '\SplFileObject') {
+                        $content = $response->getBody(); //stream goes to serializer
+                    } else {
+                        $content = (string) $response->getBody();
+                        if ($returnType !== 'string') {
+                            $content = json_decode($content);
+                        }
+                    }
+
+                    return [
+                        ObjectSerializer::deserialize($content, $returnType, []),
+                        $response->getStatusCode(),
+                        $response->getHeaders()
+                    ];
+                },
+                function ($exception) {
+                    $response = $exception->getResponse();
+                    $statusCode = $response->getStatusCode();
+                    throw new ApiException(
+                        sprintf(
+                            '[%d] Error connecting to the API (%s)',
+                            $statusCode,
+                            $exception->getRequest()->getUri()
+                        ),
+                        $statusCode,
+                        $response->getHeaders(),
+                        (string) $response->getBody()
+                    );
+                }
+            );
+    }
+
+    /**
+     * Create request for operation 'listReceivedEmails'
+     *
+     * @param  int|null $limit (optional, default to 20)
+     * @param  string|null $after The ID of the last email you received from this list, to continue with older ones. The last page has fewer emails than &#x60;limit&#x60;. (optional)
+     * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listReceivedEmails'] to see the possible values for this operation
+     *
+     * @throws \InvalidArgumentException
+     * @return \GuzzleHttp\Psr7\Request
+     */
+    public function listReceivedEmailsRequest($limit = 20, $after = null, string $contentType = self::contentTypes['listReceivedEmails'][0])
+    {
+
+        if ($limit !== null && $limit > 100) {
+            throw new \InvalidArgumentException('invalid value for "$limit" when calling EmailsApi.listReceivedEmails, must be smaller than or equal to 100.');
+        }
+        if ($limit !== null && $limit < 1) {
+            throw new \InvalidArgumentException('invalid value for "$limit" when calling EmailsApi.listReceivedEmails, must be bigger than or equal to 1.');
+        }
+        
+
+
+        $resourcePath = '/api/v1/received-emails';
+        $formParams = [];
+        $queryParams = [];
+        $headerParams = [];
+        $httpBody = '';
+        $multipart = false;
+
+        // query params
+        $queryParams = array_merge($queryParams, ObjectSerializer::toQueryValue(
+            $limit,
+            'limit', // param base name
+            'integer', // openApiType
+            'form', // style
+            true, // explode
+            false // required
+        ) ?? []);
+        // query params
+        $queryParams = array_merge($queryParams, ObjectSerializer::toQueryValue(
+            $after,
+            'after', // param base name
+            'string', // openApiType
+            'form', // style
+            true, // explode
+            false // required
+        ) ?? []);
+
+
+
+
+        $headers = $this->headerSelector->selectHeaders(
+            ['application/json', ],
+            $contentType,
+            $multipart
+        );
+
+        // for model (json/xml)
+        if (count($formParams) > 0) {
+            if ($multipart) {
+                $multipartContents = [];
+                foreach ($formParams as $formParamName => $formParamValue) {
+                    $formParamValueItems = is_array($formParamValue) ? $formParamValue : [$formParamValue];
+                    foreach ($formParamValueItems as $formParamValueItem) {
+                        $multipartContents[] = [
+                            'name' => $formParamName,
+                            'contents' => $formParamValueItem
+                        ];
+                    }
+                }
+                // for HTTP post (form)
+                $httpBody = new MultipartStream($multipartContents);
+
+            } elseif (stripos($headers['Content-Type'], 'application/json') !== false) {
+                # if Content-Type contains "application/json", json_encode the form parameters
+                $httpBody = \GuzzleHttp\Utils::jsonEncode($formParams);
+            } else {
+                // for HTTP post (form)
+                $httpBody = ObjectSerializer::buildQuery($formParams);
+            }
+        }
+
+        // this endpoint requires Bearer (pb_live_... or pb_test_...) authentication (access token)
+        if (!empty($this->config->getAccessToken())) {
+            $headers['Authorization'] = 'Bearer ' . $this->config->getAccessToken();
+        }
+
+        $defaultHeaders = [];
+        if ($this->config->getUserAgent()) {
+            $defaultHeaders['User-Agent'] = $this->config->getUserAgent();
+        }
+
+        $headers = array_merge(
+            $defaultHeaders,
+            $headerParams,
+            $headers
+        );
+
+        $operationHost = $this->config->getHost();
+        $query = ObjectSerializer::buildQuery($queryParams);
+        return new Request(
+            'GET',
+            $operationHost . $resourcePath . ($query ? "?{$query}" : ''),
+            $headers,
+            $httpBody
+        );
+    }
+
+    /**
      * Operation receiveInboundEmail
      *
      * Store one inbound email
@@ -3857,7 +4278,7 @@ class EmailsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return \PaperBoy\OpenApi\Model\ReceivedEmailAccepted|\PaperBoy\OpenApi\Model\ReceivedEmailAccepted|\PaperBoy\OpenApi\Model\ReceivedEmailDiscarded|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     * @return \PaperBoy\OpenApi\Model\ReceivedEmailAccepted|\PaperBoy\OpenApi\Model\ReceivedEmailAccepted|\PaperBoy\OpenApi\Model\ReceivedEmailDiscarded|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
     public function receiveInboundEmail($receive_inbound_email_input, string $contentType = self::contentTypes['receiveInboundEmail'][0])
     {
@@ -3875,7 +4296,7 @@ class EmailsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return array of \PaperBoy\OpenApi\Model\ReceivedEmailAccepted|\PaperBoy\OpenApi\Model\ReceivedEmailAccepted|\PaperBoy\OpenApi\Model\ReceivedEmailDiscarded|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     * @return array of \PaperBoy\OpenApi\Model\ReceivedEmailAccepted|\PaperBoy\OpenApi\Model\ReceivedEmailAccepted|\PaperBoy\OpenApi\Model\ReceivedEmailDiscarded|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
     public function receiveInboundEmailWithHttpInfo($receive_inbound_email_input, string $contentType = self::contentTypes['receiveInboundEmail'][0])
     {
@@ -3930,6 +4351,18 @@ class EmailsApi
                         $response,
                     );
                 case 401:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 403:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 413:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -4004,6 +4437,22 @@ class EmailsApi
                     $e->setResponseObject($data);
                     throw $e;
                 case 401:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 403:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 413:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
@@ -4213,7 +4662,7 @@ class EmailsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return \PaperBoy\OpenApi\Model\Email|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     * @return \PaperBoy\OpenApi\Model\Email|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
     public function rescheduleEmail($email_id, $reschedule_email_input, string $contentType = self::contentTypes['rescheduleEmail'][0])
     {
@@ -4232,7 +4681,7 @@ class EmailsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return array of \PaperBoy\OpenApi\Model\Email|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     * @return array of \PaperBoy\OpenApi\Model\Email|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
     public function rescheduleEmailWithHttpInfo($email_id, $reschedule_email_input, string $contentType = self::contentTypes['rescheduleEmail'][0])
     {
@@ -4287,6 +4736,12 @@ class EmailsApi
                         $response,
                     );
                 case 404:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 413:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -4361,6 +4816,14 @@ class EmailsApi
                     $e->setResponseObject($data);
                     throw $e;
                 case 404:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 413:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
@@ -4578,6 +5041,362 @@ class EmailsApi
     }
 
     /**
+     * Operation retryEmail
+     *
+     * Send a failed email again
+     *
+     * @param  string $email_id PaperBoy message UUID. (required)
+     * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['retryEmail'] to see the possible values for this operation
+     *
+     * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
+     * @throws \InvalidArgumentException
+     * @return \PaperBoy\OpenApi\Model\Email|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     */
+    public function retryEmail($email_id, string $contentType = self::contentTypes['retryEmail'][0])
+    {
+        list($response) = $this->retryEmailWithHttpInfo($email_id, $contentType);
+        return $response;
+    }
+
+    /**
+     * Operation retryEmailWithHttpInfo
+     *
+     * Send a failed email again
+     *
+     * @param  string $email_id PaperBoy message UUID. (required)
+     * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['retryEmail'] to see the possible values for this operation
+     *
+     * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
+     * @throws \InvalidArgumentException
+     * @return array of \PaperBoy\OpenApi\Model\Email|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     */
+    public function retryEmailWithHttpInfo($email_id, string $contentType = self::contentTypes['retryEmail'][0])
+    {
+        $request = $this->retryEmailRequest($email_id, $contentType);
+
+        try {
+            $options = $this->createHttpClientOption();
+            try {
+                $response = $this->client->send($request, $options);
+            } catch (RequestException $e) {
+                throw new ApiException(
+                    "[{$e->getCode()}] {$e->getMessage()}",
+                    (int) $e->getCode(),
+                    $e->getResponse() ? $e->getResponse()->getHeaders() : null,
+                    $e->getResponse() ? (string) $e->getResponse()->getBody() : null
+                );
+            } catch (ConnectException $e) {
+                throw new ApiException(
+                    "[{$e->getCode()}] {$e->getMessage()}",
+                    (int) $e->getCode(),
+                    null,
+                    null
+                );
+            }
+
+            $statusCode = $response->getStatusCode();
+
+
+            switch($statusCode) {
+                case 200:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\Email',
+                        $request,
+                        $response,
+                    );
+                case 401:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 403:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 404:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 422:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 500:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 503:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+            }
+
+            
+
+            if ($statusCode < 200 || $statusCode > 299) {
+                throw new ApiException(
+                    sprintf(
+                        '[%d] Error connecting to the API (%s)',
+                        $statusCode,
+                        (string) $request->getUri()
+                    ),
+                    $statusCode,
+                    $response->getHeaders(),
+                    (string) $response->getBody()
+                );
+            }
+
+            return $this->handleResponseWithDataType(
+                '\PaperBoy\OpenApi\Model\Email',
+                $request,
+                $response,
+            );
+        } catch (ApiException $e) {
+            switch ($e->getCode()) {
+                case 200:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\Email',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 401:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 403:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 404:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 422:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 500:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 503:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+            }
+        
+
+            throw $e;
+        }
+    }
+
+    /**
+     * Operation retryEmailAsync
+     *
+     * Send a failed email again
+     *
+     * @param  string $email_id PaperBoy message UUID. (required)
+     * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['retryEmail'] to see the possible values for this operation
+     *
+     * @throws \InvalidArgumentException
+     * @return \GuzzleHttp\Promise\PromiseInterface
+     */
+    public function retryEmailAsync($email_id, string $contentType = self::contentTypes['retryEmail'][0])
+    {
+        return $this->retryEmailAsyncWithHttpInfo($email_id, $contentType)
+            ->then(
+                function ($response) {
+                    return $response[0];
+                }
+            );
+    }
+
+    /**
+     * Operation retryEmailAsyncWithHttpInfo
+     *
+     * Send a failed email again
+     *
+     * @param  string $email_id PaperBoy message UUID. (required)
+     * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['retryEmail'] to see the possible values for this operation
+     *
+     * @throws \InvalidArgumentException
+     * @return \GuzzleHttp\Promise\PromiseInterface
+     */
+    public function retryEmailAsyncWithHttpInfo($email_id, string $contentType = self::contentTypes['retryEmail'][0])
+    {
+        $returnType = '\PaperBoy\OpenApi\Model\Email';
+        $request = $this->retryEmailRequest($email_id, $contentType);
+
+        return $this->client
+            ->sendAsync($request, $this->createHttpClientOption())
+            ->then(
+                function ($response) use ($returnType) {
+                    if ($returnType === '\SplFileObject') {
+                        $content = $response->getBody(); //stream goes to serializer
+                    } else {
+                        $content = (string) $response->getBody();
+                        if ($returnType !== 'string') {
+                            $content = json_decode($content);
+                        }
+                    }
+
+                    return [
+                        ObjectSerializer::deserialize($content, $returnType, []),
+                        $response->getStatusCode(),
+                        $response->getHeaders()
+                    ];
+                },
+                function ($exception) {
+                    $response = $exception->getResponse();
+                    $statusCode = $response->getStatusCode();
+                    throw new ApiException(
+                        sprintf(
+                            '[%d] Error connecting to the API (%s)',
+                            $statusCode,
+                            $exception->getRequest()->getUri()
+                        ),
+                        $statusCode,
+                        $response->getHeaders(),
+                        (string) $response->getBody()
+                    );
+                }
+            );
+    }
+
+    /**
+     * Create request for operation 'retryEmail'
+     *
+     * @param  string $email_id PaperBoy message UUID. (required)
+     * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['retryEmail'] to see the possible values for this operation
+     *
+     * @throws \InvalidArgumentException
+     * @return \GuzzleHttp\Psr7\Request
+     */
+    public function retryEmailRequest($email_id, string $contentType = self::contentTypes['retryEmail'][0])
+    {
+
+        // verify the required parameter 'email_id' is set
+        if ($email_id === null || (is_array($email_id) && count($email_id) === 0)) {
+            throw new \InvalidArgumentException(
+                'Missing the required parameter $email_id when calling retryEmail'
+            );
+        }
+
+
+        $resourcePath = '/api/v1/emails/{emailId}/retry';
+        $formParams = [];
+        $queryParams = [];
+        $headerParams = [];
+        $httpBody = '';
+        $multipart = false;
+
+
+
+        // path params
+        if ($email_id !== null) {
+            $resourcePath = str_replace(
+                '{emailId}',
+                ObjectSerializer::toPathValue($email_id),
+                $resourcePath
+            );
+        }
+
+
+        $headers = $this->headerSelector->selectHeaders(
+            ['application/json', ],
+            $contentType,
+            $multipart
+        );
+
+        // for model (json/xml)
+        if (count($formParams) > 0) {
+            if ($multipart) {
+                $multipartContents = [];
+                foreach ($formParams as $formParamName => $formParamValue) {
+                    $formParamValueItems = is_array($formParamValue) ? $formParamValue : [$formParamValue];
+                    foreach ($formParamValueItems as $formParamValueItem) {
+                        $multipartContents[] = [
+                            'name' => $formParamName,
+                            'contents' => $formParamValueItem
+                        ];
+                    }
+                }
+                // for HTTP post (form)
+                $httpBody = new MultipartStream($multipartContents);
+
+            } elseif (stripos($headers['Content-Type'], 'application/json') !== false) {
+                # if Content-Type contains "application/json", json_encode the form parameters
+                $httpBody = \GuzzleHttp\Utils::jsonEncode($formParams);
+            } else {
+                // for HTTP post (form)
+                $httpBody = ObjectSerializer::buildQuery($formParams);
+            }
+        }
+
+        // this endpoint requires Bearer (pb_live_... or pb_test_...) authentication (access token)
+        if (!empty($this->config->getAccessToken())) {
+            $headers['Authorization'] = 'Bearer ' . $this->config->getAccessToken();
+        }
+
+        $defaultHeaders = [];
+        if ($this->config->getUserAgent()) {
+            $defaultHeaders['User-Agent'] = $this->config->getUserAgent();
+        }
+
+        $headers = array_merge(
+            $defaultHeaders,
+            $headerParams,
+            $headers
+        );
+
+        $operationHost = $this->config->getHost();
+        $query = ObjectSerializer::buildQuery($queryParams);
+        return new Request(
+            'POST',
+            $operationHost . $resourcePath . ($query ? "?{$query}" : ''),
+            $headers,
+            $httpBody
+        );
+    }
+
+    /**
      * Operation sendEmail
      *
      * Queue one email
@@ -4588,7 +5407,7 @@ class EmailsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return \PaperBoy\OpenApi\Model\QueuedEmail|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\RateLimitErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     * @return \PaperBoy\OpenApi\Model\QueuedEmail|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\RateLimitErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
     public function sendEmail($send_email_input, $idempotency_key = null, string $contentType = self::contentTypes['sendEmail'][0])
     {
@@ -4607,7 +5426,7 @@ class EmailsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return array of \PaperBoy\OpenApi\Model\QueuedEmail|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\RateLimitErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     * @return array of \PaperBoy\OpenApi\Model\QueuedEmail|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\RateLimitErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
     public function sendEmailWithHttpInfo($send_email_input, $idempotency_key = null, string $contentType = self::contentTypes['sendEmail'][0])
     {
@@ -4650,6 +5469,12 @@ class EmailsApi
                         $response,
                     );
                 case 401:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 403:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -4738,6 +5563,14 @@ class EmailsApi
                     $e->setResponseObject($data);
                     throw $e;
                 case 401:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 403:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
@@ -4999,15 +5832,16 @@ class EmailsApi
      * Queue one to 100 emails
      *
      * @param  \PaperBoy\OpenApi\Model\SendEmailInput[] $send_email_input send_email_input (required)
+     * @param  string|null $idempotency_key A value of your own for this array. For 24 hours, sending the same array again with it returns the IDs of the emails that were accepted and queues only those that were not. A different email in the same place is refused with &#x60;idempotency_conflict&#x60;. An email&#39;s own &#x60;idempotency_key&#x60; takes precedence for that email. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['sendEmailBatch'] to see the possible values for this operation
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return \PaperBoy\OpenApi\Model\EmailBatchEnvelope|\PaperBoy\OpenApi\Model\EmailBatchEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\EmailBatchEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     * @return \PaperBoy\OpenApi\Model\EmailBatchEnvelope|\PaperBoy\OpenApi\Model\EmailBatchEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\EmailBatchEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
-    public function sendEmailBatch($send_email_input, string $contentType = self::contentTypes['sendEmailBatch'][0])
+    public function sendEmailBatch($send_email_input, $idempotency_key = null, string $contentType = self::contentTypes['sendEmailBatch'][0])
     {
-        list($response) = $this->sendEmailBatchWithHttpInfo($send_email_input, $contentType);
+        list($response) = $this->sendEmailBatchWithHttpInfo($send_email_input, $idempotency_key, $contentType);
         return $response;
     }
 
@@ -5017,15 +5851,16 @@ class EmailsApi
      * Queue one to 100 emails
      *
      * @param  \PaperBoy\OpenApi\Model\SendEmailInput[] $send_email_input (required)
+     * @param  string|null $idempotency_key A value of your own for this array. For 24 hours, sending the same array again with it returns the IDs of the emails that were accepted and queues only those that were not. A different email in the same place is refused with &#x60;idempotency_conflict&#x60;. An email&#39;s own &#x60;idempotency_key&#x60; takes precedence for that email. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['sendEmailBatch'] to see the possible values for this operation
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return array of \PaperBoy\OpenApi\Model\EmailBatchEnvelope|\PaperBoy\OpenApi\Model\EmailBatchEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\EmailBatchEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     * @return array of \PaperBoy\OpenApi\Model\EmailBatchEnvelope|\PaperBoy\OpenApi\Model\EmailBatchEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\EmailBatchEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
-    public function sendEmailBatchWithHttpInfo($send_email_input, string $contentType = self::contentTypes['sendEmailBatch'][0])
+    public function sendEmailBatchWithHttpInfo($send_email_input, $idempotency_key = null, string $contentType = self::contentTypes['sendEmailBatch'][0])
     {
-        $request = $this->sendEmailBatchRequest($send_email_input, $contentType);
+        $request = $this->sendEmailBatchRequest($send_email_input, $idempotency_key, $contentType);
 
         try {
             $options = $this->createHttpClientOption();
@@ -5070,6 +5905,18 @@ class EmailsApi
                         $response,
                     );
                 case 401:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 403:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 413:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -5149,6 +5996,22 @@ class EmailsApi
                     );
                     $e->setResponseObject($data);
                     throw $e;
+                case 403:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 413:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
                 case 422:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
@@ -5186,14 +6049,15 @@ class EmailsApi
      * Queue one to 100 emails
      *
      * @param  \PaperBoy\OpenApi\Model\SendEmailInput[] $send_email_input (required)
+     * @param  string|null $idempotency_key A value of your own for this array. For 24 hours, sending the same array again with it returns the IDs of the emails that were accepted and queues only those that were not. A different email in the same place is refused with &#x60;idempotency_conflict&#x60;. An email&#39;s own &#x60;idempotency_key&#x60; takes precedence for that email. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['sendEmailBatch'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Promise\PromiseInterface
      */
-    public function sendEmailBatchAsync($send_email_input, string $contentType = self::contentTypes['sendEmailBatch'][0])
+    public function sendEmailBatchAsync($send_email_input, $idempotency_key = null, string $contentType = self::contentTypes['sendEmailBatch'][0])
     {
-        return $this->sendEmailBatchAsyncWithHttpInfo($send_email_input, $contentType)
+        return $this->sendEmailBatchAsyncWithHttpInfo($send_email_input, $idempotency_key, $contentType)
             ->then(
                 function ($response) {
                     return $response[0];
@@ -5207,15 +6071,16 @@ class EmailsApi
      * Queue one to 100 emails
      *
      * @param  \PaperBoy\OpenApi\Model\SendEmailInput[] $send_email_input (required)
+     * @param  string|null $idempotency_key A value of your own for this array. For 24 hours, sending the same array again with it returns the IDs of the emails that were accepted and queues only those that were not. A different email in the same place is refused with &#x60;idempotency_conflict&#x60;. An email&#39;s own &#x60;idempotency_key&#x60; takes precedence for that email. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['sendEmailBatch'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Promise\PromiseInterface
      */
-    public function sendEmailBatchAsyncWithHttpInfo($send_email_input, string $contentType = self::contentTypes['sendEmailBatch'][0])
+    public function sendEmailBatchAsyncWithHttpInfo($send_email_input, $idempotency_key = null, string $contentType = self::contentTypes['sendEmailBatch'][0])
     {
         $returnType = '\PaperBoy\OpenApi\Model\EmailBatchEnvelope';
-        $request = $this->sendEmailBatchRequest($send_email_input, $contentType);
+        $request = $this->sendEmailBatchRequest($send_email_input, $idempotency_key, $contentType);
 
         return $this->client
             ->sendAsync($request, $this->createHttpClientOption())
@@ -5257,12 +6122,13 @@ class EmailsApi
      * Create request for operation 'sendEmailBatch'
      *
      * @param  \PaperBoy\OpenApi\Model\SendEmailInput[] $send_email_input (required)
+     * @param  string|null $idempotency_key A value of your own for this array. For 24 hours, sending the same array again with it returns the IDs of the emails that were accepted and queues only those that were not. A different email in the same place is refused with &#x60;idempotency_conflict&#x60;. An email&#39;s own &#x60;idempotency_key&#x60; takes precedence for that email. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['sendEmailBatch'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Psr7\Request
      */
-    public function sendEmailBatchRequest($send_email_input, string $contentType = self::contentTypes['sendEmailBatch'][0])
+    public function sendEmailBatchRequest($send_email_input, $idempotency_key = null, string $contentType = self::contentTypes['sendEmailBatch'][0])
     {
 
         // verify the required parameter 'send_email_input' is set
@@ -5278,6 +6144,16 @@ class EmailsApi
             throw new \InvalidArgumentException('invalid value for "$send_email_input" when calling EmailsApi.sendEmailBatch, number of items must be greater than or equal to 1.');
         }
         
+        if ($idempotency_key !== null && strlen($idempotency_key) > 256) {
+            throw new \InvalidArgumentException('invalid length for "$idempotency_key" when calling EmailsApi.sendEmailBatch, must be smaller than or equal to 256.');
+        }
+        if ($idempotency_key !== null && strlen($idempotency_key) < 1) {
+            throw new \InvalidArgumentException('invalid length for "$idempotency_key" when calling EmailsApi.sendEmailBatch, must be bigger than or equal to 1.');
+        }
+        if ($idempotency_key !== null && !preg_match("/^[!-~]+$/", $idempotency_key)) {
+            throw new \InvalidArgumentException("invalid value for \"idempotency_key\" when calling EmailsApi.sendEmailBatch, must conform to the pattern /^[!-~]+$/.");
+        }
+        
 
         $resourcePath = '/api/v1/emails/batch';
         $formParams = [];
@@ -5287,6 +6163,10 @@ class EmailsApi
         $multipart = false;
 
 
+        // header params
+        if ($idempotency_key !== null) {
+            $headerParams['Idempotency-Key'] = ObjectSerializer::toHeaderValue($idempotency_key);
+        }
 
 
 
@@ -5365,7 +6245,7 @@ class EmailsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return \PaperBoy\OpenApi\Model\SharedEmail|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     * @return \PaperBoy\OpenApi\Model\SharedEmail|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
     public function shareEmail($email_id, $share_email_input = null, string $contentType = self::contentTypes['shareEmail'][0])
     {
@@ -5384,7 +6264,7 @@ class EmailsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return array of \PaperBoy\OpenApi\Model\SharedEmail|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     * @return array of \PaperBoy\OpenApi\Model\SharedEmail|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
     public function shareEmailWithHttpInfo($email_id, $share_email_input = null, string $contentType = self::contentTypes['shareEmail'][0])
     {
@@ -5439,6 +6319,12 @@ class EmailsApi
                         $response,
                     );
                 case 404:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 413:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -5519,6 +6405,14 @@ class EmailsApi
                     $e->setResponseObject($data);
                     throw $e;
                 case 404:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 413:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',

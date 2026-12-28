@@ -22,18 +22,21 @@ export type BindingAttachment =
       type: string;
     };
 
+/** A display name is only documented in object form, never as `Name <address>`. */
+export type BindingAddress = string | { email: string; name: string };
+
 /** Structural subset of workers-types `EmailMessageBuilder` that PaperBoy sends. */
 export type CloudflareEmailBuilder = {
   attachments?: BindingAttachment[];
-  bcc?: string[];
-  cc?: string[];
-  from: string;
+  bcc?: BindingAddress[];
+  cc?: BindingAddress[];
+  from: BindingAddress;
   headers?: Record<string, string>;
   html?: string;
-  replyTo?: string;
+  replyTo?: BindingAddress;
   subject: string;
   text?: string;
-  to: string[];
+  to: BindingAddress[];
 };
 
 /** Structural subset of workers-types `SendEmail` (the `send_email` binding). */

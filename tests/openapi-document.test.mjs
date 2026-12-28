@@ -26,4 +26,12 @@ test("OpenAPI document parser lists HTTP routes and MCP peers", async () => {
   const imported = byId.get("importContacts");
   assert.equal(imported?.method, "POST");
   assert.equal(imported?.tag, "Audiences");
+
+  // Single-line inline descriptions must not be overwritten by folded-block commit.
+  const share = byId.get("shareEmail");
+  assert.equal(share?.description, "Links expire after at most 48 hours.");
+
+  // CRLF line endings parse identically to LF.
+  const crlfDocument = parseOpenApiDocument(source.replaceAll("\n", "\r\n"));
+  assert.deepEqual(crlfDocument, document);
 });

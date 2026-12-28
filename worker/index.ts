@@ -1,6 +1,9 @@
 import vinext from "vinext/server/fetch-handler";
 import { bindWorkerEnv } from "@/db";
-import type { JobMessage } from "@/lib/job-queue";
+import { runWithExecutionContext, type JobMessage } from "@/lib/job-queue";
+import { keepLogsPrivate, privateError } from "@/lib/private-logs";
+import { withContentSecurityPolicy, withSecurityHeaders } from "@/lib/security-headers";
+import { runWithRequestUrl } from "@/lib/sign-in-path";
 
 /**
  * PaperBoy Worker entry.
@@ -18,47 +21,84 @@ type Env = Record<string, unknown> & {
   ATTACHMENTS?: R2Bucket;
 };
 
-function bind(env: Env, ctx: ExecutionContext): void {
+keepLogsPrivate();
+
+function bind(env: Env): void {
   bindWorkerEnv(env);
-  (globalThis as { __PAPERBOY_CTX__?: ExecutionContext }).__PAPERBOY_CTX__ = ctx;
   // Existing modules read configuration from process.env; mirror string bindings.
   for (const [key, value] of Object.entries(env)) {
     if (typeof value === "string") process.env[key] = value;
   }
 }
 
+function kindOf(job: JobMessage): string {
+  return job && typeof job === "object" && "kind" in job ? String(job.kind) : "unknown";
+}
+
+/** Run one queue message, and have the queue try it again later if it fails. */
+async function consume(message: Message<JobMessage>, ctx: ExecutionContext): Promise<void> {
+  try {
+    // Its own context, so that a job only waits for work that it has started.
+    await runWithExecutionContext(ctx, async () => {
+      const { runJob } = await import("./jobs");
+      await runJob(message.body);
+    });
+    message.ack();
+  } catch (error) {
+    console.error(
+      `PaperBoy ${kindOf(message.body)} job failed; retrying.`,
+      error instanceof Error ? error.name : "unknown error",
+    );
+    const attempts = Number.isFinite(message.attempts)
+      ? Math.max(0, Math.min(10, Math.floor(message.attempts)))
+      : 1;
+    message.retry({ delaySeconds: Math.min(300, 2 ** attempts) });
+  }
+}
+
 export default {
-  async fetch(request: Request, env: Env, ctx: ExecutionContext) {
-    bind(env, ctx);
-    return vinext.fetch(request, env, ctx);
+  async fetch(received: Request, env: Env, ctx: ExecutionContext) {
+    bind(env);
+    const request = withContentSecurityPolicy(received);
+    const response = await runWithExecutionContext(ctx, () =>
+      runWithRequestUrl(request.url, () => vinext.fetch(request, env, ctx)),
+    );
+    return withSecurityHeaders(request, response);
   },
 
   async queue(batch: MessageBatch<JobMessage>, env: Env, ctx: ExecutionContext) {
-    bind(env, ctx);
-    const { runJob } = await import("./jobs");
-    for (const message of batch.messages) {
-      try {
-        await runJob(message.body);
-        message.ack();
-      } catch (error) {
-        console.error(
-          `PaperBoy ${message.body.kind} job failed; retrying.`,
-          error instanceof Error ? error.message : "unknown error",
-        );
-        message.retry({ delaySeconds: Math.min(300, 2 ** message.attempts) });
+    bind(env);
+    // A webhook can wait ten seconds for a customer's server that does not answer.
+    // They all start at once, so that nobody's mail has to wait for them.
+    const isWebhook = ({ body }: Message<JobMessage>) => kindOf(body) === "webhook";
+    const inTurn = async () => {
+      for (const message of batch.messages) {
+        if (!isWebhook(message)) await consume(message, ctx);
       }
-    }
+    };
+    await Promise.all([
+      inTurn(),
+      ...batch.messages.filter(isWebhook).map((message) => consume(message, ctx)),
+    ]);
   },
 
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
-    bind(env, ctx);
-    const { reconcile } = await import("./jobs");
-    await reconcile();
+    bind(env);
+    await runWithExecutionContext(ctx, async () => {
+      const { reconcile } = await import("./jobs");
+      await reconcile();
+    }).catch((error: unknown) => {
+      throw privateError(error);
+    });
   },
 
   async email(message: ForwardableEmailMessage, env: Env, ctx: ExecutionContext) {
-    bind(env, ctx);
-    const { handleInboundEmail } = await import("./inbound-email");
-    await handleInboundEmail(message);
+    bind(env);
+    await runWithExecutionContext(ctx, async () => {
+      const { handleInboundEmail } = await import("./inbound-email");
+      await handleInboundEmail(message);
+    }).catch((error: unknown) => {
+      throw privateError(error);
+    });
   },
 } satisfies ExportedHandler<Env, JobMessage>;

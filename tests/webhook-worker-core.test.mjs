@@ -7,7 +7,10 @@ import {
   verifyWebhookSignature,
   webhookEventBody,
 } from "../src/lib/webhook-core.ts";
-import { processNextWebhook } from "../src/lib/webhook-worker-core.ts";
+import {
+  createDohResolver,
+  processNextWebhook,
+} from "../src/lib/webhook-worker-core.ts";
 
 const firstAttemptAt = new Date("2026-08-24T01:02:03.000Z");
 const secondAttemptAt = new Date("2026-08-24T01:03:03.000Z");
@@ -159,6 +162,49 @@ test("local receiver verifies retries and 2xx stops delivery", async () => {
   }
 });
 
+test("a fault while recording a delivered webhook does not deliver it again", async () => {
+  const encryptionKey = Buffer.alloc(32, 4);
+  const endpointId = "66666666-6666-4666-8666-666666666666";
+  const orgId = "77777777-7777-4777-8777-777777777777";
+  const { calls, store } = fakeStore({
+    body: "{}",
+    encryptedSecret: encryptWebhookSigningSecret({
+      context: { endpointId, orgId },
+      encryptionKey,
+      secret: createWebhookSigningSecret(),
+    }),
+    endpointId,
+    eventId: "88888888-8888-4888-8888-888888888888",
+    id: "99999999-9999-4999-8999-999999999999",
+    orgId,
+    url: "https://hooks.example.com/paperboy",
+  });
+  let faults = 2;
+  const markDelivered = store.markDelivered;
+  store.markDelivered = async (input) => {
+    if (faults-- > 0) throw new Error("D1_ERROR: Network connection lost.");
+    return markDelivered(input);
+  };
+  let posts = 0;
+  const result = await processNextWebhook({
+    encryptionKey,
+    fetch: async () => {
+      posts += 1;
+      return new Response(null, { status: 204 });
+    },
+    resolve: async () => ["93.184.216.34"],
+    sleep: async () => {},
+    store,
+    workerId: "webhook-worker",
+  });
+  assert.equal(result.state, "delivered");
+  assert.equal(posts, 1);
+  assert.deepEqual(
+    calls.map(([operation]) => operation),
+    ["claim", "markDelivered"],
+  );
+});
+
 test("4xx fails once without retry", async () => {
   const encryptionKey = Buffer.alloc(32, 4);
   const endpointId = "66666666-6666-4666-8666-666666666666";
@@ -227,4 +273,225 @@ test("408 and 429 webhook responses are retried", async () => {
     assert.equal(retry.code, `webhook_http_${status}`);
     assert.equal(retry.responseStatus, status);
   }
+});
+
+test("malformed, non-HTTPS, and credential-bearing stored webhook URLs fail immediately without retrying", async () => {
+  const encryptionKey = Buffer.alloc(32, 6);
+  const endpointId = "66666666-6666-4666-8666-666666666666";
+  const orgId = "77777777-7777-4777-8777-777777777777";
+  const secret = createWebhookSigningSecret();
+
+  for (const url of [
+    "not a url",
+    "ftp://hooks.example.com/paperboy",
+    "http://hooks.example.com/paperboy",
+    "https://user:pass@hooks.example.com/paperboy",
+    "https://hooks.example.com/paperboy#secret",
+    "https://hooks.internal/paperboy",
+    "https://printer.local/paperboy",
+    "https://router.home.arpa/paperboy",
+    "https://hooks.example.com/\npaperboy",
+    "https://hooks.example.com/\tpaperboy",
+  ]) {
+    const { calls, store } = fakeStore({
+      body: "{}",
+      encryptedSecret: encryptWebhookSigningSecret({
+        context: { endpointId, orgId },
+        encryptionKey,
+        secret,
+      }),
+      endpointId,
+      eventId: "88888888-8888-4888-8888-888888888888",
+      id: "99999999-9999-4999-8999-999999999999",
+      orgId,
+      url,
+    });
+    let fetched = false;
+    const result = await processNextWebhook({
+      encryptionKey,
+      fetch: async () => {
+        fetched = true;
+        return new Response(null, { status: 204 });
+      },
+      resolve: async () => ["93.184.216.34"],
+      now: () => firstAttemptAt,
+      store,
+      workerId: "webhook-worker",
+    });
+    const failed = calls.find(([operation]) => operation === "markFailed")?.[1];
+
+    assert.equal(fetched, false);
+    assert.equal(result.state, "failed");
+    assert.equal(failed.code, "webhook_destination_blocked");
+    assert.equal(calls.some(([operation]) => operation === "markRetry"), false);
+  }
+});
+
+test("createDohResolver handles null/non-object DoH responses and malformed Answer entries", async () => {
+  for (const raw of ["null", "[]", "\"bad\""]) {
+    const resolver = createDohResolver({
+      fetch: async () => new Response(raw, { status: 200 }),
+    });
+    await assert.rejects(
+      () => resolver("hooks.example.com"),
+      /DNS-over-HTTPS lookup failed/,
+    );
+  }
+
+  const mixedResolver = createDohResolver({
+    fetch: async (input) => {
+      const url = new URL(String(input));
+      if (url.searchParams.get("type") === "A") {
+        return new Response(
+          JSON.stringify({
+            Status: 0,
+            Answer: [null, "bad", { type: 1, data: "93.184.216.34" }],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ Status: 0, Answer: [null] }), {
+        status: 200,
+      });
+    },
+  });
+  assert.deepEqual(await mixedResolver("hooks.example.com"), ["93.184.216.34"]);
+
+  let overflowCancelled = false;
+  let overflowRead = false;
+  const overflowResolver = createDohResolver({
+    fetch: async () => ({
+      body: {
+        cancel: async () => {
+          overflowCancelled = true;
+        },
+        getReader: () => {
+          overflowRead = true;
+          throw new Error("should not read oversized DoH stream");
+        },
+      },
+      headers: new Headers({ "content-length": "9".repeat(400) }),
+      ok: true,
+      status: 200,
+    }),
+  });
+  await assert.rejects(
+    () => overflowResolver("hooks.example.com"),
+    /DNS-over-HTTPS response exceeded size limit/,
+  );
+  assert.equal(overflowCancelled, true);
+  assert.equal(overflowRead, false);
+
+  let nonFiniteCancelled = false;
+  const nonFiniteResolver = createDohResolver({
+    fetch: async () => {
+      const stream = new ReadableStream({
+        pull(controller) {
+          controller.enqueue(new Uint8Array([123, 125]));
+        },
+        cancel() {
+          nonFiniteCancelled = true;
+        },
+      });
+      return new Response(stream, {
+        headers: { "content-length": "9".repeat(400) },
+        status: 200,
+      });
+    },
+  });
+  await assert.rejects(() => nonFiniteResolver("hooks.example.com"), /size limit/);
+  assert.equal(nonFiniteCancelled, true);
+});
+
+test("PAPERBOY_WEBHOOK_ALLOW_PRIVATE_NETWORKS still rejects non-HTTP schemes, credentials, and control chars", async () => {
+  const previous = process.env.PAPERBOY_WEBHOOK_ALLOW_PRIVATE_NETWORKS;
+  process.env.PAPERBOY_WEBHOOK_ALLOW_PRIVATE_NETWORKS = "true";
+  const encryptionKey = Buffer.alloc(32, 7);
+  const endpointId = "66666666-6666-4666-8666-666666666666";
+  const orgId = "77777777-7777-4777-8777-777777777777";
+  const secret = createWebhookSigningSecret();
+  try {
+    for (const url of [
+      "ftp://10.0.0.1/hook",
+      "file:///etc/passwd",
+      "https://user:pass@10.0.0.1/hook",
+      "https://10.0.0.1/\nhook",
+    ]) {
+      const { calls, store } = fakeStore({
+        body: "{}",
+        encryptedSecret: encryptWebhookSigningSecret({
+          context: { endpointId, orgId },
+          encryptionKey,
+          secret,
+        }),
+        endpointId,
+        eventId: "88888888-8888-4888-8888-888888888888",
+        id: "99999999-9999-4999-8999-999999999999",
+        orgId,
+        url,
+      });
+      let fetched = false;
+      const result = await processNextWebhook({
+        encryptionKey,
+        fetch: async () => {
+          fetched = true;
+          return new Response(null, { status: 204 });
+        },
+        now: () => firstAttemptAt,
+        store,
+        workerId: "webhook-worker",
+      });
+      const failed = calls.find(([operation]) => operation === "markFailed")?.[1];
+      assert.equal(fetched, false);
+      assert.equal(result.state, "failed");
+      assert.equal(failed.code, "webhook_destination_blocked");
+    }
+  } finally {
+    if (previous === undefined) {
+      delete process.env.PAPERBOY_WEBHOOK_ALLOW_PRIVATE_NETWORKS;
+    } else {
+      process.env.PAPERBOY_WEBHOOK_ALLOW_PRIVATE_NETWORKS = previous;
+    }
+  }
+});
+
+test("processNextWebhook rejects an invalid clock Date before claiming", async () => {
+  const { store } = fakeStore({
+    body: "{}",
+    encryptedSecret: "v1.a.b.c",
+    endpointId: "66666666-6666-4666-8666-666666666666",
+    eventId: "88888888-8888-4888-8888-888888888888",
+    id: "99999999-9999-4999-8999-999999999999",
+    orgId: "77777777-7777-4777-8777-777777777777",
+    url: "https://hooks.example.com/paperboy",
+  });
+  await assert.rejects(
+    () =>
+      processNextWebhook({
+        now: () => new Date("invalid"),
+        store,
+        workerId: "webhook-worker",
+      }),
+    RangeError,
+  );
+});
+
+test("an event is not posted for ever when nothing confirms it", async () => {
+  const { calls, store } = fakeStore({ id: "stranded" });
+  const claim = store.claim;
+  let posted = 0;
+  const attempt = (attemptCount) =>
+    processNextWebhook({
+      fetch: async () => {
+        posted += 1;
+        return new Response(null, { status: 204 });
+      },
+      now: () => firstAttemptAt,
+      store: { ...store, claim: async (input) => ({ ...(await claim(input)), attemptCount }) },
+      workerId: "worker",
+    });
+  // Five workers have vanished with it already.
+  assert.deepEqual(await attempt(6), { deliveryId: "stranded", state: "failed" });
+  assert.equal(posted, 0);
+  assert.equal(calls.at(-1)[1].code, "webhook_delivery_unconfirmed");
 });

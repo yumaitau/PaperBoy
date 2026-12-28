@@ -24,46 +24,56 @@ const MAX_RESERVE_ATTEMPTS = 8;
  */
 export const postgresAwsSesQuotaGuard: AwsSesQuotaGuard = {
   async reserve(input) {
-    await db
-      .insert(awsSesRateLimitStates)
-      .values({
-        nextAvailableAt: input.now,
-        scopeHash: input.scopeHash,
-        updatedAt: input.now,
-      })
-      .onConflictDoNothing();
+    if (
+      !Number.isFinite(input.now.getTime()) ||
+      !Number.isFinite(input.snapshot.observedAt.getTime())
+    ) {
+      throw new RangeError("Amazon SES quota timestamps must be valid dates.");
+    }
+    if (
+      !Number.isFinite(input.snapshot.sentLast24Hours) ||
+      input.snapshot.sentLast24Hours < 0 ||
+      !Number.isFinite(input.snapshot.maxSendRate) ||
+      input.snapshot.maxSendRate <= 0 ||
+      (!Number.isFinite(input.snapshot.max24HourSend) ||
+        (input.snapshot.max24HourSend < 0 && input.snapshot.max24HourSend !== -1))
+    ) {
+      throw new RangeError(
+        "Amazon SES quota snapshot must contain valid finite counts.",
+      );
+    }
+    if (!Number.isFinite(input.recipientCount) || input.recipientCount <= 0) {
+      return { delayMs: 0, scheduledAt: input.now };
+    }
+    const recipientCount = Math.ceil(input.recipientCount);
+    if (!Number.isSafeInteger(recipientCount)) {
+      throw new RangeError("Amazon SES recipient count must be a safe integer.");
+    }
 
+    const startedAtMs = Date.now();
     for (let attempt = 0; attempt < MAX_RESERVE_ATTEMPTS; attempt += 1) {
-      const databaseNow = new Date();
-      const [state] = await db
+      const databaseNow = new Date(
+        input.now.getTime() + Math.max(0, Date.now() - startedAtMs),
+      );
+      const observationBoundary = new Date(
+        Math.min(input.snapshot.observedAt.getTime(), databaseNow.getTime()),
+      );
+      const stateQuery = db
         .select({ nextAvailableAt: awsSesRateLimitStates.nextAvailableAt })
         .from(awsSesRateLimitStates)
         .where(eq(awsSesRateLimitStates.scopeHash, input.scopeHash))
         .limit(1);
-      if (!state) throw new Error("Amazon SES quota state is unavailable.");
-
-      const existing = await findReservation(input.scopeHash, input.reservationKey);
-      if (existing) {
-        return {
-          delayMs: Math.max(0, existing.scheduledAt.getTime() - databaseNow.getTime()),
-          scheduledAt: existing.scheduledAt,
-        };
-      }
-
-      await db.delete(awsSesSendReservations).where(
-        and(
-          eq(awsSesSendReservations.scopeHash, input.scopeHash),
-          lt(
-            awsSesSendReservations.scheduledAt,
-            new Date(databaseNow.getTime() - RESERVATION_RETENTION_MS),
+      const existingQuery = db
+        .select({ scheduledAt: awsSesSendReservations.scheduledAt })
+        .from(awsSesSendReservations)
+        .where(
+          and(
+            eq(awsSesSendReservations.scopeHash, input.scopeHash),
+            eq(awsSesSendReservations.reservationKey, input.reservationKey),
           ),
-        ),
-      );
-
-      const observationBoundary = new Date(
-        Math.min(input.snapshot.observedAt.getTime(), databaseNow.getTime()),
-      );
-      const [reserved] = await db
+        )
+        .limit(1);
+      const reservedQuery = db
         .select({
           recipients: sql<number>`cast(coalesce(sum(${awsSesSendReservations.recipientCount}), 0) as integer)`,
         })
@@ -74,15 +84,64 @@ export const postgresAwsSesQuotaGuard: AwsSesQuotaGuard = {
             gte(awsSesSendReservations.scheduledAt, observationBoundary),
           ),
         );
+
+      let state: { nextAvailableAt: Date } | undefined;
+      let existing: { scheduledAt: Date } | undefined;
+      let reserved: { recipients: number } | undefined;
+      if (attempt === 0) {
+        // Initialize scope state, prune expired reservations, and read the
+        // current state in one atomic D1 batch to save a round trip per send.
+        const [, , [foundState], [foundExisting], [foundReserved]] =
+          await db.batch([
+            db
+              .insert(awsSesRateLimitStates)
+              .values({
+                nextAvailableAt: input.now,
+                scopeHash: input.scopeHash,
+                updatedAt: input.now,
+              })
+              .onConflictDoNothing(),
+            db.delete(awsSesSendReservations).where(
+              and(
+                eq(awsSesSendReservations.scopeHash, input.scopeHash),
+                lt(
+                  awsSesSendReservations.scheduledAt,
+                  new Date(input.now.getTime() - RESERVATION_RETENTION_MS),
+                ),
+              ),
+            ),
+            stateQuery,
+            existingQuery,
+            reservedQuery,
+          ]);
+        state = foundState;
+        existing = foundExisting;
+        reserved = foundReserved;
+      } else {
+        [[state], [existing], [reserved]] = await db.batch([
+          stateQuery,
+          existingQuery,
+          reservedQuery,
+        ]);
+      }
+      if (!state) throw new Error("Amazon SES quota state is unavailable.");
+
+      if (existing) {
+        return {
+          delayMs: Math.max(0, existing.scheduledAt.getTime() - databaseNow.getTime()),
+          scheduledAt: existing.scheduledAt,
+        };
+      }
       const dailyLimit = safeAwsSesDailyRecipients(input.snapshot);
       if (
         dailyLimit !== null &&
         input.snapshot.sentLast24Hours +
           Number(reserved?.recipients ?? 0) +
-          input.recipientCount >
+          recipientCount >
           dailyLimit
       ) {
         return {
+          reason: "daily",
           retryAt: new Date(databaseNow.getTime() + AWS_SES_QUOTA_REFRESH_MS),
         };
       }
@@ -93,12 +152,17 @@ export const postgresAwsSesQuotaGuard: AwsSesQuotaGuard = {
       );
       const delayMs = Math.max(0, scheduledAt.getTime() - databaseNow.getTime());
       if (delayMs > AWS_SES_MAX_INLINE_DELAY_MS) {
-        return { retryAt: scheduledAt };
+        return { reason: "rate", retryAt: scheduledAt };
       }
       const nextAvailableAt = new Date(
         scheduledAt.getTime() +
-          Math.ceil((input.recipientCount * 1_000) / recipientsPerSecond),
+          Math.ceil((recipientCount * 1_000) / recipientsPerSecond),
       );
+      if (!Number.isFinite(nextAvailableAt.getTime())) {
+        throw new RangeError(
+          "Amazon SES quota slot overflowed the supported date range.",
+        );
+      }
 
       const unchanged = sql`exists (select 1 from ${awsSesRateLimitStates} where ${and(
         eq(awsSesRateLimitStates.scopeHash, input.scopeHash),
@@ -110,7 +174,7 @@ export const postgresAwsSesQuotaGuard: AwsSesQuotaGuard = {
           insert into ${awsSesSendReservations}
             (id, scope_hash, reservation_key, recipient_count, scheduled_at, created_at)
           select ${crypto.randomUUID()}, ${input.scopeHash}, ${input.reservationKey},
-                 ${input.recipientCount}, ${scheduledAt.getTime()}, ${databaseNow.getTime()}
+                 ${recipientCount}, ${scheduledAt.getTime()}, ${databaseNow.getTime()}
           where ${unchanged}
           on conflict do nothing
         `),
@@ -134,17 +198,3 @@ export const postgresAwsSesQuotaGuard: AwsSesQuotaGuard = {
     throw new Error("Amazon SES quota state is contended; retry the send.");
   },
 };
-
-async function findReservation(scopeHash: string, reservationKey: string) {
-  const [existing] = await db
-    .select({ scheduledAt: awsSesSendReservations.scheduledAt })
-    .from(awsSesSendReservations)
-    .where(
-      and(
-        eq(awsSesSendReservations.scopeHash, scopeHash),
-        eq(awsSesSendReservations.reservationKey, reservationKey),
-      ),
-    )
-    .limit(1);
-  return existing;
-}

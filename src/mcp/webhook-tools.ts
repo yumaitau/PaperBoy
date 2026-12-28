@@ -5,6 +5,7 @@ import { AuthorizationError } from "@/lib/authorization";
 import { protocolTimestamp } from "@/lib/time";
 import {
   WebhookError,
+  WEBHOOK_DELIVERY_STATUSES,
   WEBHOOK_URL_MAX_LENGTH,
 } from "@/lib/webhook-core";
 import type {
@@ -31,14 +32,14 @@ export const PAPERBOY_WEBHOOK_MCP_TOOL_NAMES = [
 export const PAPERBOY_WEBHOOK_MCP_TOOL_DEFINITIONS = [
   {
     description:
-      "Read the authenticated organization's single outbound webhook URL without exposing its signing secret.",
+      "Read the organization's outbound webhook without its signing secret; the oldest one if there are several. paperboy_list_webhooks shows all.",
     mutating: false,
     name: PAPERBOY_WEBHOOK_MCP_TOOL_NAMES[0],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
   },
   {
     description:
-      "Configure the authenticated organization's outbound webhook URL; a newly generated signing secret is returned only on first creation.",
+      "Create the organization's outbound webhook, or change its URL if it is the only one. The signing secret is returned only on first creation. With several webhooks use paperboy_update_webhook.",
     mutating: true,
     name: PAPERBOY_WEBHOOK_MCP_TOOL_NAMES[1],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
@@ -69,7 +70,7 @@ export const PAPERBOY_WEBHOOK_MCP_TOOL_DEFINITIONS = [
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
   },
   {
-    description: "List recent deliveries for one outbound webhook.",
+    description: "List deliveries for one outbound webhook, newest first, optionally by status. Returns up to 100; pass the last ID as after for older ones.",
     mutating: false,
     name: PAPERBOY_WEBHOOK_MCP_TOOL_NAMES[6],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
@@ -124,6 +125,7 @@ export type PaperBoyMcpWebhookServices = {
   listEvents: (
     principal: ApiKeyPrincipal,
     webhookId: string,
+    filter: { after?: string; limit?: number; status?: string },
   ) => Promise<WebhookEventRecord[]>;
   replayEvent: (
     principal: ApiKeyPrincipal,
@@ -256,6 +258,11 @@ function errorResult(error: unknown) {
         message = "Create a new API key from a current organization admin.";
         break;
       case "INVALID_INPUT":
+        message = "Send only url and enabled (true or false), with at least one of them.";
+        break;
+      case "INVALID_LIST_FILTER":
+        message = "Pass the ID of the last event you received as after.";
+        break;
       case "INVALID_URL":
         message =
           "Provide one public HTTPS webhook URL without embedded credentials or a fragment. Private, loopback, and link-local addresses are not allowed.";
@@ -271,9 +278,17 @@ function errorResult(error: unknown) {
         message =
           "Wait for the in-progress webhook delivery to finish before replaying it.";
         break;
-      default:
+      case "SEVERAL_WEBHOOKS":
+        message =
+          "This organization has several webhooks. Find the one to change with paperboy_list_webhooks and pass its ID to paperboy_update_webhook, or add one with paperboy_create_webhook.";
+        break;
+      case "CONFIGURATION_INVALID":
+      case "SECRET_UNAVAILABLE":
         message =
           "Webhook secret encryption is unavailable. Ask the operator to check PAPERBOY_WEBHOOK_ENCRYPTION_KEY.";
+        break;
+      default:
+        message = "The webhook operation failed.";
     }
   } else {
     console.error("PaperBoy MCP webhook operation failed.");
@@ -318,10 +333,9 @@ export function registerPaperBoyWebhookTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async () => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const endpoint = await input.services.get(principal);
         return successResult({
           ...metadata(),
@@ -351,10 +365,9 @@ export function registerPaperBoyWebhookTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ url }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const configured = await input.services.configure(principal, { url });
         return successResult({
           ...metadata(),
@@ -374,10 +387,6 @@ export function registerPaperBoyWebhookTools(input: {
   const webhooksOutput = z.object({
     ...metadataSchema,
     webhooks: z.array(webhookSchema),
-  });
-  const webhookOutput = z.object({
-    ...metadataSchema,
-    webhook: webhookSchema,
   });
   const webhookCreateOutput = z.object({
     ...metadataSchema,
@@ -418,10 +427,9 @@ export function registerPaperBoyWebhookTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async () => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const webhooks = await input.services.list(principal);
         return successResult({
           ...metadata(),
@@ -454,10 +462,9 @@ export function registerPaperBoyWebhookTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ enabled, url }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const created = await input.services.create(principal, {
           ...(enabled === undefined ? {} : { enabled }),
           url,
@@ -489,16 +496,22 @@ export function registerPaperBoyWebhookTools(input: {
           url: z.string().min(1).max(WEBHOOK_URL_MAX_LENGTH).optional(),
           webhookId: z.string().uuid(),
         })
-        .strict(),
+        .strict()
+        .refine(
+          (value) => value.enabled !== undefined || value.url !== undefined,
+          {
+            message: "Provide url or enabled to update.",
+            path: ["body"],
+          },
+        ),
       outputSchema: configureWebhookOutputSchema,
       title: "Update PaperBoy webhook",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ enabled, url, webhookId }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const updated = await input.services.update(principal, webhookId, {
           ...(enabled === undefined ? {} : { enabled }),
           ...(url === undefined ? {} : { url }),
@@ -532,10 +545,9 @@ export function registerPaperBoyWebhookTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ webhookId }: { webhookId: string }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         await input.services.delete(principal, webhookId);
         return successResult({
           ...metadata(),
@@ -558,17 +570,23 @@ export function registerPaperBoyWebhookTools(input: {
         readOnlyHint: true,
       },
       description: PAPERBOY_WEBHOOK_MCP_TOOL_DEFINITIONS[6].description,
-      inputSchema: webhookIdInput,
+      inputSchema: z
+        .object({
+          after: z.string().uuid().optional(),
+          limit: z.number().int().min(1).max(100).optional(),
+          status: z.enum(WEBHOOK_DELIVERY_STATUSES).optional(),
+          webhookId: z.string().uuid(),
+        })
+        .strict(),
       outputSchema: webhookEventsOutput,
       title: "List PaperBoy webhook events",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
-    async ({ webhookId }: { webhookId: string }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
+    async ({ webhookId, ...filter }) => {
       try {
-        const events = await input.services.listEvents(principal, webhookId);
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
+        const events = await input.services.listEvents(principal, webhookId, filter);
         return successResult({
           ...metadata(),
           events: events.map(serializeEvent),
@@ -595,10 +613,9 @@ export function registerPaperBoyWebhookTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ eventId, webhookId }: { eventId: string; webhookId: string }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const event = await input.services.getEvent(
           principal,
           webhookId,
@@ -627,10 +644,9 @@ export function registerPaperBoyWebhookTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ eventId, webhookId }: { eventId: string; webhookId: string }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const event = await input.services.replayEvent(
           principal,
           webhookId,
@@ -659,10 +675,9 @@ export function registerPaperBoyWebhookTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ eventId, webhookId }: { eventId: string; webhookId: string }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const attempts = await input.services.listEventAttempts(
           principal,
           webhookId,

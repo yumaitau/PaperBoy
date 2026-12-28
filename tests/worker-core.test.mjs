@@ -118,6 +118,84 @@ test("a fake MTA receives the same semantic message as Cloudflare", async () => 
   );
 });
 
+test("a fault while recording an accepted message never sends it again", async () => {
+  for (const attemptCount of [1, 5]) {
+    const { calls, store } = fakeStore(message({ attemptCount }));
+    const waits = [];
+    let recorded = 0;
+    let sends = 0;
+    store.markSent = async (input) => {
+      calls.push(["markSent", input]);
+      recorded += 1;
+      if (recorded < 3) throw new Error("D1_ERROR: Network connection lost.");
+      return true;
+    };
+    const result = await processNextMessage({
+      adapter: {
+        name: "accepting",
+        async send() {
+          sends += 1;
+          return { providerMessageId: "accepted-1" };
+        },
+      },
+      deliveryModes: ["live"],
+      sleep: async (delayMs) => {
+        waits.push(delayMs);
+      },
+      store,
+      workerId: "worker-1",
+    });
+    assert.deepEqual(result, { messageId: message().id, state: "sent" });
+    assert.equal(sends, 1);
+    assert.deepEqual(
+      calls.map(([operation]) => operation),
+      ["claim", "loadAttachments", "markSent", "markSent", "markSent"],
+    );
+    // Every try records the same moment and receipt.
+    const [first, second, third] = calls.slice(2).map(([, input]) => input);
+    assert.deepEqual(second, first);
+    assert.deepEqual(third, first);
+    assert.equal(waits.length, 2);
+    assert.ok(waits[0] < waits[1]);
+  }
+});
+
+test("an accepted message that cannot be recorded is reported, not marked failed", async () => {
+  const { calls, store } = fakeStore(message());
+  store.markSent = async () => {
+    throw new Error("D1_ERROR: Network connection lost.");
+  };
+  const waits = [];
+  const logged = [];
+  const consoleError = console.error;
+  console.error = (line) => logged.push(line);
+  try {
+    await assert.rejects(
+      processNextMessage({
+        adapter: { name: "accepting", send: async () => ({ providerMessageId: "accepted-1" }) },
+        deliveryModes: ["live"],
+        sleep: async (delayMs) => {
+          waits.push(delayMs);
+        },
+        store,
+        workerId: "worker-1",
+      }),
+      /Network connection lost/,
+    );
+  } finally {
+    console.error = consoleError;
+  }
+  assert.deepEqual(
+    calls.map(([operation]) => operation),
+    ["claim", "loadAttachments"],
+  );
+  // Well inside the lease, so no other worker can pick the message up meanwhile.
+  assert.ok(waits.reduce((sum, wait) => sum + wait, 0) < DELIVERY_LEASE_MS / 4);
+  assert.equal(logged.length, 1);
+  assert.match(logged[0], /could not record message .* as accepted/);
+  assert.ok(logged[0].includes(message().id));
+});
+
 test("SMTP and Cloudflare preserve the same signed tracking pixel", async () => {
   const pixelUrl =
     "https://paperboy.example/o/11111111-1111-4111-8111-111111111111/signed.gif";
@@ -314,4 +392,134 @@ test("the mode router keeps test mail out of the live adapter", async () => {
     ["test-sink", message().id],
     ["live", message().id],
   ]);
+});
+
+test("HTTP 408 and 429 retry with backoff while other 4xx remain permanent", () => {
+  assert.equal(httpDeliveryError(408).retryable, true);
+  assert.equal(httpDeliveryError(429).retryable, true);
+  assert.equal(httpDeliveryError(503).retryable, true);
+  assert.equal(httpDeliveryError(400).retryable, false);
+  assert.equal(httpDeliveryError(422).retryable, false);
+});
+
+test("DeliveryProviderError TOO_MANY_RECIPIENTS maps to a distinct permanent failure code", async () => {
+  const { DeliveryProviderError } = await import("../src/lib/email-delivery.ts");
+  const { calls, store } = fakeStore(message());
+  const result = await processNextMessage({
+    adapter: {
+      name: "cloudflare-email",
+      async send() {
+        throw new DeliveryProviderError("TOO_MANY_RECIPIENTS");
+      },
+    },
+    deliveryModes: ["live"],
+    now: () => fixedNow,
+    store,
+    workerId: "recipient-limit-worker",
+  });
+  const failed = calls.find(([operation]) => operation === "markFailed")[1];
+
+  assert.equal(result.state, "failed");
+  assert.equal(failed.code, "too_many_recipients");
+  assert.match(failed.reason, /recipient count/i);
+});
+
+test("nextRetryAt and queueDelaySeconds reject invalid dates and clamp non-finite attempt counts", async () => {
+  const { nextRetryAt, RETRY_DELAYS_MS } = await import("../src/lib/worker-core.ts");
+  const { queueDelaySeconds } = await import("../src/lib/job-queue.ts");
+
+  assert.equal(
+    nextRetryAt(Number.NaN, fixedNow).getTime(),
+    fixedNow.getTime() + RETRY_DELAYS_MS[0],
+  );
+  assert.equal(
+    nextRetryAt(Number.POSITIVE_INFINITY, fixedNow).getTime(),
+    fixedNow.getTime() + RETRY_DELAYS_MS[0],
+  );
+  assert.throws(() => nextRetryAt(1, new Date("not-a-date")), RangeError);
+  assert.throws(
+    () => queueDelaySeconds(fixedNow, new Date("not-a-date")),
+    /valid date/i,
+  );
+});
+
+test("processNextMessage sanitizes providerMessageId and rejects invalid clock dates", async () => {
+  const { calls, store } = fakeStore(message());
+  const result = await processNextMessage({
+    adapter: {
+      name: "noisy-mta",
+      async send() {
+        return {
+          providerMessageId: `  <msg\r\n-id\x00-${"a".repeat(600)}>  `,
+        };
+      },
+    },
+    deliveryModes: ["live"],
+    now: () => fixedNow,
+    store,
+    workerId: "sanitize-worker",
+  });
+
+  assert.equal(result.state, "sent");
+  const markSent = calls.find(([operation]) => operation === "markSent")?.[1];
+  assert.equal(markSent.providerMessageId.length, 512);
+  assert.equal(markSent.providerMessageId.startsWith("<msg-id-aaaa"), true);
+  assert.equal(/[\u0000-\u001f\u007f]/.test(markSent.providerMessageId), false);
+
+  const blank = fakeStore(message());
+  await processNextMessage({
+    adapter: {
+      name: "blank-mta",
+      async send() {
+        return { providerMessageId: " \r\n\t " };
+      },
+    },
+    deliveryModes: ["live"],
+    now: () => fixedNow,
+    store: blank.store,
+    workerId: "sanitize-worker",
+  });
+  assert.equal(
+    blank.calls.find(([operation]) => operation === "markSent")?.[1]
+      .providerMessageId,
+    null,
+  );
+
+  await assert.rejects(
+    () =>
+      processNextMessage({
+        adapter: testSinkAdapter,
+        deliveryModes: ["test-sink"],
+        now: () => new Date("not-a-date"),
+        store: fakeStore(message()).store,
+        workerId: "bad-clock",
+      }),
+    RangeError,
+  );
+});
+
+test("every adapter gets a text part, and the sender's own text is never replaced", async () => {
+  const deliveredText = async (overrides) => {
+    let text;
+    const { store } = fakeStore(message(overrides));
+    await processNextMessage({
+      adapter: {
+        name: "capture",
+        async send(delivery) {
+          text = delivery.text;
+        },
+      },
+      deliveryModes: ["live"],
+      now: () => fixedNow,
+      store,
+      workerId: "text-1",
+    });
+    return text;
+  };
+
+  const html = '<p>Hello <a href="https://example.com/a">there</a></p>';
+  assert.equal(await deliveredText({ html, text: null }), "Hello there (https://example.com/a)");
+  assert.equal(await deliveredText({ html, text: "My words" }), "My words");
+  assert.equal(await deliveredText({ html: '<img src="x">', text: null }), null);
+  assert.equal(await deliveredText({ html: null, text: "Only text" }), "Only text");
 });

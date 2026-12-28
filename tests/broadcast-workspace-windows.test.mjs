@@ -44,4 +44,10 @@ test("broadcast desk lays out envelope, HTML source, and HTML output windows", (
   assert.equal(layout.source.x, layout.preview.x);
   assert.ok(layout.preview.y > layout.source.y);
   assert.ok(layout.source.height + layout.preview.height < 800);
+
+  // Short narrow and wide desks never assign tiny or negative preview height.
+  const shortNarrow = defaultBroadcastWindowLayout({ height: 350, width: 390 });
+  assert.ok(shortNarrow.preview.height >= 200);
+  const shortWide = defaultBroadcastWindowLayout({ height: 220, width: 1024 });
+  assert.ok(shortWide.preview.height >= 180);
 });

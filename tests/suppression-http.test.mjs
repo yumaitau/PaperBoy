@@ -297,4 +297,18 @@ test("invalid bearer and oversized CSV fail before services run", async () => {
   assert.equal(oversizedResponse.status, 413);
   assert.equal((await oversizedResponse.json()).error.code, "csv_too_large");
   assert.equal(called, false);
+
+  const forbiddenImport = await handleImportSuppressionsRequest(
+    request(
+      "POST",
+      "https://paperboy.test/api/v1/suppressions/import",
+      "{}",
+      "application/json",
+    ),
+    dependencies({
+      authenticate: async () => ({ ...principal, scopes: ["suppressions.read"] }),
+    }),
+  );
+  assert.equal(forbiddenImport.status, 403);
+  assert.equal((await forbiddenImport.json()).error.code, "forbidden");
 });

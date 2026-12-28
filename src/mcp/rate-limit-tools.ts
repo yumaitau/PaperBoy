@@ -10,6 +10,7 @@ import {
 } from "@/lib/rate-limit-core";
 import { protocolTimestamp } from "@/lib/time";
 import { PAPERBOY_MCP_SCHEMA_VERSION } from "@/mcp/contract";
+import { issueText } from "@/mcp/issue-text";
 
 export const PAPERBOY_RATE_LIMIT_MCP_TOOL_NAMES = [
   "paperboy_get_rate_limits",
@@ -104,7 +105,7 @@ function errorResult(error: unknown) {
     message =
       error.code === "MEMBERSHIP_REQUIRED"
         ? "Create a new API key from a current organization member."
-        : error.issues[0]?.message ?? "Check the rate-limit settings.";
+        : issueText(error.issues, "Check the rate-limit settings.");
   } else if (error instanceof RateLimitConfigurationError) {
     message =
       "The operator must correct PaperBoy's live and test rate-limit defaults.";
@@ -153,9 +154,9 @@ export function registerPaperBoyRateLimitTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async () => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         return success(await input.services.get(principal), now());
       } catch (error) {
         return errorResult(error);
@@ -179,16 +180,16 @@ export function registerPaperBoyRateLimitTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ liveLimitPerMinute, testLimitPerMinute }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-      const payload: Record<string, number | null> = {};
-      if (liveLimitPerMinute !== undefined) {
-        payload.live_limit_per_minute = liveLimitPerMinute;
-      }
-      if (testLimitPerMinute !== undefined) {
-        payload.test_limit_per_minute = testLimitPerMinute;
-      }
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
+        const payload: Record<string, number | null> = {};
+        if (liveLimitPerMinute !== undefined) {
+          payload.live_limit_per_minute = liveLimitPerMinute;
+        }
+        if (testLimitPerMinute !== undefined) {
+          payload.test_limit_per_minute = testLimitPerMinute;
+        }
         return success(await input.services.update(principal, payload), now());
       } catch (error) {
         return errorResult(error);

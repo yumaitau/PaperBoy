@@ -1,5 +1,6 @@
-import { sql } from "drizzle-orm";
+import { and, eq, gt } from "drizzle-orm";
 import { db } from "@/db";
+import { jobHeartbeats } from "@/db/schema";
 
 /**
  * Jobs liveness signal. The per-minute cron writes a heartbeat row; the dashboard
@@ -41,17 +42,27 @@ export function memoryJobHeartbeatStore(): JobHeartbeatStore {
 /** D1-backed store using the `job_heartbeats` table. */
 export const d1JobHeartbeatStore: JobHeartbeatStore = {
   async get(key) {
-    const rows = await db.all<{ value: string }>(
-      sql`select value from job_heartbeats where key = ${key} and expires_at > ${Date.now()}`,
-    );
-    return rows[0]?.value ?? null;
+    const [row] = await db
+      .select({ value: jobHeartbeats.value })
+      .from(jobHeartbeats)
+      .where(
+        and(
+          eq(jobHeartbeats.key, key),
+          gt(jobHeartbeats.expiresAt, Date.now()),
+        ),
+      )
+      .limit(1);
+    return row?.value ?? null;
   },
   async set(key, value, ttlSeconds) {
     const expiresAt = Date.now() + ttlSeconds * 1_000;
-    await db.run(
-      sql`insert into job_heartbeats (key, value, expires_at) values (${key}, ${value}, ${expiresAt})
-          on conflict (key) do update set value = excluded.value, expires_at = excluded.expires_at`,
-    );
+    await db
+      .insert(jobHeartbeats)
+      .values({ expiresAt, key, value })
+      .onConflictDoUpdate({
+        set: { expiresAt, value },
+        target: jobHeartbeats.key,
+      });
   },
 };
 

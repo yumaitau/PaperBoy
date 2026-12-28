@@ -495,4 +495,26 @@ test("unique-violation recovery applies the same legacy and cutoff rules", async
   } finally {
     process.env[cutoffVariable] = at(1_000).toISOString();
   }
+
+  // Unique-violation recovery must enforce recipient suppressions consistently with direct replay.
+  const suppressedKey = `legacy-suppressed-${randomUUID()}`;
+  let suppressionId: string | undefined;
+  const race = interleaveBeforeNextBatch(local, async () => {
+    await seedLegacy(payload, { key: suppressedKey });
+    const [suppression] = await db
+      .insert(emailSuppressions)
+      .values({ orgId, email: payload.to[0], reason: "manual" })
+      .returning();
+    suppressionId = suppression.id;
+  });
+  try {
+    const result = await send(payload, suppressedKey);
+    assert.ok(race.fired(), "the retry did not reach its insert batch");
+    expectHttp(result, 422, "recipient_suppressed");
+  } finally {
+    race.restore();
+    if (suppressionId) {
+      await db.delete(emailSuppressions).where(eq(emailSuppressions.id, suppressionId));
+    }
+  }
 });

@@ -1,6 +1,10 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
-import { ApiKeyError } from "@/lib/api-keys";
+import {
+  MAX_CONTROL_JSON_BYTES,
+  readBoundedJsonOrResponse,
+} from "@/lib/request-json";
+import { ApiKeyError, apiKeyIssue } from "@/lib/api-keys";
 import {
   createApiKey,
   getApiKey,
@@ -45,7 +49,11 @@ export type ApiKeyHttpDependencies = {
 
 function json(data: unknown, status: number, headers?: HeadersInit): Response {
   return Response.json(data, {
-    headers: { "Cache-Control": "no-store", ...headers },
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
     status,
   });
 }
@@ -103,12 +111,13 @@ function failure(error: unknown): Response {
       );
     }
 
+    const issue = apiKeyIssue(error.code);
     return json(
       {
         error: {
           code: "validation_error",
-          message:
-            "Provide a key name of 1-80 characters, a live or test environment, scopes within your role, and an optional expires_at in the future.",
+          fields: issue ? [issue] : [],
+          message: "Correct the invalid API key fields and try again.",
         },
       },
       422,
@@ -147,12 +156,34 @@ function serialize(record: Record<string, unknown>) {
   };
 }
 
-function payloadRecord(payload: unknown): Record<string, unknown> {
+const CREATE_API_KEY_FIELDS = new Set([
+  "environment",
+  "expires_at",
+  "name",
+  "scopes",
+]);
+const UPDATE_API_KEY_FIELDS = new Set(["name", "scopes"]);
+
+function parsePayloadRecord(
+  payload: unknown,
+  allowedFields: ReadonlySet<string>,
+): Record<string, unknown> | null {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-    throw new ApiKeyError("INVALID_NAME");
+    return null;
+  }
+  const prototype = Object.getPrototypeOf(payload);
+  if (prototype !== Object.prototype && prototype !== null) {
+    return null;
   }
 
-  return payload as Record<string, unknown>;
+  const record = payload as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (!allowedFields.has(key)) {
+      return null;
+    }
+  }
+
+  return record;
 }
 
 export async function handleListApiKeysRequest(
@@ -166,6 +197,7 @@ export async function handleListApiKeysRequest(
   }
 
   try {
+    requireKeyScope(principal.scopes, "apiKeys.read");
     const keys = await dependencies.services.list(principal);
     return json({ data: keys.map(serialize) }, 200);
   } catch (error) {
@@ -180,24 +212,22 @@ export async function handleCreateApiKeyRequest(
   const principal = await dependencies.authenticate(request);
 
   if (!principal) {
+    await request.body?.cancel().catch(() => undefined);
     return unauthorized();
   }
 
-  let payload: unknown;
-
   try {
-    payload = await request.json();
-  } catch {
-    return json(
-      {
-        error: {
-          code: "invalid_json",
-          message: "Provide a valid JSON request body.",
-        },
-      },
-      400,
-    );
+    requireKeyScope(principal.scopes, "apiKeys.create");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
   }
+
+  const parsed = await readBoundedJsonOrResponse(request, {
+    maxBytes: MAX_CONTROL_JSON_BYTES,
+  });
+  if (!parsed.ok) return parsed.response;
+  const payload = parsed.value;
 
   try {
     const created = await dependencies.services.create(principal, payload);
@@ -230,6 +260,7 @@ export async function handleGetApiKeyRequest(
   }
 
   try {
+    requireKeyScope(principal.scopes, "apiKeys.read");
     return json(serialize(await dependencies.services.get(principal, apiKeyId)), 200);
   } catch (error) {
     return failure(error);
@@ -244,24 +275,22 @@ export async function handleUpdateApiKeyRequest(
   const principal = await dependencies.authenticate(request);
 
   if (!principal) {
+    await request.body?.cancel().catch(() => undefined);
     return unauthorized();
   }
 
-  let payload: unknown;
-
   try {
-    payload = await request.json();
-  } catch {
-    return json(
-      {
-        error: {
-          code: "invalid_json",
-          message: "Provide a valid JSON request body.",
-        },
-      },
-      400,
-    );
+    requireKeyScope(principal.scopes, "apiKeys.update");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
   }
+
+  const parsed = await readBoundedJsonOrResponse(request, {
+    maxBytes: MAX_CONTROL_JSON_BYTES,
+  });
+  if (!parsed.ok) return parsed.response;
+  const payload = parsed.value;
 
   try {
     return json(
@@ -285,19 +314,11 @@ export async function handleRevokeApiKeyRequest(
   }
 
   try {
+    requireKeyScope(principal.scopes, "apiKeys.revoke");
     await dependencies.services.revoke(principal, apiKeyId);
     return json({ deleted: true, id: apiKeyId }, 200);
   } catch (error) {
     return failure(error);
-  }
-}
-
-const API_KEY_ID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-function developerKeyId(apiKeyId: string): void {
-  if (!API_KEY_ID_PATTERN.test(apiKeyId)) {
-    throw new ApiKeyError("KEY_NOT_FOUND");
   }
 }
 
@@ -309,7 +330,7 @@ export const apiKeyApiServices: ApiKeyHttpServices = {
       throw new ApiKeyError("MEMBERSHIP_REQUIRED");
     }
 
-    const input = payloadRecord(payload);
+    const input = parsePayloadRecord(payload, CREATE_API_KEY_FIELDS);
 
     return createApiKey({
       actorUserId: principal.actorUserId,
@@ -318,11 +339,16 @@ export const apiKeyApiServices: ApiKeyHttpServices = {
         environment: principal.environment,
         scopes: principal.scopes,
       },
-      environment: input["environment"] ?? principal.environment,
-      expiresAt: input["expires_at"],
-      name: input["name"],
+      environment: input
+        ? Object.hasOwn(input, "environment")
+          ? input["environment"]
+          : principal.environment
+        : undefined,
+      expiresAt: input?.["expires_at"],
+      invalidInput: input === null,
+      name: input?.["name"],
       orgId: principal.orgId,
-      scopes: Object.hasOwn(input, "scopes") ? input["scopes"] : undefined,
+      scopes: input && Object.hasOwn(input, "scopes") ? input["scopes"] : undefined,
     });
   },
   get: (principal, apiKeyId) => {
@@ -331,8 +357,6 @@ export const apiKeyApiServices: ApiKeyHttpServices = {
     if (!principal.actorUserId) {
       throw new ApiKeyError("MEMBERSHIP_REQUIRED");
     }
-
-    developerKeyId(apiKeyId);
 
     return getApiKey({
       actorUserId: principal.actorUserId,
@@ -359,8 +383,6 @@ export const apiKeyApiServices: ApiKeyHttpServices = {
       throw new ApiKeyError("MEMBERSHIP_REQUIRED");
     }
 
-    developerKeyId(apiKeyId);
-
     return revokeApiKey({
       actorUserId: principal.actorUserId,
       apiKeyId,
@@ -379,8 +401,7 @@ export const apiKeyApiServices: ApiKeyHttpServices = {
       throw new ApiKeyError("MEMBERSHIP_REQUIRED");
     }
 
-    developerKeyId(apiKeyId);
-    const input = payloadRecord(payload);
+    const input = parsePayloadRecord(payload, UPDATE_API_KEY_FIELDS);
 
     return updateApiKey({
       actorUserId: principal.actorUserId,
@@ -390,9 +411,10 @@ export const apiKeyApiServices: ApiKeyHttpServices = {
         environment: principal.environment,
         scopes: principal.scopes,
       },
-      name: Object.hasOwn(input, "name") ? input["name"] : undefined,
+      invalidInput: input === null,
+      name: input && Object.hasOwn(input, "name") ? input["name"] : undefined,
       orgId: principal.orgId,
-      scopes: Object.hasOwn(input, "scopes") ? input["scopes"] : undefined,
+      scopes: input && Object.hasOwn(input, "scopes") ? input["scopes"] : undefined,
     }) as Promise<Record<string, unknown>>;
   },
 };

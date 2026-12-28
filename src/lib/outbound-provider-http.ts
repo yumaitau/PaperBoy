@@ -1,5 +1,9 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
-import { AuthorizationError } from "@/lib/authorization";
+import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
+import {
+  MAX_CONTROL_JSON_BYTES,
+  readBoundedJsonOrResponse,
+} from "@/lib/request-json";
 import {
   OutboundProviderConfigurationError,
   providerConfigurationErrorMessage,
@@ -36,7 +40,11 @@ type Dependencies = {
 
 function json(data: unknown, status: number, headers?: HeadersInit): Response {
   return Response.json(data, {
-    headers: { "Cache-Control": "no-store", ...headers },
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
     status,
   });
 }
@@ -165,19 +173,10 @@ async function principal(
 }
 
 async function payload(request: Request): Promise<unknown | Response> {
-  try {
-    return await request.json();
-  } catch {
-    return json(
-      {
-        error: {
-          code: "invalid_json",
-          message: "Provide a valid JSON request body.",
-        },
-      },
-      400,
-    );
-  }
+  const parsed = await readBoundedJsonOrResponse(request, {
+    maxBytes: MAX_CONTROL_JSON_BYTES,
+  });
+  return parsed.ok ? parsed.value : parsed.response;
 }
 
 export async function handleGetOutboundProvidersRequest(
@@ -187,6 +186,7 @@ export async function handleGetOutboundProvidersRequest(
   const authenticated = await principal(request, dependencies);
   if (authenticated instanceof Response) return authenticated;
   try {
+    requireKeyScope(authenticated.scopes, "outboundProviders.read");
     return json(
       serializeOutboundProviderSettings(
         await dependencies.services.get(authenticated),
@@ -203,7 +203,16 @@ export async function handleUpdateOutboundProvidersRequest(
   dependencies: Dependencies,
 ): Promise<Response> {
   const authenticated = await principal(request, dependencies);
-  if (authenticated instanceof Response) return authenticated;
+  if (authenticated instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return authenticated;
+  }
+  try {
+    requireKeyScope(authenticated.scopes, "outboundProviders.manage");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
+  }
   const body = await payload(request);
   if (body instanceof Response) return body;
   try {
@@ -223,7 +232,16 @@ export async function handleTestOutboundProviderRequest(
   dependencies: Dependencies,
 ): Promise<Response> {
   const authenticated = await principal(request, dependencies);
-  if (authenticated instanceof Response) return authenticated;
+  if (authenticated instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return authenticated;
+  }
+  try {
+    requireKeyScope(authenticated.scopes, "outboundProviders.manage");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
+  }
   const body = await payload(request);
   if (body instanceof Response) return body;
   try {

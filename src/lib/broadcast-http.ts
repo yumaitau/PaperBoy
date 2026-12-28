@@ -1,6 +1,11 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { AudienceError } from "@/lib/audience-core";
-import { AuthorizationError } from "@/lib/authorization";
+import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
+import {
+  MAX_BROADCAST_JSON_BYTES,
+  MAX_CONTROL_JSON_BYTES,
+  readBoundedJsonOrResponse,
+} from "@/lib/request-json";
 import {
   BroadcastError,
   type BroadcastValidationIssue,
@@ -8,9 +13,11 @@ import {
 import type {
   BroadcastClickedLink,
   BroadcastRecord,
+  BroadcastSummary,
   BroadcastRecipientView,
 } from "@/lib/broadcasts";
 import { TemplateError } from "@/lib/template-core";
+import { EmailError, normalizeIdempotencyKey } from "@/lib/email-core";
 import { UnsubscribeConfigurationError } from "@/lib/unsubscribe-core";
 
 export type BroadcastHttpServices = {
@@ -21,6 +28,7 @@ export type BroadcastHttpServices = {
   create: (
     principal: ApiKeyPrincipal,
     payload: unknown,
+    idempotencyKey?: string | null,
   ) => Promise<BroadcastRecord>;
   delete: (
     principal: ApiKeyPrincipal,
@@ -30,7 +38,7 @@ export type BroadcastHttpServices = {
     principal: ApiKeyPrincipal,
     broadcastId: string,
   ) => Promise<BroadcastRecord>;
-  list: (principal: ApiKeyPrincipal) => Promise<BroadcastRecord[]>;
+  list: (principal: ApiKeyPrincipal) => Promise<BroadcastSummary[]>;
   listClickedLinks: (
     principal: ApiKeyPrincipal,
     broadcastId: string,
@@ -38,7 +46,13 @@ export type BroadcastHttpServices = {
   listRecipients: (
     principal: ApiKeyPrincipal,
     broadcastId: string,
-    filter: { bounceType?: string; email?: string; limit?: number; type?: string },
+    filter: {
+      after?: number;
+      bounceType?: string;
+      email?: string;
+      limit?: number;
+      type?: string;
+    },
   ) => Promise<BroadcastRecipientView[]>;
   send: (
     principal: ApiKeyPrincipal,
@@ -67,7 +81,10 @@ type BroadcastHttpDependencies = {
 
 function json(body: unknown, status: number): Response {
   return Response.json(body, {
-    headers: { "Cache-Control": "no-store" },
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
     status,
   });
 }
@@ -84,21 +101,10 @@ function unauthorized(): Response {
       headers: {
         "Cache-Control": "no-store",
         "WWW-Authenticate": 'Bearer realm="PaperBoy"',
+        "X-Content-Type-Options": "nosniff",
       },
       status: 401,
     },
-  );
-}
-
-function invalidJson(): Response {
-  return json(
-    {
-      error: {
-        code: "invalid_json",
-        message: "Request body must be valid JSON.",
-      },
-    },
-    400,
   );
 }
 
@@ -121,6 +127,10 @@ function failure(error: unknown): Response {
       code = "broadcast_not_found";
       message = "No broadcast with that ID exists in this organization.";
       status = 404;
+    } else if (error.code === "IDEMPOTENCY_CONFLICT") {
+      code = "idempotency_conflict";
+      message = "This Idempotency-Key was already used for a different broadcast.";
+      status = 409;
     } else if (error.code === "INVALID_TRANSITION") {
       code = "invalid_broadcast_transition";
       message = "This broadcast cannot make that state transition.";
@@ -131,6 +141,11 @@ function failure(error: unknown): Response {
       message = "Correct the invalid broadcast fields and try again.";
       status = 422;
     }
+  } else if (error instanceof EmailError) {
+    code = "validation_error";
+    fields = error.issues;
+    message = "Correct the Idempotency-Key and try again.";
+    status = 422;
   } else if (error instanceof TemplateError) {
     if (error.code === "TEMPLATE_NOT_FOUND") {
       code = "template_not_found";
@@ -151,7 +166,11 @@ function failure(error: unknown): Response {
       status = 422;
     }
   } else if (error instanceof AudienceError) {
-    if (error.code === "AUDIENCE_NOT_FOUND") {
+    if (error.code === "MEMBERSHIP_REQUIRED") {
+      code = "forbidden";
+      message = "Create a new API key from a current organization owner or admin.";
+      status = 403;
+    } else if (error.code === "AUDIENCE_NOT_FOUND") {
       code = "audience_not_found";
       message = "No audience with that ID exists in this organization.";
       status = 404;
@@ -159,6 +178,11 @@ function failure(error: unknown): Response {
       code = "audience_empty";
       message = "The audience has no active subscribed contacts.";
       status = 409;
+    } else {
+      code = "validation_error";
+      fields = error.issues;
+      message = "Correct the invalid audience fields and try again.";
+      status = 422;
     }
   } else if (error instanceof UnsubscribeConfigurationError) {
     code = "unsubscribe_unavailable";
@@ -180,7 +204,7 @@ function failure(error: unknown): Response {
   );
 }
 
-export function serializeBroadcast(record: BroadcastRecord) {
+export function serializeBroadcast(record: BroadcastSummary) {
   return {
     cancelled_at: record.cancelledAt?.toISOString() ?? null,
     completed_at: record.completedAt?.toISOString() ?? null,
@@ -189,6 +213,7 @@ export function serializeBroadcast(record: BroadcastRecord) {
     from: record.from,
     id: record.id,
     name: record.name,
+    hold_reason: record.holdReason ?? null,
     paused_at: record.pausedAt?.toISOString() ?? null,
     progress: record.progress,
     scheduled_at: record.scheduledFor?.toISOString() ?? null,
@@ -215,19 +240,27 @@ export async function handleCreateBroadcastRequest(
   const principal = await authenticate(request, dependencies);
 
   if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
     return principal;
   }
 
-  let payload: unknown;
-
   try {
-    payload = await request.json();
-  } catch {
-    return invalidJson();
+    requireKeyScope(principal.scopes, "broadcasts.create");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
   }
 
+  const parsed = await readBoundedJsonOrResponse(request, {
+    invalidMessage: "Request body must be valid JSON.",
+    maxBytes: MAX_BROADCAST_JSON_BYTES,
+  });
+  if (!parsed.ok) return parsed.response;
+  const payload = parsed.value;
+
   try {
-    const broadcast = await dependencies.services.create(principal, payload);
+    const idempotencyKey = normalizeIdempotencyKey(request.headers.get("Idempotency-Key"));
+    const broadcast = await dependencies.services.create(principal, payload, idempotencyKey);
     return json({ data: serializeBroadcast(broadcast) }, 201);
   } catch (error) {
     return failure(error);
@@ -245,6 +278,7 @@ export async function handleListBroadcastsRequest(
   }
 
   try {
+    requireKeyScope(principal.scopes, "broadcasts.read");
     const records = await dependencies.services.list(principal);
     return json({ data: records.map(serializeBroadcast) }, 200);
   } catch (error) {
@@ -264,6 +298,7 @@ export async function handleGetBroadcastRequest(
   }
 
   try {
+    requireKeyScope(principal.scopes, "broadcasts.read");
     const record = await dependencies.services.get(principal, broadcastId);
     return json({ data: serializeBroadcast(record) }, 200);
   } catch (error) {
@@ -277,14 +312,24 @@ export async function handleUpdateBroadcastRequest(
   dependencies: BroadcastHttpDependencies,
 ): Promise<Response> {
   const principal = await authenticate(request, dependencies);
-  if (principal instanceof Response) return principal;
-
-  let payload: unknown;
-  try {
-    payload = await request.json();
-  } catch {
-    return invalidJson();
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
   }
+
+  try {
+    requireKeyScope(principal.scopes, "broadcasts.control");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
+  }
+
+  const parsed = await readBoundedJsonOrResponse(request, {
+    invalidMessage: "Request body must be valid JSON.",
+    maxBytes: MAX_BROADCAST_JSON_BYTES,
+  });
+  if (!parsed.ok) return parsed.response;
+  const payload = parsed.value;
 
   try {
     const record = await dependencies.services.update(
@@ -311,6 +356,7 @@ async function handleControlBroadcastRequest(
   }
 
   try {
+    requireKeyScope(principal.scopes, "broadcasts.control");
     const record = await dependencies.services[operation](
       principal,
       broadcastId,
@@ -382,6 +428,7 @@ export async function handleDeleteBroadcastRequest(
   }
 
   try {
+    requireKeyScope(principal.scopes, "broadcasts.delete");
     await dependencies.services.delete(principal, broadcastId);
     return json({ data: { deleted: true, id: broadcastId } }, 200);
   } catch (error) {
@@ -397,17 +444,24 @@ export async function handleSendBroadcastRequest(
   const principal = await authenticate(request, dependencies);
 
   if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
     return principal;
   }
 
-  let payload: unknown = {};
-
   try {
-    const text = await request.text();
-    payload = text ? JSON.parse(text) : {};
-  } catch {
-    return invalidJson();
+    requireKeyScope(principal.scopes, "broadcasts.control");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
   }
+
+  const parsed = await readBoundedJsonOrResponse(request, {
+    allowEmpty: true,
+    invalidMessage: "Request body must be valid JSON.",
+    maxBytes: MAX_CONTROL_JSON_BYTES,
+  });
+  if (!parsed.ok) return parsed.response;
+  const payload = parsed.value;
 
   try {
     const record = await dependencies.services.send(
@@ -432,17 +486,25 @@ export async function handleListBroadcastRecipientsRequest(
     return principal;
   }
 
-  const query = new URL(request.url).searchParams;
-  const limit = Number(query.get("limit"));
-
   try {
+    requireKeyScope(principal.scopes, "broadcasts.read");
+    const query = new URL(request.url).searchParams;
+    const rawLimit = query.get("limit")?.trim() ?? "";
+    const limit = /^\d+$/.test(rawLimit) ? Number(rawLimit) : Number.NaN;
     const recipients = await dependencies.services.listRecipients(
       principal,
       broadcastId,
       {
+        // Passed on even when it is not a number, so that a typo is an error and
+        // not the first page again.
+        ...(query.get("after")
+          ? { after: /^\d+$/.test(query.get("after") as string) ? Number(query.get("after")) : Number.NaN }
+          : {}),
         ...(query.get("bounce_type") ? { bounceType: query.get("bounce_type") as string } : {}),
         ...(query.get("email") ? { email: query.get("email") as string } : {}),
-        ...(Number.isInteger(limit) && limit >= 1 ? { limit: Math.min(limit, 100) } : {}),
+        ...(Number.isSafeInteger(limit) && limit >= 1
+          ? { limit: Math.min(limit, 100) }
+          : {}),
         ...(query.get("type") ? { type: query.get("type") as string } : {}),
       },
     );
@@ -467,6 +529,7 @@ export async function handleListBroadcastClickedLinksRequest(
   }
 
   try {
+    requireKeyScope(principal.scopes, "broadcasts.read");
     const links = await dependencies.services.listClickedLinks(
       principal,
       broadcastId,

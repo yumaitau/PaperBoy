@@ -87,6 +87,19 @@ func TestRequestURL(t *testing.T) {
 		!strings.Contains(u, "type=opened") || !strings.Contains(u, "limit=10") {
 		t.Fatalf("url: %s", u)
 	}
+
+	// Repeated --query keys preserve all values rather than silently overwriting.
+	_, inv = mustParse(t, []string{
+		"emails", "metrics",
+		"--query", "metrics=sent", "--query", "metrics=bounced",
+	})
+	u, err = inv.RequestURL("http://localhost:3000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u != "http://localhost:3000/api/v1/emails/metrics?metrics=sent&metrics=bounced" {
+		t.Fatalf("repeated query url: %s", u)
+	}
 }
 
 func TestBuildBody(t *testing.T) {
@@ -306,5 +319,269 @@ func TestAttachmentDownloadPreservesBytes(t *testing.T) {
 			}
 		}
 		server.Close()
+	}
+}
+
+func TestParseAndBodyHardening(t *testing.T) {
+	t.Setenv("PAPERBOY_API_KEY", "test-key")
+
+	// Values starting with '-' are accepted by value-taking flags.
+	_, inv := mustParse(t, []string{
+		"templates", "create",
+		"--set", "subject=-5% off today",
+		"--set", "name=Promo",
+	})
+	if inv.Sets["subject"] != "-5% off today" {
+		t.Fatalf("negative-prefix value dropped: %+v", inv.Sets)
+	}
+
+	// Missing value at end of args produces an explicit usage error.
+	if _, _, err := ParseArgs([]string{"templates", "list", "--endpoint"}); err == nil {
+		t.Fatal("expected error for trailing --endpoint without value")
+	}
+
+	// Combining --json and --body-file is rejected explicitly.
+	if _, _, err := ParseArgs([]string{
+		"templates", "create",
+		"--json", `{"name":"A"}`,
+		"--body-file", "body.json",
+	}); err == nil {
+		t.Fatal("expected error when combining --json and --body-file")
+	}
+
+	// Top-level JSON arrays work with --json for batch send.
+	_, inv = mustParse(t, []string{
+		"emails", "send-batch",
+		"--json", `[{"to":"a@example.net"}]`,
+	})
+	raw, ct, err := inv.BuildBody()
+	if err != nil || ct != "application/json" || string(raw) != `[{"to":"a@example.net"}]` {
+		t.Fatalf("array --json failed: raw=%q ct=%q err=%v", raw, ct, err)
+	}
+
+	// Explicit empty JSON object --json '{}' is preserved instead of dropped.
+	_, inv = mustParse(t, []string{"templates", "create", "--json", "{}"})
+	raw, ct, err = inv.BuildBody()
+	if err != nil || ct != "application/json" || string(raw) != "{}" {
+		t.Fatalf("empty object --json failed: raw=%q ct=%q err=%v", raw, ct, err)
+	}
+
+	// Upload actions require --file.
+	if _, _, err := ParseArgs([]string{"contacts", "import"}); err == nil {
+		t.Fatal("expected error when --file is omitted on upload action")
+	}
+
+	// Invalid endpoint scheme or credentials are rejected.
+	if _, _, err := ParseArgs([]string{"-e", "ftp://example.com", "templates", "list"}); err == nil {
+		t.Fatal("expected error for non-http endpoint")
+	}
+	if _, _, err := ParseArgs([]string{"-e", "https://user:pass@example.com", "templates", "list"}); err == nil {
+		t.Fatal("expected error for endpoint with userinfo")
+	}
+	if _, _, err := ParseArgs([]string{"-e", "https://:443", "templates", "list"}); err == nil {
+		t.Fatal("expected error for endpoint with empty hostname")
+	}
+	if _, _, err := ParseArgs([]string{"-e", " https://example.com", "templates", "list"}); err == nil {
+		t.Fatal("expected error for padded endpoint")
+	}
+	if _, _, err := ParseArgs([]string{"-e", "https://example.com\r\n", "templates", "list"}); err == nil {
+		t.Fatal("expected error for endpoint with control characters")
+	}
+
+	// Explicit --compact boolean values are parsed and validated.
+	cfgFalse, _ := mustParse(t, []string{"--compact=false", "templates", "list"})
+	if cfgFalse.Compact {
+		t.Fatal("expected --compact=false to leave Compact=false")
+	}
+	cfgTrue, _ := mustParse(t, []string{"--compact=true", "templates", "list"})
+	if !cfgTrue.Compact {
+		t.Fatal("expected --compact=true to set Compact=true")
+	}
+	if _, _, err := ParseArgs([]string{"--compact=maybe", "templates", "list"}); err == nil {
+		t.Fatal("expected error for invalid --compact boolean value")
+	}
+
+	// Huge --timeout values are bounded to prevent time.Duration overflow.
+	if _, _, err := ParseArgs([]string{"--timeout", "999999999999", "templates", "list"}); err == nil {
+		t.Fatal("expected error for excessive --timeout")
+	}
+
+	// API keys with C0/DEL control characters are rejected.
+	if _, _, err := ParseArgs([]string{"-k", "pb_test_\x07bell", "templates", "list"}); err == nil {
+		t.Fatal("expected error for control character in API key")
+	}
+
+	// JSON null bodies are rejected explicitly instead of silently sending an empty body.
+	_, inv = mustParse(t, []string{"templates", "create", "--json", "null"})
+	if _, _, err := inv.BuildBody(); err == nil {
+		t.Fatal("expected error for --json null")
+	}
+
+	// Help words after -- or as flag values do not hijack command execution.
+	var gotPath string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"help"}`))
+	}))
+	defer server.Close()
+	var out, stderr bytes.Buffer
+	if err := run([]string{"-e", server.URL, "-k", "test-key", "contacts", "get", "--", "help"}, &out, &stderr); err != nil {
+		t.Fatalf("unexpected error for literal positional help after --: %v", err)
+	}
+	if gotPath != "/api/v1/contacts/help" {
+		t.Fatalf("expected request to /api/v1/contacts/help, got %q (stdout=%q)", gotPath, out.String())
+	}
+
+	// Flag value matching a resource name does not confuse printHelp.
+	out.Reset()
+	if err := run([]string{"-k", "templates", "--help"}, &out, &stderr); err != nil {
+		t.Fatalf("help failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "Resources:") {
+		t.Fatalf("expected root help when 'templates' was the -k value, got: %s", out.String())
+	}
+
+	// Empty, dot-segment, or control-char positional path arguments are rejected in RequestURL.
+	for _, bad := range []string{"", ".", "..", "id\x07x"} {
+		_, inv = mustParse(t, []string{"templates", "get", bad})
+		if _, err := inv.RequestURL("http://localhost:3000"); err == nil {
+			t.Fatalf("expected error for path argument %q", bad)
+		}
+	}
+}
+
+func TestCheckRedirectAndFileBounds(t *testing.T) {
+	// 2-hop redirect to a subdomain must strip Authorization against initial via[0], not prev.
+	initial, _ := http.NewRequest("GET", "https://example.com/api/v1/templates", nil)
+	hop1, _ := http.NewRequest("GET", "https://sub.example.com/step1", nil)
+	hop2, _ := http.NewRequest("GET", "https://sub.example.com/step2", nil)
+	hop2.Header.Set("Authorization", "Bearer test-key")
+	if err := checkRedirect(hop2, []*http.Request{initial, hop1}); err != nil {
+		t.Fatalf("unexpected error on HTTPS same-subdomain hop: %v", err)
+	}
+	if got := hop2.Header.Get("Authorization"); got != "" {
+		t.Fatalf("expected Authorization stripped on 2-hop subdomain redirect, got %q", got)
+	}
+
+	// A -> B -> A redirect chain must not re-attach Authorization after bouncing through another host.
+	returnHome, _ := http.NewRequest("GET", "https://example.com/api/v1/templates", nil)
+	returnHome.Header.Set("Authorization", "Bearer test-key")
+	if err := checkRedirect(returnHome, []*http.Request{initial, hop1}); err != nil {
+		t.Fatalf("unexpected error on A->B->A redirect: %v", err)
+	}
+	if got := returnHome.Header.Get("Authorization"); got != "" {
+		t.Fatalf("expected Authorization stripped on A->B->A redirect, got %q", got)
+	}
+
+	// Redirect without hostname is refused.
+	noHost, _ := http.NewRequest("GET", "https://:443/api/v1/templates", nil)
+	if err := checkRedirect(noHost, []*http.Request{initial}); err == nil {
+		t.Fatal("expected redirect without hostname to be refused")
+	}
+
+	// Downgrade from HTTPS to HTTP is refused even after intermediate hops.
+	downgrade, _ := http.NewRequest("GET", "http://example.com/api/v1/templates", nil)
+	if err := checkRedirect(downgrade, []*http.Request{initial}); err == nil {
+		t.Fatal("expected HTTPS->HTTP redirect to be refused")
+	}
+
+	// Non-HTTP(S) redirect schemes are refused.
+	nonHTTP, _ := http.NewRequest("GET", "file:///etc/passwd", nil)
+	if err := checkRedirect(nonHTTP, []*http.Request{initial}); err == nil {
+		t.Fatal("expected non-HTTP(S) redirect to be refused")
+	}
+
+	// Redirects carrying embedded credentials are refused.
+	withCreds, _ := http.NewRequest("GET", "https://user:secret@example.com/api/v1/templates", nil)
+	if err := checkRedirect(withCreds, []*http.Request{initial}); err == nil {
+		t.Fatal("expected redirect with embedded credentials to be refused")
+	}
+
+	// readBoundedFile rejects directories and files exceeding the cap.
+	dir := t.TempDir()
+	if _, err := readBoundedFile(dir, 1024); err == nil {
+		t.Fatal("expected readBoundedFile to reject directory")
+	}
+	big := filepath.Join(dir, "big.json")
+	if err := os.WriteFile(big, bytes.Repeat([]byte("a"), 128), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readBoundedFile(big, 64); err == nil {
+		t.Fatal("expected readBoundedFile to reject oversized file")
+	}
+
+	// PrintJSON must not mutate caller's payload backing array.
+	original := []byte(`{"id":"1"}   `)
+	snapshot := append([]byte(nil), original...)
+	var out bytes.Buffer
+	if err := PrintJSON(&out, original, true); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(original, snapshot) {
+		t.Fatalf("PrintJSON mutated payload backing array: got %q want %q", original, snapshot)
+	}
+	if out.String() != "{\"id\":\"1\"}\n" {
+		t.Fatalf("unexpected compact PrintJSON output: %q", out.String())
+	}
+
+	// Pretty PrintJSON preserves large 64-bit integer precision without float64 rounding.
+	out.Reset()
+	if err := PrintJSON(&out, []byte(`{"big":9007199254740993,"first":1}`), false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `"big": 9007199254740993`) {
+		t.Fatalf("pretty PrintJSON corrupted 64-bit integer: %s", out.String())
+	}
+
+	// Explicit --help=<bool> and --version=<bool> validate boolean values.
+	if _, _, err := ParseArgs([]string{"--help=maybe", "templates", "list"}); err == nil {
+		t.Fatal("expected error for invalid --help boolean value")
+	}
+	if _, _, err := ParseArgs([]string{"--version=maybe", "templates", "list"}); err == nil {
+		t.Fatal("expected error for invalid --version boolean value")
+	}
+	_, invNoHelp := mustParse(t, []string{"--help=false", "--version=false", "templates", "list"})
+	if invNoHelp.Resource == nil || invNoHelp.Resource.Name != "templates" {
+		t.Fatalf("expected --help=false --version=false to proceed to templates list, got %+v", invNoHelp)
+	}
+
+	// sanitizeMultipartFilename strips control chars and falls back on empty/dot segments.
+	if got := sanitizeMultipartFilename("bad\r\nname.csv"); got != "badname.csv" {
+		t.Fatalf("unexpected sanitized filename: %q", got)
+	}
+	if got := sanitizeMultipartFilename("\r\n"); got != "upload" {
+		t.Fatalf("expected upload fallback, got %q", got)
+	}
+	if got := sanitizeMultipartFilename("   \t  "); got != "upload" {
+		t.Fatalf("expected upload fallback for whitespace-only filename, got %q", got)
+	}
+
+	// Empty-string --json, --body-file, and --file flags are rejected explicitly rather than ignored.
+	for _, args := range [][]string{
+		{"templates", "list", "--json", ""},
+		{"templates", "list", "--body-file", ""},
+		{"templates", "list", "--file", ""},
+		{"templates", "create", "--json", ""},
+		{"templates", "create", "--json", "   "},
+		{"templates", "create", "--body-file", ""},
+		{"templates", "create", "--json", "{}", "--body-file", ""},
+		{"-e", "", "templates", "list"},
+		{"--endpoint=", "templates", "list"},
+		{"-k", "", "templates", "list"},
+		{"--api-key=", "templates", "list"},
+		{"-k", "pb_test with space", "templates", "list"},
+		{"-k", "pb_test_café", "templates", "list"},
+		{"-k", "test-key", "suppressions", "import", "--file", "list.csv", "--set", "ignored=true"},
+		{"-k", "test-key", "audiences", "import", "aud-1", "--file", "list.csv", "--set", "ignored=true"},
+	} {
+		if _, _, err := ParseArgs(args); err == nil {
+			t.Fatalf("expected usage error for %v", args)
+		}
+	}
+	// Multipart form uploads still accept --set fields.
+	_, invForm := mustParse(t, []string{"contacts", "import", "--file", "list.csv", "--set", "audience_id=aud-1"})
+	if len(invForm.Sets) != 1 {
+		t.Fatalf("expected contacts import to accept --set, got inv=%+v", invForm)
 	}
 }

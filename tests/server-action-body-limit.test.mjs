@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import bytes from "next/dist/compiled/bytes/index.js";
 import nextConfig from "../next.config.ts";
-import { MAX_TEMPLATE_BODY_LENGTH, parseCreateTemplateInput } from "../src/lib/template-core.ts";
+import { MAX_ROW_CONTENT_BYTES } from "../src/lib/row-size.ts";
+import { parseCreateTemplateInput } from "../src/lib/template-core.ts";
 import { MAX_CONTACT_CSV_BYTES } from "../src/lib/audience-core.ts";
 
 const limit = bytes.parse(nextConfig.experimental?.serverActions?.bodySizeLimit ?? "1mb");
@@ -13,8 +14,9 @@ async function wireSize(form) {
 }
 
 test("server action transport accommodates combined valid multibyte template bodies", async () => {
-  const html = `<p>${"文".repeat(MAX_TEMPLATE_BODY_LENGTH - 7)}</p>`;
-  const text = "文".repeat(MAX_TEMPLATE_BODY_LENGTH);
+  // Three bytes a character, and a little left for the name and subject.
+  const half = "文".repeat(Math.floor((MAX_ROW_CONTENT_BYTES - 1_000) / 6));
+  const [html, text] = [`<p>${half}</p>`, half];
   const payload = { name: "Large template", subject: "A valid subject", html, text };
   parseCreateTemplateInput(payload);
   const form = new FormData();

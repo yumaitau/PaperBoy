@@ -1,9 +1,11 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { domains, orgMembers, orgs } from "@/db/schema";
+import { jsonValues } from "@/lib/d1-bulk";
 import {
   isOrgRole,
   requirePermission,
+  rolesWithPermission,
   type OrgPermission,
 } from "@/lib/authorization";
 import {
@@ -101,6 +103,7 @@ export function parseUpdateOutboundProvidersInput(
     .filter(
       (field) => field !== "default_provider" && field !== "domain_overrides",
     )
+    .slice(0, 100)
     .map((field) => ({ field, message: "This field is not supported." }));
   const result: UpdateProviderInput = {};
 
@@ -137,7 +140,11 @@ export function parseUpdateOutboundProvidersInput(
           });
           return;
         }
-        const domainId = candidate.domain_id;
+        const domainId =
+          typeof candidate.domain_id === "string"
+            ? candidate.domain_id.toLowerCase()
+            : candidate.domain_id;
+        let isFreshDomainId = false;
         if (typeof domainId !== "string" || !UUID_PATTERN.test(domainId)) {
           issues.push({
             field: `domain_overrides.${index}.domain_id`,
@@ -150,6 +157,7 @@ export function parseUpdateOutboundProvidersInput(
           });
         } else {
           seen.add(domainId);
+          isFreshDomainId = true;
         }
         const provider = candidate.provider;
         if (provider !== null && !isLiveOutboundProvider(provider)) {
@@ -160,12 +168,10 @@ export function parseUpdateOutboundProvidersInput(
           });
         }
         if (
-          typeof domainId === "string" &&
-          UUID_PATTERN.test(domainId) &&
-          !parsed.some((entry) => entry.domainId === domainId) &&
+          isFreshDomainId &&
           (provider === null || isLiveOutboundProvider(provider))
         ) {
-          parsed.push({ domainId, provider });
+          parsed.push({ domainId: domainId as string, provider });
         }
       });
       result.domainOverrides = parsed;
@@ -183,7 +189,10 @@ export function parseUpdateOutboundProvidersInput(
   }
 
   if (issues.length > 0) {
-    throw new OutboundProviderSettingsError("VALIDATION_ERROR", issues);
+    throw new OutboundProviderSettingsError(
+      "VALIDATION_ERROR",
+      issues.slice(0, 100),
+    );
   }
   return result;
 }
@@ -207,12 +216,8 @@ export function parseTestOutboundProviderInput(value: unknown): {
   return { provider: value.provider };
 }
 
-async function requireOrganizationPermission(input: {
-  actorUserId: string;
-  orgId: string;
-  permission: OrgPermission;
-}): Promise<void> {
-  const [membership] = await db
+function membershipQuery(input: { actorUserId: string; orgId: string }) {
+  return db
     .select({ role: orgMembers.role })
     .from(orgMembers)
     .where(
@@ -222,41 +227,45 @@ async function requireOrganizationPermission(input: {
       ),
     )
     .limit(1);
+}
+
+function assertOrganizationPermission(
+  membership: { role: string } | undefined,
+  permission: OrgPermission,
+): void {
   if (!membership || !isOrgRole(membership.role)) {
     throw new OutboundProviderSettingsError("MEMBERSHIP_REQUIRED");
   }
-  requirePermission(membership.role, input.permission);
+  requirePermission(membership.role, permission);
 }
 
-async function readSettings(input: {
+async function requireOrganizationPermission(input: {
+  actorUserId: string;
+  orgId: string;
+  permission: OrgPermission;
+}): Promise<void> {
+  const [membership] = await membershipQuery(input);
+  assertOrganizationPermission(membership, input.permission);
+}
+
+function settingsFromRows(input: {
+  domainRows: {
+    id: string;
+    name: string;
+    overrideProvider: string | null;
+    updatedAt: Date;
+  }[];
   environment?: Readonly<Record<string, string | undefined>>;
   orgId: string;
-}): Promise<OutboundProviderSettings> {
-  const [[organization], domainRows] = await Promise.all([
-    db
-      .select({
-        defaultProvider: orgs.outboundProvider,
-        updatedAt: orgs.updatedAt,
-      })
-      .from(orgs)
-      .where(eq(orgs.id, input.orgId))
-      .limit(1),
-    db
-      .select({
-        id: domains.id,
-        name: domains.name,
-        overrideProvider: domains.outboundProvider,
-        updatedAt: domains.updatedAt,
-      })
-      .from(domains)
-      .where(eq(domains.orgId, input.orgId))
-      .orderBy(asc(domains.name)),
-  ]);
-  if (!organization) {
-    throw new OutboundProviderSettingsError("MEMBERSHIP_REQUIRED");
-  }
-  const defaultProvider = isLiveOutboundProvider(organization.defaultProvider)
-    ? organization.defaultProvider
+  organization: {
+    defaultProvider: string | null;
+    updatedAt: Date;
+  };
+}): OutboundProviderSettings {
+  const defaultProvider = isLiveOutboundProvider(
+    input.organization.defaultProvider,
+  )
+    ? input.organization.defaultProvider
     : "smtp";
   const providers = LIVE_OUTBOUND_PROVIDERS.map((provider) => {
     const runtime = providerRuntimeStatus({
@@ -273,7 +282,7 @@ async function readSettings(input: {
 
   return {
     defaultProvider,
-    domains: domainRows.map((domain) => {
+    domains: input.domainRows.map((domain) => {
       const overrideProvider = isLiveOutboundProvider(domain.overrideProvider)
         ? domain.overrideProvider
         : null;
@@ -284,8 +293,21 @@ async function readSettings(input: {
       };
     }),
     providers,
-    updatedAt: organization.updatedAt,
+    updatedAt: input.organization.updatedAt,
   };
+}
+
+function orgDomainsQuery(orgId: string) {
+  return db
+    .select({
+      id: domains.id,
+      name: domains.name,
+      overrideProvider: domains.outboundProvider,
+      updatedAt: domains.updatedAt,
+    })
+    .from(domains)
+    .where(eq(domains.orgId, orgId))
+    .orderBy(asc(domains.name));
 }
 
 export async function getOutboundProviderSettings(input: {
@@ -293,11 +315,35 @@ export async function getOutboundProviderSettings(input: {
   environment?: Readonly<Record<string, string | undefined>>;
   orgId: string;
 }): Promise<OutboundProviderSettings> {
-  await requireOrganizationPermission({
-    ...input,
-    permission: "outboundProviders.read",
+  const [[membership], domainRows] = await db.batch([
+    db
+      .select({
+        defaultProvider: orgs.outboundProvider,
+        role: orgMembers.role,
+        updatedAt: orgs.updatedAt,
+      })
+      .from(orgMembers)
+      .innerJoin(orgs, eq(orgs.id, orgMembers.orgId))
+      .where(
+        and(
+          eq(orgMembers.orgId, input.orgId),
+          eq(orgMembers.userId, input.actorUserId),
+        ),
+      )
+      .limit(1),
+    orgDomainsQuery(input.orgId),
+  ]);
+  if (!membership || !isOrgRole(membership.role)) {
+    throw new OutboundProviderSettingsError("MEMBERSHIP_REQUIRED");
+  }
+  requirePermission(membership.role, "outboundProviders.read");
+
+  return settingsFromRows({
+    domainRows,
+    environment: input.environment,
+    orgId: input.orgId,
+    organization: membership,
   });
-  return readSettings(input);
 }
 
 export async function updateOutboundProviderSettings(input: {
@@ -307,44 +353,34 @@ export async function updateOutboundProviderSettings(input: {
   orgId: string;
   payload: unknown;
 }): Promise<OutboundProviderSettings> {
-  const changes = parseUpdateOutboundProvidersInput(input.payload);
-  const now = input.now ?? new Date();
-
-  const [membership] = await db
-    .select({ role: orgMembers.role })
-    .from(orgMembers)
-    .where(
-      and(
-        eq(orgMembers.orgId, input.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
-    .limit(1);
-  if (!membership || !isOrgRole(membership.role)) {
-    throw new OutboundProviderSettingsError("MEMBERSHIP_REQUIRED");
+  let changes: UpdateProviderInput;
+  try {
+    changes = parseUpdateOutboundProvidersInput(input.payload);
+  } catch (error) {
+    await requireOrganizationPermission({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "outboundProviders.manage",
+    });
+    throw error;
   }
-  requirePermission(membership.role, "outboundProviders.manage");
 
+  const now = input.now ?? new Date();
   const domainOverrides = changes.domainOverrides ?? [];
   const ids = domainOverrides.map((entry) => entry.domainId);
-  if (ids.length > 0) {
-    const owned = await db
-      .select({ id: domains.id })
-      .from(domains)
-      .where(and(eq(domains.orgId, input.orgId), inArray(domains.id, ids)));
-    if (owned.length !== ids.length) {
-      throw new OutboundProviderSettingsError("DOMAIN_NOT_FOUND");
-    }
-  }
 
-  // All overrides and the org default commit together. Each write is guarded
-  // on every overridden domain still belonging to the org, so a domain deleted
-  // after the check above leaves the settings untouched.
+  // Membership check, all domain overrides, org default update, and the post-write
+  // domain read run in one atomic D1 batch. Every write is guarded on actor
+  // permission and every overridden domain belonging to this org.
+  const actorAuthorized = sql`exists (select 1 from ${orgMembers}
+    where ${orgMembers.orgId} = ${input.orgId}
+      and ${orgMembers.userId} = ${input.actorUserId}
+      and ${inArray(orgMembers.role, rolesWithPermission("outboundProviders.manage"))})`;
   const allOwned =
     ids.length > 0
       ? sql`(select count(*) from ${domains}
           where ${domains.orgId} = ${input.orgId}
-            and ${inArray(domains.id, ids)}) = ${ids.length}`
+            and ${domains.id} in ${jsonValues(ids)}) = ${ids.length}`
       : sql`1`;
   const statements = domainOverrides.map((override) =>
     db
@@ -354,12 +390,12 @@ export async function updateOutboundProviderSettings(input: {
         and(
           eq(domains.id, override.domainId),
           eq(domains.orgId, input.orgId),
+          actorAuthorized,
           allOwned,
         ),
       ),
   );
   type BatchStatement = Parameters<typeof db.batch>[0][number];
-  // The org update runs last and reports whether the guarded batch applied.
   const updateOrg = db
     .update(orgs)
     .set({
@@ -368,23 +404,43 @@ export async function updateOutboundProviderSettings(input: {
         : { outboundProvider: changes.defaultProvider }),
       updatedAt: now,
     })
-    .where(and(eq(orgs.id, input.orgId), allOwned))
-    .returning({ id: orgs.id });
-  const [first, ...rest]: BatchStatement[] = [...statements, updateOrg];
-  const results = (await db.batch([first, ...rest])) as unknown[];
-  const updated = results[results.length - 1] as { id: string }[];
-  if (updated.length !== 1) {
-    const [organization] = await db
-      .select({ id: orgs.id })
-      .from(orgs)
-      .where(eq(orgs.id, input.orgId))
-      .limit(1);
+    .where(and(eq(orgs.id, input.orgId), actorAuthorized, allOwned))
+    .returning({
+      defaultProvider: orgs.outboundProvider,
+      updatedAt: orgs.updatedAt,
+    });
+  const batch: [BatchStatement, ...BatchStatement[]] = [
+    membershipQuery(input),
+    ...statements,
+    updateOrg,
+    orgDomainsQuery(input.orgId),
+  ];
+  const results = (await db.batch(batch)) as unknown[];
+  const [membership] = results[0] as { role: string }[];
+  assertOrganizationPermission(membership, "outboundProviders.manage");
+
+  const [organization] = results[results.length - 2] as {
+    defaultProvider: string | null;
+    updatedAt: Date;
+  }[];
+  if (!organization) {
     throw new OutboundProviderSettingsError(
-      organization ? "DOMAIN_NOT_FOUND" : "MEMBERSHIP_REQUIRED",
+      ids.length > 0 ? "DOMAIN_NOT_FOUND" : "MEMBERSHIP_REQUIRED",
     );
   }
 
-  return readSettings(input);
+  const domainRows = results[results.length - 1] as {
+    id: string;
+    name: string;
+    overrideProvider: string | null;
+    updatedAt: Date;
+  }[];
+  return settingsFromRows({
+    domainRows,
+    environment: input.environment,
+    orgId: input.orgId,
+    organization,
+  });
 }
 
 export async function testOutboundProviderConnection(input: {
@@ -399,11 +455,11 @@ export async function testOutboundProviderConnection(input: {
     provider: LiveOutboundProvider;
   }) => Promise<OutboundProviderConnectionDetails | null>;
 }): Promise<OutboundProviderTestResult> {
-  const { provider } = parseTestOutboundProviderInput(input.payload);
   await requireOrganizationPermission({
     ...input,
     permission: "outboundProviders.manage",
   });
+  const { provider } = parseTestOutboundProviderInput(input.payload);
 
   try {
     const details = await input.testConnection({

@@ -17,19 +17,23 @@ export type ApiGuide = {
 
 const BASE = "https://paperboy.example.com";
 
+function shellSingleQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
 function curl(
   method: string,
   path: string,
   body?: string,
 ): string {
   const lines = [
-    `curl -X ${method} '${BASE}${path}' \\`,
-    `  -H 'Authorization: Bearer pb_live_...' \\`,
-    `  -H 'Content-Type: application/json'`,
+    `curl -X ${method} ${shellSingleQuote(`${BASE}${path}`)} \\`,
+    `  -H 'Authorization: Bearer pb_live_...'`,
   ];
   if (body !== undefined) {
     lines[lines.length - 1] += " \\";
-    lines.push(`  -d '${body}'`);
+    lines.push(`  -H 'Content-Type: application/json' \\`);
+    lines.push(`  -d ${shellSingleQuote(body)}`);
   }
   return lines.join("\n");
 }
@@ -144,7 +148,6 @@ export const API_GUIDES: ApiGuide[] = [
           audience_id: "78261eea-8f8b-4381-83c6-79fa7120f1cf",
           from: "Acme <news@example.com>",
           name: "Morning edition",
-          subject: "Good morning",
           template_id: "88888888-8888-4888-8888-888888888888",
         }),
         method: "POST",
@@ -153,7 +156,7 @@ export const API_GUIDES: ApiGuide[] = [
         title: "Create a broadcast",
       },
       {
-        body: JSON.stringify({ scheduled_at: "2026-09-06T01:30:00Z" }),
+        body: JSON.stringify({ scheduled_at: "2030-06-03T09:00:00+10:00" }),
         method: "POST",
         operationId: "sendBroadcast",
         path: "/api/v1/broadcasts/{broadcastId}/send",
@@ -192,7 +195,7 @@ export const API_GUIDES: ApiGuide[] = [
     title: "Sending, sharing, and metrics",
   },
   {
-    body: "Suppressions block sends by address with manual, unsubscribed, bounced, or complained reasons, and support CSV import. Inbound mail arrives through receiving endpoints and keeps attachments. Open tracking and click tracking are per-domain opt-in features with signed pixels and links.",
+    body: "Suppressions block sends by address with manual, unsubscribed, bounced, or complained reasons, and support CSV import. Inbound mail arrives through receiving endpoints and keeps attachments. Open tracking is an organization-wide opt-in feature and click tracking is a per-domain opt-in feature, using signed pixels and redirect links.",
     examples: [
       {
         body: JSON.stringify({ email: "gone@example.net", reason: "manual" }),
@@ -207,7 +210,7 @@ export const API_GUIDES: ApiGuide[] = [
     title: "Suppressions and receiving",
   },
   {
-    body: "Webhooks sign every delivery with HMAC headers; verify before acting. Multiple endpoints can exist per organization, each with an enabled flag. Deliveries expose attempt counts and error codes, and replay requeues one delivery unless its endpoint is disabled.",
+    body: "Webhooks sign every delivery; verify the signature before acting. Join the webhook-id header, the webhook-timestamp header, and the raw request body with full stops, compute HMAC-SHA256 over that text with the Base64-decoded part of the signing secret after whsec_ as the key, and compare its Base64 form, in constant time, with the part of the webhook-signature header after \"v1,\". Refuse timestamps more than five minutes old. The same webhook-id again is a retry of the same event. Answer with any 2xx status to accept it. Multiple endpoints can exist per organization, each with an enabled flag. Deliveries expose attempt counts and error codes, and replay requeues one delivery unless its endpoint is disabled.",
     examples: [
       {
         body: JSON.stringify({ url: "https://example.com/hooks/paperboy" }),

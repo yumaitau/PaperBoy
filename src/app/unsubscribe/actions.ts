@@ -17,7 +17,8 @@ export async function unsubscribeAction(formData: FormData) {
     ) {
       redirect("/unsubscribe?status=invalid");
     }
-    throw error;
+    console.error("PaperBoy unsubscribe action failed.");
+    redirect("/unsubscribe?status=error");
   }
 
   redirect("/unsubscribe?status=done");

@@ -12,8 +12,9 @@ import {
 } from "@aws-sdk/client-sesv2";
 import { fromTemporaryCredentials } from "@aws-sdk/credential-providers";
 import { normalizeSendingDomain } from "@/lib/domain-core";
-import { buildSmtpMimeMessage } from "@/lib/email-delivery";
+import { asciiMailbox, buildSmtpMimeMessage } from "@/lib/email-delivery";
 import { normalizeEmailAddress } from "@/lib/email-core";
+import { withinJsonByteLimit } from "@/lib/json-bounds";
 import {
   AWS_SES_MAX_INLINE_DELAY_MS,
   AWS_SES_QUOTA_REFRESH_MS,
@@ -49,10 +50,18 @@ export type AwsSesClient = {
   send: (command: AwsSesCommand) => Promise<unknown>;
 };
 
+/** What Amazon last said an account may send, for each account and region. */
+export type AwsSesQuotaCache = Map<
+  string,
+  { expiresAt: number; snapshot: AwsSesQuotaSnapshot }
+>;
+
 type AwsSesAdapterInput = {
   client?: AwsSesClient;
   configuration: ProviderAwsSesConfiguration;
   now?: () => Date;
+  /** Give adapters that are made one after another the same one. */
+  quotaCache?: AwsSesQuotaCache;
   quotaGuard?: AwsSesQuotaGuard;
   sleep?: (delayMs: number) => Promise<void>;
 };
@@ -71,11 +80,18 @@ const TRANSIENT_ERROR_NAMES = new Set([
   "TimeoutError",
   "TooManyRequestsException",
 ]);
+// SES refused PaperBoy's account, not the email, so the email waits for a fix.
+const ACCOUNT_ERROR_REASONS = new Map([
+  ["AccountSuspendedException", "Amazon SES has suspended sending for this AWS account."],
+  ["SendingPausedException", "Sending is paused for this Amazon SES account or configuration set."],
+]);
 const AWS_SES_IDENTITY_PAGE_SIZE = 1_000;
 const AWS_SES_MAX_IDENTITY_PAGES = 100;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
 }
 
 function safeProviderMessageId(value: unknown): string | null {
@@ -134,6 +150,18 @@ function normalizedToRecipients(message: OutboundDeliveryMessage): string[] {
   return recipients as string[];
 }
 
+function normalizedOptionalRecipients(addresses: readonly string[] | undefined): string[] {
+  const recipients = (addresses ?? []).map(normalizeEmailAddress);
+  if (recipients.some((recipient) => !recipient)) {
+    throw new OutboundDeliveryError({
+      code: "invalid_envelope",
+      reason: "The queued Amazon SES envelope is invalid.",
+      retryable: false,
+    });
+  }
+  return recipients as string[];
+}
+
 function requireSesMessage(message: OutboundDeliveryMessage): void {
   if (message.deliveryMode !== "live" || message.provider !== "aws-ses") {
     throw new OutboundDeliveryError({
@@ -148,36 +176,58 @@ function sesError(error: unknown, now: Date): OutboundDeliveryError {
   if (error instanceof OutboundDeliveryError) return error;
   if (error && typeof error === "object") {
     const candidate = error as {
+      $fault?: unknown;
       $metadata?: { httpStatusCode?: unknown };
       name?: unknown;
     };
     const status = candidate.$metadata?.httpStatusCode;
     const name = typeof candidate.name === "string" ? candidate.name : "";
+    const hasHttpStatus = typeof status === "number" && Number.isInteger(status);
+    // A limit that was reached is never about the email itself.
     const quotaThrottled =
+      name === "LimitExceededException" ||
       name === "ThrottlingException" ||
       name === "TooManyRequestsException" ||
       status === 429;
     const retryable =
       TRANSIENT_ERROR_NAMES.has(name) ||
       status === 429 ||
-      (typeof status === "number" && status >= 500);
-    return new OutboundDeliveryError({
-      code: quotaThrottled
-        ? "aws_ses_quota_throttled"
-        : retryable
-          ? "aws_ses_temporary_error"
-          : "aws_ses_rejected",
-      ...(quotaThrottled
-        ? {
-            consumeAttempt: false,
-            retryAt: new Date(now.getTime() + AWS_SES_QUOTA_REFRESH_MS),
-          }
-        : {}),
-      reason: retryable
-        ? "Amazon SES could not accept the message temporarily."
-        : "Amazon SES rejected the configured sender, message, or credentials.",
-      retryable,
-    });
+      (hasHttpStatus && status >= 500);
+    if (quotaThrottled || retryable) {
+      return new OutboundDeliveryError({
+        code: quotaThrottled
+          ? "aws_ses_quota_throttled"
+          : "aws_ses_temporary_error",
+        ...(quotaThrottled
+          ? {
+              consumeAttempt: false,
+              retryAt: new Date(now.getTime() + AWS_SES_QUOTA_REFRESH_MS),
+            }
+          : {}),
+        reason: "Amazon SES could not accept the message temporarily.",
+        retryable: true,
+      });
+    }
+    const accountReason =
+      ACCOUNT_ERROR_REASONS.get(name) ??
+      (status === 401 || status === 403
+        ? "Amazon SES refused PaperBoy's AWS credentials or their permissions."
+        : undefined);
+    if (accountReason) {
+      return new OutboundDeliveryError({
+        code: "aws_ses_account_rejected",
+        reason: accountReason,
+        retryable: true,
+      });
+    }
+    if (hasHttpStatus || candidate.$fault === "client") {
+      return new OutboundDeliveryError({
+        code: "aws_ses_rejected",
+        reason:
+          "Amazon SES rejected the sender, recipient, or message.",
+        retryable: false,
+      });
+    }
   }
   return new OutboundDeliveryError({
     code: "aws_ses_connection_error",
@@ -194,11 +244,15 @@ function accountQuota(value: unknown): unknown {
 
 function attachmentFingerprint(message: OutboundDeliveryMessage): string {
   const hash = createHash("sha256");
+  hash.update(`${message.attachments.length}\0`);
   for (const attachment of message.attachments) {
+    hash.update(`${Buffer.byteLength(attachment.filename, "utf8")}:`);
     hash.update(attachment.filename);
     hash.update("\0");
+    hash.update(`${Buffer.byteLength(attachment.contentType, "utf8")}:`);
     hash.update(attachment.contentType);
     hash.update("\0");
+    hash.update(`${attachment.content.byteLength}:`);
     hash.update(attachment.content);
     hash.update("\0");
   }
@@ -207,11 +261,12 @@ function attachmentFingerprint(message: OutboundDeliveryMessage): string {
 
 /**
  * Require 1-50 live SES messages with exactly one primary recipient each and no
- * CC/BCC, custom headers, or CID attachments. Entries must share the
- * exact sender, body-format presence, and ordered attachment names/types/bytes.
- * Violations throw permanent OutboundDeliveryError instances before submission.
+ * CC/BCC, custom headers, or CID attachments. Entries must share the exact
+ * sender, reply-to addresses, body-format presence, and ordered attachment
+ * names/types/bytes. Violations throw permanent OutboundDeliveryError instances
+ * before submission.
  */
-function bulkCompatibility(messages: OutboundDeliveryMessage[]): void {
+function bulkCompatibility(messages: OutboundDeliveryMessage[]): string[] {
   if (messages.length < 1 || messages.length > AWS_SES_MAX_BULK_ENTRIES) {
     throw new OutboundDeliveryError({
       code: "aws_ses_invalid_batch",
@@ -220,6 +275,14 @@ function bulkCompatibility(messages: OutboundDeliveryMessage[]): void {
     });
   }
   const first = messages[0];
+  if (!normalizeEmailAddress(first.from)) {
+    throw new OutboundDeliveryError({
+      code: "invalid_envelope",
+      reason: "The queued Amazon SES envelope is invalid.",
+      retryable: false,
+    });
+  }
+  const firstReplyTo = normalizedOptionalRecipients(first.replyTo);
   const attachmentKey = attachmentFingerprint(first);
   for (const message of messages) {
     requireSesMessage(message);
@@ -244,20 +307,26 @@ function bulkCompatibility(messages: OutboundDeliveryMessage[]): void {
         retryable: false,
       });
     }
+    const replyTo = normalizedOptionalRecipients(message.replyTo);
+    const sameReplyTo =
+      replyTo.length === firstReplyTo.length &&
+      replyTo.every((address, index) => address === firstReplyTo[index]);
     if (
       message.from !== first.from ||
-      Boolean(message.html) !== Boolean(first.html) ||
-      Boolean(message.text) !== Boolean(first.text) ||
+      !sameReplyTo ||
+      (message.html === null) !== (first.html === null) ||
+      (message.text === null) !== (first.text === null) ||
       attachmentFingerprint(message) !== attachmentKey
     ) {
       throw new OutboundDeliveryError({
         code: "aws_ses_incompatible_batch",
         reason:
-          "Amazon SES bulk entries must share one sender, body format, and attachment set.",
+          "Amazon SES bulk entries must share one sender, reply-to list, body format, and attachment set.",
         retryable: false,
       });
     }
   }
+  return firstReplyTo;
 }
 
 function clientFor(configuration: ProviderAwsSesConfiguration): AwsSesClient {
@@ -292,6 +361,7 @@ function parseOccurredAt(value: unknown, fallback: Date): Date {
   if (
     typeof value !== "string" ||
     value.length > 64 ||
+    /[\u0000-\u001f\u007f]/.test(value) ||
     !/(?:Z|[+-][0-9]{2}:[0-9]{2})$/.test(value)
   ) {
     return fallback;
@@ -344,7 +414,9 @@ function eventEnvelope(payload: unknown): {
         : "";
     return {
       event: payload.detail,
-      eventTypeOverride: eventBridgeTypes[detailType] ?? null,
+      eventTypeOverride: Object.hasOwn(eventBridgeTypes, detailType)
+        ? eventBridgeTypes[detailType]
+        : null,
       providerEventId: safeProviderMessageId(payload.id),
     };
   }
@@ -352,7 +424,7 @@ function eventEnvelope(payload: unknown): {
 }
 
 function tagValue(tags: unknown, name: string): string | null {
-  if (!isRecord(tags)) return null;
+  if (!isRecord(tags) || !Object.hasOwn(tags, name)) return null;
   const value = tags[name];
   if (typeof value === "string") return value;
   return Array.isArray(value) && typeof value[0] === "string"
@@ -379,6 +451,9 @@ function directProviderEventId(
 ): string {
   const explicit = safeProviderMessageId(detail?.feedbackId);
   if (explicit) return explicit;
+  if (!withinJsonByteLimit(event, AWS_SES_MAX_EVENT_BYTES)) {
+    throw new TypeError("Amazon SES provider event is too large.");
+  }
   let encoded: string;
   try {
     encoded = JSON.stringify(event);
@@ -395,6 +470,12 @@ export function mapAwsSesEvent(input: {
   payload: unknown;
   receivedAt: Date;
 }): OutboundProviderEvent[] {
+  if (
+    !(input.receivedAt instanceof Date) ||
+    !Number.isFinite(input.receivedAt.getTime())
+  ) {
+    throw new TypeError("Amazon SES provider event receipt time is invalid.");
+  }
   const envelope = eventEnvelope(input.payload);
   const event = envelope.event;
   const mail = event.mail;
@@ -481,10 +562,21 @@ export function mapAwsSesEvent(input: {
 
 function bulkFailure(
   results: BulkEmailEntryResult[],
+  expectedCount: number,
   failedAt: Date,
 ): OutboundDeliveryError {
+  const succeeded = results.filter((result) => result.Status === "SUCCESS");
   const failed = results.filter((result) => result.Status !== "SUCCESS");
-  const partial = failed.length !== results.length;
+  const countMismatch = results.length !== expectedCount;
+  const partial = succeeded.length > 0 && (failed.length > 0 || countMismatch);
+  if (countMismatch && !partial) {
+    return new OutboundDeliveryError({
+      code: "aws_ses_invalid_response",
+      reason:
+        "Amazon SES returned an unexpected number of bulk entry results; PaperBoy will not replay the batch.",
+      retryable: false,
+    });
+  }
   const quotaDeferred =
     !partial &&
     failed.length > 0 &&
@@ -517,7 +609,7 @@ function bulkFailure(
       ? "Amazon SES accepted only part of the bulk request; PaperBoy will not replay successful entries."
       : quotaDeferred
         ? "Amazon SES temporarily reported no safe recipient capacity."
-      : "Amazon SES rejected the bulk request entries.",
+        : "Amazon SES rejected the bulk request entries.",
     retryable,
   });
 }
@@ -540,10 +632,7 @@ export function createAwsSesAdapter(
       new Promise<void>((resolve) => setTimeout(resolve, delayMs)));
   const configurationSet = input.configuration.configurationSetName;
   const scopeHash = awsSesQuotaScopeHash(input.configuration);
-  let quotaCache: {
-    expiresAt: number;
-    snapshot: AwsSesQuotaSnapshot;
-  } | null = null;
+  const quotas: AwsSesQuotaCache = input.quotaCache ?? new Map();
 
   async function getAccount() {
     const requestedAt = now();
@@ -571,8 +660,12 @@ export function createAwsSesAdapter(
         }),
       )) as ListEmailIdentitiesCommandOutput;
 
-      for (const identity of output.EmailIdentities ?? []) {
+      const identities = Array.isArray(output?.EmailIdentities)
+        ? output.EmailIdentities
+        : [];
+      for (const identity of identities) {
         if (
+          !identity ||
           identity.IdentityType !== "DOMAIN" ||
           identity.SendingEnabled !== true ||
           identity.VerificationStatus !== "SUCCESS"
@@ -583,16 +676,20 @@ export function createAwsSesAdapter(
         if (domain) domains.add(domain);
       }
 
-      if (!output.NextToken) return [...domains].sort();
-      if (seenTokens.has(output.NextToken)) {
+      const token =
+        typeof output?.NextToken === "string" && output.NextToken.length > 0
+          ? output.NextToken
+          : null;
+      if (!token) return [...domains].sort();
+      if (seenTokens.has(token)) {
         throw new OutboundDeliveryError({
           code: "aws_ses_identity_pagination_invalid",
           reason: "Amazon SES repeated an email-identity pagination token.",
           retryable: true,
         });
       }
-      seenTokens.add(output.NextToken);
-      nextToken = output.NextToken;
+      seenTokens.add(token);
+      nextToken = token;
     }
 
     throw new OutboundDeliveryError({
@@ -604,9 +701,8 @@ export function createAwsSesAdapter(
 
   async function quotaSnapshot(): Promise<AwsSesQuotaSnapshot> {
     const current = now();
-    if (quotaCache && current.getTime() < quotaCache.expiresAt) {
-      return quotaCache.snapshot;
-    }
+    const known = quotas.get(scopeHash);
+    if (known && current.getTime() < known.expiresAt) return known.snapshot;
     const output = await getAccount();
     const snapshot = parseAwsSesQuotaSnapshot(accountQuota(output), current);
     if (!snapshot) {
@@ -616,10 +712,10 @@ export function createAwsSesAdapter(
         retryable: true,
       });
     }
-    quotaCache = {
+    quotas.set(scopeHash, {
       expiresAt: current.getTime() + AWS_SES_QUOTA_REFRESH_MS,
       snapshot,
-    };
+    });
     return snapshot;
   }
 
@@ -640,6 +736,16 @@ export function createAwsSesAdapter(
       snapshot,
     });
     if ("retryAt" in reservation) {
+      if (reservation.reason === "rate") {
+        throw new OutboundDeliveryError({
+          code: "aws_ses_rate_quota_deferred",
+          consumeAttempt: false,
+          reason:
+            "Amazon SES send rate pacing deferred this message to a later queued retry.",
+          retryAt: reservation.retryAt,
+          retryable: true,
+        });
+      }
       throw new OutboundDeliveryError({
         code: "aws_ses_daily_quota_deferred",
         consumeAttempt: false,
@@ -654,7 +760,7 @@ export function createAwsSesAdapter(
         code: "aws_ses_rate_quota_deferred",
         consumeAttempt: false,
         reason:
-          "Amazon SES send rate pacing deferred this message to a later BullMQ retry.",
+          "Amazon SES send rate pacing deferred this message to a later queued retry.",
         retryAt: reservation.scheduledAt,
         retryable: true,
       });
@@ -669,7 +775,10 @@ export function createAwsSesAdapter(
       ...(message.text === null ? {} : { pb_text: message.text }),
     });
 
-  async function sendBulkChunk(messages: OutboundDeliveryMessage[]) {
+  async function sendBulkChunk(
+    messages: OutboundDeliveryMessage[],
+    replyTo: string[],
+  ) {
     const first = messages[0];
     const output = (await client.send(
       new SendBulkEmailCommand({
@@ -707,15 +816,16 @@ export function createAwsSesAdapter(
             TemplateData: templateData(first),
           },
         },
-        FromEmailAddress: first.from,
+        FromEmailAddress: asciiMailbox(first.from),
+        ...(replyTo.length > 0 ? { ReplyToAddresses: replyTo } : {}),
       }),
     )) as SendBulkEmailCommandOutput;
-    const results = output.BulkEmailEntryResults ?? [];
+    const results = output?.BulkEmailEntryResults ?? [];
     if (
       results.length !== messages.length ||
       results.some((result) => result.Status !== "SUCCESS")
     ) {
-      throw bulkFailure(results, now());
+      throw bulkFailure(results, messages.length, now());
     }
     return results.map((result) => {
       const providerMessageId = safeProviderMessageId(result.MessageId);
@@ -757,6 +867,9 @@ export function createAwsSesAdapter(
           retryable: false,
         });
       }
+      const cc = normalizedOptionalRecipients(message.cc);
+      const bcc = normalizedOptionalRecipients(message.bcc);
+      normalizedOptionalRecipients(message.replyTo);
       const envelopeFrom = normalizeEmailAddress(message.from);
       if (!envelopeFrom) {
         throw new OutboundDeliveryError({
@@ -783,29 +896,17 @@ export function createAwsSesAdapter(
               : {}),
             Content: { Raw: { Data: raw } },
             Destination: {
-              ...((message.cc ?? []).length > 0
-                ? {
-                    CcAddresses: (message.cc ?? []).map(
-                      (address) => normalizeEmailAddress(address) as string,
-                    ),
-                  }
-                : {}),
-              ...((message.bcc ?? []).length > 0
-                ? {
-                    BccAddresses: (message.bcc ?? []).map(
-                      (address) => normalizeEmailAddress(address) as string,
-                    ),
-                  }
-                : {}),
+              ...(cc.length > 0 ? { CcAddresses: cc } : {}),
+              ...(bcc.length > 0 ? { BccAddresses: bcc } : {}),
               ToAddresses: to,
             },
             EmailTags: [
               { Name: AWS_SES_MESSAGE_ID_TAG, Value: message.id },
             ],
-            FromEmailAddress: message.from,
+            FromEmailAddress: asciiMailbox(message.from),
           }),
         )) as SendEmailCommandOutput;
-        const providerMessageId = safeProviderMessageId(output.MessageId);
+        const providerMessageId = safeProviderMessageId(output?.MessageId);
         if (!providerMessageId) {
           throw new OutboundDeliveryError({
             code: "aws_ses_invalid_response",
@@ -819,7 +920,8 @@ export function createAwsSesAdapter(
       }
     },
     async sendBatch(messages) {
-      bulkCompatibility(messages);
+      const replyTo = bulkCompatibility(messages);
+      const results = [];
       try {
         const snapshot = input.quotaGuard ? await quotaSnapshot() : null;
         const chunkSize = snapshot
@@ -831,14 +933,21 @@ export function createAwsSesAdapter(
               ),
             )
           : AWS_SES_MAX_BULK_ENTRIES;
-        const results = [];
         for (let index = 0; index < messages.length; index += chunkSize) {
           const chunk = messages.slice(index, index + chunkSize);
           if (snapshot) await reserve(chunk, snapshot);
-          results.push(...(await sendBulkChunk(chunk)));
+          results.push(...(await sendBulkChunk(chunk, replyTo)));
         }
         return results;
       } catch (error) {
+        if (results.length > 0) {
+          throw new OutboundDeliveryError({
+            code: "aws_ses_partial_bulk_failure",
+            reason:
+              "Amazon SES accepted only part of the bulk request; PaperBoy will not replay successful entries.",
+            retryable: false,
+          });
+        }
         throw sesError(error, now());
       }
     },
@@ -850,9 +959,9 @@ export function createAwsSesAdapter(
         ]);
         return {
           accountMode:
-            output.ProductionAccessEnabled === true ? "production" : "sandbox",
+            output?.ProductionAccessEnabled === true ? "production" : "sandbox",
           region: input.configuration.region,
-          sendingEnabled: output.SendingEnabled === true,
+          sendingEnabled: output?.SendingEnabled === true,
           verifiedDomains: domains,
         };
       } catch (error) {

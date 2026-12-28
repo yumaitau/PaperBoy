@@ -200,6 +200,13 @@ paths:
             minimum: 1
             maximum: 100
             default: 20
+        - name: status
+          in: query
+          required: false
+          description: List only emails with this status, such as those that failed.
+          schema:
+            type: string
+            enum: [queued, sending, sent, failed, cancelled]
       responses:
         '200':
           description: One page of message summaries and the matching total.
@@ -226,9 +233,9 @@ paths:
       summary: Queue one email
       description: >-
         Validates and stores one provider-neutral message. Test keys always use
-        the isolated test sink. Live keys require a verified organization domain,
-        active DKIM state, and configured credentials for the resolved organization
-        default or domain override. Provider choice is snapshotted on the queued
+        the isolated test sink. Live keys require a sender domain verified by
+        PaperBoy or by the provider, and configured credentials for the resolved
+        organization default or domain override. Provider choice is snapshotted on the queued
         message. Cloudflare Email Service remains responsible for provider-owned
         DKIM and ARC signatures. Idempotency may be supplied in the header or JSON
         body and is active for 24 hours per API key. A future scheduled_at
@@ -255,6 +262,8 @@ paths:
           $ref: '#/components/responses/InvalidJson'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -296,14 +305,56 @@ paths:
         '503':
           $ref: '#/components/responses/Unavailable'
   /api/v1/received-emails:
+    get:
+      operationId: listReceivedEmails
+      tags: [Emails]
+      summary: List inbound emails
+      description: >-
+        Mail received by the organization in the environment selected by the
+        bearer key, newest first and without bodies. Use it to catch up on mail
+        whose `email.received` webhook was missed.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: after
+          in: query
+          required: false
+          description: The ID of the last email you received from this list, to continue with older ones. The last page has fewer emails than `limit`.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Inbound email summaries.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceivedEmailListEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '500':
+          $ref: '#/components/responses/InternalError'
     post:
       operationId: receiveInboundEmail
       tags: [Emails]
       summary: Store one inbound email
       description: >-
         Accepts a raw RFC 822 `email` string or parsed from/to/subject/html/text
-        fields. Live keys require at least one recipient domain to be a verified
-        organization sending domain, including plus-addresses used by support
+        fields. Attachments are stored only from the raw form. Live keys require
+        at least one recipient domain to be a verified organization sending domain, including plus-addresses used by support
         desks. Returned mail such as out-of-office auto-replies and bounce
         reports is discarded without storage or `email.received`. A configured
         organization webhook receives `email.received` with routing metadata
@@ -346,6 +397,10 @@ paths:
           $ref: '#/components/responses/InvalidJson'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -373,6 +428,8 @@ paths:
                 $ref: '#/components/schemas/ReceivedEmail'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/received-emails/{emailId}/attachments:
@@ -394,6 +451,8 @@ paths:
                 $ref: '#/components/schemas/RetrievedEmailAttachmentListEnvelope'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
@@ -415,9 +474,11 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/EmailAttachment'
+                $ref: '#/components/schemas/RetrievedEmailAttachment'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
@@ -483,6 +544,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -513,8 +576,59 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '422':
+          description: The email is no longer queued. Sent, failed, and cancelled emails are final.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '500':
           $ref: '#/components/responses/InternalError'
+  /api/v1/emails/{emailId}/retry:
+    parameters:
+      - $ref: '#/components/parameters/EmailId'
+    post:
+      operationId: retryEmail
+      tags: [Emails]
+      summary: Send a failed email again
+      description: >-
+        Queues an email that failed for good, with a fresh set of attempts,
+        through the provider in use now. It is checked like a new email: the
+        sender's domain must still be allowed, and nobody it is addressed to may
+        have bounced, complained, or unsubscribed since. It does not count
+        against the send rate limit again.
+      responses:
+        '200':
+          description: The email, queued again.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Email'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          description: The email has not failed, or would not be accepted as a new email.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
   /api/v1/emails/metrics:
     get:
       operationId: getEmailMetrics
@@ -522,21 +636,31 @@ paths:
       summary: Aggregate email metrics
       description: >-
         Totals always cover the range; data rows appear when a dimension is
-        requested. Email and broadcast dimensions cannot be combined.
+        requested. Email and broadcast dimensions cannot be combined. Messages
+        are counted by creation time once PaperBoy has tried to send them, so
+        queued, scheduled, and cancelled messages are left out.
       parameters:
         - name: start_date
           in: query
           required: false
+          description: >-
+            A date such as 2026-10-01, from the start of that day in the
+            requested time zone, or a datetime with an offset. Defaults to six
+            days before the end.
           schema:
             type: string
         - name: end_date
           in: query
           required: false
+          description: >-
+            A date, to the end of that day in the requested time zone, or a
+            datetime with an offset. Defaults to now.
           schema:
             type: string
         - name: timezone
           in: query
           required: false
+          description: IANA time zone for calendar dates and periods.
           schema:
             type: string
             default: UTC
@@ -622,6 +746,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -670,7 +796,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/EmailAttachment'
+                $ref: '#/components/schemas/RetrievedEmailAttachment'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -721,16 +847,16 @@ paths:
             type: string
       responses:
         '200':
-          description: Attachment bytes.
+          description: Attachment bytes, served with the attachment's stored content type.
           content:
-            application/octet-stream:
+            '*/*':
               schema:
                 type: string
                 format: binary
         '404':
           $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/Unavailable'
   /api/v1/emails/{emailId}/events:
     parameters:
       - $ref: '#/components/parameters/EmailId'
@@ -820,6 +946,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -908,6 +1036,10 @@ paths:
           description: Verified click recorded; redirect to the original URL.
         '404':
           description: Invalid signature, untracked message, or disallowed target.
+          content:
+            text/plain:
+              schema:
+                type: string
   /api/v1/providers:
     get:
       operationId: getOutboundProviders
@@ -965,6 +1097,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -999,6 +1133,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           description: Credentials are missing or invalid, the adapter is unavailable, or the connection failed.
           headers:
@@ -1084,14 +1220,30 @@ paths:
       responses:
         '202':
           description: Signed notification accepted or safely replayed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SnsReceipt'
         '204':
           description: Signed subscription confirmation completed or unsubscribe confirmation acknowledged.
         '403':
           description: Topic or SNS signature verification failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SnsReceipt'
         '404':
           description: Organization SNS endpoint is not configured.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SnsReceipt'
         '422':
           description: Signed notification does not contain a valid matching SES event.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SnsReceipt'
         '500':
           $ref: '#/components/responses/InternalError'
   /api/v1/webhooks:
@@ -1143,6 +1295,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -1154,8 +1308,10 @@ paths:
       tags: [Webhooks]
       summary: Configure webhook delivery
       description: >-
-        Creates or replaces the organization endpoint. A signing secret is
-        returned only on first creation; later configuration returns null.
+        For an organization with one webhook: creates it, or changes its
+        address. A signing secret is returned only on first creation; later
+        configuration returns null. With several webhooks it answers
+        `several_webhooks`; change one of those by its ID.
       requestBody:
         required: true
         content:
@@ -1178,6 +1334,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -1213,6 +1371,7 @@ paths:
       operationId: updateWebhook
       tags: [Webhooks]
       summary: Update one webhook
+      description: Events still waiting to be delivered go to a changed URL.
       requestBody:
         required: true
         content:
@@ -1221,14 +1380,14 @@ paths:
               $ref: '#/components/schemas/WebhookUpdateInput'
       responses:
         '200':
-          description: Updated webhook.
+          description: Updated webhook. The signing secret is never returned again.
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Webhook'
+                $ref: '#/components/schemas/WebhookUpdateEnvelope'
         '400':
           $ref: '#/components/responses/InvalidJson'
         '401':
@@ -1237,6 +1396,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -1270,9 +1431,31 @@ paths:
       operationId: listWebhookEvents
       tags: [Webhooks]
       summary: List one webhook's events
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [queued, sending, delivered, failed]
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 100
+        - name: after
+          in: query
+          required: false
+          description: The ID of the last event you received from this list, to continue with older ones. The last page has fewer events than `limit`.
+          schema:
+            type: string
+            format: uuid
       responses:
         '200':
-          description: Recent webhook deliveries.
+          description: Webhook deliveries, newest first.
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
@@ -1286,6 +1469,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
         '500':
           $ref: '#/components/responses/InternalError'
   /api/v1/webhooks/{webhookId}/events/{eventId}:
@@ -1379,7 +1564,11 @@ paths:
         Accepts a JSON array of 1 to 100 send objects. Each item is validated
         independently. A fully valid batch returns 200. Mixed success returns
         207 and keeps accepted neighbors. An entirely rate-limited batch returns
-        429. Attachments and Idempotency-Key are not supported on this route.
+        429. Attachments are not supported on this route. Send an
+        Idempotency-Key, so that the same array can be sent again after a lost
+        connection or a partial failure.
+      parameters:
+        - $ref: '#/components/parameters/BatchIdempotencyKey'
       requestBody:
         required: true
         content:
@@ -1413,6 +1602,10 @@ paths:
           $ref: '#/components/responses/InvalidJson'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '429':
@@ -1487,6 +1680,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -1549,6 +1744,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -1587,7 +1784,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/TemplateInput'
+              $ref: '#/components/schemas/TemplateUpdateInput'
       responses:
         '200':
           description: Updated template.
@@ -1615,6 +1812,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -1672,6 +1871,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -1782,6 +1983,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -1839,6 +2042,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -1921,6 +2126,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -1987,6 +2194,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -2038,6 +2247,9 @@ paths:
       operationId: createTopic
       tags: [Topics]
       summary: Create one topic
+      description: >-
+        PaperBoy stores who has opted in to or out of a topic for your own use.
+        Broadcasts do not look at topics.
       requestBody:
         required: true
         content:
@@ -2069,6 +2281,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -2135,6 +2349,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -2217,6 +2433,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -2274,6 +2492,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -2320,9 +2540,16 @@ paths:
             minimum: 1
             maximum: 100
             default: 100
+        - name: after
+          in: query
+          required: false
+          description: The ID of the last contact you received, to continue from there. The last page has fewer contacts than `limit`.
+          schema:
+            type: string
+            format: uuid
       responses:
         '200':
-          description: Organization contacts.
+          description: Organization contacts, by email address.
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
@@ -2334,6 +2561,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
         '500':
           $ref: '#/components/responses/InternalError'
     post:
@@ -2362,6 +2593,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '409':
           description: Another contact already uses that email.
           headers:
@@ -2371,6 +2604,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -2437,6 +2672,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -2526,6 +2763,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -2657,6 +2898,9 @@ paths:
       operationId: updateContactTopics
       tags: [Contacts]
       summary: Replace one contact's topic subscriptions
+      description: >-
+        Opting out of a topic does not stop broadcasts, which do not look at
+        topics. To stop those, set `unsubscribed` on the contact.
       requestBody:
         required: true
         content:
@@ -2681,6 +2925,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -2741,6 +2987,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -2773,6 +3021,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -2844,6 +3094,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -2904,6 +3156,10 @@ paths:
       operationId: createAutomation
       tags: [Automations]
       summary: Create one automation
+      description: >-
+        Stores a workflow and, while it is enabled, records a run each time its
+        trigger event is sent. PaperBoy keeps the other steps exactly as given
+        and does not carry them out.
       requestBody:
         required: true
         content:
@@ -2926,6 +3182,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -2983,6 +3241,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -3066,6 +3326,25 @@ paths:
       operationId: listAutomationRuns
       tags: [Automations]
       summary: List one automation's runs
+      description: >-
+        Run history, newest first. A run records that the trigger event arrived;
+        PaperBoy does not carry out an automation's steps.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 100
+        - name: after
+          in: query
+          required: false
+          description: The ID of the last run you received from this list, to continue with older ones. The last page has fewer runs than `limit`.
+          schema:
+            type: string
+            format: uuid
       responses:
         '200':
           description: Run history newest first.
@@ -3082,6 +3361,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
         '500':
           $ref: '#/components/responses/InternalError'
   /api/v1/automations/{automationId}/runs/{runId}:
@@ -3150,6 +3431,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -3235,6 +3518,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -3301,6 +3586,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -3334,9 +3621,25 @@ paths:
       operationId: listContacts
       tags: [Audiences]
       summary: List audience contacts
+      description: Returns every contact unless `limit` is given. Ask for a large audience in pages.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+        - name: after
+          in: query
+          required: false
+          description: The ID of the last contact you received, to continue from there. The last page has fewer contacts than `limit`.
+          schema:
+            type: string
+            format: uuid
       responses:
         '200':
-          description: Contacts in the audience.
+          description: Contacts in the audience, by email address.
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
@@ -3350,6 +3653,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
         '500':
           $ref: '#/components/responses/InternalError'
     post:
@@ -3389,6 +3694,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -3428,7 +3735,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ContactInput'
+              $ref: '#/components/schemas/ContactUpdateInput'
       responses:
         '200':
           description: Updated contact.
@@ -3447,6 +3754,17 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: Another contact in the audience already uses that address.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -3516,6 +3834,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '415':
+          description: The request body is not text/csv.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -3548,7 +3875,13 @@ paths:
       description: >-
         Snapshots one stored template and the audience's active contacts, then
         queues immediately or at scheduled_for. Responses never include contact
-        addresses or rendered bodies.
+        addresses or rendered bodies. Send an Idempotency-Key, so that a retry
+        after a lost connection cannot send the broadcast twice. The template can
+        use `name`, `email`, `contact.name`, `contact.email`, and
+        `unsubscribe_url`. Any other variable is blank, or refused if the template
+        requires it.
+      parameters:
+        - $ref: '#/components/parameters/BroadcastIdempotencyKey'
       requestBody:
         required: true
         content:
@@ -3573,6 +3906,17 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: The audience has nobody who can be mailed, or the Idempotency-Key was used for a different broadcast.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -3610,8 +3954,11 @@ paths:
       summary: Update a scheduled broadcast
       description: >-
         Only a still-scheduled broadcast can change audience, template, subject,
-        HTML, sender, or schedule. Changing audience or template replaces the
-        frozen snapshot.
+        HTML, sender, or schedule, and only until it reaches its first
+        recipient; after that it answers 409, even while it waits for a rate
+        limit. Changing audience or template replaces the frozen snapshot.
+        Changing the HTML drops the text part that was written with it, and
+        PaperBoy makes one from the HTML when it sends.
       requestBody:
         required: true
         content:
@@ -3636,6 +3983,17 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: The broadcast has already started and can no longer be edited.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -3647,8 +4005,8 @@ paths:
       description: >-
         Deletes a scheduled, completed, or cancelled broadcast and its
         recipient rows. Cancel a running or paused broadcast first. Delivered
-        messages stay in delivery logs. Requires the broadcasts.delete
-        permission.
+        messages stay in delivery logs, and emails that still wait to be sent are
+        cancelled. Requires the broadcasts.delete permission.
       responses:
         '200':
           description: Broadcast deleted.
@@ -3658,7 +4016,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/DeletedResource'
+                $ref: '#/components/schemas/DeletedBroadcastEnvelope'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -3699,8 +4057,15 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
-        '422':
-          $ref: '#/components/responses/ValidationFailed'
+        '409':
+          description: Only a sending broadcast can be paused.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '500':
           $ref: '#/components/responses/InternalError'
   /api/v1/broadcasts/{broadcastId}/resume:
@@ -3726,8 +4091,15 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
-        '422':
-          $ref: '#/components/responses/ValidationFailed'
+        '409':
+          description: Only a paused broadcast can be resumed.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '500':
           $ref: '#/components/responses/InternalError'
   /api/v1/broadcasts/{broadcastId}/cancel:
@@ -3737,7 +4109,11 @@ paths:
       operationId: cancelBroadcast
       tags: [Broadcasts]
       summary: Cancel a broadcast
-      description: Pending recipients are marked cancelled and cannot be claimed.
+      description: >-
+        Pending recipients are marked cancelled and cannot be claimed. Emails of
+        this broadcast that are queued but not sent yet, for example because of
+        the provider's daily limit, are cancelled when they are due. That is also
+        why a completed broadcast can be cancelled while some of its emails wait.
       responses:
         '200':
           description: Broadcast cancelled.
@@ -3754,8 +4130,15 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
-        '422':
-          $ref: '#/components/responses/ValidationFailed'
+        '409':
+          description: The broadcast has already finished.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '500':
           $ref: '#/components/responses/InternalError'
   /api/v1/broadcasts/{broadcastId}/send:
@@ -3801,6 +4184,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -3816,6 +4201,9 @@ paths:
         - name: type
           in: query
           required: false
+          description: >-
+            `sent` lists the recipients whose email the provider has accepted.
+            One that is still queued, or failed, is not among them.
           schema:
             type: string
             enum: [sent, delivered, opened, clicked, bounced, complained, unsubscribed, suppressed]
@@ -3838,9 +4226,16 @@ paths:
             minimum: 1
             maximum: 100
             default: 100
+        - name: after
+          in: query
+          required: false
+          description: The `position` of the last recipient you received, to continue from there. The last page has fewer recipients than `limit`.
+          schema:
+            type: integer
+            minimum: 0
       responses:
         '200':
-          description: Broadcast recipients with event timestamps.
+          description: Broadcast recipients with event timestamps, in position order.
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
@@ -3906,9 +4301,17 @@ paths:
             type: integer
             minimum: 1
             maximum: 500
+            default: 100
+        - name: after
+          in: query
+          required: false
+          description: The ID of the last suppression you received, to continue from there. The last page has fewer suppressions than `limit`.
+          schema:
+            type: string
+            format: uuid
       responses:
         '200':
-          description: Matching suppressions.
+          description: Matching suppressions, most recently changed first.
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
@@ -3950,6 +4353,17 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          description: That address is already suppressed.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -4007,6 +4421,17 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: Another suppression already uses that address.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '422':
           $ref: '#/components/responses/ValidationFailed'
         '500':
@@ -4063,6 +4488,15 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '413':
           description: CSV exceeds 1 MiB or 5,000 rows.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '415':
+          description: The request body is not text/csv.
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
@@ -4261,6 +4695,28 @@ components:
       schema:
         type: string
         format: uuid
+    BatchIdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: >-
+        A value of your own for this array. For 24 hours, sending the same array
+        again with it returns the IDs of the emails that were accepted and
+        queues only those that were not. A different email in the same place is
+        refused with `idempotency_conflict`. An email's own `idempotency_key`
+        takes precedence for that email.
+      schema:
+        $ref: '#/components/schemas/IdempotencyKeyValue'
+    BroadcastIdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: >-
+        A value of your own for this broadcast. While the broadcast exists,
+        repeating the request with the same key, name, sender, audience, and
+        template returns it as it now stands instead of creating another.
+      schema:
+        $ref: '#/components/schemas/IdempotencyKeyValue'
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -4312,6 +4768,15 @@ components:
             $ref: '#/components/schemas/ErrorEnvelope'
     NotFound:
       description: The tenant- or environment-scoped resource does not exist.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    PayloadTooLarge:
+      description: Request body exceeds the operation's size limit.
       headers:
         Cache-Control:
           $ref: '#/components/headers/NoStore'
@@ -4481,7 +4946,8 @@ components:
           enum: [sandbox, production]
         region:
           type: string
-          pattern: '^[a-z]{2}(?:-[a-z0-9]+)+-[0-9]$'
+          pattern: '^(?:global|[a-z]{2}(?:-[a-z0-9]+)+-[0-9])$'
+          description: AWS region, or `global` for a provider without regions.
         sending_enabled:
           type: boolean
         verified_domains:
@@ -4496,6 +4962,12 @@ components:
       type: object
       additionalProperties: true
       description: One SES event, SNS notification envelope, or EventBridge event. Maximum encoded size is 512 KiB.
+    SnsReceipt:
+      type: object
+      required: [accepted]
+      properties:
+        accepted:
+          type: boolean
     AwsSnsEnvelope:
       type: object
       additionalProperties: true
@@ -4589,6 +5061,7 @@ components:
       description: >-
         Provide at most 50 recipients across to, cc, and bcc combined.
         A single address counts as one recipient; reply_to addresses are excluded.
+        The HTML, text, and headers may take at most 1.95 MB together.
       additionalProperties: false
       required: [from, to, subject]
       anyOf:
@@ -4625,6 +5098,7 @@ components:
         attachments:
           $ref: '#/components/schemas/EmailAttachments'
         reply_to:
+          description: Cloudflare Email Service uses only the first address.
           $ref: '#/components/schemas/Recipients'
         cc:
           $ref: '#/components/schemas/Recipients'
@@ -4639,6 +5113,7 @@ components:
       description: >-
         Provide at most 50 recipients across to, cc, and bcc combined.
         A single address counts as one recipient; reply_to addresses are excluded.
+        The HTML, text, and headers may take at most 1.95 MB together.
       additionalProperties: false
       required: [from, to, template_id]
       properties:
@@ -4660,6 +5135,7 @@ components:
         attachments:
           $ref: '#/components/schemas/EmailAttachments'
         reply_to:
+          description: Cloudflare Email Service uses only the first address.
           $ref: '#/components/schemas/Recipients'
         cc:
           $ref: '#/components/schemas/Recipients'
@@ -4717,7 +5193,10 @@ components:
         Reserved names are case-insensitive: Bcc, Cc, Content-Transfer-Encoding,
         Content-Type, Date, DKIM-Signature, DomainKey-Signature, From, Message-ID,
         MIME-Version, Received, Reply-To, Return-Path, Return-Receipt-To, Sender,
-        Subject, To, and every name beginning with X-PaperBoy-.
+        Subject, To, and every name beginning with X-PaperBoy-. Cloudflare Email
+        Service delivers names that begin with X- and a fixed list of others, such
+        as List-Unsubscribe, In-Reply-To, and References; it rejects a message
+        with any other header, which then ends as failed.
       maxProperties: 50
       propertyNames:
         type: string
@@ -4750,7 +5229,7 @@ components:
     EmailAttachment:
       type: object
       additionalProperties: false
-      required: [content, filename, content_type]
+      required: [content, filename]
       properties:
         content:
           type: string
@@ -4772,6 +5251,7 @@ components:
           minLength: 3
           maxLength: 127
           pattern: '^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$'
+          description: Derived from the filename extension when omitted, or application/octet-stream if the extension is unknown.
     QueuedEmail:
       type: object
       additionalProperties: false
@@ -4836,6 +5316,48 @@ components:
         reason:
           type: string
           enum: [auto_reply, bounce]
+    ReceivedEmailListEnvelope:
+      type: object
+      additionalProperties: false
+      required: [data, object]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReceivedEmailSummary'
+        object:
+          type: string
+          const: list
+    ReceivedEmailSummary:
+      type: object
+      additionalProperties: false
+      required: [attachment_count, cc, created_at, from, id, message_id, object, subject, to]
+      properties:
+        attachment_count:
+          type: integer
+          minimum: 0
+        cc:
+          type: array
+          items:
+            type: string
+        created_at:
+          $ref: '#/components/schemas/UtcDateTime'
+        from:
+          type: string
+        id:
+          type: string
+          format: uuid
+        message_id:
+          type: [string, 'null']
+        object:
+          type: string
+          const: email
+        subject:
+          type: string
+        to:
+          type: array
+          items:
+            type: string
     ReceivedEmail:
       type: object
       additionalProperties: false
@@ -4952,6 +5474,7 @@ components:
           type: string
         html:
           type: [string, 'null']
+          description: Null when there is none, or once the operator has had old bodies removed.
         id:
           type: string
           format: uuid
@@ -4987,6 +5510,7 @@ components:
           $ref: '#/components/schemas/EmailTags'
         text:
           type: [string, 'null']
+          description: Null when there is none; empty, with `html` null, once the operator has had old bodies removed.
         to:
           type: array
           items:
@@ -5318,6 +5842,26 @@ components:
           type: string
           format: uri
           maxLength: 2048
+    WebhookUpdateEnvelope:
+      type: object
+      additionalProperties: false
+      required: [created_at, enabled, id, signing_secret, updated_at, url]
+      properties:
+        created_at:
+          $ref: '#/components/schemas/UtcDateTime'
+        enabled:
+          type: boolean
+        id:
+          type: string
+          format: uuid
+        signing_secret:
+          type: [string, 'null']
+          description: Null on every update. The secret is returned only on creation.
+        updated_at:
+          $ref: '#/components/schemas/UtcDateTime'
+        url:
+          type: string
+          format: uri
     WebhookDelivery:
       type: object
       additionalProperties: false
@@ -5409,10 +5953,12 @@ components:
     WebhookConfiguredEndpoint:
       type: object
       additionalProperties: false
-      required: [created_at, id, signing_secret, updated_at, url]
+      required: [created_at, enabled, id, signing_secret, updated_at, url]
       properties:
         created_at:
           $ref: '#/components/schemas/UtcDateTime'
+        enabled:
+          type: boolean
         id:
           type: string
           format: uuid
@@ -5578,6 +6124,26 @@ components:
           type: string
         text:
           type: [string, 'null']
+    TemplateUpdateInput:
+      type: object
+      description: The fields to change. Those left out stay as they are.
+      additionalProperties: false
+      properties:
+        html:
+          type: [string, 'null']
+        name:
+          type: string
+        react:
+          type: [string, 'null']
+          maxLength: 524288
+        required_variables:
+          type: array
+          items:
+            type: string
+        subject:
+          type: string
+        text:
+          type: [string, 'null']
     TemplatePreviewInput:
       type: object
       additionalProperties: false
@@ -5675,18 +6241,18 @@ components:
         environment:
           type: string
           enum: [live, test]
-          default: live
+          description: The same as that of the key making the request, which is also the default.
         expires_at:
           type: ['string', 'null']
           format: date-time
-          description: Future time after which the key stops working. Omit or null for a key that never expires. Expiry cannot be changed after creation.
+          description: Future time after which the key stops working. Omit or null for a key that never expires. Required, and no later than its own, if the key making the request expires. Expiry cannot be changed after creation.
         name:
           type: string
           minLength: 1
           maxLength: 80
         scopes:
           type: ['array', 'null']
-          description: Subset of the creator role's permissions. Omit for full role access.
+          description: Permissions that the creator's role and the key making the request both have. Omit for all of them.
           items:
             type: string
     ApiKeyUpdateInput:
@@ -6064,6 +6630,9 @@ components:
           type: [string, 'null']
         on_conflict:
           type: string
+          description: >-
+            What to do with contacts you already have: leave them as they are, or
+            update them. An opt-out in the file always counts.
           enum: [skip, upsert]
           default: skip
         segments:
@@ -6273,6 +6842,7 @@ components:
           format: uuid
         status:
           type: string
+          description: "`completed` means the trigger was recorded, not that any step was carried out."
           enum: [completed, failed]
         updated_at:
           $ref: '#/components/schemas/UtcDateTime'
@@ -6409,6 +6979,16 @@ components:
           format: email
         name:
           type: [string, 'null']
+    ContactUpdateInput:
+      type: object
+      description: The fields to change. Those left out stay as they are.
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+        name:
+          type: [string, 'null']
     BroadcastProgress:
       type: object
       additionalProperties: false
@@ -6446,6 +7026,7 @@ components:
         - from
         - id
         - name
+        - hold_reason
         - paused_at
         - progress
         - scheduled_at
@@ -6472,6 +7053,17 @@ components:
           format: uuid
         name:
           type: string
+        hold_reason:
+          type: [string, 'null']
+          description: >-
+            Why PaperBoy itself is holding the broadcast back, or null. It
+            pauses when the sender's domain is no longer accepted
+            (`domain_not_verified`) or the member or key that created it may no
+            longer send (`sender_not_allowed`); put that right, then resume.
+            While the provider or PaperBoy's own settings prevent sending
+            (`sending_unavailable`) it tries again every five minutes. Nobody
+            still pending is skipped.
+          enum: [domain_not_verified, sender_not_allowed, sending_unavailable, null]
         paused_at:
           $ref: '#/components/schemas/NullableUtcDateTime'
         progress:
@@ -6486,6 +7078,9 @@ components:
           format: uuid
         status:
           type: string
+          description: >-
+            A broadcast that has begun is `scheduled` again while it waits for
+            the send rate limit; `progress` shows who it has reached.
           enum: [scheduled, running, paused, completed, cancelled]
         subject:
           type: string
@@ -6651,13 +7246,15 @@ components:
     SuppressionInput:
       type: object
       additionalProperties: false
-      required: [email, reason]
+      required: [email]
       properties:
         email:
           type: string
           format: email
         reason:
-          $ref: '#/components/schemas/SuppressionReason'
+          description: '`manual` if left out.'
+          allOf:
+            - $ref: '#/components/schemas/SuppressionReason'
     SuppressionUpdateInput:
       type: object
       additionalProperties: false
@@ -6681,6 +7278,13 @@ components:
         id:
           type: string
           format: uuid
+    DeletedBroadcastEnvelope:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/DeletedResource'
     UtcDateTime:
       type: string
       format: date-time
@@ -6724,6 +7328,8 @@ components:
             limit:
               type: integer
               minimum: 1
+            provider:
+              $ref: '#/components/schemas/OutboundProvider'
             retry_after_seconds:
               type: integer
               minimum: 1

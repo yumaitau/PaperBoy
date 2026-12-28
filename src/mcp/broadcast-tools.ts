@@ -4,12 +4,14 @@ import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { AudienceError } from "@/lib/audience-core";
 import { AuthorizationError } from "@/lib/authorization";
 import {
+  BROADCAST_HOLD_REASONS,
   BroadcastError,
   MAX_BROADCAST_NAME_LENGTH,
 } from "@/lib/broadcast-core";
 import type {
   BroadcastClickedLink,
   BroadcastRecord,
+  BroadcastSummary,
   BroadcastRecipientView,
 } from "@/lib/broadcasts";
 import { protocolTimestamp } from "@/lib/time";
@@ -20,6 +22,7 @@ import {
 } from "@/lib/template-core";
 import { UnsubscribeConfigurationError } from "@/lib/unsubscribe-core";
 import { PAPERBOY_MCP_SCHEMA_VERSION } from "@/mcp/contract";
+import { issueText } from "@/mcp/issue-text";
 
 export const PAPERBOY_BROADCAST_MCP_TOOL_NAMES = [
   "paperboy_list_broadcasts",
@@ -71,7 +74,7 @@ export const PAPERBOY_BROADCAST_MCP_TOOL_DEFINITIONS = [
   },
   {
     description:
-      "Permanently cancel a broadcast so pending recipients are never queued.",
+      "Permanently cancel a broadcast. Nobody who has not been sent it yet will get it.",
     mutating: true,
     name: PAPERBOY_BROADCAST_MCP_TOOL_NAMES[5],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
@@ -85,7 +88,7 @@ export const PAPERBOY_BROADCAST_MCP_TOOL_DEFINITIONS = [
   },
   {
     description:
-      "Delete a scheduled, completed, or cancelled broadcast and its recipient rows. Cancel a running or paused broadcast first; delivered messages stay in delivery logs.",
+      "Delete a scheduled, completed, or cancelled broadcast and its recipient rows. Cancel a running or paused broadcast first; delivered messages stay in delivery logs, and emails that still wait to be sent are cancelled.",
     mutating: true,
     name: PAPERBOY_BROADCAST_MCP_TOOL_NAMES[7],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
@@ -99,7 +102,7 @@ export const PAPERBOY_BROADCAST_MCP_TOOL_DEFINITIONS = [
   },
   {
     description:
-      "List one broadcast's recipients, optionally filtered by event type, email, or bounce type.",
+      "List one broadcast's recipients, optionally filtered by event type, email, or bounce type. Returns up to 100; pass the last position as after for more.",
     mutating: false,
     name: PAPERBOY_BROADCAST_MCP_TOOL_NAMES[9],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
@@ -121,12 +124,13 @@ export type PaperBoyMcpBroadcastServices = {
   create: (
     principal: ApiKeyPrincipal,
     payload: unknown,
+    idempotencyKey?: string | null,
   ) => Promise<BroadcastRecord>;
   get: (
     principal: ApiKeyPrincipal,
     broadcastId: string,
   ) => Promise<BroadcastRecord>;
-  list: (principal: ApiKeyPrincipal) => Promise<BroadcastRecord[]>;
+  list: (principal: ApiKeyPrincipal) => Promise<BroadcastSummary[]>;
   pause: (
     principal: ApiKeyPrincipal,
     broadcastId: string,
@@ -152,7 +156,13 @@ export type PaperBoyMcpBroadcastServices = {
   listRecipients: (
     principal: ApiKeyPrincipal,
     broadcastId: string,
-    filter: { bounceType?: string; email?: string; limit?: number; type?: string },
+    filter: {
+      after?: number;
+      bounceType?: string;
+      email?: string;
+      limit?: number;
+      type?: string;
+    },
   ) => Promise<BroadcastRecipientView[]>;
   listClickedLinks: (
     principal: ApiKeyPrincipal,
@@ -164,6 +174,11 @@ const createBroadcastInputSchema = z
   .object({
     audienceId: z.string().uuid(),
     from: z.string().min(3).max(320),
+    idempotencyKey: z
+      .string()
+      .regex(/^[\x21-\x7e]{1,256}$/)
+      .describe("Make one up for each broadcast. A retry with it returns the first one instead of sending again.")
+      .optional(),
     name: z.string().min(1).max(MAX_BROADCAST_NAME_LENGTH),
     scheduledFor: z.iso.datetime({ offset: true }).optional(),
     templateId: z.string().uuid(),
@@ -191,10 +206,10 @@ const updateBroadcastInputSchema = z
     scheduledFor: z.iso.datetime({ offset: true }).optional(),
     subject: z
       .string()
+      .regex(/^[^\u0000-\u001f\u007f]*$/)
       .trim()
       .min(1)
       .max(MAX_TEMPLATE_SUBJECT_LENGTH)
-      .regex(/^[^\r\n]*$/)
       .optional(),
     templateId: z.string().uuid().optional(),
   })
@@ -224,6 +239,7 @@ const broadcastSchema = z.object({
   id: z.string().uuid(),
   name: z.string(),
   pausedAt: z.iso.datetime({ offset: true }).nullable(),
+  holdReason: z.enum(BROADCAST_HOLD_REASONS).nullable(),
   progress: progressSchema,
   scheduledFor: z.iso.datetime({ offset: true }).nullable(),
   sourceAudienceId: z.string().uuid().nullable(),
@@ -296,6 +312,7 @@ const sendBroadcastInputSchema = z
 
 const recipientsInputSchema = z
   .object({
+    after: z.number().int().min(0).optional(),
     bounceType: z.enum(["permanent", "transient", "undetermined"]).optional(),
     broadcastId: z.string().uuid(),
     email: z.string().min(1).max(254).optional(),
@@ -340,7 +357,7 @@ function serializeClickedLink(link: BroadcastClickedLink) {
   };
 }
 
-function serialize(record: BroadcastRecord) {
+function serialize(record: BroadcastSummary) {
   return {
     cancelledAt: record.cancelledAt
       ? protocolTimestamp(record.cancelledAt)
@@ -354,6 +371,7 @@ function serialize(record: BroadcastRecord) {
     id: record.id,
     name: record.name,
     pausedAt: record.pausedAt ? protocolTimestamp(record.pausedAt) : null,
+    holdReason: record.holdReason ?? null,
     progress: record.progress,
     scheduledFor: record.scheduledFor
       ? protocolTimestamp(record.scheduledFor)
@@ -389,21 +407,31 @@ function errorResult(error: unknown) {
       message = "Create a new API key from a current organization owner or admin.";
     } else if (error.code === "BROADCAST_NOT_FOUND") {
       message = "No broadcast with that ID exists in this organization.";
+    } else if (error.code === "IDEMPOTENCY_CONFLICT") {
+      message = "This idempotency key was already used for a different broadcast.";
     } else if (error.code === "INVALID_TRANSITION") {
       message = "This broadcast cannot make that state transition.";
     } else {
-      message = error.issues[0]?.message ?? "Check the broadcast fields.";
+      message = issueText(error.issues, "Check the broadcast fields.");
     }
   } else if (error instanceof TemplateError) {
     message =
       error.code === "TEMPLATE_NOT_FOUND"
         ? "No template with that ID exists in this organization."
-        : error.issues[0]?.message ?? "Check the template fields.";
+        : error.code === "TEMPLATE_NOT_PUBLISHED"
+          ? "Publish the template before broadcasting with it."
+          : error.code === "MEMBERSHIP_REQUIRED"
+            ? "Create a new API key from a current organization owner or admin."
+            : issueText(error.issues, "Check the template fields.");
   } else if (error instanceof AudienceError) {
     message =
       error.code === "AUDIENCE_NOT_FOUND"
         ? "No audience with that ID exists in this organization."
-        : "The audience has no active subscribed contacts.";
+        : error.code === "MEMBERSHIP_REQUIRED"
+          ? "Create a new API key from a current organization owner or admin."
+          : error.code === "AUDIENCE_EMPTY"
+            ? "The audience has no active subscribed contacts."
+            : issueText(error.issues, "Check the audience fields.");
   } else if (error instanceof UnsubscribeConfigurationError) {
     message = "The operator must configure PAPERBOY_UNSUBSCRIBE_SIGNING_KEY before sending broadcasts.";
   } else {
@@ -453,10 +481,9 @@ export function registerPaperBoyBroadcastTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async () => {
-      const authenticated = await principal();
-      if (!authenticated) return unauthorizedResult();
-
       try {
+        const authenticated = await principal();
+        if (!authenticated) return unauthorizedResult();
         const records = await input.services.list(authenticated);
         return successResult({
           broadcasts: records.map(serialize),
@@ -484,10 +511,9 @@ export function registerPaperBoyBroadcastTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ broadcastId }) => {
-      const authenticated = await principal();
-      if (!authenticated) return unauthorizedResult();
-
       try {
+        const authenticated = await principal();
+        if (!authenticated) return unauthorizedResult();
         const record = await input.services.get(authenticated, broadcastId);
         return successResult({ broadcast: serialize(record), ...metadata() });
       } catch (error) {
@@ -511,15 +537,15 @@ export function registerPaperBoyBroadcastTools(input: {
       title: "Create and send a PaperBoy broadcast",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
-    async ({ templateId, ...payload }) => {
-      const authenticated = await principal();
-      if (!authenticated) return unauthorizedResult();
-
+    async ({ idempotencyKey, templateId, ...payload }) => {
       try {
-        const record = await input.services.create(authenticated, {
-          ...payload,
-          templateId,
-        });
+        const authenticated = await principal();
+        if (!authenticated) return unauthorizedResult();
+        const record = await input.services.create(
+          authenticated,
+          { ...payload, templateId },
+          idempotencyKey,
+        );
         return successResult({ broadcast: serialize(record), ...metadata() });
       } catch (error) {
         return errorResult(error);
@@ -579,10 +605,9 @@ export function registerPaperBoyBroadcastTools(input: {
         _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
       },
       async ({ broadcastId }: { broadcastId: string }) => {
-        const authenticated = await principal();
-        if (!authenticated) return unauthorizedResult();
-
         try {
+          const authenticated = await principal();
+          if (!authenticated) return unauthorizedResult();
           const record = await input.services[control.operation](
             authenticated,
             broadcastId,
@@ -611,10 +636,9 @@ export function registerPaperBoyBroadcastTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ broadcastId, ...payload }) => {
-      const authenticated = await principal();
-      if (!authenticated) return unauthorizedResult();
-
       try {
+        const authenticated = await principal();
+        if (!authenticated) return unauthorizedResult();
         const record = await input.services.update(
           authenticated,
           broadcastId,
@@ -643,10 +667,9 @@ export function registerPaperBoyBroadcastTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ broadcastId }: { broadcastId: string }) => {
-      const authenticated = await principal();
-      if (!authenticated) return unauthorizedResult();
-
       try {
+        const authenticated = await principal();
+        if (!authenticated) return unauthorizedResult();
         await input.services.delete(authenticated, broadcastId);
         return successResult({
           broadcastId,
@@ -681,10 +704,9 @@ export function registerPaperBoyBroadcastTools(input: {
       broadcastId: string;
       scheduledAt?: string;
     }) => {
-      const authenticated = await principal();
-      if (!authenticated) return unauthorizedResult();
-
       try {
+        const authenticated = await principal();
+        if (!authenticated) return unauthorizedResult();
         const record = await input.services.send(authenticated, broadcastId, {
           ...(scheduledAt === undefined ? {} : { scheduled_at: scheduledAt }),
         });
@@ -715,15 +737,15 @@ export function registerPaperBoyBroadcastTools(input: {
       ...filter
     }: {
       broadcastId: string;
+      after?: number;
       bounceType?: "permanent" | "transient" | "undetermined";
       email?: string;
       limit?: number;
       type?: string;
     }) => {
-      const authenticated = await principal();
-      if (!authenticated) return unauthorizedResult();
-
       try {
+        const authenticated = await principal();
+        if (!authenticated) return unauthorizedResult();
         const recipients = await input.services.listRecipients(
           authenticated,
           broadcastId,
@@ -755,10 +777,9 @@ export function registerPaperBoyBroadcastTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ broadcastId }: { broadcastId: string }) => {
-      const authenticated = await principal();
-      if (!authenticated) return unauthorizedResult();
-
       try {
+        const authenticated = await principal();
+        if (!authenticated) return unauthorizedResult();
         const clickedLinks = await input.services.listClickedLinks(
           authenticated,
           broadcastId,

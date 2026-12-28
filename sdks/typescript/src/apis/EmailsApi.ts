@@ -15,7 +15,6 @@
 import * as runtime from '../runtime';
 import type {
     Email,
-    EmailAttachment,
     EmailBatchEnvelope,
     EmailListEnvelope,
     EmailMetrics,
@@ -26,7 +25,9 @@ import type {
     ReceivedEmail,
     ReceivedEmailAccepted,
     ReceivedEmailDiscarded,
+    ReceivedEmailListEnvelope,
     RescheduleEmailInput,
+    RetrievedEmailAttachment,
     RetrievedEmailAttachmentListEnvelope,
     SendEmailInput,
     ShareEmailInput,
@@ -83,10 +84,16 @@ export interface ListEmailAttachmentsRequest {
 export interface ListEmailsRequest {
     page?: number;
     limit?: number;
+    status?: ListEmailsStatusEnum;
 }
 
 export interface ListReceivedEmailAttachmentsRequest {
     emailId: string;
+}
+
+export interface ListReceivedEmailsRequest {
+    limit?: number;
+    after?: string;
 }
 
 export interface ReceiveInboundEmailRequest {
@@ -98,6 +105,10 @@ export interface RescheduleEmailRequest {
     rescheduleEmailInput: RescheduleEmailInput;
 }
 
+export interface RetryEmailRequest {
+    emailId: string;
+}
+
 export interface SendEmailRequest {
     sendEmailInput: SendEmailInput;
     idempotencyKey?: string;
@@ -105,6 +116,7 @@ export interface SendEmailRequest {
 
 export interface SendEmailBatchRequest {
     sendEmailInput: Array<SendEmailInput>;
+    idempotencyKey?: string;
 }
 
 export interface ShareEmailRequest {
@@ -323,7 +335,7 @@ export class EmailsApi extends runtime.BaseAPI {
     /**
      * Get one email attachment
      */
-    async getEmailAttachmentRaw(requestParameters: GetEmailAttachmentRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<EmailAttachment>> {
+    async getEmailAttachmentRaw(requestParameters: GetEmailAttachmentRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<RetrievedEmailAttachment>> {
         const requestOptions = await this.getEmailAttachmentRequestOpts(requestParameters);
         const response = await this.request(requestOptions, initOverrides);
 
@@ -333,7 +345,7 @@ export class EmailsApi extends runtime.BaseAPI {
     /**
      * Get one email attachment
      */
-    async getEmailAttachment(requestParameters: GetEmailAttachmentRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<EmailAttachment> {
+    async getEmailAttachment(requestParameters: GetEmailAttachmentRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<RetrievedEmailAttachment> {
         const response = await this.getEmailAttachmentRaw(requestParameters, initOverrides);
         return await response.value();
     }
@@ -402,7 +414,7 @@ export class EmailsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Totals always cover the range; data rows appear when a dimension is requested. Email and broadcast dimensions cannot be combined.
+     * Totals always cover the range; data rows appear when a dimension is requested. Email and broadcast dimensions cannot be combined. Messages are counted by creation time once PaperBoy has tried to send them, so queued, scheduled, and cancelled messages are left out.
      * Aggregate email metrics
      */
     async getEmailMetricsRaw(requestParameters: GetEmailMetricsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<EmailMetrics>> {
@@ -413,7 +425,7 @@ export class EmailsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Totals always cover the range; data rows appear when a dimension is requested. Email and broadcast dimensions cannot be combined.
+     * Totals always cover the range; data rows appear when a dimension is requested. Email and broadcast dimensions cannot be combined. Messages are counted by creation time once PaperBoy has tried to send them, so queued, scheduled, and cancelled messages are left out.
      * Aggregate email metrics
      */
     async getEmailMetrics(requestParameters: GetEmailMetricsRequest = {}, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<EmailMetrics> {
@@ -522,7 +534,7 @@ export class EmailsApi extends runtime.BaseAPI {
     /**
      * Get one inbound email attachment
      */
-    async getReceivedEmailAttachmentRaw(requestParameters: GetReceivedEmailAttachmentRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<EmailAttachment>> {
+    async getReceivedEmailAttachmentRaw(requestParameters: GetReceivedEmailAttachmentRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<RetrievedEmailAttachment>> {
         const requestOptions = await this.getReceivedEmailAttachmentRequestOpts(requestParameters);
         const response = await this.request(requestOptions, initOverrides);
 
@@ -532,7 +544,7 @@ export class EmailsApi extends runtime.BaseAPI {
     /**
      * Get one inbound email attachment
      */
-    async getReceivedEmailAttachment(requestParameters: GetReceivedEmailAttachmentRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<EmailAttachment> {
+    async getReceivedEmailAttachment(requestParameters: GetReceivedEmailAttachmentRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<RetrievedEmailAttachment> {
         const response = await this.getReceivedEmailAttachmentRaw(requestParameters, initOverrides);
         return await response.value();
     }
@@ -651,6 +663,10 @@ export class EmailsApi extends runtime.BaseAPI {
             queryParameters['limit'] = requestParameters['limit'];
         }
 
+        if (requestParameters['status'] != null) {
+            queryParameters['status'] = requestParameters['status'];
+        }
+
         const headerParameters: runtime.HTTPHeaders = {};
 
         if (this.configuration && this.configuration.accessToken) {
@@ -746,6 +762,61 @@ export class EmailsApi extends runtime.BaseAPI {
     }
 
     /**
+     * Creates request options for listReceivedEmails without sending the request
+     */
+    async listReceivedEmailsRequestOpts(requestParameters: ListReceivedEmailsRequest): Promise<runtime.RequestOpts> {
+        const queryParameters: any = {};
+
+        if (requestParameters['limit'] != null) {
+            queryParameters['limit'] = requestParameters['limit'];
+        }
+
+        if (requestParameters['after'] != null) {
+            queryParameters['after'] = requestParameters['after'];
+        }
+
+        const headerParameters: runtime.HTTPHeaders = {};
+
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+
+        let urlPath = `/api/v1/received-emails`;
+
+        return {
+            path: urlPath,
+            method: 'GET',
+            headers: headerParameters,
+            query: queryParameters,
+        };
+    }
+
+    /**
+     * Mail received by the organization in the environment selected by the bearer key, newest first and without bodies. Use it to catch up on mail whose `email.received` webhook was missed.
+     * List inbound emails
+     */
+    async listReceivedEmailsRaw(requestParameters: ListReceivedEmailsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<ReceivedEmailListEnvelope>> {
+        const requestOptions = await this.listReceivedEmailsRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+
+        return new runtime.JSONApiResponse(response);
+    }
+
+    /**
+     * Mail received by the organization in the environment selected by the bearer key, newest first and without bodies. Use it to catch up on mail whose `email.received` webhook was missed.
+     * List inbound emails
+     */
+    async listReceivedEmails(requestParameters: ListReceivedEmailsRequest = {}, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<ReceivedEmailListEnvelope> {
+        const response = await this.listReceivedEmailsRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
+
+    /**
      * Creates request options for receiveInboundEmail without sending the request
      */
     async receiveInboundEmailRequestOpts(requestParameters: ReceiveInboundEmailRequest): Promise<runtime.RequestOpts> {
@@ -783,7 +854,7 @@ export class EmailsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Accepts a raw RFC 822 `email` string or parsed from/to/subject/html/text fields. Live keys require at least one recipient domain to be a verified organization sending domain, including plus-addresses used by support desks. Returned mail such as out-of-office auto-replies and bounce reports is discarded without storage or `email.received`. A configured organization webhook receives `email.received` with routing metadata only; fetch the body with GET /api/v1/received-emails/{emailId}.
+     * Accepts a raw RFC 822 `email` string or parsed from/to/subject/html/text fields. Attachments are stored only from the raw form. Live keys require at least one recipient domain to be a verified organization sending domain, including plus-addresses used by support desks. Returned mail such as out-of-office auto-replies and bounce reports is discarded without storage or `email.received`. A configured organization webhook receives `email.received` with routing metadata only; fetch the body with GET /api/v1/received-emails/{emailId}.
      * Store one inbound email
      */
     async receiveInboundEmailRaw(requestParameters: ReceiveInboundEmailRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<ReceivedEmailAccepted>> {
@@ -794,7 +865,7 @@ export class EmailsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Accepts a raw RFC 822 `email` string or parsed from/to/subject/html/text fields. Live keys require at least one recipient domain to be a verified organization sending domain, including plus-addresses used by support desks. Returned mail such as out-of-office auto-replies and bounce reports is discarded without storage or `email.received`. A configured organization webhook receives `email.received` with routing metadata only; fetch the body with GET /api/v1/received-emails/{emailId}.
+     * Accepts a raw RFC 822 `email` string or parsed from/to/subject/html/text fields. Attachments are stored only from the raw form. Live keys require at least one recipient domain to be a verified organization sending domain, including plus-addresses used by support desks. Returned mail such as out-of-office auto-replies and bounce reports is discarded without storage or `email.received`. A configured organization webhook receives `email.received` with routing metadata only; fetch the body with GET /api/v1/received-emails/{emailId}.
      * Store one inbound email
      */
     async receiveInboundEmail(requestParameters: ReceiveInboundEmailRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<ReceivedEmailAccepted> {
@@ -868,6 +939,61 @@ export class EmailsApi extends runtime.BaseAPI {
     }
 
     /**
+     * Creates request options for retryEmail without sending the request
+     */
+    async retryEmailRequestOpts(requestParameters: RetryEmailRequest): Promise<runtime.RequestOpts> {
+        if (requestParameters['emailId'] == null) {
+            throw new runtime.RequiredError(
+                'emailId',
+                'Required parameter "emailId" was null or undefined when calling retryEmail().'
+            );
+        }
+
+        const queryParameters: any = {};
+
+        const headerParameters: runtime.HTTPHeaders = {};
+
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+
+        let urlPath = `/api/v1/emails/{emailId}/retry`;
+        urlPath = urlPath.replace('{emailId}', encodeURIComponent(String(requestParameters['emailId'])));
+
+        return {
+            path: urlPath,
+            method: 'POST',
+            headers: headerParameters,
+            query: queryParameters,
+        };
+    }
+
+    /**
+     * Queues an email that failed for good, with a fresh set of attempts, through the provider in use now. It is checked like a new email: the sender\'s domain must still be allowed, and nobody it is addressed to may have bounced, complained, or unsubscribed since. It does not count against the send rate limit again.
+     * Send a failed email again
+     */
+    async retryEmailRaw(requestParameters: RetryEmailRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Email>> {
+        const requestOptions = await this.retryEmailRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+
+        return new runtime.JSONApiResponse(response);
+    }
+
+    /**
+     * Queues an email that failed for good, with a fresh set of attempts, through the provider in use now. It is checked like a new email: the sender\'s domain must still be allowed, and nobody it is addressed to may have bounced, complained, or unsubscribed since. It does not count against the send rate limit again.
+     * Send a failed email again
+     */
+    async retryEmail(requestParameters: RetryEmailRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Email> {
+        const response = await this.retryEmailRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
+
+    /**
      * Creates request options for sendEmail without sending the request
      */
     async sendEmailRequestOpts(requestParameters: SendEmailRequest): Promise<runtime.RequestOpts> {
@@ -909,7 +1035,7 @@ export class EmailsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Validates and stores one provider-neutral message. Test keys always use the isolated test sink. Live keys require a verified organization domain, active DKIM state, and configured credentials for the resolved organization default or domain override. Provider choice is snapshotted on the queued message. Cloudflare Email Service remains responsible for provider-owned DKIM and ARC signatures. Idempotency may be supplied in the header or JSON body and is active for 24 hours per API key. A future scheduled_at holds the message until its time; past values send immediately.
+     * Validates and stores one provider-neutral message. Test keys always use the isolated test sink. Live keys require a sender domain verified by PaperBoy or by the provider, and configured credentials for the resolved organization default or domain override. Provider choice is snapshotted on the queued message. Cloudflare Email Service remains responsible for provider-owned DKIM and ARC signatures. Idempotency may be supplied in the header or JSON body and is active for 24 hours per API key. A future scheduled_at holds the message until its time; past values send immediately.
      * Queue one email
      */
     async sendEmailRaw(requestParameters: SendEmailRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<QueuedEmail>> {
@@ -920,7 +1046,7 @@ export class EmailsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Validates and stores one provider-neutral message. Test keys always use the isolated test sink. Live keys require a verified organization domain, active DKIM state, and configured credentials for the resolved organization default or domain override. Provider choice is snapshotted on the queued message. Cloudflare Email Service remains responsible for provider-owned DKIM and ARC signatures. Idempotency may be supplied in the header or JSON body and is active for 24 hours per API key. A future scheduled_at holds the message until its time; past values send immediately.
+     * Validates and stores one provider-neutral message. Test keys always use the isolated test sink. Live keys require a sender domain verified by PaperBoy or by the provider, and configured credentials for the resolved organization default or domain override. Provider choice is snapshotted on the queued message. Cloudflare Email Service remains responsible for provider-owned DKIM and ARC signatures. Idempotency may be supplied in the header or JSON body and is active for 24 hours per API key. A future scheduled_at holds the message until its time; past values send immediately.
      * Queue one email
      */
     async sendEmail(requestParameters: SendEmailRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<QueuedEmail> {
@@ -945,6 +1071,10 @@ export class EmailsApi extends runtime.BaseAPI {
 
         headerParameters['Content-Type'] = 'application/json';
 
+        if (requestParameters['idempotencyKey'] != null) {
+            headerParameters['Idempotency-Key'] = String(requestParameters['idempotencyKey']);
+        }
+
         if (this.configuration && this.configuration.accessToken) {
             const token = this.configuration.accessToken;
             const tokenString = await token("bearerAuth", []);
@@ -966,7 +1096,7 @@ export class EmailsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Accepts a JSON array of 1 to 100 send objects. Each item is validated independently. A fully valid batch returns 200. Mixed success returns 207 and keeps accepted neighbors. An entirely rate-limited batch returns 429. Attachments and Idempotency-Key are not supported on this route.
+     * Accepts a JSON array of 1 to 100 send objects. Each item is validated independently. A fully valid batch returns 200. Mixed success returns 207 and keeps accepted neighbors. An entirely rate-limited batch returns 429. Attachments are not supported on this route. Send an Idempotency-Key, so that the same array can be sent again after a lost connection or a partial failure.
      * Queue one to 100 emails
      */
     async sendEmailBatchRaw(requestParameters: SendEmailBatchRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<EmailBatchEnvelope>> {
@@ -977,7 +1107,7 @@ export class EmailsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Accepts a JSON array of 1 to 100 send objects. Each item is validated independently. A fully valid batch returns 200. Mixed success returns 207 and keeps accepted neighbors. An entirely rate-limited batch returns 429. Attachments and Idempotency-Key are not supported on this route.
+     * Accepts a JSON array of 1 to 100 send objects. Each item is validated independently. A fully valid batch returns 200. Mixed success returns 207 and keeps accepted neighbors. An entirely rate-limited batch returns 429. Attachments are not supported on this route. Send an Idempotency-Key, so that the same array can be sent again after a lost connection or a partial failure.
      * Queue one to 100 emails
      */
     async sendEmailBatch(requestParameters: SendEmailBatchRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<EmailBatchEnvelope> {
@@ -1055,3 +1185,14 @@ export const GetEmailMetricsGranularityEnum = {
     monthly: 'monthly'
 } as const;
 export type GetEmailMetricsGranularityEnum = typeof GetEmailMetricsGranularityEnum[keyof typeof GetEmailMetricsGranularityEnum];
+/**
+ * @export
+ */
+export const ListEmailsStatusEnum = {
+    queued: 'queued',
+    sending: 'sending',
+    sent: 'sent',
+    failed: 'failed',
+    cancelled: 'cancelled'
+} as const;
+export type ListEmailsStatusEnum = typeof ListEmailsStatusEnum[keyof typeof ListEmailsStatusEnum];

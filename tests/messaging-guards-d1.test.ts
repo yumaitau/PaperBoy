@@ -311,7 +311,7 @@ describe("unsubscribe", () => {
       { audienceId: audienceA.id, email: "reader@example.net", id: contactId, orgId },
       { audienceId: audienceB.id, email: "reader@example.net", id: twinId, orgId },
     ] as never);
-    const token = createUnsubscribeToken({ contactId, key });
+    const token = createUnsubscribeToken({ contactId, email: "reader@example.net", key, orgId });
     const first = await unsubscribe({ key, now: new Date("2026-01-01T00:00:00Z"), token });
     expect(first).toEqual({ replayed: false, unsubscribedAt: new Date("2026-01-01T00:00:00Z") });
     const second = await unsubscribe({ key, now: new Date("2026-02-01T00:00:00Z"), token });
@@ -329,6 +329,9 @@ describe("unsubscribe", () => {
     const [suppression] = await db.select().from(emailSuppressions).where(eq(emailSuppressions.orgId, orgId));
     expect(suppression.reason).toBe("complained");
     await expect(unsubscribe({ key, token: "nope" })).rejects.toMatchObject({ code: "INVALID_TOKEN" });
+    await expect(
+      unsubscribe({ key, now: new Date("not-a-date"), token }),
+    ).rejects.toBeInstanceOf(RangeError);
   });
 });
 
@@ -386,6 +389,7 @@ describe("Amazon SES quota guard", () => {
       snapshot: snapshot({ sentLast24Hours: 900 }),
     });
     expect("retryAt" in full).toBe(true);
+    expect((full as { reason?: string }).reason).toBe("daily");
     const capped = await Promise.all(
       Array.from({ length: 8 }, (_, index) =>
         postgresAwsSesQuotaGuard.reserve({
@@ -397,7 +401,111 @@ describe("Amazon SES quota guard", () => {
         }),
       ),
     );
-    expect(capped.filter((result) => "retryAt" in result).length).toBeGreaterThan(0);
+    const rateDeferred = capped.filter((result) => "retryAt" in result);
+    expect(rateDeferred.length).toBeGreaterThan(0);
+    expect(
+      rateDeferred.every((result) => (result as { reason?: string }).reason === "rate"),
+    ).toBe(true);
     expect(capped.filter((result) => "scheduledAt" in result).length).toBeGreaterThan(0);
+  });
+
+  test("reservations anchor slot timing to caller-supplied now", async () => {
+    const fixedNow = new Date("2026-09-15T12:00:00.000Z");
+    const fixedScope = "b".repeat(64);
+    const result = await postgresAwsSesQuotaGuard.reserve({
+      now: fixedNow,
+      recipientCount: 8,
+      reservationKey: keyOf("anchored-clock"),
+      scopeHash: fixedScope,
+      snapshot: {
+        max24HourSend: 1_000,
+        maxSendRate: 10,
+        observedAt: new Date(fixedNow.getTime() - 1_000),
+        sentLast24Hours: 0,
+      },
+    });
+    expect("scheduledAt" in result).toBe(true);
+    const scheduled = (result as { scheduledAt: Date }).scheduledAt.getTime();
+    expect(Math.abs(scheduled - fixedNow.getTime())).toBeLessThan(5_000);
+
+    // Invalid dates and corrupted quota snapshots fail closed before touching D1.
+    await expect(
+      postgresAwsSesQuotaGuard.reserve({
+        now: new Date("invalid"),
+        recipientCount: 1,
+        reservationKey: keyOf("invalid-now"),
+        scopeHash: fixedScope,
+        snapshot: {
+          max24HourSend: 1_000,
+          maxSendRate: 10,
+          observedAt: fixedNow,
+          sentLast24Hours: 0,
+        },
+      }),
+    ).rejects.toBeInstanceOf(RangeError);
+
+    await expect(
+      postgresAwsSesQuotaGuard.reserve({
+        now: fixedNow,
+        recipientCount: 1,
+        reservationKey: keyOf("nan-sent"),
+        scopeHash: fixedScope,
+        snapshot: {
+          max24HourSend: 1_000,
+          maxSendRate: 10,
+          observedAt: fixedNow,
+          sentLast24Hours: Number.NaN,
+        },
+      }),
+    ).rejects.toBeInstanceOf(RangeError);
+
+    // Uncontended reserve runs in 2 D1 batches (init+read batch, commit batch).
+    let batches = 0;
+    const originalBatch = local.db.batch.bind(local.db);
+    (local.db as unknown as { batch: typeof local.db.batch }).batch = (async (
+      statements: Parameters<typeof local.db.batch>[0],
+    ) => {
+      batches += 1;
+      return originalBatch(statements);
+    }) as unknown as typeof local.db.batch;
+    try {
+      const reserved = await postgresAwsSesQuotaGuard.reserve({
+        now: new Date(fixedNow.getTime() + 10_000),
+        recipientCount: 1,
+        reservationKey: keyOf("two-batches"),
+        scopeHash: "c".repeat(64),
+        snapshot: {
+          max24HourSend: 1_000,
+          maxSendRate: 10,
+          observedAt: fixedNow,
+          sentLast24Hours: 0,
+        },
+      });
+      expect("scheduledAt" in reserved).toBe(true);
+      expect(batches).toBe(2);
+    } finally {
+      (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
+    }
+
+    // Overflowing the next_available_at Date fails closed before mutating D1 state.
+    await expect(
+      postgresAwsSesQuotaGuard.reserve({
+        now: fixedNow,
+        recipientCount: Number.MAX_SAFE_INTEGER,
+        reservationKey: keyOf("date-overflow"),
+        scopeHash: "d".repeat(64),
+        snapshot: {
+          max24HourSend: -1,
+          maxSendRate: 1e-6,
+          observedAt: fixedNow,
+          sentLast24Hours: 0,
+        },
+      }),
+    ).rejects.toBeInstanceOf(RangeError);
+    const overflowReservations = await local.db
+      .select()
+      .from(awsSesSendReservations)
+      .where(eq(awsSesSendReservations.scopeHash, "d".repeat(64)));
+    expect(overflowReservations).toHaveLength(0);
   });
 });

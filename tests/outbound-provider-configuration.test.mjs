@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  cloudflareEmailSenderDomains,
   OutboundProviderConfigurationError,
   organizationAwsSesVariable,
   organizationProviderSecretVariable,
@@ -84,6 +85,33 @@ test("Cloudflare Email requires its API-token SMTP endpoint", () => {
     }).state,
     "configuration-invalid",
   );
+  assert.equal(
+    providerRuntimeStatus({
+      environment: { SMTP_URL: `${cloudflareUrl}\n` },
+      orgId,
+      provider: "cloudflare-email",
+    }).state,
+    "credentials-missing",
+  );
+  assert.deepEqual(
+    cloudflareEmailSenderDomains({
+      PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS:
+        "Example.com, example.com, bad\ndomain.example, https://bad.example, 127.0.0.1, mail.example.org. ",
+    }),
+    ["example.com", "mail.example.org"],
+  );
+  // Malformed PAPERBOY_BOUNCE_ADDRESS reports configuration-invalid for SMTP rather than ready.
+  assert.equal(
+    providerRuntimeStatus({
+      environment: {
+        PAPERBOY_BOUNCE_ADDRESS: "Display Name <bounces@example.com>",
+        SMTP_URL: "smtp://user:test-token@mail.example.com:587",
+      },
+      orgId,
+      provider: "smtp",
+    }).state,
+    "configuration-invalid",
+  );
 });
 
 test("missing credentials and unavailable adapters fail closed without secret values", () => {
@@ -162,4 +190,86 @@ test("Amazon SES supports an organization IAM role and rejects partial keys", ()
     }).state,
     "configuration-invalid",
   );
+});
+
+test("environment outbound router bounds its adapter cache cleanly across orgs", async () => {
+  const { createEnvironmentOutboundRouter } = await import(
+    "../src/lib/outbound-provider-runtime.ts"
+  );
+  const sent = [];
+  const router = createEnvironmentOutboundRouter({
+    environment: {
+      PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS: "example.com",
+    },
+    maxCachedAdapters: 2,
+    runtime: {
+      emailBinding: {
+        async send(message) {
+          sent.push(message.from);
+        },
+      },
+    },
+  });
+  try {
+    for (const org of [
+      "11111111-1111-4111-8111-111111111111",
+      "22222222-2222-4222-8222-222222222222",
+      "33333333-3333-4333-8333-333333333333",
+    ]) {
+      await router.send({
+        attachments: [],
+        bcc: [],
+        cc: [],
+        deliveryMode: "live",
+        from: "sender@example.com",
+        headers: {},
+        html: null,
+        id: crypto.randomUUID(),
+        orgId: org,
+        provider: "cloudflare-email",
+        replyTo: [],
+        subject: "Hi",
+        tags: [],
+        text: "Hello",
+        to: ["reader@example.net"],
+      });
+    }
+    assert.equal(sent.length, 3);
+  } finally {
+    router.close();
+  }
+
+  // NaN maxCachedAdapters must fall back to the bounded default instead of disabling eviction.
+  const nanRouter = createEnvironmentOutboundRouter({
+    environment: {
+      PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS: "example.com",
+    },
+    maxCachedAdapters: Number.NaN,
+    runtime: {
+      emailBinding: {
+        async send() {},
+      },
+    },
+  });
+  try {
+    await nanRouter.send({
+      attachments: [],
+      bcc: [],
+      cc: [],
+      deliveryMode: "live",
+      from: "sender@example.com",
+      headers: {},
+      html: null,
+      id: crypto.randomUUID(),
+      orgId,
+      provider: "cloudflare-email",
+      replyTo: [],
+      subject: "Hi",
+      tags: [],
+      text: "Hello",
+      to: ["reader@example.net"],
+    });
+  } finally {
+    nanRouter.close();
+  }
 });

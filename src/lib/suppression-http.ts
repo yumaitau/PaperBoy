@@ -1,5 +1,10 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
-import { AuthorizationError } from "@/lib/authorization";
+import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
+import {
+  MAX_CONTROL_JSON_BYTES,
+  readBoundedJson,
+  requestJsonErrorResponse,
+} from "@/lib/request-json";
 import {
   MAX_SUPPRESSION_CSV_BYTES,
   SuppressionError,
@@ -26,7 +31,7 @@ export type SuppressionHttpServices = {
   ) => Promise<SuppressionImportResult>;
   list: (
     principal: ApiKeyPrincipal,
-    filter: { limit?: unknown; query?: unknown; reason?: unknown },
+    filter: { after?: string; limit?: unknown; query?: unknown; reason?: unknown },
   ) => Promise<SuppressionRecord[]>;
   update: (
     principal: ApiKeyPrincipal,
@@ -42,7 +47,11 @@ export type SuppressionHttpDependencies = {
 
 function json(data: unknown, status: number, headers?: HeadersInit): Response {
   return Response.json(data, {
-    headers: { "Cache-Control": "no-store", ...headers },
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
     status,
   });
 }
@@ -166,29 +175,18 @@ function serialize(suppression: SuppressionRecord) {
 }
 
 async function requestBody(request: Request): Promise<unknown> {
-  try {
-    return await request.json();
-  } catch {
-    throw new SyntaxError("INVALID_JSON");
-  }
+  return readBoundedJson(request, { maxBytes: MAX_CONTROL_JSON_BYTES });
 }
 
-function invalidJson(): Response {
-  return json(
-    {
-      error: {
-        code: "invalid_json",
-        message: "Provide a valid JSON request body.",
-      },
-    },
-    400,
-  );
+function invalidJson(error?: unknown): Response {
+  return requestJsonErrorResponse(error);
 }
 
 async function boundedCsv(request: Request): Promise<string> {
-  const length = request.headers.get("content-length");
+  const length = request.headers.get("content-length")?.trim();
 
   if (length && /^\d+$/.test(length) && Number(length) > MAX_SUPPRESSION_CSV_BYTES) {
+    await request.body?.cancel().catch(() => undefined);
     throw new SuppressionError("CSV_TOO_LARGE");
   }
 
@@ -202,10 +200,11 @@ async function boundedCsv(request: Request): Promise<string> {
     while (true) {
       const { done, value: chunk } = await reader.read();
       if (done) break;
+      if (!chunk) continue;
       size += chunk.byteLength;
 
       if (size > MAX_SUPPRESSION_CSV_BYTES) {
-        await reader.cancel();
+        await reader.cancel().catch(() => undefined);
         throw new SuppressionError("CSV_TOO_LARGE");
       }
 
@@ -215,10 +214,13 @@ async function boundedCsv(request: Request): Promise<string> {
     value += decoder.decode();
     return value;
   } catch (error) {
+    await reader.cancel().catch(() => undefined);
     if (error instanceof SuppressionError) throw error;
     throw new SuppressionError("VALIDATION_ERROR", [
       { field: "csv", message: "Must be valid UTF-8 text." },
     ]);
+  } finally {
+    reader.releaseLock();
   }
 }
 
@@ -228,10 +230,12 @@ export async function handleListSuppressionsRequest(
 ): Promise<Response> {
   const principal = await dependencies.authenticate(request);
   if (!principal) return unauthorized();
-  const query = new URL(request.url).searchParams;
 
   try {
+    requireKeyScope(principal.scopes, "suppressions.read");
+    const query = new URL(request.url).searchParams;
     const suppressions = await dependencies.services.list(principal, {
+      ...(query.get("after") ? { after: query.get("after") as string } : {}),
       limit: query.get("limit") ?? undefined,
       query: query.get("query") ?? undefined,
       reason: query.get("reason") ?? undefined,
@@ -253,13 +257,22 @@ export async function handleCreateSuppressionRequest(
   dependencies: SuppressionHttpDependencies,
 ): Promise<Response> {
   const principal = await dependencies.authenticate(request);
-  if (!principal) return unauthorized();
+  if (!principal) {
+    await request.body?.cancel().catch(() => undefined);
+    return unauthorized();
+  }
+  try {
+    requireKeyScope(principal.scopes, "suppressions.manage");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
+  }
 
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
 
   try {
@@ -278,6 +291,7 @@ export async function handleGetSuppressionRequest(
   if (!principal) return unauthorized();
 
   try {
+    requireKeyScope(principal.scopes, "suppressions.read");
     return json(serialize(await dependencies.services.get(principal, suppressionId)), 200);
   } catch (error) {
     return failure(error);
@@ -290,13 +304,22 @@ export async function handleUpdateSuppressionRequest(
   dependencies: SuppressionHttpDependencies,
 ): Promise<Response> {
   const principal = await dependencies.authenticate(request);
-  if (!principal) return unauthorized();
+  if (!principal) {
+    await request.body?.cancel().catch(() => undefined);
+    return unauthorized();
+  }
+  try {
+    requireKeyScope(principal.scopes, "suppressions.manage");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
+  }
 
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
 
   try {
@@ -320,6 +343,7 @@ export async function handleDeleteSuppressionRequest(
   if (!principal) return unauthorized();
 
   try {
+    requireKeyScope(principal.scopes, "suppressions.delete");
     await dependencies.services.delete(principal, suppressionId);
     return json({ deleted: true, id: suppressionId }, 200);
   } catch (error) {
@@ -332,10 +356,24 @@ export async function handleImportSuppressionsRequest(
   dependencies: SuppressionHttpDependencies,
 ): Promise<Response> {
   const principal = await dependencies.authenticate(request);
-  if (!principal) return unauthorized();
-  const contentType = request.headers.get("content-type")?.split(";", 1)[0].trim();
+  if (!principal) {
+    await request.body?.cancel().catch(() => undefined);
+    return unauthorized();
+  }
+  try {
+    requireKeyScope(principal.scopes, "suppressions.manage");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
+  }
+  const contentType = request.headers
+    .get("content-type")
+    ?.split(";", 1)[0]
+    .trim()
+    .toLowerCase();
 
   if (contentType !== "text/csv" && contentType !== "application/csv") {
+    await request.body?.cancel().catch(() => undefined);
     return json(
       {
         error: {

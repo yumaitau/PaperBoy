@@ -15,8 +15,13 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  return handleSendEmailRequest(request, {
-    authenticate: authenticateApiRequest,
-    queue: queueEmail,
-  });
+  return withApiLog(
+    request,
+    { authenticate: authenticateApiRequest },
+    async (scoped) =>
+      handleSendEmailRequest(request, {
+        authenticate: scoped.authenticate,
+        queue: queueEmail,
+      }),
+  );
 }

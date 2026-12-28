@@ -2,7 +2,11 @@ import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { AttachmentStorageError } from "@/lib/attachment-storage";
 import { AuthorizationError, isKeyScopeGranted } from "@/lib/authorization";
 import { DomainError } from "@/lib/domain-core";
-import { EmailError, normalizeIdempotencyKey } from "@/lib/email-core";
+import {
+  EmailError,
+  normalizeIdempotencyKey,
+  takeIdempotencyKey,
+} from "@/lib/email-core";
 import type { QueuedMessageRecord } from "@/lib/messages";
 import { OpenTrackingConfigurationError } from "@/lib/open-tracking-core";
 import {
@@ -13,6 +17,10 @@ import {
   RateLimitConfigurationError,
   RateLimitError,
 } from "@/lib/rate-limit-core";
+import {
+  MAX_EMAIL_JSON_BYTES,
+  readBoundedJsonOrResponse,
+} from "@/lib/request-json";
 import { TemplateError } from "@/lib/template-core";
 
 export type EmailHttpDependencies = {
@@ -42,7 +50,11 @@ export function emailJson(
   headers?: HeadersInit,
 ) {
   return Response.json(data, {
-    headers: { "Cache-Control": "no-store", ...headers },
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
     status,
   });
 }
@@ -122,6 +134,18 @@ export function describeEmailFailure(error: unknown): EmailFailure {
   }
 
   if (error instanceof TemplateError) {
+    if (error.code === "MEMBERSHIP_REQUIRED") {
+      return {
+        body: {
+          error: {
+            code: "membership_required",
+            message: "Create a new API key from a current organization member.",
+          },
+        },
+        status: 403,
+      };
+    }
+
     if (error.code === "TEMPLATE_NOT_FOUND") {
       return {
         body: {
@@ -231,6 +255,18 @@ export function describeEmailFailure(error: unknown): EmailFailure {
   }
 
   if (error instanceof DomainError) {
+    if (error.code === "MEMBERSHIP_REQUIRED") {
+      return {
+        body: {
+          error: {
+            code: "membership_required",
+            message: "Create a new API key from a current organization member.",
+          },
+        },
+        status: 403,
+      };
+    }
+
     const invalid = error.code === "INVALID_DOMAIN";
 
     return {
@@ -280,38 +316,10 @@ function errorResponse(error: unknown): Response {
   return emailJson(failure.body, failure.status, failure.headers);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function sendRequestInput(request: Request, payload: unknown): {
-  idempotencyKey: string | null;
-  payload: unknown;
-} {
-  const headerKey = request.headers.has("Idempotency-Key")
-    ? normalizeIdempotencyKey(request.headers.get("Idempotency-Key"))
-    : null;
-
-  if (
-    !isRecord(payload) ||
-    !Object.prototype.hasOwnProperty.call(payload, "idempotency_key")
-  ) {
-    return { idempotencyKey: headerKey, payload };
-  }
-
-  const { idempotency_key: rawBodyKey, ...emailPayload } = payload;
-  const bodyKey = normalizeIdempotencyKey(rawBodyKey, "idempotency_key");
-
-  if (!bodyKey) {
-    throw new EmailError("VALIDATION_ERROR", [
-      {
-        field: "idempotency_key",
-        message: "Use 1-256 visible ASCII characters without spaces.",
-      },
-    ]);
-  }
-
-  if (headerKey && headerKey !== bodyKey) {
+function sendRequestInput(request: Request, payload: unknown) {
+  const headerKey = normalizeIdempotencyKey(request.headers.get("Idempotency-Key"));
+  const taken = takeIdempotencyKey(payload);
+  if (headerKey && taken.idempotencyKey && headerKey !== taken.idempotencyKey) {
     throw new EmailError("VALIDATION_ERROR", [
       {
         field: "idempotency_key",
@@ -319,8 +327,7 @@ function sendRequestInput(request: Request, payload: unknown): {
       },
     ]);
   }
-
-  return { idempotencyKey: bodyKey, payload: emailPayload };
+  return { ...taken, idempotencyKey: taken.idempotencyKey ?? headerKey };
 }
 
 export async function handleSendEmailRequest(
@@ -330,6 +337,7 @@ export async function handleSendEmailRequest(
   const principal = await dependencies.authenticate(request);
 
   if (!principal) {
+    await request.body?.cancel().catch(() => undefined);
     return emailJson(
       {
         error: {
@@ -343,6 +351,7 @@ export async function handleSendEmailRequest(
   }
 
   if (!isKeyScopeGranted(principal.scopes, "messages.send")) {
+    await request.body?.cancel().catch(() => undefined);
     return emailJson(
       {
         error: {
@@ -355,21 +364,11 @@ export async function handleSendEmailRequest(
     );
   }
 
-  let payload: unknown;
-
-  try {
-    payload = await request.json();
-  } catch {
-    return emailJson(
-      {
-        error: {
-          code: "invalid_json",
-          message: "Provide a valid JSON request body.",
-        },
-      },
-      400,
-    );
-  }
+  const parsed = await readBoundedJsonOrResponse(request, {
+    maxBytes: MAX_EMAIL_JSON_BYTES,
+  });
+  if (!parsed.ok) return parsed.response;
+  const payload = parsed.value;
 
   try {
     const input = sendRequestInput(request, payload);
@@ -393,9 +392,12 @@ export async function handleSendEmailRequest(
 function unexpectedErrorSummary(error: unknown): string {
   const describe = (value: unknown): string => {
     if (!(value instanceof Error)) return typeof value;
-    const firstLine = value.message.split("\n")[0] ?? "";
+    // A database error can quote a whole email, so cut it before searching it.
+    const firstLine = value.message.slice(0, 2_000).split(/\r?\n/, 1)[0] ?? "";
     const scrubbed = firstLine
+      .replace(/[\u0000-\u001f\u007f]+/g, " ")
       .replace(/[^\s@<>"']+@[^\s@<>"']+/g, "<address>")
+      .replace(/\b(?:pb_(?:live|test)_[A-Za-z0-9_-]+|whsec_[A-Za-z0-9+/=_-]+)\b/g, "<redacted>")
       .replace(/params:.*$/i, "params: <redacted>")
       .slice(0, 300);
     return `${value.name}: ${scrubbed}`;

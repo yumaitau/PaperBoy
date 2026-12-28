@@ -23,6 +23,14 @@ test("rate-limit defaults are explicit and test traffic has the higher cap", () 
   );
 });
 
+test("a changed default never puts an organisation's own limits out of order", () => {
+  const limits = (live, test, defaults) =>
+    effectiveRateLimits({ defaults, liveOverride: live, testOverride: test });
+  assert.deepEqual(limits(500, null, { live: 60, test: 300 }), { live: 500, test: 501 });
+  assert.deepEqual(limits(null, 100, { live: 200, test: 600 }), { live: 200, test: 201 });
+  assert.deepEqual(limits(null, null, { live: 60, test: 600 }), { live: 60, test: 600 });
+});
+
 test("invalid or reversed operator defaults fail closed", () => {
   for (const input of [
     { live: "0", test: "600" },

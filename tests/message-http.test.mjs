@@ -9,8 +9,11 @@ import {
   handleListMessageEventsRequest,
   handleListMessagesRequest,
   handleRescheduleMessageRequest,
+  handleRetryMessageRequest,
   handleShareEmailRequest,
 } from "../src/lib/message-http.ts";
+import { DomainError } from "../src/lib/domain-core.ts";
+import { EmailError } from "../src/lib/email-core.ts";
 import { MessageLifecycleError } from "../src/lib/message-lifecycle.ts";
 
 const principal = {
@@ -271,6 +274,23 @@ test("GET emails lists one page of summaries with totals", async () => {
   assert.equal(body.data[0].object, "email");
   assert.equal(body.data[0].scheduled_at, "2026-08-24T10:00:00.000Z");
   assert.equal("html" in body.data[0], false);
+
+  const filtered = (status) =>
+    handleListMessagesRequest(
+      new Request(`http://paperboy.test/api/v1/emails?status=${status}`, {
+        headers: { Authorization: "Bearer test-key" },
+      }),
+      deps,
+    );
+  assert.equal((await filtered("failed")).status, 200);
+  assert.deepEqual(receivedQuery[1], { limit: null, page: null, status: "failed" });
+  receivedQuery = undefined;
+  for (const status of ["bounced", "", "Failed"]) {
+    const refused = await filtered(status);
+    assert.equal(refused.status, 422);
+    assert.equal((await refused.json()).error.fields[0].field, "status");
+  }
+  assert.equal(receivedQuery, undefined);
 });
 
 test("PATCH emails reschedules a queued message", async () => {
@@ -314,6 +334,32 @@ test("POST emails cancel rejects a sent message", async () => {
 
   assert.equal(response.status, 422);
   assert.equal((await response.json()).error.code, "email_not_cancellable");
+});
+
+test("POST emails retry says why an email cannot be sent again", async () => {
+  const retry = (error) =>
+    handleRetryMessageRequest(
+      new Request(`http://paperboy.test/api/v1/emails/${messageId}/retry`, {
+        headers: { Authorization: "Bearer test-key" },
+        method: "POST",
+      }),
+      messageId,
+      dependencies({
+        async retry() {
+          throw error;
+        },
+      }),
+    );
+  for (const [error, status, code] of [
+    [new MessageLifecycleError("NOT_RETRYABLE"), 422, "email_not_retryable"],
+    [new MessageLifecycleError("MESSAGE_NOT_FOUND"), 404, "email_not_found"],
+    [new EmailError("RECIPIENT_SUPPRESSED"), 422, "recipient_suppressed"],
+    [new DomainError("DOMAIN_NOT_VERIFIED"), 422, "domain_not_verified"],
+  ]) {
+    const response = await retry(error);
+    assert.equal(response.status, status, code);
+    assert.equal((await response.json()).error.code, code);
+  }
 });
 
 test("POST emails share returns an expiring link", async () => {
@@ -380,4 +426,25 @@ test("GET email attachments returns signed download URLs", async () => {
   ]);
   assert.equal(getResponse.status, 200);
   assert.equal((await getResponse.json()).filename, "invoice.pdf");
+});
+
+test("POST emails share enforces emails.share scope before payload validation", async () => {
+  const response = await handleShareEmailRequest(
+    new Request(`http://paperboy.test/api/v1/emails/${messageId}/share`, {
+      body: JSON.stringify({ unsupported: true }),
+      headers: {
+        Authorization: "Bearer test-key",
+        "Content-Type": "application/json",
+      },
+      method: "POST",
+    }),
+    messageId,
+    {
+      ...dependencies(),
+      authenticate: async () => ({ ...principal, scopes: ["messages.read"] }),
+    },
+  );
+
+  assert.equal(response.status, 403);
+  assert.equal((await response.json()).error.code, "forbidden");
 });

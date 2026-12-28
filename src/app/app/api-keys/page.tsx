@@ -1,6 +1,9 @@
-import { revokeApiKeyAction } from "./actions";
+import { TableScroll } from "@/components/ui/table-scroll";
+import { TableTime } from "@/components/ui/table-time";
+import { ConfirmForm } from "@/components/ui/confirm-form";
+import { deleteApiKeyAction, revokeApiKeyAction } from "./actions";
 import { ApiKeyForm } from "./api-key-form";
-import { DeleteApiKeyForm } from "./api-key-delete-button";
+import { ActionButton } from "@/components/ui/submit-button";
 import { listApiKeyAuditEvents, listApiKeys } from "@/lib/api-keys";
 import type { ApiKeyAuditDetails } from "@/lib/api-key-audit-core";
 import {
@@ -8,13 +11,14 @@ import {
   isApiKeyEnvironment,
 } from "@/lib/api-key-crypto";
 import { can } from "@/lib/authorization";
+import { firstSearchParam, safeConsoleErrorMessage } from "@/lib/console-flash";
 import { requireOrganization } from "@/lib/session";
 import { formatDateTime } from "@/lib/time";
 
 type ApiKeysPageProps = {
   searchParams: Promise<{
-    error?: string;
-    saved?: string;
+    error?: string | string[];
+    saved?: string | string[];
   }>;
 };
 
@@ -38,7 +42,7 @@ function auditDetailText(
   }
 
   if (action === "revoked" && details?.reason === "member_removed") {
-    return "Creator left the organization";
+    return "Creator left the organisation";
   }
 
   if (action === "updated" && details?.changes) {
@@ -80,6 +84,8 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
     : [[], []];
   const now = new Date();
   const columnCount = canRevoke ? 7 : 6;
+  const errorMessage = safeConsoleErrorMessage(firstSearchParam(status.error));
+  const saved = firstSearchParam(status.saved);
 
   return (
     <section className="dashboard-wide">
@@ -88,18 +94,18 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
         Bearer credentials for {organization.name}.
       </p>
 
-      {status.saved === "revoked" ? (
+      {saved === "revoked" ? (
         <p className="form-success" role="status">
           API key revoked. Requests using it now receive 401.
         </p>
       ) : null}
-      {status.error ? (
+      {errorMessage ? (
         <p className="form-error" role="alert">
-          {status.error}
+          {errorMessage}
         </p>
       ) : null}
 
-      {status.saved === "deleted" ? (
+      {saved === "deleted" ? (
         <p className="form-success" role="status">
           API key permanently deleted.
         </p>
@@ -124,17 +130,17 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
       {canRead ? (
         <div className="card">
           <h2>Keys</h2>
-          <div className="table-scroll">
+          <TableScroll label="API keys">
             <table className="table api-key-table">
               <thead>
                 <tr>
-                  <th>Name</th>
-                  <th>Key</th>
-                  <th>Created</th>
-                  <th>Expires</th>
-                  <th>Last used</th>
-                  <th>Status</th>
-                  {canRevoke ? <th>Action</th> : null}
+                  <th scope="col">Name</th>
+                  <th scope="col">Key</th>
+                  <th scope="col">Created</th>
+                  <th scope="col">Expires</th>
+                  <th scope="col">Last used</th>
+                  <th scope="col">Status</th>
+                  {canRevoke ? <th scope="col">Action</th> : null}
                 </tr>
               </thead>
               <tbody>
@@ -164,23 +170,21 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
                           </code>
                         </td>
                         <td>
-                          {formatDateTime(key.createdAt, session.user.timezone)}
+                          <TableTime timeZone={session.user.timezone} value={key.createdAt} />
                         </td>
                         <td>
-                          {key.expiresAt
-                            ? formatDateTime(
-                                key.expiresAt,
-                                session.user.timezone,
-                              )
-                            : "Never"}
+                          {key.expiresAt ? (
+                            <TableTime timeZone={session.user.timezone} value={key.expiresAt} />
+                          ) : (
+                            "Never"
+                          )}
                         </td>
                         <td>
-                          {key.lastUsedAt
-                            ? formatDateTime(
-                                key.lastUsedAt,
-                                session.user.timezone,
-                              )
-                            : "Never"}
+                          {key.lastUsedAt ? (
+                            <TableTime timeZone={session.user.timezone} value={key.lastUsedAt} />
+                          ) : (
+                            "Never"
+                          )}
                         </td>
                         <td>
                           <span
@@ -200,21 +204,39 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
                         {canRevoke ? (
                           <td>
                             {!isRevoked ? (
-                              <form action={revokeApiKeyAction}>
+                              <ConfirmForm
+                                action={revokeApiKeyAction}
+                                message={`Revoke "${key.name}"? Requests that use it are refused straight away, and it cannot be turned back on.`}
+                              >
                                 <input
                                   name="apiKeyId"
                                   type="hidden"
                                   value={key.id}
                                 />
-                                <button className="btn btn-compact" type="submit">
+                                <ActionButton
+                                  aria-label={`Revoke API key ${key.name}`}
+                                  className="btn btn-danger btn-compact"
+                                >
                                   Revoke
-                                </button>
-                              </form>
+                                </ActionButton>
+                              </ConfirmForm>
                             ) : (
-                              <DeleteApiKeyForm
-                                apiKeyId={key.id}
-                                keyName={key.name}
-                              />
+                              <ConfirmForm
+                                action={deleteApiKeyAction}
+                                message={`Permanently delete "${key.name}"? Its audit history is kept, but the key cannot be restored.`}
+                              >
+                                <input
+                                  name="apiKeyId"
+                                  type="hidden"
+                                  value={key.id}
+                                />
+                                <ActionButton
+                                  aria-label={`Delete API key ${key.name}`}
+                                  className="btn btn-danger btn-compact"
+                                >
+                                  Delete
+                                </ActionButton>
+                              </ConfirmForm>
                             )}
                           </td>
                         ) : null}
@@ -224,7 +246,7 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
                 )}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         </div>
       ) : (
         <div className="card">
@@ -238,17 +260,17 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
           <h2>Audit log</h2>
           <p>
             Key creation, changes, revocation and deletion for this
-            organization. Events are kept after a key is deleted.
+            organisation. Events are kept after a key is deleted.
           </p>
-          <div className="table-scroll">
+          <TableScroll label="API key audit log">
             <table className="table api-key-table">
               <thead>
                 <tr>
-                  <th>When</th>
-                  <th>Event</th>
-                  <th>Key</th>
-                  <th>Actor</th>
-                  <th>Details</th>
+                  <th scope="col">When</th>
+                  <th scope="col">Event</th>
+                  <th scope="col">Key</th>
+                  <th scope="col">Actor</th>
+                  <th scope="col">Details</th>
                 </tr>
               </thead>
               <tbody>
@@ -273,12 +295,14 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
                     return (
                       <tr key={event.id}>
                         <td>
-                          {formatDateTime(event.createdAt, session.user.timezone)}
+                          <TableTime timeZone={session.user.timezone} value={event.createdAt} />
                         </td>
                         <td>
-                          {AUDIT_ACTION_LABELS[
-                            event.action as keyof typeof AUDIT_ACTION_LABELS
-                          ] ?? event.action}
+                          {Object.hasOwn(AUDIT_ACTION_LABELS, event.action)
+                            ? AUDIT_ACTION_LABELS[
+                                event.action as keyof typeof AUDIT_ACTION_LABELS
+                              ]
+                            : event.action}
                         </td>
                         <td>
                           {event.keyName}
@@ -303,7 +327,7 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
                 )}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         </div>
       ) : null}
     </section>

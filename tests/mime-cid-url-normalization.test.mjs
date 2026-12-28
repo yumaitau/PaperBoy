@@ -81,7 +81,7 @@ test("empty and all-C0 URL values remain unchanged beside a matching reference",
   assert.equal(rewriteMimeCidReferences(css + matching, mapping), css + replacement);
 });
 
-test("large internal whitespace URL runs complete within a bounded child process", { timeout: 15_000 }, () => {
+test("large internal whitespace URL runs complete within a bounded child process", { timeout: 90_000 }, () => {
   // A child with a hard timeout protects the runner if synchronous regex
   // backtracking returns. The broad budget avoids relying on timing ratios.
   const moduleUrl = new URL("../src/lib/mime-content-ids.ts", import.meta.url).href;

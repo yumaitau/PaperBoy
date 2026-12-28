@@ -5,13 +5,16 @@ import {
   isOrgRole,
   requirePermission,
 } from "@/lib/authorization";
-import { DomainError } from "@/lib/domains";
+import { DomainError, normalizeSendingDomain } from "@/lib/domain-core";
 import { queueEmail, type QueuedMessageRecord } from "@/lib/messages";
 
 export async function requireConsoleSendPermission(input: {
   actorUserId: string;
   orgId: string;
 }): Promise<void> {
+  if (!input.actorUserId) {
+    throw new DomainError("MEMBERSHIP_REQUIRED");
+  }
   const [membership] = await db
     .select({ role: orgMembers.role })
     .from(orgMembers)
@@ -41,13 +44,15 @@ export async function queueConsoleTestEmail(input: {
 }): Promise<QueuedMessageRecord> {
   await requireConsoleSendPermission(input);
 
-  if (typeof input.fromDomain !== "string" || input.fromDomain.length === 0) {
+  const fromDomain = normalizeSendingDomain(input.fromDomain);
+  if (!fromDomain) {
     throw new DomainError("INVALID_DOMAIN");
   }
 
   return queueEmail({
+    enforceActorSendPermission: true,
     payload: {
-      from: `PaperBoy <test@${input.fromDomain}>`,
+      from: `PaperBoy <test@${fromDomain}>`,
       html: input.html,
       subject: input.subject,
       text: input.text,

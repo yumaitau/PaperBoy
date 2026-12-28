@@ -1,5 +1,11 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
-import { AuthorizationError } from "@/lib/authorization";
+import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
+import {
+  MAX_TEMPLATE_JSON_BYTES,
+  MAX_WORKFLOW_JSON_BYTES,
+  readBoundedJson,
+  requestJsonErrorResponse,
+} from "@/lib/request-json";
 import {
   TemplateError,
   type TemplatePreview,
@@ -47,7 +53,11 @@ export type TemplateHttpDependencies = {
 
 function json(data: unknown, status: number, headers?: HeadersInit): Response {
   return Response.json(data, {
-    headers: { "Cache-Control": "no-store", ...headers },
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
     status,
   });
 }
@@ -167,6 +177,12 @@ function previewData(payload: unknown): unknown {
       { field: "body", message: "Must be a JSON object." },
     ]);
   }
+  const prototype = Object.getPrototypeOf(payload);
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw new TemplateError("VALIDATION_ERROR", [
+      { field: "body", message: "Must be a JSON object." },
+    ]);
+  }
 
   const input = payload as Record<string, unknown>;
   const unsupported = Object.keys(input).filter((field) => field !== "data");
@@ -174,7 +190,7 @@ function previewData(payload: unknown): unknown {
   if (unsupported.length > 0) {
     throw new TemplateError(
       "VALIDATION_ERROR",
-      unsupported.map((field) => ({
+      unsupported.slice(0, 100).map((field) => ({
         field,
         message: "This field is not supported.",
       })),
@@ -184,24 +200,15 @@ function previewData(payload: unknown): unknown {
   return Object.hasOwn(input, "data") ? input.data : {};
 }
 
-async function requestBody(request: Request): Promise<unknown> {
-  try {
-    return await request.json();
-  } catch {
-    throw new SyntaxError("INVALID_JSON");
-  }
+async function requestBody(
+  request: Request,
+  maxBytes = MAX_TEMPLATE_JSON_BYTES,
+): Promise<unknown> {
+  return readBoundedJson(request, { maxBytes });
 }
 
-function invalidJson(): Response {
-  return json(
-    {
-      error: {
-        code: "invalid_json",
-        message: "Provide a valid JSON request body.",
-      },
-    },
-    400,
-  );
+function invalidJson(error?: unknown): Response {
+  return requestJsonErrorResponse(error);
 }
 
 export async function handleListTemplatesRequest(
@@ -215,6 +222,7 @@ export async function handleListTemplatesRequest(
   }
 
   try {
+    requireKeyScope(principal.scopes, "templates.read");
     const templates = await dependencies.services.list(principal);
     return json({ data: templates.map(serialize) }, 200);
   } catch (error) {
@@ -229,15 +237,23 @@ export async function handleCreateTemplateRequest(
   const principal = await dependencies.authenticate(request);
 
   if (!principal) {
+    await request.body?.cancel().catch(() => undefined);
     return unauthorized();
+  }
+
+  try {
+    requireKeyScope(principal.scopes, "templates.create");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
   }
 
   let payload: unknown;
 
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
 
   try {
@@ -260,6 +276,7 @@ export async function handleGetTemplateRequest(
   }
 
   try {
+    requireKeyScope(principal.scopes, "templates.read");
     const template = await dependencies.services.get(principal, templateId);
     return json(serialize(template), 200);
   } catch (error) {
@@ -275,15 +292,23 @@ export async function handleUpdateTemplateRequest(
   const principal = await dependencies.authenticate(request);
 
   if (!principal) {
+    await request.body?.cancel().catch(() => undefined);
     return unauthorized();
+  }
+
+  try {
+    requireKeyScope(principal.scopes, "templates.update");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
   }
 
   let payload: unknown;
 
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
 
   try {
@@ -310,6 +335,7 @@ export async function handleDeleteTemplateRequest(
   }
 
   try {
+    requireKeyScope(principal.scopes, "templates.delete");
     await dependencies.services.delete(principal, templateId);
     return json({ deleted: true, id: templateId }, 200);
   } catch (error) {
@@ -325,15 +351,23 @@ export async function handlePreviewTemplateRequest(
   const principal = await dependencies.authenticate(request);
 
   if (!principal) {
+    await request.body?.cancel().catch(() => undefined);
     return unauthorized();
+  }
+
+  try {
+    requireKeyScope(principal.scopes, "templates.read");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
   }
 
   let payload: unknown;
 
   try {
-    payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+    payload = await requestBody(request, MAX_WORKFLOW_JSON_BYTES);
+  } catch (error) {
+    return invalidJson(error);
   }
 
   try {
@@ -369,6 +403,7 @@ export async function handlePublishTemplateRequest(
   }
 
   try {
+    requireKeyScope(principal.scopes, "templates.update");
     const template = await dependencies.services.publish(
       principal,
       templateId,
@@ -391,6 +426,7 @@ export async function handleDuplicateTemplateRequest(
   }
 
   try {
+    requireKeyScope(principal.scopes, "templates.create");
     return json(
       serialize(await dependencies.services.duplicate(principal, templateId)),
       201,

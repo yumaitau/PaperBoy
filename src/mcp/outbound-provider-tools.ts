@@ -18,6 +18,7 @@ import {
 } from "@/lib/outbound-providers";
 import { protocolTimestamp } from "@/lib/time";
 import { PAPERBOY_MCP_SCHEMA_VERSION } from "@/mcp/contract";
+import { issueText } from "@/mcp/issue-text";
 
 export const PAPERBOY_OUTBOUND_PROVIDER_MCP_TOOL_NAMES = [
   "paperboy_get_outbound_providers",
@@ -155,7 +156,7 @@ function errorResult(error: unknown) {
         ? "Create a new API key from a current organization member."
         : error.code === "DOMAIN_NOT_FOUND"
           ? "Choose a sending domain from this organization."
-          : error.issues[0]?.message ?? "Check the outbound-provider settings.";
+          : issueText(error.issues, "Check the outbound-provider settings.");
   } else if (error instanceof OutboundProviderConfigurationError) {
     message = providerConfigurationErrorMessage(error);
   } else if (error instanceof OutboundProviderEventError) {
@@ -164,7 +165,11 @@ function errorResult(error: unknown) {
         ? "The provider event does not match one message in this organization."
         : error.code === "MEMBERSHIP_REQUIRED"
           ? "Create a new API key from a current organization member."
-          : "Provide one valid Amazon SES SNS or EventBridge event.";
+          : error.code === "MESSAGE_DELIVERY_PENDING"
+            ? "The matched message is still being delivered; retry after delivery completes."
+            : error.code === "UNSUPPORTED_PROVIDER"
+              ? "This provider does not support authenticated event ingestion."
+              : "Provide one valid Amazon SES SNS or EventBridge event.";
   } else {
     console.error("PaperBoy MCP outbound-provider operation failed.");
   }
@@ -226,9 +231,9 @@ export function registerPaperBoyOutboundProviderTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async () => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         return settingsSuccess(await input.services.get(principal), now());
       } catch (error) {
         return errorResult(error);
@@ -251,23 +256,34 @@ export function registerPaperBoyOutboundProviderTools(input: {
           defaultProvider: providerSchema.optional(),
           domainOverrides: z
             .array(
-              z.object({
-                domainId: z.string().uuid(),
-                provider: providerSchema.nullable(),
-              }),
+              z
+                .object({
+                  domainId: z.string().uuid(),
+                  provider: providerSchema.nullable(),
+                })
+                .strict(),
             )
             .max(1000)
             .optional(),
         })
-        .strict(),
+        .strict()
+        .refine(
+          (value) =>
+            value.defaultProvider !== undefined ||
+            value.domainOverrides !== undefined,
+          {
+            message: "Provide defaultProvider or domainOverrides to update.",
+            path: ["body"],
+          },
+        ),
       outputSchema: settingsOutputSchema,
       title: "Update PaperBoy outbound providers",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ defaultProvider, domainOverrides }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         return settingsSuccess(
           await input.services.update(principal, {
             ...(defaultProvider === undefined
@@ -306,9 +322,9 @@ export function registerPaperBoyOutboundProviderTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ provider }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const result = await input.services.test(principal, { provider });
         const output = {
           details: result.details,
@@ -351,9 +367,9 @@ export function registerPaperBoyOutboundProviderTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ payload, provider }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const results = await input.services.ingest(
           principal,
           provider,

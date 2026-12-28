@@ -1,5 +1,5 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
-import { AuthorizationError } from "@/lib/authorization";
+import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
 import { AWS_SES_MAX_EVENT_BYTES } from "@/lib/aws-ses-adapter";
 import type { LiveOutboundProvider } from "@/lib/outbound-provider-core";
 import { OutboundProviderEventError } from "@/lib/outbound-provider-event-core";
@@ -18,7 +18,11 @@ type Dependencies = {
 
 function json(data: unknown, status: number, headers?: HeadersInit): Response {
   return Response.json(data, {
-    headers: { "Cache-Control": "no-store", ...headers },
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
     status,
   });
 }
@@ -94,13 +98,8 @@ function failure(error: unknown): Response {
 }
 
 async function requestPayload(request: Request): Promise<unknown | Response> {
-  const contentLength = request.headers.get("content-length");
-  if (
-    contentLength &&
-    /^\d+$/.test(contentLength) &&
-    Number(contentLength) > AWS_SES_MAX_EVENT_BYTES
-  ) {
-    return json(
+  const tooLarge = () =>
+    json(
       {
         error: {
           code: "provider_event_too_large",
@@ -109,36 +108,54 @@ async function requestPayload(request: Request): Promise<unknown | Response> {
       },
       413,
     );
-  }
-  let raw: string;
-  try {
-    raw = await request.text();
-  } catch {
-    return json(
+  const invalidJson = () =>
+    json(
       { error: { code: "invalid_json", message: "Provide valid JSON." } },
       400,
     );
+
+  const contentLength = request.headers.get("content-length")?.trim();
+  if (contentLength && /^\d+$/.test(contentLength)) {
+    const declared = Number(contentLength);
+    if (!Number.isFinite(declared) || declared > AWS_SES_MAX_EVENT_BYTES) {
+      await request.body?.cancel().catch(() => undefined);
+      return tooLarge();
+    }
   }
-  if (!raw || Buffer.byteLength(raw, "utf8") > AWS_SES_MAX_EVENT_BYTES) {
-    return json(
-      {
-        error: {
-          code: raw ? "provider_event_too_large" : "invalid_json",
-          message: raw
-            ? "Provider events must not exceed 512 KiB."
-            : "Provide valid JSON.",
-        },
-      },
-      raw ? 413 : 400,
-    );
+  if (!request.body) {
+    return invalidJson();
+  }
+  const reader = request.body.getReader();
+  const chunks: Buffer[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      if (value.byteLength > AWS_SES_MAX_EVENT_BYTES - size) {
+        await reader.cancel().catch(() => undefined);
+        return tooLarge();
+      }
+      chunks.push(Buffer.from(value));
+      size += value.byteLength;
+    }
+  } catch {
+    await reader.cancel().catch(() => undefined);
+    return invalidJson();
+  } finally {
+    reader.releaseLock();
+  }
+  if (size === 0) {
+    return invalidJson();
   }
   try {
-    return JSON.parse(raw);
-  } catch {
-    return json(
-      { error: { code: "invalid_json", message: "Provide valid JSON." } },
-      400,
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(
+      Buffer.concat(chunks, size),
     );
+    return JSON.parse(text);
+  } catch {
+    return invalidJson();
   }
 }
 
@@ -167,6 +184,7 @@ export async function handleIngestOutboundProviderEventRequest(
 ): Promise<Response> {
   const principal = await dependencies.authenticate(request);
   if (!principal) {
+    await request.body?.cancel().catch(() => undefined);
     return json(
       {
         error: {
@@ -177,6 +195,12 @@ export async function handleIngestOutboundProviderEventRequest(
       401,
       { "WWW-Authenticate": 'Bearer realm="PaperBoy"' },
     );
+  }
+  try {
+    requireKeyScope(principal.scopes, "feedback.ingest");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
   }
   const payload = await requestPayload(request);
   if (payload instanceof Response) return payload;

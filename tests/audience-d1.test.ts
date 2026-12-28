@@ -3,12 +3,14 @@ import { and, eq } from "drizzle-orm";
 import type { LocalDatabase } from "../src/db/local";
 import {
   apiKeys,
+  audiences,
   broadcastRecipients,
   broadcasts,
   contacts,
   emailSuppressions,
   emailTemplates,
   messages,
+  orgMembers,
 } from "../src/db/schema";
 import { generateApiKey } from "../src/lib/api-key-crypto";
 import { AudienceError } from "../src/lib/audience-core";
@@ -20,7 +22,9 @@ import {
   getAudience,
   importContacts,
   listAudiences,
+  listContactPage,
   listContacts,
+  updateContact,
 } from "../src/lib/audiences";
 import { AuthorizationError } from "../src/lib/authorization";
 import {
@@ -37,6 +41,7 @@ import { unsubscribe, UnsubscribeError } from "../src/lib/unsubscribe";
 import { createUnsubscribeToken, createUnsubscribeUrl } from "../src/lib/unsubscribe-core";
 import {
   installD1TestDatabase,
+  interleaveBeforeNextBatch,
   leaseHonouringQueue,
   rejection,
   seedOrgUsers,
@@ -88,8 +93,14 @@ test("audiences unsubscribe atomically before SMTP or Cloudflare queueing", asyn
     name: "Audience integration",
     orgId: firstOrgId,
   });
-  const unsubscribeUrl = (contactId: string) =>
-    createUnsubscribeUrl({ baseUrl: "https://paperboy.example", contactId, key: signingKey });
+  const unsubscribeUrl = (contactId: string, email: string) =>
+    createUnsubscribeUrl({
+      baseUrl: "https://paperboy.example",
+      contactId,
+      email,
+      key: signingKey,
+      orgId: firstOrgId,
+    });
 
   const weekly = await createAudience({
     actorUserId: adminId,
@@ -219,7 +230,12 @@ test("audiences unsubscribe atomically before SMTP or Cloudflare queueing", asyn
     ),
   ).toBe(true);
 
-  const token = createUnsubscribeToken({ contactId: reader.id, key: signingKey });
+  const token = createUnsubscribeToken({
+    contactId: reader.id,
+    email: reader.email,
+    key: signingKey,
+    orgId: firstOrgId,
+  });
   const signatureCharacter = token.at(-1);
   await expect(
     unsubscribe({
@@ -412,7 +428,7 @@ test("audiences unsubscribe atomically before SMTP or Cloudflare queueing", asyn
   expect(completedScheduled.status).toBe("completed");
   expect(completedScheduled.progress.queued).toBe(1);
 
-  const unrestrictedSchedule = new Date("2028-01-15T04:00:00.000Z");
+  const unrestrictedSchedule = new Date("2090-01-15T04:00:00.000Z");
   const unrestricted = await createBroadcast(
     {
       payload: {
@@ -427,7 +443,7 @@ test("audiences unsubscribe atomically before SMTP or Cloudflare queueing", asyn
     { now: () => fixedNow, unsubscribeUrl },
   );
   expect(unrestricted.progress.total).toBe(1);
-  const movedSchedule = new Date("2029-02-20T03:30:00.000Z");
+  const movedSchedule = new Date("2091-02-20T03:30:00.000Z");
   const updatedUnrestricted = await updateScheduledBroadcast(
     {
       actorUserId: adminId,
@@ -535,4 +551,327 @@ test("audience and contact search filters in the database without rescoping audi
   const removed = await deleteUnsubscribedContacts({ actorUserId: adminId, audienceId: weekly.id, orgId });
   expect(removed.deleted).toBe(2);
   expect(await listContacts(principal)).toHaveLength(4);
+});
+
+test("the console reads contacts a page at a time", async () => {
+  const orgId = crypto.randomUUID();
+  const adminId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [{ orgId, role: "admin", userId: adminId }],
+    orgs: [orgId],
+  });
+  const audience = await createAudience({ actorUserId: adminId, orgId, payload: { name: "Large" } });
+  const rows = Array.from({ length: 250 }, (_, index) => {
+    const number = String(index).padStart(3, "0");
+    return `reader${number}@example.net,${index % 2 ? "Odd" : "Even"}`;
+  });
+  await importContacts({
+    actorUserId: adminId,
+    audienceId: audience.id,
+    csv: ["email,name", ...rows].join("\n"),
+    orgId,
+  });
+  const read = async (page: number, search?: string) => {
+    const { contacts: found, ...rest } = await listContactPage({
+      actorUserId: adminId,
+      audienceId: audience.id,
+      orgId,
+      page,
+      search,
+    });
+    return { first: found[0]?.email, length: found.length, ...rest };
+  };
+  expect(await read(1)).toEqual({
+    first: "reader000@example.net",
+    length: 100,
+    page: 1,
+    total: 250,
+    totalPages: 3,
+  });
+  const last = { first: "reader200@example.net", length: 50, page: 3, total: 250, totalPages: 3 };
+  expect(await read(3)).toEqual(last);
+  // Deleting the last contact of the last page must not leave an empty one.
+  for (const beyond of [4, 1_000, Number.MAX_SAFE_INTEGER]) expect(await read(beyond)).toEqual(last);
+  for (const invalid of [0, -1, 1.5, Number.NaN]) expect((await read(invalid)).page).toBe(1);
+  expect(await read(2, "odd")).toEqual({
+    first: "reader201@example.net",
+    length: 25,
+    page: 2,
+    total: 125,
+    totalPages: 2,
+  });
+  expect(await read(1, "nobody")).toMatchObject({ length: 0, page: 1, total: 0, totalPages: 1 });
+});
+
+test("createContact and updateContact commit in a single guarded D1 batch", async () => {
+  const orgId = crypto.randomUUID();
+  const adminId = crypto.randomUUID();
+  const memberId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [
+      { orgId, role: "admin", userId: adminId },
+      { orgId, role: "member", userId: memberId },
+    ],
+    orgs: [orgId],
+  });
+  const audience = await createAudience({
+    actorUserId: adminId,
+    orgId,
+    payload: { name: "Single batch contacts" },
+  });
+
+  // Member cannot create or update contacts and writes nothing.
+  await expect(
+    createContact({
+      actorUserId: memberId,
+      audienceId: audience.id,
+      orgId,
+      payload: { email: "nope@example.net" },
+    }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  expect(await listContacts({ actorUserId: adminId, audienceId: audience.id, orgId })).toHaveLength(0);
+
+  let batchCalls = 0;
+  let standaloneStatements = 0;
+  let insideBatch = false;
+  const originalBatch = local.db.batch.bind(local.db);
+  const originalQuery = local.sqlite.query.bind(local.sqlite);
+  (local.db as unknown as { batch: typeof local.db.batch }).batch = (async (
+    statements: Parameters<typeof local.db.batch>[0],
+  ) => {
+    batchCalls += 1;
+    insideBatch = true;
+    try {
+      return await originalBatch(statements);
+    } finally {
+      insideBatch = false;
+    }
+  }) as unknown as typeof local.db.batch;
+  local.sqlite.query = ((...args: Parameters<typeof local.sqlite.query>) => {
+    if (!insideBatch) standaloneStatements += 1;
+    return originalQuery(...args);
+  }) as typeof local.sqlite.query;
+  try {
+    const created = await createContact({
+      actorUserId: adminId,
+      audienceId: audience.id,
+      orgId,
+      payload: { email: "batched@example.net", name: "Ada" },
+    });
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+
+    batchCalls = 0;
+    standaloneStatements = 0;
+    const updated = await updateContact({
+      actorUserId: adminId,
+      audienceId: audience.id,
+      contactId: created.id,
+      orgId,
+      payload: { name: "Ada Lovelace" },
+    });
+    expect(updated.name).toBe("Ada Lovelace");
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+
+    batchCalls = 0;
+    standaloneStatements = 0;
+    const secondAudience = await createAudience({
+      actorUserId: adminId,
+      orgId,
+      payload: { name: "Atomic Audience" },
+    });
+    expect(secondAudience.name).toBe("Atomic Audience");
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+  } finally {
+    (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
+    local.sqlite.query = originalQuery;
+  }
+
+  // Member cannot create an audience and writes nothing.
+  await expect(
+    createAudience({
+      actorUserId: memberId,
+      orgId,
+      payload: { name: "Denied Audience" },
+    }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  expect(await local.db.select().from(audiences).where(eq(audiences.orgId, orgId))).toHaveLength(2);
+
+  // Concurrent demotion before importContacts write batch commits zero updates or inserts.
+  const importRace = interleaveBeforeNextBatch(local, async () => {
+    await local.db
+      .update(orgMembers)
+      .set({ role: "member" })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+  });
+  try {
+    await expect(
+      importContacts({
+        actorUserId: adminId,
+        audienceId: audience.id,
+        csv: "email,name\nbatched@example.net,Mutated\nnewcomer@example.net,New\n",
+        orgId,
+      }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+    expect(importRace.fired()).toBe(true);
+  } finally {
+    importRace.restore();
+  }
+  const afterRace = await local.db
+    .select({ email: contacts.email, name: contacts.name })
+    .from(contacts)
+    .where(eq(contacts.audienceId, audience.id));
+  expect(afterRace).toEqual([{ email: "batched@example.net", name: "Ada Lovelace" }]);
+});
+
+test("importContacts updates >100 existing contacts in bulk statements and preserves earlier opt-outs", async () => {
+  const orgId = crypto.randomUUID();
+  const adminId = `bulk-update-admin-${crypto.randomUUID()}`;
+  await seedOrgUsers(local, {
+    members: [{ orgId, role: "admin", userId: adminId }],
+    orgs: [orgId],
+  });
+  const audience = await createAudience({
+    actorUserId: adminId,
+    orgId,
+    payload: { name: "Bulk update audience" },
+  });
+
+  const initialCsv = [
+    "email,name",
+    ...Array.from({ length: 120 }, (_, i) => `member-${i}@bulk.example,Old ${i}`),
+  ].join("\n");
+  const t1 = new Date("2026-09-01T00:00:00.000Z");
+  await importContacts({
+    actorUserId: adminId,
+    audienceId: audience.id,
+    csv: initialCsv,
+    now: t1,
+    orgId,
+  });
+
+  // Suppress member-0 before re-import so bulk update applies unsubscribed_at.
+  await createSuppression({
+    actorUserId: adminId,
+    now: t1,
+    orgId,
+    payload: { email: "member-0@bulk.example", reason: "unsubscribed" },
+  });
+  // Also mark member-1 unsubscribed with an earlier timestamp that must be preserved.
+  const earlierUnsub = new Date("2026-08-01T00:00:00.000Z");
+  await local.db
+    .update(contacts)
+    .set({ unsubscribedAt: earlierUnsub })
+    .where(and(eq(contacts.audienceId, audience.id), eq(contacts.email, "member-1@bulk.example")));
+
+  // Re-import updating all 120 rows (setting member-2 name to empty/null).
+  const updateCsv = [
+    "email,name",
+    ...Array.from({ length: 120 }, (_, i) =>
+      i === 2 ? `member-${i}@bulk.example,` : `member-${i}@bulk.example,New ${i}`,
+    ),
+  ].join("\n");
+
+  const batchStatementCounts: number[] = [];
+  const originalBatch = local.db.batch.bind(local.db);
+  (local.db as unknown as { batch: typeof local.db.batch }).batch = (async (
+    statements: Parameters<typeof local.db.batch>[0],
+  ) => {
+    batchStatementCounts.push(statements.length);
+    return originalBatch(statements);
+  }) as unknown as typeof local.db.batch;
+
+  const t2 = new Date("2026-09-02T00:00:00.000Z");
+  try {
+    const result = await importContacts({
+      actorUserId: adminId,
+      audienceId: audience.id,
+      csv: updateCsv,
+      now: t2,
+      orgId,
+    });
+    expect(result.updated).toBe(120);
+    expect(result.created).toBe(0);
+    // Bulk json_each UPDATE: read batch + write batch each use O(1) statements, not 120!
+    expect(batchStatementCounts).toHaveLength(2);
+    expect(batchStatementCounts[1]).toBeLessThanOrEqual(5);
+  } finally {
+    (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
+  }
+
+  const allContacts = await listContacts({
+    actorUserId: adminId,
+    audienceId: audience.id,
+    orgId,
+  });
+  const byEmail = new Map(allContacts.map((c) => [c.email, c]));
+  expect(byEmail.get("member-0@bulk.example")?.name).toBe("New 0");
+  expect(byEmail.get("member-0@bulk.example")?.unsubscribedAt?.toISOString()).toBe(
+    t1.toISOString(),
+  );
+  expect(byEmail.get("member-1@bulk.example")?.name).toBe("New 1");
+  expect(byEmail.get("member-1@bulk.example")?.unsubscribedAt?.toISOString()).toBe(
+    earlierUnsub.toISOString(),
+  );
+  expect(byEmail.get("member-2@bulk.example")?.name).toBeNull();
+  expect(byEmail.get("member-119@bulk.example")?.name).toBe("New 119");
+
+  await expect(
+    importContacts({
+      actorUserId: adminId,
+      audienceId: audience.id,
+      csv: "email\nx@bulk.example\n",
+      now: new Date("invalid"),
+      orgId,
+    }),
+  ).rejects.toBeInstanceOf(RangeError);
+
+  // Control characters in audience/contact search terms are normalized cleanly.
+  const foundAudiences = await listAudiences({
+    actorUserId: adminId,
+    orgId,
+    search: "Bulk\r\nupdate",
+  });
+  expect(foundAudiences.map((a) => a.id)).toEqual([audience.id]);
+  const foundContacts = await listContacts({
+    actorUserId: adminId,
+    audienceId: audience.id,
+    orgId,
+    search: "New\t119",
+  });
+  expect(foundContacts.map((c) => c.email)).toEqual(["member-119@bulk.example"]);
+});
+
+test("importing addresses without a name column keeps the names already stored", async () => {
+  const orgId = crypto.randomUUID();
+  const actorUserId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [{ orgId, role: "admin", userId: actorUserId }],
+    orgs: [orgId],
+  });
+  const audience = await createAudience({ actorUserId, orgId, payload: { name: "Readers" } });
+  const run = (csv: string) =>
+    importContacts({ actorUserId, audienceId: audience.id, csv, orgId });
+  const names = async () =>
+    Object.fromEntries(
+      (await local.db.select().from(contacts)).map(({ email, name }) => [email, name]),
+    );
+
+  await run("email,name\nada@example.net,Ada\ngrace@example.net,Grace");
+  expect(await run("email\nada@example.net\nnew@example.net")).toMatchObject({
+    created: 1,
+    unchanged: 1,
+    updated: 0,
+  });
+  expect(await names()).toEqual({
+    "ada@example.net": "Ada",
+    "grace@example.net": "Grace",
+    "new@example.net": null,
+  });
+
+  // A name column is an instruction, so a blank cell still clears the name.
+  await run("email,name\nada@example.net,\ngrace@example.net,Grace H.");
+  expect(await names()).toMatchObject({ "ada@example.net": null, "grace@example.net": "Grace H." });
 });

@@ -6,19 +6,33 @@ import {
   resumeBroadcastAction,
 } from "./actions";
 import Link from "next/link";
+import { DeliveryChoice } from "@/components/broadcasts/delivery-choice";
+import { ConfirmForm } from "@/components/ui/confirm-form";
+import { KeepFormInput } from "@/components/ui/keep-form-input";
+import { ActionButton } from "@/components/ui/submit-button";
 import { can } from "@/lib/authorization";
-import { listAudiences } from "@/lib/audiences";
-import { listBroadcasts } from "@/lib/broadcasts";
+import { firstSearchParam, lookupFlashMessage } from "@/lib/console-flash";
+import { listSendableAudiences } from "@/lib/audiences";
+import { countWaitingBroadcastEmails, listBroadcasts } from "@/lib/broadcasts";
 import { listDomains } from "@/lib/domains";
 import { getOutboundProviderSettings } from "@/lib/outbound-providers";
 import { readySenderDomains } from "@/lib/provider-sender-identities";
 import { requireOrganization } from "@/lib/session";
-import { listTemplates } from "@/lib/templates";
+import { listTemplateSummaries } from "@/lib/templates";
 import { formatDateTime } from "@/lib/time";
-import { BROADCAST_STATUSES, type BroadcastStatus } from "@/lib/broadcast-core";
+import {
+  BROADCAST_HOLD_MESSAGES,
+  BROADCAST_STATUSES,
+  shownBroadcastStatus,
+  type BroadcastStatus,
+} from "@/lib/broadcast-core";
 
 type BroadcastsPageProps = {
-  searchParams: Promise<{ error?: string; status?: string; success?: string }>;
+  searchParams: Promise<{
+    error?: string | string[];
+    status?: string | string[];
+    success?: string | string[];
+  }>;
 };
 
 const errorMessages: Record<string, string> = {
@@ -29,14 +43,19 @@ const errorMessages: Record<string, string> = {
   forbidden: "Your role does not allow that broadcast operation.",
   "invalid-schedule": "Choose one unambiguous future date and time.",
   "invalid-transition": "That broadcast can no longer make this state change.",
+  "now-or-later": "You gave a time but chose Send now. Choose Schedule, or clear the time.",
   "not-found": "That broadcast is no longer available.",
   "template-not-found": "That template is no longer available.",
+  "template-variables":
+    "That template has a variable that broadcasts cannot fill in, so it would be blank for everybody. They have name, email, contact.name, contact.email, and unsubscribe_url.",
+  "template-not-published": "Publish the template before using it in a broadcast.",
   "unsubscribe-unavailable": "Public unsubscribe signing is not configured.",
+  unexpected: "That broadcast action could not be completed. Try again.",
   validation: "Check the broadcast name, sender, audience, template, and schedule.",
 };
 
 const successMessages: Record<string, string> = {
-  cancel: "Broadcast cancelled. Pending recipients will not be queued.",
+  cancel: "Broadcast cancelled. Nobody else will get it.",
   created: "Broadcast created and queued.",
   delete: "Broadcast deleted. Delivered messages remain in Delivery logs.",
   pause: "Broadcast paused after its current recipient.",
@@ -44,6 +63,8 @@ const successMessages: Record<string, string> = {
   scheduled: "Broadcast scheduled.",
   updated: "Scheduled broadcast updated.",
 };
+
+const emails = (count: number) => `${count} ${count === 1 ? "email" : "emails"}`;
 
 export default async function BroadcastsPage({
   searchParams,
@@ -56,21 +77,22 @@ export default async function BroadcastsPage({
   const canCreate = can(organization.role, "broadcasts.create");
   const canControl = can(organization.role, "broadcasts.control");
   const canDelete = can(organization.role, "broadcasts.delete");
-  const [records, audiences, templates, domains, outboundProviders] = await Promise.all([
+  const [records, unsentEmails, audiences, templates, domains, outboundProviders] = await Promise.all([
     canRead
       ? listBroadcasts({
           actorUserId: session.user.id,
           orgId: organization.id,
         })
       : [],
+    canRead ? countWaitingBroadcastEmails({ orgId: organization.id }) : new Map<string, number>(),
     canCreate
-      ? listAudiences({
+      ? listSendableAudiences({
           actorUserId: session.user.id,
           orgId: organization.id,
         })
       : [],
     canCreate
-      ? listTemplates({
+      ? listTemplateSummaries({
           actorUserId: session.user.id,
           orgId: organization.id,
         })
@@ -102,12 +124,22 @@ export default async function BroadcastsPage({
       readyDomains = [];
     }
   }
-  const selectedStatus = BROADCAST_STATUSES.includes(status.status as BroadcastStatus)
-    ? (status.status as BroadcastStatus)
+  const rawStatus = firstSearchParam(status.status);
+  const selectedStatus = BROADCAST_STATUSES.includes(rawStatus as BroadcastStatus)
+    ? (rawStatus as BroadcastStatus)
     : "all";
   const visibleRecords = selectedStatus === "all"
     ? records
-    : records.filter((record) => record.status === selectedStatus);
+    : records.filter((record) => shownBroadcastStatus(record) === selectedStatus);
+
+  const errorKey = firstSearchParam(status.error);
+  const successKey = firstSearchParam(status.success);
+  const errorMessage = errorKey
+    ? (lookupFlashMessage(errorMessages, errorKey) ?? "Broadcast operation failed.")
+    : null;
+  const successMessage = successKey
+    ? (lookupFlashMessage(successMessages, successKey) ?? "Broadcast updated.")
+    : null;
 
   return (
     <section className="dashboard-wide">
@@ -117,14 +149,14 @@ export default async function BroadcastsPage({
         Progress times use <code>{session.user.timezone}</code>.
       </p>
 
-      {status.error ? (
+      {errorMessage ? (
         <p className="form-error" role="alert">
-          {errorMessages[status.error] ?? "Broadcast operation failed."}
+          {errorMessage}
         </p>
       ) : null}
-      {status.success ? (
+      {successMessage ? (
         <p className="form-success" role="status">
-          {successMessages[status.success] ?? "Broadcast updated."}
+          {successMessage}
         </p>
       ) : null}
 
@@ -139,6 +171,7 @@ export default async function BroadcastsPage({
           </p>
         ) : (
           <form action={createBroadcastAction} className="template-form">
+            <KeepFormInput id="broadcast" />
             <div className="field">
               <label htmlFor="broadcast-name">Broadcast name</label>
               <input id="broadcast-name" maxLength={120} name="name" required />
@@ -146,17 +179,23 @@ export default async function BroadcastsPage({
             <div className="send-envelope-grid">
               <div className="field">
                 <label htmlFor="broadcast-audience">Audience</label>
-                <select id="broadcast-audience" name="audienceId" required>
+                <select defaultValue="" id="broadcast-audience" name="audienceId" required>
+                  <option disabled value="">
+                    Choose an audience
+                  </option>
                   {audiences.map((audience) => (
                     <option key={audience.id} value={audience.id}>
-                      {audience.name} · {audience.activeContactCount} active
+                      {audience.name} · {audience.recipientCount} {audience.recipientCount === 1 ? "recipient" : "recipients"}
                     </option>
                   ))}
                 </select>
               </div>
               <div className="field">
                 <label htmlFor="broadcast-template">Template</label>
-                <select id="broadcast-template" name="templateId" required>
+                <select defaultValue="" id="broadcast-template" name="templateId" required>
+                  <option disabled value="">
+                    Choose a template
+                  </option>
                   {publishedTemplates.map((template) => (
                     <option key={template.id} value={template.id}>
                       {template.name}
@@ -171,11 +210,12 @@ export default async function BroadcastsPage({
                 autoCapitalize="none"
                 id="broadcast-from"
                 list="broadcast-sender-identities"
+                maxLength={320}
                 name="from"
-                placeholder={`news@${readyDomains[0] ?? "example.com"}`}
+                placeholder={`Daily News <news@${readyDomains[0] ?? "example.com"}>`}
                 required
                 spellCheck={false}
-                type="email"
+                type="text"
               />
               <datalist id="broadcast-sender-identities">
                 {readyDomains.map((domain) => (
@@ -183,26 +223,12 @@ export default async function BroadcastsPage({
                 ))}
               </datalist>
               <p className="field-help">
-                Domain must be a verified sender identity in the active provider.
+                An address, or a name and address such as{" "}
+                <code>Daily News &lt;news@example.com&gt;</code>. The domain must
+                be a verified sender identity in the active provider.
               </p>
             </div>
-            <fieldset className="field">
-              <legend>Delivery</legend>
-              <label>
-                <input defaultChecked name="delivery" type="radio" value="now" /> Send now
-              </label>
-              <label>
-                <input name="delivery" type="radio" value="scheduled" /> Schedule
-              </label>
-              <input
-                aria-label={`Scheduled time in ${session.user.timezone}`}
-                name="scheduledLocal"
-                type="datetime-local"
-              />
-              <p className="field-help">
-                Schedule interpreted as <code>{session.user.timezone}</code>.
-              </p>
-            </fieldset>
+            <DeliveryChoice timezone={session.user.timezone} />
             <label className="confirmation-control">
               <input name="consentConfirmed" required type="checkbox" value="yes" />{" "}
               Recipients consented, and template identifies sender with current contact details.
@@ -210,9 +236,9 @@ export default async function BroadcastsPage({
             <p className="field-help">
               PaperBoy adds a public signed unsubscribe link and suppresses opted-out recipients.
             </p>
-            <button className="btn btn-primary" type="submit">
-              Create broadcast
-            </button>
+            <ActionButton className="btn btn-primary" waitForScripts>
+              Send or schedule broadcast
+            </ActionButton>
           </form>
         )}
       </div>
@@ -261,6 +287,10 @@ export default async function BroadcastsPage({
               (complete / Math.max(record.progress.total, 1)) * 100,
             );
 
+            const shown = shownBroadcastStatus(record);
+            const waiting = shown !== record.status;
+            const unsent = unsentEmails.get(record.id) ?? 0;
+
             return (
               <article className="card broadcast-card" key={record.id}>
                 <div className="broadcast-heading">
@@ -271,26 +301,35 @@ export default async function BroadcastsPage({
                     </p>
                   </div>
                   <span
-                    className={`pill ${record.status === "completed" ? "pill-accent" : "pill-muted"}`}
+                    className={`pill ${shown === "completed" ? "pill-accent" : "pill-muted"}`}
                   >
-                    {record.status}
+                    {shown}
                   </span>
                 </div>
 
-                <div
-                  aria-label={`${complete} of ${record.progress.total} recipients complete`}
-                  aria-valuemax={record.progress.total}
-                  aria-valuemin={0}
-                  aria-valuenow={complete}
-                  className="broadcast-progress"
-                  role="progressbar"
-                >
-                  <span style={{ width: `${percentage}%` }} />
-                </div>
+                {shown === "scheduled" ? null : (
+                  <div
+                    aria-label={`${complete} of ${record.progress.total} recipients complete`}
+                    aria-valuemax={record.progress.total}
+                    aria-valuemin={0}
+                    aria-valuenow={complete}
+                    className="broadcast-progress"
+                    role="progressbar"
+                  >
+                    <span style={{ width: `${percentage}%` }} />
+                  </div>
+                )}
+
+                {record.holdReason ? (
+                  <p className="form-error">
+                    {BROADCAST_HOLD_MESSAGES[record.holdReason]}
+                  </p>
+                ) : null}
 
                 <dl className="broadcast-counts">
                   <div><dt>Total</dt><dd>{record.progress.total}</dd></div>
-                  <div><dt>Queued</dt><dd>{record.progress.queued}</dd></div>
+                  <div><dt>Passed to delivery</dt><dd>{record.progress.queued}</dd></div>
+                  <div><dt>Pending</dt><dd>{record.progress.pending + record.progress.processing}</dd></div>
                   <div><dt>Suppressed</dt><dd>{record.progress.suppressed}</dd></div>
                   <div><dt>Failed</dt><dd>{record.progress.failed}</dd></div>
                   <div><dt>Cancelled</dt><dd>{record.progress.cancelled}</dd></div>
@@ -298,10 +337,23 @@ export default async function BroadcastsPage({
 
                 <p className="template-meta">
                   {record.scheduledFor
-                    ? `Scheduled ${formatDateTime(record.scheduledFor, session.user.timezone)}`
+                    ? `${
+                        record.holdReason === "sending_unavailable"
+                          ? "Tries again"
+                          : waiting
+                            ? "Waiting for the send limit; continues"
+                            : "Scheduled"
+                      } ${formatDateTime(record.scheduledFor, session.user.timezone)}`
                     : `Started ${formatDateTime(record.createdAt, session.user.timezone)}`} · updated{" "}
                   {formatDateTime(record.updatedAt, session.user.timezone)}
                 </p>
+
+                {record.status === "completed" && unsent > 0 ? (
+                  <p className="template-meta">
+                    Everything is queued, and {emails(unsent)} still {unsent === 1 ? "waits" : "wait"} for
+                    the provider, for example because of its daily limit.
+                  </p>
+                ) : null}
 
                 <div className="broadcast-actions">
                   <Link
@@ -310,35 +362,47 @@ export default async function BroadcastsPage({
                   >
                     Open broadcast
                   </Link>
+                  {canControl && record.status === "completed" && unsent > 0 ? (
+                    <ConfirmForm
+                      action={cancelBroadcastAction}
+                      message={`Stop "${record.name}"? ${emails(unsent)} still waiting will not be sent.`}
+                    >
+                      <input name="broadcastId" type="hidden" value={record.id} />
+                      <ActionButton className="btn btn-danger btn-compact">
+                        Stop {emails(unsent)}
+                      </ActionButton>
+                    </ConfirmForm>
+                  ) : null}
                   {canControl &&
                   (record.status === "scheduled" ||
                     record.status === "running" ||
                     record.status === "paused") ? (
                     <>
-                    {record.status === "running" ? (
+                    {shown === "running" ? (
                       <form action={pauseBroadcastAction}>
                         <input name="broadcastId" type="hidden" value={record.id} />
-                        <button className="btn btn-compact" type="submit">Pause</button>
+                        <ActionButton className="btn btn-compact">Pause</ActionButton>
                       </form>
                     ) : record.status === "paused" ? (
                       <form action={resumeBroadcastAction}>
                         <input name="broadcastId" type="hidden" value={record.id} />
-                        <button className="btn btn-compact" type="submit">Resume</button>
+                        <ActionButton className="btn btn-compact">Resume</ActionButton>
                       </form>
                     ) : null}
-                    <form action={cancelBroadcastAction}>
+                    <ConfirmForm
+                      action={cancelBroadcastAction}
+                      message={`Permanently cancel "${record.name}"? Nobody else will get it.`}
+                    >
                       <input name="broadcastId" type="hidden" value={record.id} />
-                      <button className="btn btn-danger btn-compact" type="submit">
-                        Cancel
-                      </button>
-                    </form>
+                      <ActionButton className="btn btn-danger btn-compact">
+                        Cancel broadcast
+                      </ActionButton>
+                    </ConfirmForm>
                     </>
                   ) : null}
                 </div>
                 {canDelete &&
-                (record.status === "scheduled" ||
-                  record.status === "completed" ||
-                  record.status === "cancelled") ? (
+                (shown === "scheduled" || shown === "completed" || shown === "cancelled") ? (
                   <details className="template-delete">
                     <summary>Delete broadcast</summary>
                     <form action={deleteBroadcastAction}>
@@ -346,10 +410,11 @@ export default async function BroadcastsPage({
                       <label className="confirmation-control">
                         <input name="confirm" required type="checkbox" value="yes" />{" "}
                         Permanently delete {record.name} and its recipient list
+                        {unsent > 0 ? `, and stop the ${emails(unsent)} still waiting` : ""}
                       </label>
-                      <button className="btn btn-danger btn-compact" type="submit">
+                      <ActionButton className="btn btn-danger btn-compact">
                         Delete permanently
-                      </button>
+                      </ActionButton>
                     </form>
                   </details>
                 ) : null}

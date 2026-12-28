@@ -33,9 +33,9 @@ export const paperBoyMcpApiKeyServices: PaperBoyMcpApiKeyServices = {
   create: async (principal, input): Promise<McpCreatedApiKeyRecord> => {
     const created = await apiKeyApiServices.create(principal, {
       environment: input.environment ?? principal.environment,
-      expires_at: input.expiresAt,
+      ...(input.expiresAt === undefined ? {} : { expires_at: input.expiresAt }),
       name: input.name,
-      scopes: input.scopes,
+      ...(input.scopes === undefined ? {} : { scopes: input.scopes }),
     });
 
     return {

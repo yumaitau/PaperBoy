@@ -1,11 +1,46 @@
 "use client";
 
 import Link from "next/link";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import { SubmitButton } from "@/components/ui/submit-button";
 import { authClient } from "@/lib/auth-client";
+import { authErrorMessage } from "@/lib/auth-errors";
+import { safeAuthCallbackPath } from "@/lib/organization-invite-access";
 import { browserTimeZone } from "@/lib/time";
 
 type AuthMode = "sign-in" | "sign-up";
+
+function safeAuthSwitchHref(value: unknown, fallback: string): string {
+  if (
+    typeof value !== "string" ||
+    value.length > 2048 ||
+    !value.startsWith("/") ||
+    value.startsWith("//") ||
+    /[\u0000-\u001f\u007f\\]/.test(value)
+  ) {
+    return fallback;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(value, "https://paperboy.invalid");
+  } catch {
+    return fallback;
+  }
+  if (parsed.origin !== "https://paperboy.invalid") {
+    return fallback;
+  }
+  const path = parsed.pathname;
+  if (
+    path !== "/sign-in" &&
+    path !== "/sign-up" &&
+    path !== "/app" &&
+    !path.startsWith("/app/") &&
+    !path.startsWith("/invite/")
+  ) {
+    return fallback;
+  }
+  return `${path}${parsed.search}${parsed.hash}`;
+}
 
 const copy = {
   "sign-in": {
@@ -28,7 +63,7 @@ const copy = {
 
 export function AuthForm({
   allowSignUp = false,
-  callbackURL = "/app",
+  callbackURL: rawCallbackURL = "/app",
   defaultEmail = "",
   intro,
   lockEmail = false,
@@ -45,70 +80,120 @@ export function AuthForm({
   switchHref?: string;
   title?: string;
 }) {
+  const callbackURL = safeAuthCallbackPath(rawCallbackURL);
   const [error, setError] = useState<string | null>(null);
   const [isPending, setIsPending] = useState(false);
+  const mountedRef = useRef(true);
+  const pendingRef = useRef(false);
   const labels = copy[mode];
+  const resolvedSwitchHref = safeAuthSwitchHref(switchHref, labels.linkHref);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pendingRef.current) return;
+    pendingRef.current = true;
     setError(null);
     setIsPending(true);
 
     const formData = new FormData(event.currentTarget);
-    const email = String(formData.get("email"));
-    const password = String(formData.get("password"));
+    const rawEmail = formData.get("email");
+    const rawPassword = formData.get("password");
+    const rawName = formData.get("name");
+    const email = typeof rawEmail === "string" ? rawEmail.trim() : "";
+    const password = typeof rawPassword === "string" ? rawPassword : "";
+    const name = typeof rawName === "string" ? rawName.trim() : "";
 
-    const result =
-      mode === "sign-in"
-        ? await authClient.signIn.email({ callbackURL, email, password })
-        : await authClient.signUp.email({
-            callbackURL,
-            email,
-            password,
-            name: String(formData.get("name")),
-            timezone: browserTimeZone(),
-          });
-
-    if (result.error) {
-      setError(
+    try {
+      const result =
         mode === "sign-in"
-          ? "Email or password is incorrect."
-          : "We could not create that account. Try signing in or use a different email.",
-      );
-      setIsPending(false);
-      return;
-    }
+          ? // No callbackURL: the client would also navigate, loading the page twice.
+            await authClient.signIn.email({ email, password })
+          : await authClient.signUp.email({
+              callbackURL,
+              email,
+              password,
+              name,
+              timezone: browserTimeZone(),
+            });
 
-    if (
-      mode === "sign-in" &&
-      result.data &&
-      "twoFactorRedirect" in result.data &&
-      result.data.twoFactorRedirect
-    ) {
-      const twoFactorUrl =
-        callbackURL && callbackURL !== "/app"
-          ? `/two-factor?callbackURL=${encodeURIComponent(callbackURL)}`
-          : "/two-factor";
-      window.location.replace(twoFactorUrl);
-      return;
-    }
+      if (!mountedRef.current) return;
 
-    window.location.replace(callbackURL);
+      if (result.error) {
+        setError(
+          authErrorMessage(
+            result.error,
+            mode === "sign-in"
+              ? "Email or password is incorrect."
+              : "We could not create that account. Try signing in or use a different email.",
+          ),
+        );
+        pendingRef.current = false;
+        setIsPending(false);
+        return;
+      }
+
+      if (
+        mode === "sign-in" &&
+        result.data &&
+        "twoFactorRedirect" in result.data &&
+        result.data.twoFactorRedirect
+      ) {
+        const twoFactorUrl =
+          callbackURL && callbackURL !== "/app"
+            ? `/two-factor?callbackURL=${encodeURIComponent(callbackURL)}`
+            : "/two-factor";
+        window.location.replace(twoFactorUrl);
+        return;
+      }
+
+      window.location.replace(callbackURL);
+    } catch {
+      pendingRef.current = false;
+      if (mountedRef.current) {
+        setError(
+          mode === "sign-in"
+            ? "Sign-in could not be completed. Check your connection and try again."
+            : "We could not create that account. Check your connection and try again.",
+        );
+        setIsPending(false);
+      }
+    }
   }
 
   async function handlePasskeySignIn() {
+    if (pendingRef.current) return;
+    pendingRef.current = true;
     setError(null);
     setIsPending(true);
-    const result = await authClient.signIn.passkey();
-    if (result.error) {
-      setError(
-        result.error.message ||
-          "Passkey sign-in was cancelled or could not be verified.",
-      );
-      setIsPending(false);
-      return;
+    try {
+      const result = await authClient.signIn.passkey();
+      if (!mountedRef.current) return;
+      if (result.error) {
+        setError(
+          authErrorMessage(
+            result.error,
+            "Passkey sign-in was cancelled or could not be verified.",
+          ),
+        );
+        pendingRef.current = false;
+        setIsPending(false);
+        return;
+      }
+      window.location.replace(callbackURL);
+    } catch {
+      pendingRef.current = false;
+      if (mountedRef.current) {
+        setError("Passkey sign-in was cancelled or could not be verified.");
+        setIsPending(false);
+      }
     }
-    window.location.replace(callbackURL);
   }
 
   return (
@@ -120,13 +205,14 @@ export function AuthForm({
           "Your sending domains, API keys, and delivery logs stay behind this desk."}
       </p>
 
-      <form onSubmit={handleSubmit}>
+      <form method="post" onSubmit={handleSubmit}>
         {mode === "sign-up" ? (
           <div className="field">
             <label htmlFor="name">Name</label>
             <input
               autoComplete="name"
               id="name"
+              maxLength={120}
               name="name"
               required
               type="text"
@@ -140,6 +226,7 @@ export function AuthForm({
             autoComplete={mode === "sign-in" ? "username webauthn" : "email"}
             defaultValue={defaultEmail}
             id="email"
+            maxLength={320}
             name="email"
             readOnly={lockEmail}
             required
@@ -173,9 +260,9 @@ export function AuthForm({
           </p>
         ) : null}
 
-        <button className="btn btn-primary auth-submit" disabled={isPending} type="submit">
+        <SubmitButton className="btn btn-primary auth-submit" disabled={isPending}>
           {isPending ? labels.pending : labels.submit}
-        </button>
+        </SubmitButton>
       </form>
 
       {mode === "sign-in" ? (
@@ -197,7 +284,7 @@ export function AuthForm({
       {mode === "sign-up" || allowSignUp ? (
         <p className="auth-switch">
           {labels.prompt}{" "}
-          <Link href={switchHref ?? labels.linkHref}>{labels.linkLabel}</Link>
+          <Link href={resolvedSwitchHref}>{labels.linkLabel}</Link>
         </p>
       ) : null}
     </section>

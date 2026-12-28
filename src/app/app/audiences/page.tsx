@@ -1,3 +1,7 @@
+import { Pager } from "@/components/ui/pager";
+import { TableScroll } from "@/components/ui/table-scroll";
+import { TableTime } from "@/components/ui/table-time";
+import { KeepFormInput } from "@/components/ui/keep-form-input";
 import Link from "next/link";
 import {
   createAudienceAction,
@@ -11,44 +15,58 @@ import {
   createSegmentAction,
   deleteSegmentAction,
 } from "./actions";
+import { ActionButton } from "@/components/ui/submit-button";
 import {
   AudienceError,
   MAX_AUDIENCE_SEARCH_LENGTH,
   parseAudienceSearch,
 } from "@/lib/audience-core";
-import { getAudience, listAudiences, listContacts } from "@/lib/audiences";
+import { getAudience, listAudiences, listContactPage } from "@/lib/audiences";
 import { can } from "@/lib/authorization";
+import {
+  firstSearchParam,
+  safeConsoleErrorMessage,
+  safeNonNegativeIntParam,
+} from "@/lib/console-flash";
 import { listSegments } from "@/lib/segments";
 import { requireOrganization } from "@/lib/session";
 import { formatDateTime } from "@/lib/time";
 
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 type Props = {
   searchParams: Promise<{
-    audience?: string;
-    audienceQuery?: string;
-    contactQuery?: string;
-    created?: string;
-    deleted?: string;
-    error?: string;
-    saved?: string;
-    unchanged?: string;
-    updated?: string;
+    audience?: string | string[];
+    audienceQuery?: string | string[];
+    contactPage?: string | string[];
+    contactQuery?: string | string[];
+    created?: string | string[];
+    deleted?: string | string[];
+    error?: string | string[];
+    saved?: string | string[];
+    unchanged?: string | string[];
+    updated?: string | string[];
   }>;
 };
 
-function count(value: string | undefined) {
-  return value && /^\d+$/.test(value) ? Number(value) : 0;
+function count(value: unknown) {
+  return safeNonNegativeIntParam(firstSearchParam(value)) ?? 0;
 }
 
 function audiencesHref(params: {
   audience?: string;
   audienceQuery?: string | null;
+  contactPage?: number;
   contactQuery?: string | null;
 }): string {
   const search = new URLSearchParams();
   if (params.audience) search.set("audience", params.audience);
   if (params.audienceQuery) search.set("audienceQuery", params.audienceQuery);
   if (params.contactQuery) search.set("contactQuery", params.contactQuery);
+  if (params.contactPage && params.contactPage > 1) {
+    search.set("contactPage", String(params.contactPage));
+  }
   const query = search.toString();
   return query ? `/app/audiences?${query}` : "/app/audiences";
 }
@@ -83,56 +101,82 @@ export default async function AudiencesPage({ searchParams }: Props) {
   const canReadSegments = can(organization.role, "segments.read");
   const canManageSegments = can(organization.role, "segments.manage");
   const canDeleteSegments = can(organization.role, "segments.delete");
-  const segments = canReadSegments
-    ? await listSegments({ actorUserId: session.user.id, orgId: organization.id })
-    : [];
-  const audienceQuery = parseAudienceSearch(status.audienceQuery);
-  const contactQuery = parseAudienceSearch(status.contactQuery);
-  const records = canRead
-    ? await listAudiences({
-        actorUserId: session.user.id,
-        orgId: organization.id,
-        search: audienceQuery,
-      })
-    : [];
-  const matched = records.find((record) => record.id === status.audience) ?? null;
+  const audienceQuery = parseAudienceSearch(firstSearchParam(status.audienceQuery));
+  const contactQuery = parseAudienceSearch(firstSearchParam(status.contactQuery));
+  const [segments, records] = await Promise.all([
+    canReadSegments
+      ? listSegments({ actorUserId: session.user.id, orgId: organization.id })
+      : Promise.resolve([]),
+    canRead
+      ? listAudiences({
+          actorUserId: session.user.id,
+          orgId: organization.id,
+          search: audienceQuery,
+        })
+      : Promise.resolve([]),
+  ]);
+  const errorMessage = safeConsoleErrorMessage(firstSearchParam(status.error));
+  const savedKey = firstSearchParam(status.saved);
+  const rawRequestedAudience = firstSearchParam(status.audience);
+  const requestedAudience =
+    rawRequestedAudience && UUID_PATTERN.test(rawRequestedAudience)
+      ? rawRequestedAudience
+      : undefined;
+  const matched = records.find((record) => record.id === requestedAudience) ?? null;
   const selected =
     matched
-    ?? (canRead && status.audience && audienceQuery
+    ?? (canRead && requestedAudience && audienceQuery
       ? await selectedOutsideSearch({
           actorUserId: session.user.id,
-          audienceId: status.audience,
+          audienceId: requestedAudience,
           orgId: organization.id,
         })
       : null)
     ?? records[0]
     ?? null;
-  const contacts = selected
-    ? await listContacts({
+  const contactPage = selected
+    ? await listContactPage({
         actorUserId: session.user.id,
         audienceId: selected.id,
         orgId: organization.id,
+        page: count(status.contactPage) || 1,
         search: contactQuery,
       })
-    : [];
+    : { contacts: [], page: 1, total: 0, totalPages: 1 };
+  const { contacts } = contactPage;
+  const contactPager = (label: string) => (
+    <Pager
+      href={(target) =>
+        audiencesHref({
+          audience: selected?.id,
+          audienceQuery,
+          contactPage: target,
+          contactQuery,
+        })
+      }
+      label={label}
+      page={contactPage.page}
+      totalPages={contactPage.totalPages}
+    />
+  );
   // Counted from the audience itself, never from the filtered rows above: this
   // number labels the bulk delete, which always removes every unsubscribed
   // contact in the audience regardless of any search.
   const unsubscribedCount = selected
-    ? selected.contactCount - selected.activeContactCount
+    ? Math.max(0, selected.contactCount - selected.activeContactCount)
     : 0;
   const saved =
-    status.saved === "segment-created" ? "Segment created."
-      : status.saved === "segment-deleted" ? "Segment deleted. Its contacts remain."
-      : status.saved === "audience-created" ? "Audience created."
-      : status.saved === "audience-updated" ? "Audience updated."
-        : status.saved === "audience-deleted" ? "Audience and its contacts deleted."
-          : status.saved === "contact-created" ? "Contact added."
-            : status.saved === "contact-updated" ? "Contact updated."
-              : status.saved === "contact-deleted" ? "Contact deleted."
-                : status.saved === "unsubscribed-deleted"
+    savedKey === "segment-created" ? "Segment created."
+      : savedKey === "segment-deleted" ? "Segment deleted. Its contacts remain."
+      : savedKey === "audience-created" ? "Audience created."
+      : savedKey === "audience-updated" ? "Audience updated."
+        : savedKey === "audience-deleted" ? "Audience and its contacts deleted."
+          : savedKey === "contact-created" ? "Contact added."
+            : savedKey === "contact-updated" ? "Contact updated."
+              : savedKey === "contact-deleted" ? "Contact deleted."
+                : savedKey === "unsubscribed-deleted"
                   ? `${count(status.deleted)} unsubscribed contact${count(status.deleted) === 1 ? "" : "s"} deleted.`
-                  : status.saved === "contacts-imported"
+                  : savedKey === "contacts-imported"
                     ? `CSV imported: ${count(status.created)} created, ${count(status.updated)} updated, ${count(status.unchanged)} unchanged.`
                     : null;
 
@@ -144,17 +188,18 @@ export default async function AudiencesPage({ searchParams }: Props) {
         an audience by ID. Times use <code>{session.user.timezone}</code>.
       </p>
       {saved ? <p className="form-success" role="status">{saved}</p> : null}
-      {status.error ? <p className="form-error" role="alert">{status.error}</p> : null}
+      {errorMessage ? <p className="form-error" role="alert">{errorMessage}</p> : null}
 
       <div className="card">
         <h2>Create audience</h2>
         {canManage ? (
           <form action={createAudienceAction} className="audience-create-form">
+            <KeepFormInput id="audience" />
             <div className="field">
               <label htmlFor="audience-name">Name</label>
               <input id="audience-name" maxLength={120} name="name" placeholder="Weekly readers" required type="text" />
             </div>
-            <button className="btn btn-primary" type="submit">Create audience</button>
+            <ActionButton className="btn btn-primary">Create audience</ActionButton>
           </form>
         ) : <p>Owners and admins manage audiences.</p>}
       </div>
@@ -175,8 +220,8 @@ export default async function AudiencesPage({ searchParams }: Props) {
                   type="search"
                 />
               </div>
-              {status.audience ? (
-                <input name="audience" type="hidden" value={status.audience} />
+              {requestedAudience ? (
+                <input name="audience" type="hidden" value={requestedAudience} />
               ) : null}
               {contactQuery ? (
                 <input name="contactQuery" type="hidden" value={contactQuery} />
@@ -186,7 +231,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
                 {audienceQuery ? (
                   <Link
                     className="btn btn-compact"
-                    href={audiencesHref({ audience: status.audience, contactQuery })}
+                    href={audiencesHref({ audience: requestedAudience, contactQuery })}
                   >
                     Clear
                   </Link>
@@ -232,14 +277,14 @@ export default async function AudiencesPage({ searchParams }: Props) {
                         <label htmlFor="selected-audience-name">Audience name</label>
                         <input defaultValue={selected.name} id="selected-audience-name" maxLength={120} name="name" required />
                       </div>
-                      <button className="btn btn-compact" type="submit">Save name</button>
+                      <ActionButton className="btn btn-compact">Save name</ActionButton>
                     </form>
                   ) : null}
                   {canDelete ? (
                     <form action={deleteAudienceAction} className="audience-delete-form">
                       <input name="audienceId" type="hidden" value={selected.id} />
                       <label className="confirmation-control"><input name="confirm" required type="checkbox" value="yes" /> Delete this audience and all contacts</label>
-                      <button className="btn btn-danger btn-compact" type="submit">Delete audience</button>
+                      <ActionButton className="btn btn-danger btn-compact">Delete audience</ActionButton>
                     </form>
                   ) : null}
                 </div>
@@ -248,6 +293,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
                   <div className="card">
                     <h2>Add contact</h2>
                     <form action={createContactAction} className="contact-create-form">
+                      <KeepFormInput id="contact" />
                       <input name="audienceId" type="hidden" value={selected.id} />
                       <div className="field">
                         <label htmlFor="contact-email">Email</label>
@@ -257,7 +303,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
                         <label htmlFor="contact-name">Name</label>
                         <input id="contact-name" maxLength={200} name="name" />
                       </div>
-                      <button className="btn btn-primary" type="submit">Add contact</button>
+                      <ActionButton className="btn btn-primary">Add contact</ActionButton>
                     </form>
                   </div>
                 ) : null}
@@ -274,7 +320,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
                           UTF-8, at most 1 MiB per import. Header: <code>email</code> with optional <code>name</code>. PaperBoy has no audience or contact-count cap. Import only recipients who gave permission; PaperBoy has no purchased-list marketplace.
                         </p>
                       </div>
-                      <button className="btn" type="submit">Import contacts</button>
+                      <ActionButton className="btn">Import contacts</ActionButton>
                     </form>
                   </div>
                 ) : null}
@@ -285,7 +331,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
                       <h2>Contacts</h2>
                       <p>
                         {contactQuery
-                          ? `${contacts.length} of ${selected.contactCount} shown · ${unsubscribedCount} unsubscribed in this audience`
+                          ? `${contactPage.total} of ${selected.contactCount} match · ${unsubscribedCount} unsubscribed in this audience`
                           : `${unsubscribedCount} unsubscribed`}
                       </p>
                     </div>
@@ -319,7 +365,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
 
                   {canDelete && unsubscribedCount > 0 ? (
                     <p className="audience-bulk-delete-note" id="audience-bulk-delete-note">
-                      Removes every unsubscribed contact row in this audience, never only the rows shown. Organization suppression records remain, so those addresses stay opted out.
+                      Removes every unsubscribed contact row in this audience, never only the rows shown. People who used an unsubscribe link stay on the suppression list, so they stay opted out. Anybody whom an app or a member marked as unsubscribed is only remembered here, and gets mail again if you import them again.
                       {contactQuery
                         ? " Unavailable while a contact search is active; clear the search to delete."
                         : null}
@@ -354,9 +400,10 @@ export default async function AudiencesPage({ searchParams }: Props) {
                       ) : null}
                     </div>
                   </form>
-                  <div className="table-scroll">
+                  {contactPager("Contact pages")}
+                  <TableScroll label="Contacts">
                     <table className="table contact-table">
-                      <thead><tr><th>Email</th><th>Name</th><th>Status</th><th>Updated</th>{canMutate ? <th>Manage</th> : null}</tr></thead>
+                      <thead><tr><th scope="col">Email</th><th scope="col">Name</th><th scope="col">Status</th><th scope="col">Updated</th>{canMutate ? <th scope="col">Manage</th> : null}</tr></thead>
                       <tbody>
                         {contacts.length === 0 ? (
                           <tr><td colSpan={canMutate ? 5 : 4}>{contactQuery ? "No contacts match that search." : "No contacts in this audience."}</td></tr>
@@ -366,10 +413,10 @@ export default async function AudiencesPage({ searchParams }: Props) {
                             <td>{canManage ? <input aria-label={`Name for ${contact.email}`} defaultValue={contact.name ?? ""} form={`contact-${contact.id}`} maxLength={200} name="name" /> : contact.name ?? "—"}</td>
                             <td>
                               {contact.unsubscribedAt ? (
-                                <><span className="pill pill-muted">Unsubscribed</span><span className="contact-status-time">{formatDateTime(contact.unsubscribedAt, session.user.timezone)}</span></>
+                                <><span className="pill pill-muted">Unsubscribed</span><TableTime timeZone={session.user.timezone} value={contact.unsubscribedAt} /></>
                               ) : <span className="pill pill-accent">Active</span>}
                             </td>
-                            <td>{formatDateTime(contact.updatedAt, session.user.timezone)}</td>
+                            <td><TableTime timeZone={session.user.timezone} value={contact.updatedAt} /></td>
                             {canMutate ? (
                               <td>
                                 <div className="table-manage-actions">
@@ -377,16 +424,23 @@ export default async function AudiencesPage({ searchParams }: Props) {
                                     <form action={updateContactAction} id={`contact-${contact.id}`}>
                                       <input name="audienceId" type="hidden" value={selected.id} />
                                       <input name="contactId" type="hidden" value={contact.id} />
-                                      <button className="btn btn-compact" type="submit">Save</button>
+                                      <input name="contactPage" type="hidden" value={contactPage.page} />
+                                      <input name="contactQuery" type="hidden" value={contactQuery ?? ""} />
+                                      <ActionButton className="btn btn-compact">Save</ActionButton>
                                     </form>
                                   ) : null}
                                   {canDelete ? (
-                                    <form action={deleteContactAction} className="contact-delete-form">
-                                      <input name="audienceId" type="hidden" value={selected.id} />
-                                      <input name="contactId" type="hidden" value={contact.id} />
-                                      <label className="confirmation-control"><input name="confirm" required type="checkbox" value="yes" /> Confirm removal</label>
-                                      <button className="btn btn-danger btn-compact" type="submit">Remove</button>
-                                    </form>
+                                    <details className="contact-delete">
+                                      <summary>Remove</summary>
+                                      <form action={deleteContactAction} className="contact-delete-form">
+                                        <input name="audienceId" type="hidden" value={selected.id} />
+                                        <input name="contactId" type="hidden" value={contact.id} />
+                                        <input name="contactPage" type="hidden" value={contactPage.page} />
+                                        <input name="contactQuery" type="hidden" value={contactQuery ?? ""} />
+                                        <label className="confirmation-control"><input name="confirm" required type="checkbox" value="yes" /> Remove {contact.email}</label>
+                                        <ActionButton className="btn btn-danger btn-compact">Remove contact</ActionButton>
+                                      </form>
+                                    </details>
                                   ) : null}
                                 </div>
                               </td>
@@ -395,7 +449,8 @@ export default async function AudiencesPage({ searchParams }: Props) {
                         ))}
                       </tbody>
                     </table>
-                  </div>
+                  </TableScroll>
+                  {contactPager("Contact pages (end)")}
                 </div>
               </>
             ) : (
@@ -418,24 +473,25 @@ export default async function AudiencesPage({ searchParams }: Props) {
           </p>
           {canManageSegments ? (
             <form action={createSegmentAction} className="audience-create-form">
+              <KeepFormInput id="segment" />
               <div className="field">
                 <label htmlFor="segment-name">Name</label>
                 <input id="segment-name" maxLength={120} name="name" placeholder="VIP readers" required type="text" />
               </div>
-              <button className="btn btn-primary" type="submit">Create segment</button>
+              <ActionButton className="btn btn-primary">Create segment</ActionButton>
             </form>
           ) : null}
           {segments.length === 0 ? (
             <p className="empty-state">No segments yet.</p>
           ) : (
-            <div className="table-scroll">
+            <TableScroll label="Segments">
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Name</th>
-                    <th>Contacts</th>
-                    <th>Updated</th>
-                    {canDeleteSegments ? <th>Action</th> : null}
+                    <th scope="col">Name</th>
+                    <th scope="col">Contacts</th>
+                    <th scope="col">Updated</th>
+                    {canDeleteSegments ? <th scope="col">Action</th> : null}
                   </tr>
                 </thead>
                 <tbody>
@@ -443,7 +499,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
                     <tr key={segment.id}>
                       <td>{segment.name}</td>
                       <td>{segment.contactCount}</td>
-                      <td>{formatDateTime(segment.updatedAt, session.user.timezone)}</td>
+                      <td><TableTime timeZone={session.user.timezone} value={segment.updatedAt} /></td>
                       {canDeleteSegments ? (
                         <td>
                           <details className="template-delete">
@@ -454,9 +510,9 @@ export default async function AudiencesPage({ searchParams }: Props) {
                                 <input name="confirm" required type="checkbox" value="yes" />{" "}
                                 Delete {segment.name}
                               </label>
-                              <button className="btn btn-danger btn-compact" type="submit">
+                              <ActionButton className="btn btn-danger btn-compact">
                                 Delete segment
-                              </button>
+                              </ActionButton>
                             </form>
                           </details>
                         </td>
@@ -465,7 +521,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableScroll>
           )}
         </div>
       ) : null}

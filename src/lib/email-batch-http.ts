@@ -1,6 +1,11 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { isKeyScopeGranted } from "@/lib/authorization";
 import {
+  MAX_EMAIL_BATCH_JSON_BYTES,
+  readBoundedJsonOrResponse,
+} from "@/lib/request-json";
+import { normalizeIdempotencyKey } from "@/lib/email-core";
+import {
   describeEmailFailure,
   emailJson,
 } from "@/lib/email-http";
@@ -11,6 +16,7 @@ export const MAX_BATCH_EMAILS = 100;
 type EmailBatchHttpDependencies = {
   authenticate: (request: Request) => Promise<ApiKeyPrincipal | null>;
   queueBatch: (input: {
+    idempotencyKey: string | null;
     payloads: unknown[];
     principal: ApiKeyPrincipal;
   }) => Promise<QueuedMessageBatchItem[]>;
@@ -36,6 +42,7 @@ export async function handleSendEmailBatchRequest(
   const principal = await dependencies.authenticate(request);
 
   if (!principal) {
+    await request.body?.cancel().catch(() => undefined);
     return emailJson(
       {
         error: {
@@ -49,6 +56,7 @@ export async function handleSendEmailBatchRequest(
   }
 
   if (!isKeyScopeGranted(principal.scopes, "messages.send")) {
+    await request.body?.cancel().catch(() => undefined);
     return emailJson(
       {
         error: {
@@ -61,34 +69,20 @@ export async function handleSendEmailBatchRequest(
     );
   }
 
-  if (request.headers.has("Idempotency-Key")) {
-    return emailJson(
-      {
-        error: {
-          code: "batch_idempotency_not_supported",
-          message:
-            "Batch Idempotency-Key support is not available in this API version.",
-        },
-      },
-      422,
-    );
-  }
-
-  let payload: unknown;
-
+  let idempotencyKey: string | null;
   try {
-    payload = await request.json();
-  } catch {
-    return emailJson(
-      {
-        error: {
-          code: "invalid_json",
-          message: "Provide a valid JSON request body.",
-        },
-      },
-      400,
-    );
+    idempotencyKey = normalizeIdempotencyKey(request.headers.get("Idempotency-Key"));
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    const failure = describeEmailFailure(error);
+    return emailJson(failure.body, failure.status, failure.headers);
   }
+
+  const parsed = await readBoundedJsonOrResponse(request, {
+    maxBytes: MAX_EMAIL_BATCH_JSON_BYTES,
+  });
+  if (!parsed.ok) return parsed.response;
+  const payload = parsed.value;
 
   if (!Array.isArray(payload)) {
     return invalidBatch("Must be a JSON array of email objects.");
@@ -102,10 +96,17 @@ export async function handleSendEmailBatchRequest(
     return invalidBatch(`Provide at most ${MAX_BATCH_EMAILS} emails.`);
   }
 
-  const queued = await dependencies.queueBatch({
-    payloads: payload,
-    principal,
-  });
+  let queued: QueuedMessageBatchItem[];
+  try {
+    queued = await dependencies.queueBatch({
+      idempotencyKey,
+      payloads: payload,
+      principal,
+    });
+  } catch (error) {
+    const failure = describeEmailFailure(error);
+    return emailJson(failure.body, failure.status, failure.headers);
+  }
   let hasFailures = false;
   let rateLimitFailures = 0;
   let retryAfterSeconds = 0;
@@ -118,10 +119,10 @@ export async function handleSendEmailBatchRequest(
     const failure = describeEmailFailure(item.error);
     if (failure.status === 429) {
       rateLimitFailures += 1;
-      retryAfterSeconds = Math.max(
-        retryAfterSeconds,
-        Number(failure.headers?.["Retry-After"] ?? 0),
-      );
+      const retryAfter = Number(failure.headers?.["Retry-After"] ?? 0);
+      if (Number.isFinite(retryAfter) && retryAfter > 0) {
+        retryAfterSeconds = Math.max(retryAfterSeconds, retryAfter);
+      }
     }
     return { error: failure.body.error };
   });

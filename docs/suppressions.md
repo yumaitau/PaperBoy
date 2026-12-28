@@ -1,12 +1,12 @@
 # Suppression list
 
-PaperBoy keeps one suppression list per organization. Reasons are `manual`, `unsubscribed`, `bounced`, and `complained`. The same table is checked by single sends, idempotent replays, batches, broadcasts, HTTP, and MCP before a queue row is inserted. The gate is provider-neutral, so a suppressed address never reaches SMTP, Cloudflare Email Sending, or Amazon SES.
+PaperBoy keeps one suppression list per organization. Reasons are `manual`, `unsubscribed`, `bounced`, and `complained`. The same table is checked by single sends, idempotent replays, batches, broadcasts, HTTP, and MCP before a queue row is inserted, and once more when the email is handed over, since it may have waited for its schedule or a provider limit. One stopped then is `failed` with the code `recipient_suppressed`. The gate is provider-neutral, so a suppressed address never reaches SMTP, Cloudflare Email Sending, or Amazon SES.
 
 Owners and admins can create, update, delete, and import suppressions. Current organization members can read them. Tenant context always comes from the signed-in session or bearer key; callers never supply an organization ID.
 
 ## REST API
 
-- `GET /api/v1/suppressions?query=example.net&reason=bounced&limit=100`
+- `GET /api/v1/suppressions?query=example.net&reason=bounced&limit=100`, up to 500 at a time. Pass the last ID you received as `after` for the next page
 - `POST /api/v1/suppressions` with `{"email":"reader@example.net","reason":"manual"}`
 - `GET /api/v1/suppressions/:suppressionId`
 - `PATCH /api/v1/suppressions/:suppressionId` with `email`, `reason`, or both
@@ -17,7 +17,7 @@ Cross-organization IDs remain hidden as 404. Duplicate addresses return 409. Rem
 
 ## CSV import
 
-CSV must be UTF-8, no larger than 1 MiB, and contain at most 5,000 non-empty data rows. The first column is `email`; the optional second column is `reason`. Omitted reasons default to `manual`.
+CSV must be UTF-8, no larger than 1 MiB, and contain at most 5,000 non-empty data rows. The columns are `email` and, if you like, `reason`, separated by commas, or by semicolons or tabs if the first row uses those. Omitted reasons default to `manual`.
 
 ```csv
 email,reason
@@ -43,4 +43,4 @@ PaperBoy suppressions run before provider selection, so they protect Cloudflare 
 
 ## Amazon SES
 
-Signed SNS or authenticated EventBridge feedback passes through the same tenant service. A permanent SES bounce adds `bounced`; a complaint adds `complained`; transient bounces and delivery delays do not suppress. The event recipient must already belong to the correlated organization message, and the stored SES message ID must match. SES may also enforce its independent account-level suppression list, so deleting a PaperBoy record does not guarantee SES will accept a later recipient.
+Signed SNS or authenticated EventBridge feedback passes through the same tenant service. A permanent SES bounce adds `bounced`; a complaint adds `complained`; transient bounces and delivery delays do not suppress. The event must name a message of the organization, by the tag PaperBoy gives each one or by its SES message ID, and the recipient must be one of its recipients. SES may also enforce its independent account-level suppression list, so deleting a PaperBoy record does not guarantee SES will accept a later recipient.

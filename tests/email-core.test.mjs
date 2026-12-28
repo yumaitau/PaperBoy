@@ -227,14 +227,14 @@ test("scheduled request hashes remain stable across the grace window and due tim
 
 test("reply_to accepts a plus-address used by support desks", () => {
   const parsed = parseSendEmailInput({
-    from: "Acme <hello@snagspot.app>",
-    reply_to: "reply+abc123@mail.snagspot.test",
+    from: "Acme <hello@inbound.example.com>",
+    reply_to: "reply+abc123@mail.desk.test",
     subject: "Re: ticket",
     text: "We are looking into it.",
     to: "jane@example.com",
   });
 
-  assert.deepEqual(parsed.replyTo, ["reply+abc123@mail.snagspot.test"]);
+  assert.deepEqual(parsed.replyTo, ["reply+abc123@mail.desk.test"]);
 });
 
 test("cc, bcc, and custom headers are accepted with a combined recipient cap", () => {
@@ -332,6 +332,9 @@ test("scheduled_at preserves the instant while delivery timing normalises the pa
     "not a date",
     123,
     "2028-09-06T01:30:00Z",
+    "2026-02-31T01:30:00Z",
+    "2026-04-31T01:30:00Z",
+    "2026-09-06T01:30:00+25:00",
   ]) {
     assert.throws(
       () =>
@@ -417,4 +420,124 @@ test("unquoted display-name address-list injection and control bytes are rejecte
       `expected subject=${JSON.stringify(badSubject)} to fail`,
     );
   }
+
+  for (const trailingControl of [
+    "reader@example.com\r\n",
+    "\treader@example.com",
+  ]) {
+    assert.throws(
+      () =>
+        parseSendEmailInput({
+          from: "sender@example.com",
+          subject: "Hello",
+          text: "Body",
+          to: trailingControl,
+        }),
+      (error) =>
+        error instanceof EmailError &&
+        error.code === "VALIDATION_ERROR" &&
+        error.issues.some((issue) => issue.field === "to.0"),
+    );
+  }
+
+  assert.throws(
+    () =>
+      parseSendEmailInput({
+        from: "sender@example.com",
+        scheduled_at: "2026-09-06T01:30:00Z\r\n",
+        subject: "Hello",
+        text: "Body",
+        to: "reader@example.com",
+      }),
+    (error) =>
+      error instanceof EmailError &&
+      error.code === "VALIDATION_ERROR" &&
+      error.issues.some((issue) => issue.field === "scheduled_at"),
+  );
+});
+
+test("oversized to arrays cap per-recipient validation issues at 50 entries", () => {
+  const oversized = Array.from({ length: 200 }, () => "not-an-email");
+  assert.throws(
+    () =>
+      parseSendEmailInput({
+        from: "sender@example.com",
+        subject: "Hello",
+        text: "Body",
+        to: oversized,
+      }),
+    (error) =>
+      error instanceof EmailError &&
+      error.code === "VALIDATION_ERROR" &&
+      error.issues.some((issue) => issue.field === "to") &&
+      error.issues.length <= 51,
+  );
+});
+
+test("attachment aggregate byte cap is enforced even when filename metadata is invalid", () => {
+  const chunk = Buffer.alloc(6 * 1024 * 1024, 0x61).toString("base64");
+  assert.throws(
+    () =>
+      parseSendEmailInput({
+        attachments: [
+          { content: chunk, content_type: "application/octet-stream", filename: null },
+          { content: chunk, content_type: "application/octet-stream", filename: null },
+        ],
+        from: "sender@example.com",
+        subject: "Hello",
+        text: "Body",
+        to: "reader@example.com",
+      }),
+    (error) =>
+      error instanceof EmailError && error.code === "ATTACHMENTS_TOO_LARGE",
+  );
+
+  assert.throws(
+    () =>
+      parseSendEmailInput({
+        attachments: [
+          { content: "abc", content_type: "text/plain", filename: "note.txt" },
+        ],
+        from: "sender@example.com",
+        subject: "Hello",
+        text: "Body",
+        to: "reader@example.com",
+      }),
+    (error) =>
+      error instanceof EmailError &&
+      error.code === "VALIDATION_ERROR" &&
+      error.issues.some((issue) => issue.field === "attachments.0.content"),
+  );
+});
+
+test("parseSendEmailInput caps validation issues and rejects invalid clocks", () => {
+  const huge = Object.fromEntries(
+    Array.from({ length: 250 }, (_, index) => [`extra_${index}`, index]),
+  );
+  assert.throws(
+    () => parseSendEmailInput(huge),
+    (error) =>
+      error instanceof EmailError &&
+      error.code === "VALIDATION_ERROR" &&
+      error.issues.length <= 100,
+  );
+
+  assert.throws(
+    () =>
+      parseSendEmailInput(
+        {
+          from: "sender@example.com",
+          scheduled_at: "2026-09-06T01:30:00Z",
+          subject: "Hello",
+          text: "Body",
+          to: "reader@example.com",
+        },
+        { now: new Date("invalid") },
+      ),
+    RangeError,
+  );
+  assert.throws(
+    () => effectiveScheduledAt(new Date("2026-09-06T01:30:00Z"), new Date("invalid")),
+    RangeError,
+  );
 });

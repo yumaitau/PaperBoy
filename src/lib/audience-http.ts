@@ -5,8 +5,13 @@ import {
   type AudienceRecord,
   type ContactRecord,
 } from "@/lib/audience-core";
-import { AuthorizationError } from "@/lib/authorization";
+import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
 import type { ContactImportResult } from "@/lib/audiences";
+import {
+  MAX_CONTROL_JSON_BYTES,
+  readBoundedJson,
+  requestJsonErrorResponse,
+} from "@/lib/request-json";
 
 export type AudienceHttpServices = {
   createAudience: (principal: ApiKeyPrincipal, payload: unknown) => Promise<AudienceRecord>;
@@ -17,7 +22,7 @@ export type AudienceHttpServices = {
   getContact: (principal: ApiKeyPrincipal, audienceId: string, contactId: string) => Promise<ContactRecord>;
   importContacts: (principal: ApiKeyPrincipal, audienceId: string, csv: string) => Promise<ContactImportResult>;
   listAudiences: (principal: ApiKeyPrincipal) => Promise<AudienceRecord[]>;
-  listContacts: (principal: ApiKeyPrincipal, audienceId: string) => Promise<ContactRecord[]>;
+  listContacts: (principal: ApiKeyPrincipal, audienceId: string, filter: { after?: string; limit?: number }) => Promise<ContactRecord[]>;
   updateAudience: (principal: ApiKeyPrincipal, audienceId: string, payload: unknown) => Promise<AudienceRecord>;
   updateContact: (principal: ApiKeyPrincipal, audienceId: string, contactId: string, payload: unknown) => Promise<ContactRecord>;
 };
@@ -29,7 +34,11 @@ export type AudienceHttpDependencies = {
 
 function json(data: unknown, status: number, headers?: HeadersInit): Response {
   return Response.json(data, {
-    headers: { "Cache-Control": "no-store", ...headers },
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
     status,
   });
 }
@@ -115,23 +124,17 @@ function serializeContact(record: ContactRecord) {
 }
 
 async function requestBody(request: Request): Promise<unknown> {
-  try {
-    return await request.json();
-  } catch {
-    throw new SyntaxError("INVALID_JSON");
-  }
+  return readBoundedJson(request, { maxBytes: MAX_CONTROL_JSON_BYTES });
 }
 
-function invalidJson(): Response {
-  return json(
-    { error: { code: "invalid_json", message: "Provide a valid JSON request body." } },
-    400,
-  );
+function invalidJson(error?: unknown): Response {
+  return requestJsonErrorResponse(error);
 }
 
 async function boundedCsv(request: Request): Promise<string> {
-  const length = request.headers.get("content-length");
+  const length = request.headers.get("content-length")?.trim();
   if (length && /^\d+$/.test(length) && Number(length) > MAX_CONTACT_CSV_BYTES) {
+    await request.body?.cancel().catch(() => undefined);
     throw new AudienceError("CSV_TOO_LARGE");
   }
   if (!request.body) return "";
@@ -143,19 +146,23 @@ async function boundedCsv(request: Request): Promise<string> {
     for (;;) {
       const result = await reader.read();
       if (result.done) break;
+      if (!result.value) continue;
       size += result.value.byteLength;
       if (size > MAX_CONTACT_CSV_BYTES) {
-        await reader.cancel();
+        await reader.cancel().catch(() => undefined);
         throw new AudienceError("CSV_TOO_LARGE");
       }
       value += decoder.decode(result.value, { stream: true });
     }
     return value + decoder.decode();
   } catch (error) {
+    await reader.cancel().catch(() => undefined);
     if (error instanceof AudienceError) throw error;
     throw new AudienceError("VALIDATION_ERROR", [
       { field: "csv", message: "Must be valid UTF-8 text." },
     ]);
+  } finally {
+    reader.releaseLock();
   }
 }
 
@@ -170,6 +177,7 @@ export async function handleListAudiencesRequest(request: Request, dependencies:
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.read");
     const records = await dependencies.services.listAudiences(principal);
     return json({ data: records.map(serializeAudience), protocol_time_zone: "UTC" }, 200);
   } catch (error) {
@@ -179,9 +187,16 @@ export async function handleListAudiencesRequest(request: Request, dependencies:
 
 export async function handleCreateAudienceRequest(request: Request, dependencies: AudienceHttpDependencies) {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
+  try { requireKeyScope(principal.scopes, "audiences.manage"); } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
+  }
   let payload: unknown;
-  try { payload = await requestBody(request); } catch { return invalidJson(); }
+  try { payload = await requestBody(request); } catch (error) { return invalidJson(error); }
   try {
     return json(serializeAudience(await dependencies.services.createAudience(principal, payload)), 201);
   } catch (error) { return failure(error); }
@@ -191,15 +206,23 @@ export async function handleGetAudienceRequest(request: Request, audienceId: str
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.read");
     return json(serializeAudience(await dependencies.services.getAudience(principal, audienceId)), 200);
   } catch (error) { return failure(error); }
 }
 
 export async function handleUpdateAudienceRequest(request: Request, audienceId: string, dependencies: AudienceHttpDependencies) {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
+  try { requireKeyScope(principal.scopes, "audiences.manage"); } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
+  }
   let payload: unknown;
-  try { payload = await requestBody(request); } catch { return invalidJson(); }
+  try { payload = await requestBody(request); } catch (error) { return invalidJson(error); }
   try {
     return json(serializeAudience(await dependencies.services.updateAudience(principal, audienceId, payload)), 200);
   } catch (error) { return failure(error); }
@@ -209,6 +232,7 @@ export async function handleDeleteAudienceRequest(request: Request, audienceId: 
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.delete");
     await dependencies.services.deleteAudience(principal, audienceId);
     return json({ deleted: true, id: audienceId }, 200);
   } catch (error) { return failure(error); }
@@ -218,16 +242,30 @@ export async function handleListContactsRequest(request: Request, audienceId: st
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
-    const records = await dependencies.services.listContacts(principal, audienceId);
+    requireKeyScope(principal.scopes, "audiences.read");
+    const query = new URL(request.url).searchParams;
+    const after = query.get("after");
+    const limit = query.get("limit");
+    const records = await dependencies.services.listContacts(principal, audienceId, {
+      ...(after ? { after } : {}),
+      ...(limit ? { limit: /^\d+$/.test(limit) ? Number(limit) : Number.NaN } : {}),
+    });
     return json({ data: records.map(serializeContact), protocol_time_zone: "UTC" }, 200);
   } catch (error) { return failure(error); }
 }
 
 export async function handleCreateContactRequest(request: Request, audienceId: string, dependencies: AudienceHttpDependencies) {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
+  try { requireKeyScope(principal.scopes, "audiences.manage"); } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
+  }
   let payload: unknown;
-  try { payload = await requestBody(request); } catch { return invalidJson(); }
+  try { payload = await requestBody(request); } catch (error) { return invalidJson(error); }
   try {
     return json(serializeContact(await dependencies.services.createContact(principal, audienceId, payload)), 201);
   } catch (error) { return failure(error); }
@@ -237,15 +275,23 @@ export async function handleGetContactRequest(request: Request, audienceId: stri
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.read");
     return json(serializeContact(await dependencies.services.getContact(principal, audienceId, contactId)), 200);
   } catch (error) { return failure(error); }
 }
 
 export async function handleUpdateContactRequest(request: Request, audienceId: string, contactId: string, dependencies: AudienceHttpDependencies) {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
+  try { requireKeyScope(principal.scopes, "audiences.manage"); } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
+  }
   let payload: unknown;
-  try { payload = await requestBody(request); } catch { return invalidJson(); }
+  try { payload = await requestBody(request); } catch (error) { return invalidJson(error); }
   try {
     return json(serializeContact(await dependencies.services.updateContact(principal, audienceId, contactId, payload)), 200);
   } catch (error) { return failure(error); }
@@ -255,6 +301,7 @@ export async function handleDeleteContactRequest(request: Request, audienceId: s
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.delete");
     await dependencies.services.deleteContact(principal, audienceId, contactId);
     return json({ deleted: true, id: contactId }, 200);
   } catch (error) { return failure(error); }
@@ -262,9 +309,23 @@ export async function handleDeleteContactRequest(request: Request, audienceId: s
 
 export async function handleImportContactsRequest(request: Request, audienceId: string, dependencies: AudienceHttpDependencies) {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
-  const contentType = request.headers.get("content-type")?.split(";", 1)[0].trim();
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
+  try {
+    requireKeyScope(principal.scopes, "audiences.manage");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
+  }
+  const contentType = request.headers
+    .get("content-type")
+    ?.split(";", 1)[0]
+    .trim()
+    .toLowerCase();
   if (contentType !== "text/csv" && contentType !== "application/csv") {
+    await request.body?.cancel().catch(() => undefined);
     return json(
       { error: { code: "unsupported_media_type", message: "Send the CSV file as text/csv." } },
       415,

@@ -1,0 +1,123 @@
+"use client";
+
+import { useSearchParams } from "next/navigation";
+import { useEffect, useRef, type RefObject } from "react";
+
+/** Fired on a `data-keep-input` hidden field, whose component owns the value. */
+const RESTORE_INPUT_EVENT = "paperboy:restore-input";
+
+/** For a component that keeps its value in state and mirrors it in a hidden field. */
+export function useRestoredInput(onRestore: (value: string) => void): RefObject<HTMLInputElement | null> {
+  const field = useRef<HTMLInputElement>(null);
+  const latest = useRef(onRestore);
+  useEffect(() => {
+    latest.current = onRestore;
+  });
+  useEffect(() => {
+    const input = field.current;
+    const restore = (event: Event) => latest.current((event as CustomEvent<string>).detail);
+    input?.addEventListener(RESTORE_INPUT_EVENT, restore);
+    return () => input?.removeEventListener(RESTORE_INPUT_EVENT, restore);
+  }, []);
+  return field;
+}
+
+type Field = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+
+const NOT_KEPT = new Set(["button", "checkbox", "file", "image", "password", "reset", "submit"]);
+
+/** Fields worth keeping. Never passwords, and never a tick that gives consent. */
+function keptFields(form: HTMLFormElement): Field[] {
+  return [...form.elements].flatMap((element) =>
+    (element instanceof HTMLInputElement ||
+      element instanceof HTMLSelectElement ||
+      element instanceof HTMLTextAreaElement) &&
+    element.name !== "" &&
+    !NOT_KEPT.has(element.type) &&
+    (element.type !== "hidden" || element.hasAttribute("data-keep-input"))
+      ? [element]
+      : [],
+  );
+}
+
+function setValue(field: Field, value: string): void {
+  if (field.type === "hidden") {
+    field.dispatchEvent(new CustomEvent(RESTORE_INPUT_EVENT, { detail: value }));
+    return;
+  }
+  if (field.type === "radio") {
+    if (field.value === value) field.click();
+    return;
+  }
+  if (field.value === value) return;
+  // React tracks `value` on the element itself; the prototype's setter is what a
+  // keystroke uses, so controlled inputs notice the change too.
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")?.set?.call(field, value);
+  field.dispatchEvent(new Event(field.type.startsWith("select") ? "change" : "input", { bubbles: true }));
+}
+
+/**
+ * Keeps what was typed when the server refuses a form. Put it inside a form whose
+ * action redirects back with `?error=`; the page would otherwise return an empty
+ * form. `id` must be unique among the forms on the page.
+ */
+export function KeepFormInput({ id }: { id: string }) {
+  const marker = useRef<HTMLSpanElement>(null);
+  const refused = useSearchParams().has("error");
+
+  useEffect(() => {
+    const form = marker.current?.closest("form");
+    if (!form) return;
+    const key = `paperboy:form:${id}`;
+
+    const save = () => {
+      const values = keptFields(form)
+        .filter((field) => field.type !== "radio" || (field as HTMLInputElement).checked)
+        .map((field) => [field.name, field.value]);
+      try {
+        sessionStorage.setItem(key, JSON.stringify(values));
+      } catch {
+        // Storage is off or full: the form still works, as it did before.
+      }
+    };
+    const restore = () => {
+      let saved: [string, string][];
+      try {
+        saved = JSON.parse(sessionStorage.getItem(key) ?? "[]");
+      } catch {
+        return;
+      }
+      const values = new Map(saved);
+      for (const field of keptFields(form)) {
+        const value = values.get(field.name);
+        if (value !== undefined) setValue(field, value);
+      }
+    };
+    // Wait for the other fields' effects, and for React, which empties a form once
+    // its action ends.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const restoreSoon = () => {
+      clearTimeout(timer);
+      timer = setTimeout(restore);
+    };
+
+    form.addEventListener("submit", save);
+    if (refused) {
+      restoreSoon();
+      form.addEventListener("reset", restoreSoon);
+    } else {
+      try {
+        sessionStorage.removeItem(key);
+      } catch {
+        // Nothing was kept.
+      }
+    }
+    return () => {
+      clearTimeout(timer);
+      form.removeEventListener("submit", save);
+      form.removeEventListener("reset", restoreSoon);
+    };
+  }, [id, refused]);
+
+  return <span hidden ref={marker} />;
+}

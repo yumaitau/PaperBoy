@@ -24,8 +24,28 @@ export function isDashboardRangeDays(value: unknown): value is DashboardRangeDay
   return DASHBOARD_RANGE_PRESETS.includes(value as DashboardRangeDays);
 }
 
-export function parseDashboardRange(value: string | undefined): DashboardRange {
+const MAX_FORMATTER_CACHE_SIZE = 500;
+const localDateKeyFormatters = new Map<string, Intl.DateTimeFormat>();
+const displayDateFormatters = new Map<string, Intl.DateTimeFormat>();
+const displayMonthFormatters = new Map<string, Intl.DateTimeFormat>();
+const rangeLabelFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function setBoundedFormatter(
+  cache: Map<string, Intl.DateTimeFormat>,
+  key: string,
+  value: Intl.DateTimeFormat,
+): void {
+  if (cache.size >= MAX_FORMATTER_CACHE_SIZE) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, value);
+}
+
+export function parseDashboardRange(value: unknown): DashboardRange {
+  if (typeof value !== "string") return 7;
   if (value === DASHBOARD_RANGE_ALL) return DASHBOARD_RANGE_ALL;
+  if (!/^\d+$/.test(value)) return 7;
   const parsed = Number(value);
   return isDashboardRangeDays(parsed) ? parsed : 7;
 }
@@ -35,15 +55,21 @@ export function dashboardRangeParam(range: DashboardRange): string {
 }
 
 export function localDateKey(value: Date, timeZone: string): string {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-CA", {
+  const zone = normalizeTimeZone(timeZone);
+  let formatter = localDateKeyFormatters.get(zone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-CA", {
       calendar: "iso8601",
       day: "2-digit",
       month: "2-digit",
       numberingSystem: "latn",
-      timeZone,
+      timeZone: zone,
       year: "numeric",
-    })
+    });
+    setBoundedFormatter(localDateKeyFormatters, zone, formatter);
+  }
+  const parts = Object.fromEntries(
+    formatter
       .formatToParts(value)
       .filter((part) => part.type !== "literal")
       .map((part) => [part.type, part.value]),
@@ -56,7 +82,7 @@ export function shiftDateKey(value: string, days: number): string {
   const [year, month, day] = value.split("-").map(Number);
   const shifted = new Date(Date.UTC(year, month - 1, day + days));
   return [
-    shifted.getUTCFullYear(),
+    String(shifted.getUTCFullYear()).padStart(4, "0"),
     String(shifted.getUTCMonth() + 1).padStart(2, "0"),
     String(shifted.getUTCDate()).padStart(2, "0"),
   ].join("-");
@@ -66,7 +92,7 @@ export function shiftMonthKey(value: string, months: number): string {
   const [year, month] = value.split("-").map(Number);
   const shifted = new Date(Date.UTC(year, month - 1 + months, 1));
   return [
-    shifted.getUTCFullYear(),
+    String(shifted.getUTCFullYear()).padStart(4, "0"),
     String(shifted.getUTCMonth() + 1).padStart(2, "0"),
   ].join("-");
 }
@@ -82,19 +108,31 @@ export function rangeBoundary(value: string, timeZone: string): Date {
 }
 
 export function displayDate(dateKey: string, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-AU", {
-    day: "numeric",
-    month: "short",
-    timeZone,
-  }).format(rangeBoundary(dateKey, timeZone));
+  const zone = normalizeTimeZone(timeZone);
+  let formatter = displayDateFormatters.get(zone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-AU", {
+      day: "numeric",
+      month: "short",
+      timeZone: zone,
+    });
+    setBoundedFormatter(displayDateFormatters, zone, formatter);
+  }
+  return formatter.format(rangeBoundary(dateKey, zone));
 }
 
 export function displayMonth(monthKey: string, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-AU", {
-    month: "short",
-    timeZone,
-    year: "numeric",
-  }).format(rangeBoundary(`${monthKey}-01`, timeZone));
+  const zone = normalizeTimeZone(timeZone);
+  let formatter = displayMonthFormatters.get(zone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-AU", {
+      month: "short",
+      timeZone: zone,
+      year: "numeric",
+    });
+    setBoundedFormatter(displayMonthFormatters, zone, formatter);
+  }
+  return formatter.format(rangeBoundary(`${monthKey}-01`, zone));
 }
 
 export function daySpan(startKey: string, endKey: string): number {
@@ -164,7 +202,7 @@ export function dashboardSeriesPlan(input: {
     };
   }
 
-  if (!input.firstDateKey) {
+  if (!input.firstDateKey || input.firstDateKey > input.today) {
     return { bucket: "day", keys: [input.today] };
   }
 
@@ -193,24 +231,24 @@ export function dashboardRangeLabel(input: {
   const startKey = shiftDateKey(endKey, -(input.range - 1));
   const start = rangeBoundary(startKey, timeZone);
   const end = rangeBoundary(endKey, timeZone);
-  const startParts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-AU", {
+  let formatter = rangeLabelFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-AU", {
       day: "numeric",
       month: "short",
       timeZone,
       year: "numeric",
-    })
+    });
+    setBoundedFormatter(rangeLabelFormatters, timeZone, formatter);
+  }
+  const startParts = Object.fromEntries(
+    formatter
       .formatToParts(start)
       .filter((part) => part.type !== "literal")
       .map((part) => [part.type, part.value]),
   );
   const endParts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-AU", {
-      day: "numeric",
-      month: "short",
-      timeZone,
-      year: "numeric",
-    })
+    formatter
       .formatToParts(end)
       .filter((part) => part.type !== "literal")
       .map((part) => [part.type, part.value]),
@@ -218,6 +256,10 @@ export function dashboardRangeLabel(input: {
 
   if (startParts.month === endParts.month && startParts.year === endParts.year) {
     return `${startParts.day}–${endParts.day} ${endParts.month} ${endParts.year}`;
+  }
+
+  if (startParts.year !== endParts.year) {
+    return `${startParts.day} ${startParts.month} ${startParts.year} – ${endParts.day} ${endParts.month} ${endParts.year}`;
   }
 
   return `${startParts.day} ${startParts.month} – ${endParts.day} ${endParts.month} ${endParts.year}`;

@@ -8,20 +8,24 @@ export function ApiGuides() {
           <h2>{guide.title}</h2>
           <p>{guide.body}</p>
           {guide.examples.map((example) => (
-            <div className="api-guide-example" key={example.operationId}>
+            <div
+              className="api-guide-example"
+              key={`${example.operationId}-${example.title}`}
+            >
               <h3>{example.title}</h3>
               <p>
                 <span className="openapi-method" data-method={example.method}>
                   {example.method}
                 </span>{" "}
                 <code>{example.path}</code>{" "}
-                <code>{example.operationId}</code>
+                <span className="openapi-operation">{example.operationId}</span>
               </p>
-              <pre>
+              {/* Long lines scroll, so keyboard users need to be able to focus them. */}
+              <pre tabIndex={0}>
                 <code>{guideCurl(example)}</code>
               </pre>
               {example.response ? (
-                <pre>
+                <pre tabIndex={0}>
                   <code>{example.response}</code>
                 </pre>
               ) : null}

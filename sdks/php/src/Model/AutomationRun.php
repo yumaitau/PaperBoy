@@ -494,7 +494,7 @@ class AutomationRun implements ModelInterface, ArrayAccess, \JsonSerializable
     /**
      * Sets status
      *
-     * @param string $status status
+     * @param string $status `completed` means the trigger was recorded, not that any step was carried out.
      *
      * @return self
      */
