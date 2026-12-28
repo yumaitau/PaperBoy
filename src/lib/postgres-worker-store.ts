@@ -58,10 +58,13 @@ async function deliveryRefusal(message: {
       (recipient) => normalizeEmailAddress(recipient) ?? [],
     ),
   );
+  // The mark is read again, as a contact can be deleted between the claim and this.
   const [refused] = await db.all<{ reason: SuppressionReason | "cancelled" }>(sql`
-    select 'cancelled' as reason from ${broadcastRecipients} as recipient
-    join ${broadcasts} as broadcast on broadcast.id = recipient.broadcast_id
-    where recipient.message_id = ${message.id} and broadcast.status = 'cancelled'
+    select 'cancelled' as reason from ${messages}
+    where id = ${message.id} and (last_error_code = ${BROADCAST_DELETED} or exists (
+      select 1 from ${broadcastRecipients} as recipient
+      join ${broadcasts} as broadcast on broadcast.id = recipient.broadcast_id
+      where recipient.message_id = ${message.id} and broadcast.status = 'cancelled'))
     union all
     select reason from ${emailSuppressions}
     where org_id = ${message.orgId} and email in ${recipients}

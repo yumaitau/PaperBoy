@@ -33,7 +33,8 @@ export function suppressBeforeDeleting(condition: SQL | undefined, now = new Dat
     .set({ processedAt: now, status: "suppressed", updatedAt: now })
     .where(
       and(
-        eq(broadcastRecipients.status, "pending"),
+        // Also one whose email is being made just now. Its worker finds the lease gone.
+        inArray(broadcastRecipients.status, ["pending", "processing"]),
         sql`(${inArray(broadcastRecipients.contactId, listed)} or ${broadcastRecipients.id} in ${addressed})`,
       ),
     );

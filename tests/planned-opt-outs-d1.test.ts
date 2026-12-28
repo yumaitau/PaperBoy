@@ -1,9 +1,9 @@
 /** A broadcast that was planned months ahead, and lists that have changed since. */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { createDatabase, setDatabase } from "../src/db";
 import type { LocalDatabase } from "../src/db/local";
-import { broadcasts, contacts, emailSuppressions, messages } from "../src/db/schema";
+import { broadcastRecipients, broadcasts, contacts, emailSuppressions, messages } from "../src/db/schema";
 import { createAudience, deleteContact, importContacts, updateContact } from "../src/lib/audiences";
 import { resendFailedBroadcastEmails } from "../src/lib/broadcast-resend";
 import { createBroadcast, processBroadcastJob } from "../src/lib/broadcasts";
@@ -156,6 +156,10 @@ test("whoever opts out at any moment before their email is handed over does not 
       await unsubscribe({ key, token });
     },
     mark: () => mark(ann, other.id),
+    "mark and deletion": async () => {
+      await mark(ann, other.id);
+      await deleteContact({ ...actor, audienceId: other.id, contactId: await idOf(ann, other.id) });
+    },
   };
   let moments = 0;
   for (const [name, { before, work }] of Object.entries(works)) {
@@ -164,6 +168,7 @@ test("whoever opts out at any moment before their email is handed over does not 
         await local.db.delete(messages);
         await local.db.delete(emailSuppressions);
         await local.db.update(contacts).set({ unsubscribedAt: null });
+        await importContacts({ ...actor, audienceId: other.id, csv });
         await before();
         const left = await during(work, leave, at);
         if (!left) break;
@@ -175,3 +180,30 @@ test("whoever opts out at any moment before their email is handed over does not 
   }
   expect(moments).toBeGreaterThan(40);
 }, 90_000);
+
+test("nor whoever is deleted between their email being picked up and the check for opt-outs", async () => {
+  await passOn();
+  await local.db.delete(messages).where(sql`json_extract(${messages.to}, '$[0]') <> ${ann}`);
+  const [email] = await local.db.select().from(messages);
+  const mailed: boolean[] = [];
+  for (let at = 1; ; at += 1) {
+    await local.db.delete(contacts);
+    await importContacts({ ...actor, audienceId, csv });
+    await local.db.update(broadcastRecipients).set({ contactId: await idOf(ann) }).where(eq(broadcastRecipients.email, ann));
+    const fresh = { attemptCount: 0, cancelledAt: null, lastErrorCode: null, sentAt: null, status: "queued" } as const;
+    await local.db.update(messages).set(fresh).where(eq(messages.id, email.id));
+    let sent: string[] = [];
+    const left = await during(
+      async () => (sent = await deliver()),
+      async () => {
+        await mark(ann);
+        await deleteContact({ ...actor, audienceId, contactId: await idOf(ann) });
+      },
+      at,
+    );
+    if (!left) break;
+    mailed.push(sent.includes(ann));
+  }
+  // Before it is picked up, before the check, and from then on it is on its way.
+  expect(mailed.slice(0, 3)).toEqual([false, false, true]);
+});

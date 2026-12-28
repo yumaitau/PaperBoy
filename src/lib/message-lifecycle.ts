@@ -405,12 +405,12 @@ export async function retryEmail(input: {
     row,
     await recipientSuppressionsQuery(principal.orgId, recipients),
   );
-  const [noContact] = await db
+  const contactGone = db
     .select({ id: broadcastRecipients.id })
     .from(broadcastRecipients)
     .where(and(eq(broadcastRecipients.messageId, row.id), isNull(broadcastRecipients.contactId)))
     .limit(1);
-  if (noContact) {
+  if ((await contactGone).length > 0) {
     throw new EmailError("RECIPIENT_SUPPRESSED", [
       { field: "to.0", message: "No longer a contact, so nothing says whether they have opted out." },
     ]);
@@ -457,6 +457,7 @@ export async function retryEmail(input: {
           eq(messages.status, "failed"),
           eq(messages.failedAt, row.failedAt),
           hasSendPermissionSql(actor),
+          notExists(contactGone),
           notExists(
             db
               .select({ one: sql`1` })
