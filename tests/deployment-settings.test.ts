@@ -18,6 +18,7 @@ test("settings describe one deployment", () => {
     placementRegion: null,
     publicUrl: "https://paperboy.example.com",
     senderDomains: "mail.example.com,news.example.com",
+    signUp: "false",
   });
   const preview = {
     PAPERBOY_PREVIEW_D1_ID: D1_ID,
@@ -116,4 +117,16 @@ test("a sender domain that the Worker would skip stops the build", () => {
   ]) {
     expect(() => settings(list), list).toThrow("PAPERBOY_PRODUCTION_SENDER_DOMAINS must be domains");
   }
+});
+
+test("sign-up is closed unless the deployment opens it", () => {
+  const signUp = (value?: string) =>
+    deploymentSettings("production", {
+      ...production,
+      ...(value === undefined ? {} : { PAPERBOY_PRODUCTION_SIGNUP: value }),
+    }).signUp;
+  expect([signUp(), signUp(""), signUp("false"), signUp("first"), signUp("true")]).toEqual([
+    "false", "false", "false", "first", "true",
+  ]);
+  expect(() => signUp("yes")).toThrow("PAPERBOY_PRODUCTION_SIGNUP");
 });

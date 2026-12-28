@@ -1,24 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { publicSignUpEnabled } from "../src/lib/signup-policy.ts";
+import { signUpPolicy } from "../src/lib/signup-policy.ts";
 
-test("public signup is disabled unless explicitly enabled", () => {
-  assert.equal(publicSignUpEnabled({}), false);
-  assert.equal(publicSignUpEnabled({ PAPERBOY_PUBLIC_SIGNUP_ENABLED: "" }), false);
-  assert.equal(
-    publicSignUpEnabled({ PAPERBOY_PUBLIC_SIGNUP_ENABLED: "false" }),
-    false,
-  );
-  assert.equal(
-    publicSignUpEnabled({ PAPERBOY_PUBLIC_SIGNUP_ENABLED: "true" }),
-    true,
-  );
+const policy = (value) => signUpPolicy({ PAPERBOY_PUBLIC_SIGNUP_ENABLED: value });
+
+test("sign-up is closed unless it is opened on purpose", () => {
+  assert.equal(signUpPolicy({}), "closed");
+  assert.equal(policy(""), "closed");
+  assert.equal(policy("false"), "closed");
+  assert.equal(policy("true"), "open");
+  assert.equal(policy("first"), "first");
 });
 
-test("public signup rejects ambiguous configuration", () => {
-  assert.throws(
-    () =>
-      publicSignUpEnabled({ PAPERBOY_PUBLIC_SIGNUP_ENABLED: "TRUE" }),
-    /must be either true or false/,
-  );
+test("sign-up rejects ambiguous configuration", () => {
+  for (const value of ["TRUE", "First", "yes", " true"]) {
+    assert.throws(() => policy(value), /must be true, false, or first/);
+  }
 });

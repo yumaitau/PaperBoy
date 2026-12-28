@@ -10,8 +10,10 @@ import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { consumeAuthRateLimit, forgetTrustedDevices } from "@/lib/auth-rate-limits";
 import {
+  accountAllowedFor,
   canCreateAccountForEmail,
   ensureDefaultOrganization,
+  FIRST_ACCOUNT_ID,
 } from "@/lib/organizations";
 import { isOrganizationInvitationId } from "@/lib/organization-invite-access";
 import { configuredPasskeys } from "@/lib/passkey-configuration";
@@ -102,11 +104,10 @@ export const auth = betterAuth({
       },
       create: {
         before: async (user, context) => {
-          if (await canCreateAccountForEmail(user.email, signUpInvitationToken(context))) {
-            return { data: checkedProfile(user) };
-          }
-
-          return false;
+          const allowed = await accountAllowedFor(user.email, signUpInvitationToken(context));
+          if (!allowed) return false;
+          const profile = checkedProfile(user);
+          return { data: allowed === "first" ? { ...profile, id: FIRST_ACCOUNT_ID } : profile };
         },
         after: async (user, context) => {
           try {

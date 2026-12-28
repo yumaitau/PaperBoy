@@ -21,7 +21,7 @@ import { revokeMemberApiKeysStatements } from "@/lib/api-keys";
 import { normalizeEmailAddress } from "@/lib/email-core";
 import { byName } from "@/lib/name-order";
 import { isOrganizationInvitationId } from "@/lib/organization-invite-access";
-import { publicSignUpEnabled } from "@/lib/signup-policy";
+import { signUpPolicy } from "@/lib/signup-policy";
 
 type UserOrganizationSeed = {
   id: string;
@@ -430,14 +430,35 @@ export async function findOrganizationInvitationForLink(token: string) {
   };
 }
 
-/** Only an independent emailed token may authorize invite-only sign-up. */
-export async function canCreateAccountForEmail(
+/** Whether somebody without an invitation may create an account at this moment. */
+export async function signUpIsOpen(): Promise<boolean> {
+  const policy = signUpPolicy();
+  if (policy !== "first") return policy === "open";
+  // A workspace without a user is no new installation: somebody has been here.
+  const [[user], [org]] = await db.batch([
+    db.select({ id: users.id }).from(users).limit(1),
+    db.select({ id: orgs.id }).from(orgs).limit(1),
+  ]);
+  return !user && !org;
+}
+
+/**
+ * The ID of the account that the "first" setting lets in. It is always the same, so
+ * of two people who sign up at the same moment the database refuses one.
+ */
+export const FIRST_ACCOUNT_ID = "first-account";
+
+/**
+ * Why this address may have an account, or null. Only an independent emailed token
+ * may authorize invite-only sign-up.
+ */
+export async function accountAllowedFor(
   email: unknown,
   invitationToken?: string | null,
-): Promise<boolean> {
-  if (publicSignUpEnabled()) return true;
+): Promise<"first" | "invited" | "open" | null> {
+  if (await signUpIsOpen()) return signUpPolicy() === "first" ? "first" : "open";
   const normalized = normalizeInviteEmail(email);
-  if (!normalized || !isOrganizationInvitationId(invitationToken)) return false;
+  if (!normalized || !isOrganizationInvitationId(invitationToken)) return null;
   const [invitation] = await db
     .select({ id: orgInvites.id })
     .from(orgInvites)
@@ -449,7 +470,14 @@ export async function canCreateAccountForEmail(
       notExpired(),
     ))
     .limit(1);
-  return Boolean(invitation);
+  return invitation ? "invited" : null;
+}
+
+export async function canCreateAccountForEmail(
+  email: unknown,
+  invitationToken?: string | null,
+): Promise<boolean> {
+  return (await accountAllowedFor(email, invitationToken)) !== null;
 }
 
 export async function inviteOrganizationMember(input: {

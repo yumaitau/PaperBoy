@@ -61,6 +61,27 @@ PAPERBOY_PRODUCTION_D1_ID=<database id>
 PAPERBOY_PRODUCTION_SENDER_DOMAINS=mail.example.com   # onboarded in Cloudflare Email Sending, comma-separated
 ```
 
+### First installation
+
+1. Create the database, the bucket for attachments, and the two queues. Their names are fixed. Fill in the settings above only after the first command has printed the database ID: with some of them missing, `cf` stops here.
+
+   ```sh
+   cf d1 create --name paperboy
+   cf r2 buckets create --name paperboy-attachments
+   cf queues create --queue-name paperboy-jobs
+   cf queues create --queue-name paperboy-jobs-dlq
+   cf d1 migrations apply <database id> --dir migrations
+   ```
+
+2. Write the six secrets to a file that Git ignores, such as `.env.secrets`, each with a value of its own from `openssl rand -base64 32`: `BETTER_AUTH_SECRET`, `PAPERBOY_DKIM_ENCRYPTION_KEY`, `PAPERBOY_WEBHOOK_ENCRYPTION_KEY`, `PAPERBOY_UNSUBSCRIBE_SIGNING_KEY`, `PAPERBOY_OPEN_TRACKING_SIGNING_KEY`, and `PAPERBOY_SHARE_SIGNING_KEY`. Keep them in a password manager, as Cloudflare never shows them again.
+3. Set `PAPERBOY_PRODUCTION_SIGNUP=first`, then build and deploy as below, adding `--secrets-file .env.secrets` this once. Delete the file afterwards.
+4. Open `/sign-up` straight away and create your account. Nobody else can sign up after that: invite them under **Organization**. If it is closed already, somebody was quicker, or your own attempt failed halfway: delete the database and begin again.
+5. Once you are in, set `PAPERBOY_PRODUCTION_SIGNUP=false`, build, and deploy again. Sign-up is closed as it is, but a database that you empty or restore to before your account would open it again to whoever comes first.
+
+Without that setting sign-up is closed, also to you. `true` opens it to everybody, and [everybody with an account may send as your domains](docs/outbound-providers.md#who-may-use-the-operators-credentials).
+
+### Settings and builds
+
 Set `PAPERBOY_PRODUCTION_PLACEMENT` to the cloud region nearest your D1 database, such as `aws:ap-southeast-2` for one in Sydney, if apps far from it send through PaperBoy. Requests then cross the ocean once instead of once for every query. Unset, Cloudflare decides by itself, for which it needs a fair amount of traffic. `cf d1 query <database id> --sql "select 1"` shows where the database is, as `served_by_colo`.
 
 `PAPERBOY_PREVIEW_URL`, `PAPERBOY_PREVIEW_D1_ID`, and `PAPERBOY_PREVIEW_SENDER_DOMAINS` do the same for a separate `paperboy-preview` Worker. The settings are fixed at build time:

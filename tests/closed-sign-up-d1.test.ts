@@ -1,10 +1,12 @@
 import "./support/d1-test-env";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import type { LocalDatabase } from "../src/db/local";
-import { users } from "../src/db/schema";
-import { inviteOrganizationMember } from "../src/lib/organizations";
+import { createDatabase, setDatabase } from "../src/db";
+import { orgMembers, orgs, users } from "../src/db/schema";
+import { inviteOrganizationMember, signUpIsOpen } from "../src/lib/organizations";
 import { installD1TestDatabase } from "./d1-test-helpers";
 import { seedMember, seedOrg } from "./helpers/d1-seed";
+import { runOverlapping, watchedBinding } from "./support/overlap";
 
 const environment = {
   BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET ?? "x".repeat(40),
@@ -64,4 +66,68 @@ test("with an invitation, an account can still be made", async () => {
   });
   expect((await signUp("other@example.com", `/invite/${invitationToken}`)).status).toBe(400);
   expect((await signUp("guest@example.com", `/invite/${invitationToken}`)).status).toBe(200);
+});
+
+test("a new installation lets in the first person, and nobody after that", async () => {
+  local.close();
+  local = installD1TestDatabase();
+  process.env.PAPERBOY_PUBLIC_SIGNUP_ENABLED = "first";
+  try {
+    expect(await signUpIsOpen()).toBe(true);
+    expect((await signUp("owner@example.com")).status).toBe(200);
+    expect(await signUpIsOpen()).toBe(false);
+    const late = await signUp("late@example.com");
+    expect(late.status).toBe(400);
+    // Nor does it say who was first.
+    expect(await signUp("owner@example.com")).toEqual(late);
+    const [owner] = await local.db.select().from(orgMembers);
+    expect(owner.role).toBe("owner");
+
+    // Whom the owner invites can still join.
+    const { invitationToken } = await inviteOrganizationMember({
+      actorUserId: owner.userId, email: "guest@example.com", orgId: owner.orgId, role: "member",
+    });
+    expect((await signUp("guest@example.com", `/invite/${invitationToken}`)).status).toBe(200);
+  } finally {
+    process.env.PAPERBOY_PUBLIC_SIGNUP_ENABLED = "false";
+  }
+});
+
+test("of two people who sign up as the first at the same moment, one gets in", async () => {
+  process.env.PAPERBOY_PUBLIC_SIGNUP_ENABLED = "first";
+  try {
+    let overlaps = 0;
+    for (let at = 1; ; at += 1) {
+      local.close();
+      local = installD1TestDatabase();
+      setDatabase(createDatabase(watchedBinding(local.sqlite) as never));
+      // The second one signs up from start to end just before this step of the first.
+      const { second } = await runOverlapping(
+        () => signUp("ann@example.com"),
+        () => signUp("bo@example.com"),
+        at,
+      );
+      if (second === undefined) break;
+      overlaps += 1;
+      expect(await local.db.select().from(users), `before step ${at}`).toHaveLength(1);
+      expect(await local.db.select().from(orgs), `before step ${at}`).toHaveLength(1);
+    }
+    expect(overlaps).toBeGreaterThan(5);
+  } finally {
+    process.env.PAPERBOY_PUBLIC_SIGNUP_ENABLED = "false";
+  }
+});
+
+test("an installation that somebody has used does not open again when they are gone", async () => {
+  local.close();
+  local = installD1TestDatabase();
+  process.env.PAPERBOY_PUBLIC_SIGNUP_ENABLED = "first";
+  try {
+    expect((await signUp("owner@example.com")).status).toBe(200);
+    await local.db.delete(users);
+    expect(await signUpIsOpen()).toBe(false);
+    expect((await signUp("stranger@example.com")).status).toBe(400);
+  } finally {
+    process.env.PAPERBOY_PUBLIC_SIGNUP_ENABLED = "false";
+  }
 });

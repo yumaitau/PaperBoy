@@ -19,6 +19,8 @@ export type DeploymentSettings = {
   placementRegion: string | null;
   publicUrl: string;
   senderDomains: string;
+  /** Who may sign up without an invitation. See src/lib/signup-policy.ts. */
+  signUp: "false" | "first" | "true";
 };
 
 type Environment = Readonly<Record<string, string | undefined>>;
@@ -55,6 +57,7 @@ export function deploymentSettings(
       placementRegion: null,
       publicUrl: "https://paperboy.example.com",
       senderDomains: "mail.example.com",
+      signUp: "false",
     };
   }
   if (missing.length > 0) {
@@ -77,6 +80,10 @@ export function deploymentSettings(
       `${senderDomains.key} must be domains with commas between them, such as mail.example.com,news.example.com. This is not one: "${unreadable[0]!.trim()}".`,
     );
   }
+  const signUp = setting("SIGNUP");
+  if (!["", "false", "first", "true"].includes(signUp.value)) {
+    throw new Error(`${signUp.key} must be first, true, or false.`);
+  }
   const placement = setting("PLACEMENT");
   if (placement.value && !/^(?:aws|azure|gcp):[a-z0-9-]+$/.test(placement.value)) {
     throw new Error(`${placement.key} must be a cloud region near the database, such as aws:ap-southeast-2.`);
@@ -88,5 +95,6 @@ export function deploymentSettings(
     placementRegion: placement.value || null,
     publicUrl: address.origin,
     senderDomains: senderDomains.value,
+    signUp: (signUp.value || "false") as DeploymentSettings["signUp"],
   };
 }

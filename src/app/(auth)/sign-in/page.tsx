@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { AuthForm } from "@/components/auth-form";
 import { safeAuthCallbackPath } from "@/lib/organization-invite-access";
 import { getSession } from "@/lib/session";
-import { publicSignUpEnabled } from "@/lib/signup-policy";
+import { signUpIsOpen } from "@/lib/organizations";
 
 export const metadata: Metadata = {
   title: "Sign in · PaperBoy",
@@ -21,7 +21,7 @@ export default async function SignInPage({ searchParams }: SignInPageProps) {
 
   return (
     <AuthForm
-      allowSignUp={publicSignUpEnabled()}
+      allowSignUp={await signUpIsOpen()}
       callbackURL={next}
       mode="sign-in"
     />

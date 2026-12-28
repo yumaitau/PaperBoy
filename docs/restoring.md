@@ -62,6 +62,10 @@ account that PaperBoy runs in. `cf d1 list` and `cf queues list` show the IDs.
 Then delete `before.sql`, `saved.json`, and `after.json`. They hold the addresses
 of people who opted out.
 
+If you restore to a moment before the first account and still have
+`PAPERBOY_PRODUCTION_SIGNUP=first`, whoever signs up next owns the installation. Set
+it to `false` and deploy before you restore.
+
 ## What to look at afterwards
 
 | Printed | What it means |

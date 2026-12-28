@@ -49,7 +49,7 @@ export default defineConfig(({ mode }) => {
         BETTER_AUTH_URL: bindings.text(target.publicUrl),
         PAPERBOY_PASSKEY_ORIGIN: bindings.text(target.publicUrl),
         PAPERBOY_PASSKEY_RP_ID: bindings.text(new URL(target.publicUrl).hostname),
-        PAPERBOY_PUBLIC_SIGNUP_ENABLED: bindings.text("false"),
+        PAPERBOY_PUBLIC_SIGNUP_ENABLED: bindings.text(target.signUp),
         PAPERBOY_DEFAULT_TIME_ZONE: bindings.text("Australia/Sydney"),
         PAPERBOY_FIXED_TIME_ZONE: bindings.text("Australia/Sydney"),
         PAPERBOY_ATTACHMENT_STORAGE_DRIVER: bindings.text("r2"),
