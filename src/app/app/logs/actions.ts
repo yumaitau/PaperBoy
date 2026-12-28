@@ -166,7 +166,7 @@ function retryErrorMessage(error: unknown): string {
     return "This email has changed since you opened it. Close it and open it again.";
   }
   if (error instanceof EmailError && error.code === "RECIPIENT_SUPPRESSED") {
-    return "A recipient is on the suppression list after a bounce, a complaint, or an unsubscribe, so this email cannot be sent again.";
+    return "A recipient is on the suppression list, or is no longer a contact of the broadcast's audience, so this email cannot be sent again.";
   }
   if (error instanceof DomainError) {
     return "The sender's domain is not ready for live sending. Check its DNS and DKIM status under Domains.";

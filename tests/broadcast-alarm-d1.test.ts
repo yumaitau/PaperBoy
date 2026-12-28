@@ -110,6 +110,13 @@ test("one that cannot be sent at the moment is a problem, waiting for the send l
   await run(() => new OutboundProviderConfigurationError("CREDENTIALS_MISSING", "cloudflare-email"));
   expect(await status()).toBe("scheduled");
   expect(await told(3)).toEqual(["broadcast"]);
+  // Somebody puts it off for a month, or pauses it: nobody waits for it now.
+  const set = (values: object) => local.db.update(broadcasts).set(values).where(eq(broadcasts.id, id));
+  await set({ scheduledFor: new Date(DUE + 30 * 24 * 60 * MINUTE) });
+  expect(await told(3)).toEqual([]);
+  await set({ pausedAt: new Date(), status: "paused" });
+  expect(await told(3)).toEqual([]);
+  await set({ pausedAt: null, scheduledFor: new Date(DUE), status: "scheduled" });
   await told(10);
   await run();
   expect(await told(10)).toEqual([]);

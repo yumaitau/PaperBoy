@@ -691,7 +691,7 @@ export async function getWebhookHealth(input: {
     membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
     db
       .select({
-        accepted: sql<number>`count(case when ${isRecent} then ${webhookDeliveries.deliveredAt} end)`,
+        accepted: sql<number>`count(case when ${gte(webhookDeliveries.deliveredAt, since)} then 1 end)`,
         endpointId: webhookDeliveries.endpointId,
         failed: sql<number>`count(case when ${or(isRecent, gte(webhookDeliveries.failedAt, since))} then ${webhookDeliveries.failedAt} end)`,
         lastAcceptedAt: max(webhookDeliveries.deliveredAt),
@@ -710,8 +710,11 @@ export async function getWebhookHealth(input: {
   assertWebhookPermission(membership, "webhooks.read");
   return new Map(
     rows
-      .filter(({ failed, recent, retrying }) => recent + failed + retrying > 0)
-      .map(({ endpointId, recent: _recent, ...health }) => [endpointId, health]),
+      .filter(({ accepted, failed, recent, retrying }) => accepted + failed + recent + retrying > 0)
+      .map(({ endpointId, recent: _recent, ...health }) => [
+        endpointId,
+        { ...health, lastAcceptedAt: health.accepted > 0 ? health.lastAcceptedAt : null },
+      ]),
   );
 }
 

@@ -1,4 +1,4 @@
-import { and, eq, gt, gte, inArray, lt, notExists, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, lt, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { db } from "@/db";
 import { messages } from "@/db/schema";
@@ -12,6 +12,8 @@ export const PROVIDER_CODES = [
   "aws_ses_connection_error",
   "aws_ses_temporary_error",
   "cloudflare_email_unavailable",
+  // The deployment has lost the binding or the keys that it had.
+  "provider_configuration_error",
   ...[
     "internal_server_error",
     "not_ready",
@@ -23,10 +25,28 @@ export const PROVIDER_CODES = [
 ];
 
 const HOUR = 60 * 60_000;
+/** For how long a failure that nothing has followed is still news. */
+const RECENT_MS = 6 * HOUR;
 
-/** A recent email, always a live one, that the provider would not take, if none has gone since. */
+/**
+ * A live email that the provider would not take lately, if none has gone since. Only
+ * live ones carry these codes. When an email was last due tells how old the news is,
+ * and not when it was written, which for a scheduled one can be months ago.
+ */
 export function stuckAtProviderQuery(now: number) {
-  const later = alias(messages, "later");
+  const gone = alias(messages, "gone");
+  const lastGone = db
+    .select({ due: gone.nextAttemptAt })
+    .from(gone)
+    .where(
+      and(
+        eq(gone.status, "sent"),
+        eq(gone.environment, "live"),
+        gt(gone.nextAttemptAt, new Date(now - RECENT_MS)),
+      ),
+    )
+    .orderBy(desc(gone.nextAttemptAt))
+    .limit(1);
   return db
     .select({ id: messages.id })
     .from(messages)
@@ -40,20 +60,10 @@ export function stuckAtProviderQuery(now: number) {
             gte(messages.attemptCount, 2),
             lt(messages.nextAttemptAt, new Date(now + 3 * HOUR)),
           ),
-          and(eq(messages.status, "failed"), gt(messages.createdAt, new Date(now - 6 * HOUR))),
+          and(eq(messages.status, "failed"), gt(messages.nextAttemptAt, new Date(now - RECENT_MS))),
         ),
-        notExists(
-          db
-            .select({ one: sql`1` })
-            .from(later)
-            .where(
-              and(
-                eq(later.status, "sent"),
-                eq(later.environment, "live"),
-                gte(later.createdAt, messages.createdAt),
-              ),
-            ),
-        ),
+        // Others that were due in the same minute may have gone a little earlier.
+        sql`${messages.lastAttemptAt} - 60000 > coalesce(${lastGone}, 0)`,
       ),
     )
     .limit(1);

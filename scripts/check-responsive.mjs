@@ -561,8 +561,11 @@ try {
       )
       .bind(failedIssue, orgId, Date.now()),
     ...["cloudflare_e_recipient_not_allowed", "cloudflare_email_unavailable"].flatMap((code, at) => {
-      const id = randomUUID();
+      const [contact, id] = [randomUUID(), randomUUID()];
       return [
+        db
+          .prepare("insert into contacts (id, org_id, audience_id, email) values (?, ?, ?, ?)")
+          .bind(contact, orgId, audienceId, `r${at}@example.net`),
         db
           .prepare(
             `insert into messages (id, org_id, "from", "to", subject, text, environment, delivery_mode, outbound_provider,
@@ -572,10 +575,10 @@ try {
           .bind(id, orgId, `["r${at}@example.net"]`, Date.now(), code),
         db
           .prepare(
-            `insert into broadcast_recipients (id, broadcast_id, position, email, status, message_id, processed_at)
-             values (?, ?, ?, ?, 'queued', ?, ?)`,
+            `insert into broadcast_recipients (id, broadcast_id, contact_id, position, email, status, message_id, processed_at)
+             values (?, ?, ?, ?, ?, 'queued', ?, ?)`,
           )
-          .bind(randomUUID(), failedIssue, at, `r${at}@example.net`, id, Date.now()),
+          .bind(randomUUID(), failedIssue, contact, at, `r${at}@example.net`, id, Date.now()),
       ];
     }),
   ]);
@@ -593,7 +596,10 @@ try {
   await page.getByText("The failed emails are back in the queue").waitFor();
   assert.equal(await page.getByRole("button", { name: /again: Winter edition/ }).count(), 0);
   // What follows counts the failed emails.
-  await db.prepare("delete from messages where subject = 'Winter'").run();
+  await db.batch([
+    db.prepare("delete from messages where subject = 'Winter'"),
+    db.prepare("delete from contacts where email in ('r0@example.net', 'r1@example.net')"),
+  ]);
 
   // Somebody who opted out and asks to come back can be subscribed again.
   await db.prepare("update contacts set unsubscribed_at = 1 where email = 'late@example.net'").run();

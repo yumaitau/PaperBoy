@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
+import { and, eq, gte } from "drizzle-orm";
 import type { LocalDatabase } from "../src/db/local";
 import { orgMembers, receivedEmails, webhookDeliveries, webhookEndpoints } from "../src/db/schema";
 import { flushJobDispatches, setJobQueueProducer, type JobMessage } from "../src/lib/job-queue";
@@ -110,12 +110,16 @@ test("an event being retried counts as a problem before it has failed for good",
 
   // Events happened at 0 to 87 seconds; the window reaches back to second 80.
   const now = new Date(80_000 + 24 * 60 * 60 * 1000);
+  await local.db
+    .update(webhookDeliveries)
+    .set({ deliveredAt: now })
+    .where(and(eq(webhookDeliveries.status, "delivered"), gte(webhookDeliveries.createdAt, new Date(80_000))));
   const health = await getWebhookHealth({ actorUserId, now, orgId });
   const recent = (await list()).filter((event) => event.createdAt.getTime() >= 80_000);
   expect(health.get(webhookId)).toEqual({
     accepted: recent.filter((event) => event.status === "delivered").length,
     failed: recent.filter((event) => event.status === "failed").length,
-    lastAcceptedAt: new Date(1),
+    lastAcceptedAt: now,
     retrying: 1,
   });
   expect(health.has(otherWebhookId)).toBe(false);
@@ -218,6 +222,10 @@ test("an event that failed today after all its attempts counts today, however ol
   await row(new Date(now.getTime() - lastTry), { failedAt: now, failureReason: "Down", status: "failed" });
   await row(hoursAgo(25), { failureReason: "Down", status: "queued" });
   expect(await health()).toMatchObject({ accepted: 0, failed: 1, retrying: 1 });
+  await local.db.delete(webhookDeliveries).where(eq(webhookDeliveries.endpointId, otherWebhookId));
+  await row(hoursAgo(30), { deliveredAt: hoursAgo(1), status: "delivered" });
+  await row(hoursAgo(45), { deliveredAt: hoursAgo(45), status: "delivered" });
+  expect(await health()).toMatchObject({ accepted: 1, failed: 0, lastAcceptedAt: hoursAgo(1) });
   await local.db.delete(webhookDeliveries).where(eq(webhookDeliveries.endpointId, otherWebhookId));
   await row(hoursAgo(0), {});
   expect(await health()).toMatchObject({ accepted: 0, failed: 0, retrying: 0 });

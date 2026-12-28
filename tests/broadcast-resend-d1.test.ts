@@ -1,13 +1,14 @@
 /** Emails of a broadcast that fail once it has passed them on, as in an outage of the provider. */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { createDatabase, setDatabase } from "../src/db";
 import type { LocalDatabase } from "../src/db/local";
 import { contacts, events, messages, orgMembers } from "../src/db/schema";
-import { createAudience, importContacts } from "../src/lib/audiences";
+import { createAudience, deleteContact, importContacts } from "../src/lib/audiences";
 import { AuthorizationError } from "../src/lib/authorization";
 import { failedBroadcastEmails, resendFailedBroadcastEmails } from "../src/lib/broadcast-resend";
 import { cancelBroadcast, createBroadcast, processBroadcastJob } from "../src/lib/broadcasts";
+import { retryEmail } from "../src/lib/message-lifecycle";
 import { postgresWorkerStore as store } from "../src/lib/postgres-worker-store";
 import { createTemplate, publishTemplate } from "../src/lib/templates";
 import { OutboundDeliveryError, processNextMessage } from "../src/lib/worker-core";
@@ -113,6 +114,33 @@ test("only somebody who may send, for a broadcast of theirs that has ended by it
   await expect(again({})).rejects.toMatchObject({ code: "INVALID_TRANSITION" });
   expect(await deliver()).toEqual([]);
   expect((await local.db.select().from(messages)).filter(({ status }) => status === "sent")).toHaveLength(1);
+});
+
+test("nobody who was deleted gets it, as nothing says whether they had opted out", async () => {
+  const id = await broadcast("News");
+  const [ann, bob, , , , fay] = everybody;
+  await deliver(Object.fromEntries(everybody.map((email) => [email, outage])));
+  await local.db.update(contacts).set({ unsubscribedAt: new Date() }).where(eq(contacts.email, ann));
+  const gone = await local.db.select().from(contacts).where(inArray(contacts.email, [ann, bob]));
+  for (const { audienceId, id: contactId } of gone) {
+    await deleteContact({ ...actor, audienceId: audienceId!, contactId });
+  }
+  expect(await failedBroadcastEmails(actor)).toEqual(new Map([[id, { again: 4, failed: 6 }]]));
+  const all = await local.db.select().from(messages);
+  const one = (email: string) => retryEmail({ messageId: all.find(({ to }) => to[0] === email)!.id, principal: actor });
+  await expect(one(ann)).rejects.toMatchObject({ code: "RECIPIENT_SUPPRESSED" });
+  expect(await one(fay)).toMatchObject({ status: "queued" });
+  expect(await resendFailedBroadcastEmails({ ...actor, broadcastId: id })).toBe(3);
+  expect(await deliver()).toEqual(everybody.slice(2).map((email) => `News: ${email}`));
+});
+
+test("a long list becomes due no faster than the cron passes it on", async () => {
+  const id = await broadcast("News");
+  await deliver(Object.fromEntries(everybody.map((email) => [email, outage])));
+  const started = Date.now();
+  await resendFailedBroadcastEmails({ ...actor, atOnce: 1, broadcastId: id, perMinute: 2 });
+  const due = (await local.db.select().from(messages)).map(({ nextAttemptAt }) => nextAttemptAt.getTime() - started);
+  expect(due.map((wait) => Math.floor(wait / 60_000)).toSorted()).toEqual([0, 0, 1, 1, 2, 2]);
 });
 
 test("whichever database call fails while sending again, a second click reaches everybody once", async () => {

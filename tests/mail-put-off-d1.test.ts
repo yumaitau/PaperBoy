@@ -60,6 +60,8 @@ test("mail that a missing migration puts off is reported, and stored once when i
   // Its server tries again in a few minutes, and most faults have passed by then.
   expect(await told(14)).toEqual([]);
   expect(await arrives("order")).toBe(false);
+  expect(await told(16)).toEqual([]);
+  expect(await arrives("order")).toBe(false);
   expect(await told(16)).toEqual(["received_mail"]);
   expect(await told(20 * 60)).toEqual(["received_mail"]);
 
@@ -75,8 +77,9 @@ test("a fault that passed long ago does not make the next one an alarm at once",
   expect(await arrives("order")).toBe(false);
   await told(25 * 60);
   expect(await arrives("other")).toBe(false);
-  expect(await told(25 * 60 + 14)).toEqual([]);
-  expect(await told(25 * 60 + 16)).toEqual(["received_mail"]);
+  expect(await told(25 * 60 + 16)).toEqual([]);
+  // Nor does one that nobody has met again, as when a spammer does not come back.
+  expect(await told(48 * 60)).toEqual([]);
 });
 
 test("whichever database call fails, the next try leaves one email and one webhook", async () => {

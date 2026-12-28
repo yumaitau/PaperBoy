@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { GET } from "../src/app/api/health/route";
 import { readdirSync } from "node:fs";
 import { eq } from "drizzle-orm";
+import { setDatabase } from "../src/db";
 import type { LocalDatabase } from "../src/db/local";
 import { messages } from "../src/db/schema";
 import { countHeldByDailyLimit } from "../src/lib/daily-limit";
@@ -154,6 +155,54 @@ test("a provider that cannot be reached or refuses the account is a problem unti
   // Nobody has sent anything since, so nobody knows any more.
   await later(21 + 6 * 60);
   expect(await health()).toEqual(ok);
+});
+
+test("a provider that fails scheduled mail, or has lost its keys, is a problem too", async () => {
+  const minutes = (count: number) => new Date(Date.now() + count * MINUTE);
+  const email = async (values: object) => {
+    const id = await queue();
+    const live = { deliveryMode: "live", environment: "live", outboundProvider: "cloudflare-email" } as const;
+    await local.db.update(messages).set({ ...live, ...values }).where(eq(messages.id, id));
+    return id;
+  };
+  const failed = { attemptCount: 5, failedAt: minutes(0), failureReason: "No.", status: "failed" } as const;
+  const sent = { attemptCount: 1, sentAt: minutes(0), status: "sent" } as const;
+  // Written a week ago for today, and another has gone out in between.
+  await email({
+    ...failed,
+    createdAt: minutes(-7 * 24 * 60),
+    lastAttemptAt: minutes(-5),
+    lastErrorCode: "cloudflare_e_sender_not_verified",
+    nextAttemptAt: minutes(-5),
+  });
+  await email({ ...sent, createdAt: minutes(-60), nextAttemptAt: minutes(-60) });
+  expect(await health()).toEqual(down("provider"));
+  await email({ ...sent, createdAt: minutes(-14 * 24 * 60), nextAttemptAt: minutes(-1) });
+  expect(await health()).toEqual(ok);
+  await email({
+    attemptCount: 2,
+    lastAttemptAt: minutes(1),
+    lastErrorCode: "provider_configuration_error",
+    nextAttemptAt: minutes(6),
+  });
+  expect(await health()).toEqual(down("provider"));
+});
+
+test("a database without room for more is a problem", async () => {
+  let bytes = 9.4e9;
+  setDatabase(
+    new Proxy(local.db, {
+      get(target, property) {
+        const value = Reflect.get(target, property);
+        if (typeof value !== "function") return value;
+        // D1 reports its size with every answer.
+        return property === "run" ? async () => ({ meta: { size_after: bytes } }) : value.bind(target);
+      },
+    }),
+  );
+  expect(await health()).toEqual(ok);
+  bytes = 9.6e9;
+  expect(await health()).toEqual(down("database_full"));
 });
 
 test("a version deployed without its migrations is a problem, although mail goes out", async () => {

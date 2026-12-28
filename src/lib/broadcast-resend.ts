@@ -1,4 +1,4 @@
-import { and, eq, exists, inArray, lte, ne, sql } from "drizzle-orm";
+import { and, eq, exists, inArray, isNotNull, lte, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { broadcastRecipients, broadcasts, messages, orgMembers } from "@/db/schema";
 import { rolesWithPermission } from "@/lib/authorization";
@@ -6,13 +6,17 @@ import { BroadcastError } from "@/lib/broadcast-core";
 import { requireOrganizationPermission } from "@/lib/broadcasts";
 import { authorizeSendingDomain } from "@/lib/domains";
 import { parseEmailAddressField } from "@/lib/email-core";
+import { DEFAULT_RECONCILE_LIMIT } from "@/lib/job-queue";
 import { manyMessageEventStatements } from "@/lib/message-events";
 import { PROVIDER_CODES } from "@/lib/provider-trouble";
 
 /** Sending one again rewrites the whole email, and D1 gives one statement 30 seconds. */
 const SENT_AGAIN_AT_ONCE = 500;
 
-/** `again` counts those that failed through no fault of their own. */
+/**
+ * `again` counts those that failed through no fault of their own and whose contact is
+ * still there. Once that is deleted, nothing says any more whether they had opted out.
+ */
 export type FailedBroadcastEmails = { again: number; failed: number };
 
 /**
@@ -24,7 +28,7 @@ export async function failedBroadcastEmails(input: {
 }): Promise<Map<string, FailedBroadcastEmails>> {
   const rows = await db
     .select({
-      again: sql<number>`sum(${inArray(messages.lastErrorCode, PROVIDER_CODES)})`,
+      again: sql<number>`sum(${and(inArray(messages.lastErrorCode, PROVIDER_CODES), isNotNull(broadcastRecipients.contactId))})`,
       broadcastId: broadcastRecipients.broadcastId,
       failed: sql<number>`count(*)`,
     })
@@ -44,7 +48,8 @@ export async function failedBroadcastEmails(input: {
 /**
  * Queue the emails of a completed broadcast again that failed because the provider
  * could not be reached, or refused the account or the sender's domain. Whoever has
- * opted out since is left out by the worker, which asks before every email.
+ * opted out since is left out by the worker, which asks before every email, and
+ * whoever is no longer a contact is left out here.
  * Returns how many are back in the queue; the cron passes them on minute by minute.
  */
 export async function resendFailedBroadcastEmails(input: {
@@ -52,6 +57,7 @@ export async function resendFailedBroadcastEmails(input: {
   atOnce?: number;
   broadcastId: string;
   orgId: string;
+  perMinute?: number;
 }): Promise<number> {
   await requireOrganizationPermission({ ...input, permission: "broadcasts.create" });
   const [broadcast] = await db
@@ -83,6 +89,7 @@ export async function resendFailedBroadcastEmails(input: {
         .where(
           and(
             eq(broadcastRecipients.messageId, messages.id),
+            isNotNull(broadcastRecipients.contactId),
             eq(broadcasts.id, input.broadcastId),
             eq(broadcasts.status, "completed"),
           ),
@@ -119,7 +126,8 @@ export async function resendFailedBroadcastEmails(input: {
           failedAt: null,
           failureReason: null,
           lastErrorCode: null,
-          nextAttemptAt: now,
+          // No faster than the cron passes them on, or the last would look overdue.
+          nextAttemptAt: new Date(now.getTime() + Math.floor(total / (input.perMinute ?? DEFAULT_RECONCILE_LIMIT)) * 60_000),
           outboundProvider: sender.provider,
           status: "queued",
           updatedAt: now,

@@ -1,6 +1,7 @@
-import { and, asc, eq, exists, inArray, notExists, sql } from "drizzle-orm";
+import { and, asc, eq, exists, inArray, isNull, notExists, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
+  broadcastRecipients,
   emailSuppressions,
   events,
   messageAttachments,
@@ -404,6 +405,16 @@ export async function retryEmail(input: {
     row,
     await recipientSuppressionsQuery(principal.orgId, recipients),
   );
+  const [noContact] = await db
+    .select({ id: broadcastRecipients.id })
+    .from(broadcastRecipients)
+    .where(and(eq(broadcastRecipients.messageId, row.id), isNull(broadcastRecipients.contactId)))
+    .limit(1);
+  if (noContact) {
+    throw new EmailError("RECIPIENT_SUPPRESSED", [
+      { field: "to.0", message: "No longer a contact, so nothing says whether they have opted out." },
+    ]);
+  }
   const sender = await authorizeSendingDomain({
     environment: row.environment === "live" ? "live" : "test",
     fromDomain: parseEmailAddressField(row.from)?.domain,

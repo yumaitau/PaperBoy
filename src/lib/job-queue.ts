@@ -53,7 +53,7 @@ export type JobQueueProducer = {
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const DEFAULT_RECONCILE_LIMIT = 250;
+export const DEFAULT_RECONCILE_LIMIT = 250;
 /** Cloudflare Queues caps delaySeconds at 24 hours. */
 export const MAX_QUEUE_DELAY_SECONDS = 24 * 60 * 60;
 /** Cloudflare Queues caps sendBatch at 100 messages per call. */

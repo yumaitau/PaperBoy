@@ -4,6 +4,8 @@ import { db } from "@/db";
 /** The most one D1 database can hold. Every write fails once it is reached. */
 const D1_MAX_BYTES = 10 * 10 ** 9;
 const WARN_FROM = 0.8;
+/** From here on the last room is kept for mail that people send. */
+export const NO_ROOM_FROM_PERCENT = 95;
 
 /** The database's size in bytes, which D1 reports with every answer, or null. */
 export async function databaseBytes(): Promise<number | null> {
