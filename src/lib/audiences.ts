@@ -693,6 +693,66 @@ export async function updateContact(input: {
   }
 }
 
+/**
+ * Put somebody who opted out back, because they asked. Refused while the address
+ * is suppressed, as no mail would reach it. The organisation's own contact for the
+ * address goes with it, since that one keeps it out of every audience.
+ */
+export async function resubscribeContact(input: {
+  actorUserId: string;
+  audienceId: string;
+  contactId: string;
+  now?: Date;
+  orgId: string;
+}): Promise<void> {
+  if (!UUID_PATTERN.test(input.contactId) || !UUID_PATTERN.test(input.audienceId)) {
+    await requireOrganizationPermission({ ...input, permission: "audiences.manage" });
+    throw new AudienceError("CONTACT_NOT_FOUND");
+  }
+  const contact = and(
+    eq(contacts.id, input.contactId),
+    eq(contacts.audienceId, input.audienceId),
+    eq(contacts.orgId, input.orgId),
+  );
+  const [[membership], [found], [suppression], updated] = await db.batch([
+    audienceMembershipQuery(input),
+    db.select({ id: contacts.id }).from(contacts).where(contact).limit(1),
+    db
+      .select({ id: emailSuppressions.id })
+      .from(emailSuppressions)
+      .innerJoin(
+        contacts,
+        and(eq(contacts.orgId, emailSuppressions.orgId), eq(contacts.email, emailSuppressions.email)),
+      )
+      .where(contact)
+      .limit(1),
+    db
+      .update(contacts)
+      .set({ unsubscribedAt: null, updatedAt: input.now ?? new Date() })
+      .where(
+        and(
+          eq(contacts.orgId, input.orgId),
+          sql`${contacts.email} = (select email from ${contacts} where ${contact})`,
+          or(eq(contacts.id, input.contactId), isNull(contacts.audienceId)),
+          actorHasAudiencePermission(input, "audiences.manage"),
+          sql`not exists (select 1 from ${emailSuppressions}
+            where org_id = ${input.orgId} and email = (select email from ${contacts} where ${contact}))`,
+        ),
+      )
+      .returning({ id: contacts.id }),
+  ]);
+  assertAudiencePermission(membership, "audiences.manage");
+  if (!found) throw new AudienceError("CONTACT_NOT_FOUND");
+  if (suppression || updated.length === 0) {
+    throw new AudienceError("VALIDATION_ERROR", [
+      {
+        field: "contact",
+        message: "That address is on the suppression list. Remove it there first, then subscribe it again.",
+      },
+    ]);
+  }
+}
+
 export async function deleteContact(input: {
   actorUserId: string;
   audienceId: string;

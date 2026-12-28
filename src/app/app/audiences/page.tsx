@@ -11,6 +11,7 @@ import {
   deleteContactAction,
   deleteUnsubscribedContactsAction,
   importContactsAction,
+  resubscribeContactAction,
   updateAudienceAction,
   updateContactAction,
   createSegmentAction,
@@ -174,6 +175,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
         : savedKey === "audience-deleted" ? "Audience and its contacts deleted."
           : savedKey === "contact-created" ? "Contact added."
             : savedKey === "contact-updated" ? "Contact updated."
+              : savedKey === "contact-resubscribed" ? "Contact subscribed again. New broadcasts include them."
               : savedKey === "contact-deleted" ? "Contact deleted."
                 : savedKey === "unsubscribed-deleted"
                   ? `${count(status.deleted)} unsubscribed contact${count(status.deleted) === 1 ? "" : "s"} deleted.`
@@ -430,6 +432,19 @@ export default async function AudiencesPage({ searchParams }: Props) {
                                       <input name="contactQuery" type="hidden" value={contactQuery ?? ""} />
                                       <ActionButton className="btn btn-compact">Save</ActionButton>
                                     </form>
+                                  ) : null}
+                                  {canManage && contact.unsubscribedAt ? (
+                                    <details className="contact-delete">
+                                      <summary>Subscribe again</summary>
+                                      <form action={resubscribeContactAction} className="contact-delete-form">
+                                        <input name="audienceId" type="hidden" value={selected.id} />
+                                        <input name="contactId" type="hidden" value={contact.id} />
+                                        <input name="contactPage" type="hidden" value={contactPage.page} />
+                                        <input name="contactQuery" type="hidden" value={contactQuery ?? ""} />
+                                        <label className="confirmation-control"><input name="confirm" required type="checkbox" value="yes" /> {contact.email} asked for mail again</label>
+                                        <ActionButton className="btn btn-compact">Subscribe again</ActionButton>
+                                      </form>
+                                    </details>
                                   ) : null}
                                   {canDelete ? (
                                     <details className="contact-delete">

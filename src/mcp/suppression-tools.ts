@@ -53,7 +53,7 @@ export const PAPERBOY_SUPPRESSION_MCP_TOOL_DEFINITIONS = [
   },
   {
     description:
-      "Remove one suppression so the address may receive future mail.",
+      "Remove one suppression so the address may receive future mail. Broadcasts still leave out a contact that is unsubscribed: if the person asked for mail again, also set unsubscribed to false with paperboy_update_org_contact.",
     mutating: true,
     name: PAPERBOY_SUPPRESSION_MCP_TOOL_NAMES[4],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,

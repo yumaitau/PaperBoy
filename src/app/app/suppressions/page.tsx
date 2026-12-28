@@ -78,7 +78,7 @@ export default async function SuppressionsPage({
       : savedKey === "updated"
         ? "Suppression updated."
         : savedKey === "deleted"
-          ? "Suppression removed. The address may receive future mail."
+          ? "Suppression removed. The address may receive mail again, but broadcasts leave out a contact marked Unsubscribed until you subscribe it again under Lists."
           : savedKey === "imported"
             ? `CSV imported: ${safeCount(status.created)} created, ${safeCount(
                 status.updated,

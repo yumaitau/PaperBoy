@@ -14,6 +14,7 @@ import {
   deleteContact,
   deleteUnsubscribedContacts,
   importContacts,
+  resubscribeContact,
   updateAudience,
   updateContact,
 } from "@/lib/audiences";
@@ -174,6 +175,25 @@ export async function updateContactAction(formData: FormData) {
   revalidatePath("/app/audiences");
   revalidatePath("/app/broadcasts");
   redirect(destination(audienceId, { ...place, saved: "contact-updated" }));
+}
+
+export async function resubscribeContactAction(formData: FormData) {
+  const actor = await context();
+  const audienceId = formString(formData, "audienceId");
+  const place = contactPlace(formData);
+  if (formData.get("confirm") !== "yes") {
+    redirect(destination(audienceId, { ...place, error: "Confirm that this person asked for mail again." }));
+  }
+  try {
+    await resubscribeContact({
+      ...actor,
+      audienceId,
+      contactId: formString(formData, "contactId"),
+    });
+  } catch (error) { errorRedirect(error, audienceId, place); }
+  revalidatePath("/app/audiences");
+  revalidatePath("/app/broadcasts");
+  redirect(destination(audienceId, { ...place, saved: "contact-resubscribed" }));
 }
 
 export async function deleteContactAction(formData: FormData) {

@@ -445,6 +445,20 @@ try {
   await page.goto(`${baseURL}/app/broadcasts`);
   await page.getByText("It still goes to the 1 person who was in it, unless you cancel it.").waitFor();
 
+  // Somebody who opted out and asks to come back can be subscribed again.
+  await db.prepare("update contacts set unsubscribed_at = 1 where email = 'late@example.net'").run();
+  await page.goto(`${baseURL}/app/audiences?audience=${audienceId}`, { waitUntil: "networkidle" });
+  await page.locator("summary", { hasText: "Subscribe again" }).click();
+  await page.getByLabel("late@example.net asked for mail again").check();
+  await accessible(page, "Subscribing somebody again");
+  if (process.env.PAPERBOY_SCREENSHOT_DIR) {
+    await mkdir(process.env.PAPERBOY_SCREENSHOT_DIR, { recursive: true });
+    await page.locator(".contact-table").screenshot({ path: `${process.env.PAPERBOY_SCREENSHOT_DIR}/subscribe-again.png` });
+  }
+  await page.getByRole("button", { name: "Subscribe again" }).click();
+  await page.getByText("Contact subscribed again. New broadcasts include them.").waitFor();
+  assert.equal(await page.locator("summary", { hasText: "Subscribe again" }).count(), 0);
+
   // A list shows what was saved, so that saving again does not put the old choice back.
   const blocked = `blocked-${randomUUID()}@example.net`;
   await page.goto(`${baseURL}/app/suppressions?query=blocked-`, { waitUntil: "networkidle" });

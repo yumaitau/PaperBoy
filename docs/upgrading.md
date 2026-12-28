@@ -159,6 +159,8 @@ Beyond that:
 - New pages for received mail and webhooks, and "Send again" for a failed email.
 - A planned broadcast says when people have joined or left its audience since, and can take
   the audience as it is now. It goes to those who were in it when it was planned, as before.
+- Somebody who opted out and asks to come back can be subscribed again under **Lists**.
+  Removing them from the suppression list never did that by itself.
 - After three sign-in attempts in ten seconds, a person is asked to wait.
 - Removing a member also withdraws the invitations they sent that are still open.
 - Pages run only the scripts that came with them, so one that a proxy adds, such

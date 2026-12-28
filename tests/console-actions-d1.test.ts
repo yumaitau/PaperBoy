@@ -281,6 +281,10 @@ beforeAll(async () => {
       fields: { audienceId: audience.id, csv: csv("email,name\nimported@example.net,I\n") },
       works: /saved=contacts-imported/,
     },
+    "app/audiences/actions.ts resubscribeContactAction": {
+      fields: { audienceId: audience.id, confirm: "yes", contactId: contact.id },
+      works: /saved=contact-resubscribed/,
+    },
     "app/audiences/actions.ts updateAudienceAction": {
       fields: { audienceId: audience.id, name: "Renamed" },
       works: /saved=audience-updated/,

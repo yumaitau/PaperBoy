@@ -15,6 +15,8 @@ Owners and admins can create, update, delete, and import suppressions. Current o
 
 Cross-organization IDs remain hidden as 404. Duplicate addresses return 409. Removing an entry allows future PaperBoy sends, so the console and `paperboy_delete_suppression` require explicit confirmation.
 
+Somebody who opted out is marked unsubscribed in your audiences too, and that stays: broadcasts go on leaving them out. If they ask to come back, remove the entry, then choose **Subscribe again** next to them under **Lists**, or send `PATCH /api/v1/contacts/:email` with `{"unsubscribed":false}`.
+
 ## CSV import
 
 CSV must be UTF-8, no larger than 1 MiB, and contain at most 5,000 non-empty data rows. The columns are `email` and, if you like, `reason`, separated by commas, or by semicolons or tabs if the first row uses those. Omitted reasons default to `manual`.
