@@ -244,7 +244,7 @@ export default async function TemplatesPage({
           {canUpdate ? (
             <form action={updateTemplateAction} className="template-form">
               <KeepFormInput id={`template-${selected.id}`} />
-              <WarnUnsaved />
+              <WarnUnsaved id={`template-${selected.id}`} />
               <input name="templateId" type="hidden" value={selected.id} />
               <input name="version" type="hidden" value={selected.version} />
               <div className="template-form-heading">
@@ -368,7 +368,7 @@ export default async function TemplatesPage({
             <form action={createTemplateAction} className="template-form">
               <PageOrganization id={organization.id} />
               <KeepFormInput id="template" />
-              <WarnUnsaved />
+              <WarnUnsaved id="template" />
               <div className="template-form-heading">
                 <div className="field">
                   <label htmlFor="template-name">Name</label>

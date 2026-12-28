@@ -7,6 +7,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  ne,
   notExists,
   or,
   sql,
@@ -696,7 +697,8 @@ export async function updateContact(input: {
 /**
  * Put somebody who opted out back, because they asked. Refused while the address
  * is suppressed, as no mail would reach it. The organisation's own contact for the
- * address goes with it, since that one keeps it out of every audience.
+ * address goes with it, since that one keeps it out of every audience. The other
+ * audiences are opted out one by one instead, as nobody asked for those.
  */
 export async function resubscribeContact(input: {
   actorUserId: string;
@@ -714,7 +716,17 @@ export async function resubscribeContact(input: {
     eq(contacts.audienceId, input.audienceId),
     eq(contacts.orgId, input.orgId),
   );
-  const [[membership], [found], [suppression], updated] = await db.batch([
+  const now = input.now ?? new Date();
+  const allowed = and(
+    eq(contacts.orgId, input.orgId),
+    sql`${contacts.email} = (select email from ${contacts} where ${contact})`,
+    actorHasAudiencePermission(input, "audiences.manage"),
+    sql`not exists (select 1 from ${emailSuppressions}
+      where org_id = ${input.orgId} and email = (select email from ${contacts} where ${contact}))`,
+  );
+  const optedOutOfAll = sql`(select unsubscribed_at from ${contacts} where org_id = ${input.orgId}
+    and audience_id is null and email = (select email from ${contacts} where ${contact}))`;
+  const [[membership], [found], [suppression], , updated] = await db.batch([
     audienceMembershipQuery(input),
     db.select({ id: contacts.id }).from(contacts).where(contact).limit(1),
     db
@@ -728,17 +740,20 @@ export async function resubscribeContact(input: {
       .limit(1),
     db
       .update(contacts)
-      .set({ unsubscribedAt: null, updatedAt: input.now ?? new Date() })
+      .set({ unsubscribedAt: optedOutOfAll, updatedAt: now })
       .where(
         and(
-          eq(contacts.orgId, input.orgId),
-          sql`${contacts.email} = (select email from ${contacts} where ${contact})`,
-          or(eq(contacts.id, input.contactId), isNull(contacts.audienceId)),
-          actorHasAudiencePermission(input, "audiences.manage"),
-          sql`not exists (select 1 from ${emailSuppressions}
-            where org_id = ${input.orgId} and email = (select email from ${contacts} where ${contact}))`,
+          allowed,
+          ne(contacts.id, input.contactId),
+          isNotNull(contacts.audienceId),
+          isNull(contacts.unsubscribedAt),
+          sql`${optedOutOfAll} is not null`,
         ),
-      )
+      ),
+    db
+      .update(contacts)
+      .set({ unsubscribedAt: null, updatedAt: now })
+      .where(and(allowed, or(eq(contacts.id, input.contactId), isNull(contacts.audienceId))))
       .returning({ id: contacts.id }),
   ]);
   assertAudiencePermission(membership, "audiences.manage");

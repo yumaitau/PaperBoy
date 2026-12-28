@@ -164,6 +164,18 @@ try {
   })) {
     assert.equal(await form.locator(field).inputValue(), value, `${field} was lost`);
   }
+  // It is still not saved, and nor is it after another refusal.
+  const closingAsks = () =>
+    page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+  await form.locator("[name=subject]").click();
+  assert.equal(await closingAsks(), true, "Closing the tab lost what was refused");
+  const refusedAgain = page.waitForResponse((response) => response.request().method() === "POST");
+  await form.locator("button[type=submit]").click();
+  await (await refusedAgain).finished();
+  await page.waitForTimeout(500);
+  await form.locator("[name=subject]").click();
+  assert.equal(await form.locator("[name=subject]").inputValue(), "Hello", "The second refusal lost the subject");
+  assert.equal(await closingAsks(), true, "Closing the tab lost what was refused twice");
   await form.locator("[name=name]").fill("Welcome again");
   await form.locator("button[type=submit]").click();
   await page.waitForURL(/saved=/);
@@ -193,8 +205,6 @@ try {
     await page.waitForTimeout(300);
     assert.equal(await page.locator("[id^=template-html-]").inputValue(), "<p>Unsaved</p>", "A link lost what was typed");
   }
-  const closingAsks = () =>
-    page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
   assert.equal(await closingAsks(), true, "Closing the tab lost what was typed");
   answer("accept");
   await openTemplate("Welcome");
@@ -209,10 +219,21 @@ try {
   page.off("dialog", askedForNothing);
   assert.equal(await page.locator(".template-card [name=html]").inputValue(), "<p>Hello</p>");
   await page.locator("[id^=template-html-]").fill("<p>Hello {{name}}</p>");
+  await page.locator(".template-card [name=name]").fill("Welcome ");
   await page.locator(".template-card").getByRole("button", { name: "Save changes" }).click();
   await page.waitForURL(/saved=updated/);
   await page.waitForTimeout(500);
   assert.equal(await page.locator(".template-card [name=html]").inputValue(), "<p>Hello {{name}}</p>", "Saving brought the old HTML back");
+  // What was stored is a little different, without the space, but it is saved.
+  await page.locator(".template-card [name=subject]").click();
+  assert.equal(await closingAsks(), false, "A saved template asked for nothing");
+  // The error of something else on the page says nothing about this form.
+  const failed = new URL(page.url());
+  failed.searchParams.delete("saved");
+  failed.searchParams.set("error", "Something else failed.");
+  await page.goto(failed.href, { waitUntil: "networkidle" });
+  await page.locator(".template-card [name=subject]").click();
+  assert.equal(await closingAsks(), false, "Another form's error asked for nothing");
   // A published one says that saving changes what goes out, and a copy is no part of that.
   await page.getByRole("button", { name: "Publish saved version" }).click();
   await page.waitForURL(/saved=published/);
@@ -279,6 +300,15 @@ try {
   await page.getByText("1 email of that key will not go out.").waitFor();
   assert.equal(await page.getByRole("button", { name: /^Cancel waiting emails/ }).count(), 0);
   await plant();
+  await db
+    .prepare(
+      `update messages set last_error_code = 'cloudflare_e_daily_limit_exceeded', next_attempt_at = ?
+       where status = 'queued'`,
+    )
+    .bind(Date.now() + 60 * 60_000)
+    .run();
+  await page.goto(`${baseURL}/app/logs`);
+  await page.getByText(/daily limit has been reached. 1 email waits for it/).waitFor();
 
   // A shared email fits a phone however long its links are.
   const long = `https://example.com/?t=${"x".repeat(400)}`;

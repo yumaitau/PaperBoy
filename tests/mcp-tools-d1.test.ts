@@ -374,6 +374,7 @@ test("a customer's email is read and answered in the same conversation", async (
   expect(newest).toMatchObject({ replyTo: [], subject: "Long" });
   const { emails: [order] } = await call<{ emails: Received[] }>("list_received_emails", { after: newest.id, limit: 1 });
   expect(order).toMatchObject({ attachmentCount: 1, messageId: "order-1@example.net", subject: "My order" });
+  expect(order).toMatchObject({ addressesLeftOut: 0, replyTo: ["Carol <carol@example.net>"] });
   expect(JSON.stringify(order)).not.toContain("Where is it");
 
   const read = (args: Json) => call<{ email: Json }>("get_received_email", args);
@@ -384,6 +385,16 @@ test("a customer's email is read and answered in the same conversation", async (
   const long = (await read({ receivedEmailId: newest.id })).email;
   // Cut before the character that does not fit, not through it.
   expect(long).toMatchObject({ text: "x".repeat(99_999), textTruncated: true });
+
+  // Nobody can fill an agent's memory with the addresses of one email.
+  const crowd = Array.from({ length: 300 }, (_, at) => `c${at}@example.net`);
+  await receive([
+    "From: eve@example.net", "To: help@sender.example.com", "Subject: Crowd", `Cc: ${crowd.join(",\r\n ")}`,
+    `Reply-To: ${crowd.slice(0, 21).join(",\r\n ")}`, "Message-ID: <crowd@example.net>", "", "Hello",
+  ]);
+  const { emails: [crowded] } = await call<{ emails: Received[] }>("list_received_emails", { limit: 1 });
+  expect(crowded).toMatchObject({ addressesLeftOut: 281, cc: crowd.slice(0, 20), replyTo: crowd.slice(0, 20) });
+  expect((await read({ receivedEmailId: crowded.id })).email).toMatchObject({ addressesLeftOut: 281, cc: crowd.slice(0, 20) });
 
   const { attachments: [file] } = await call<{ attachments: (Entity & { downloadUrl: string })[] }>(
     "list_received_email_attachments",

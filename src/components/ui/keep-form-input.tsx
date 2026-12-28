@@ -40,6 +40,17 @@ export function keptFields(form: HTMLFormElement): Field[] {
   );
 }
 
+const storageKey = (id: string) => `paperboy:form:${id}`;
+
+/** Whether the form with this id was sent and has not been accepted since. */
+export function hasKeptInput(id: string): boolean {
+  try {
+    return sessionStorage.getItem(storageKey(id)) !== null;
+  } catch {
+    return false;
+  }
+}
+
 function setValue(field: Field, value: string): void {
   if (field.type === "hidden") {
     field.dispatchEvent(new CustomEvent(RESTORE_INPUT_EVENT, { detail: value }));
@@ -68,7 +79,7 @@ export function KeepFormInput({ id }: { id: string }) {
   useEffect(() => {
     const form = marker.current?.closest("form");
     if (!form) return;
-    const key = `paperboy:form:${id}`;
+    const key = storageKey(id);
 
     const save = () => {
       const values = keptFields(form)

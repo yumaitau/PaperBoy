@@ -1,10 +1,16 @@
 /** What an uptime monitor is told, and when. */
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { GET } from "../src/app/api/health/route";
+import { eq } from "drizzle-orm";
 import type { LocalDatabase } from "../src/db/local";
+import { messages } from "../src/db/schema";
+import { countHeldByDailyLimit } from "../src/lib/daily-limit";
 import { touchJobHeartbeat } from "../src/lib/job-heartbeat";
 import { setJobQueueProducer } from "../src/lib/job-queue";
 import { queueEmail } from "../src/lib/messages";
+import { cloudflareEmailDeliveryError } from "../src/lib/cloudflare-email-adapter";
+import { postgresWorkerStore as store } from "../src/lib/postgres-worker-store";
+import { processNextMessage } from "../src/lib/worker-core";
 import { runJob } from "../worker/jobs";
 import { installD1TestDatabase } from "./d1-test-helpers";
 import { seedOrg, seedVerifiedDomain } from "./helpers/d1-seed";
@@ -69,6 +75,83 @@ test("email that nobody takes from the queue is a problem until it has gone", as
 test("email that waits for its time is none", async () => {
   await queue(new Date(START + 24 * 60 * MINUTE).toISOString());
   await later(60);
+  expect(await health()).toEqual(ok);
+});
+
+test("a provider that takes no more today is a problem until the mail has gone", async () => {
+  const id = await queue();
+  const held = { lastErrorCode: "cloudflare_e_daily_limit_exceeded", nextAttemptAt: new Date(START + 60 * MINUTE) };
+  await local.db.update(messages).set(held).where(eq(messages.id, id));
+  expect(await health()).toEqual(down("daily_limit"));
+  expect(await countHeldByDailyLimit({ orgId })).toBe(1);
+  expect(await countHeldByDailyLimit({ orgId: crypto.randomUUID() })).toBe(0);
+  await later(61);
+  await runJob({ kind: "message", messageId: id });
+  expect(await health()).toEqual(ok);
+  // One address that is put off is not the whole of the mail.
+  const other = await queue(new Date(START + 200 * MINUTE).toISOString());
+  await local.db.update(messages).set({ lastErrorCode: "smtp_unavailable" }).where(eq(messages.id, other));
+  expect(await health()).toEqual(ok);
+});
+
+test("an email moved to another day is not held by today's limit", async () => {
+  const id = await queue();
+  const moved = {
+    lastErrorCode: "cloudflare_e_daily_limit_exceeded",
+    nextAttemptAt: new Date(START + 20 * 24 * 60 * MINUTE),
+  };
+  await local.db.update(messages).set(moved).where(eq(messages.id, id));
+  expect(await health()).toEqual(ok);
+  expect(await countHeldByDailyLimit({ orgId })).toBe(0);
+});
+
+test("a provider that cannot be reached or refuses the account is a problem until mail goes again", async () => {
+  /** One attempt at whatever is due, by a provider that answers with this error. */
+  const attempt = (code?: string) =>
+    processNextMessage({
+      adapter: {
+        name: "cloudflare-email",
+        send: async () => {
+          if (code !== undefined) throw cloudflareEmailDeliveryError({ code }, new Date());
+          return { providerMessageId: null };
+        },
+      },
+      deliveryModes: ["live"],
+      store,
+      workerId: "test",
+    });
+  // A provider needs credentials to be chosen, which is not what this is about.
+  const queueLive = async () => {
+    const live = { deliveryMode: "live", environment: "live", outboundProvider: "cloudflare-email" } as const;
+    await local.db.update(messages).set(live).where(eq(messages.id, await queue()));
+  };
+  await queueLive();
+  expect(await attempt("")).toMatchObject({ state: "retry" });
+  // Once can be a hiccup.
+  expect(await health()).toEqual(ok);
+  await later(5);
+  expect(await attempt("E_SERVICE_UNAVAILABLE")).toMatchObject({ state: "retry" });
+  expect(await health()).toEqual(down("provider"));
+  // What a test key sends never leaves, and says nothing about the provider.
+  await runJob({ kind: "message", messageId: await queue() });
+  expect(await health()).toEqual(down("provider"));
+  await queueLive();
+  await later(6);
+  expect(await attempt()).toMatchObject({ state: "sent" });
+  expect(await health()).toEqual(ok);
+  await later(20);
+  expect(await attempt()).toMatchObject({ state: "sent" });
+
+  // A refused address is about that person.
+  await queueLive();
+  expect(await attempt("E_RECIPIENT_SUPPRESSED")).toMatchObject({ state: "failed" });
+  expect(await health()).toEqual(ok);
+  await later(21);
+  await queueLive();
+  expect(await attempt("E_SENDER_DOMAIN_NOT_CONFIGURED")).toMatchObject({ state: "failed" });
+  expect(await health()).toEqual(down("provider"));
+  // Nobody has sent anything since, so nobody knows any more.
+  await later(21 + 6 * 60);
   expect(await health()).toEqual(ok);
 });
 

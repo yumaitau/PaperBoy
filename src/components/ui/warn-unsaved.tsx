@@ -2,7 +2,7 @@
 
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef } from "react";
-import { keptFields } from "@/components/ui/keep-form-input";
+import { hasKeptInput, keptFields } from "@/components/ui/keep-form-input";
 
 const written = (form: HTMLFormElement) =>
   JSON.stringify(
@@ -13,9 +13,9 @@ const written = (form: HTMLFormElement) =>
 
 /**
  * Asks before a link, another button, or a closed tab throws away what was typed. Put it inside a
- * form that takes a while to fill in.
+ * form that takes a while to fill in, after a `KeepFormInput` with the same `id`.
  */
-export function WarnUnsaved() {
+export function WarnUnsaved({ id }: { id: string }) {
   const marker = useRef<HTMLSpanElement>(null);
   const refused = useSearchParams().has("error");
 
@@ -24,7 +24,11 @@ export function WarnUnsaved() {
     if (!form) return;
     // Looked at when somebody first touches the form, by which time editors that
     // load late have settled. What a refused form gives back is not saved yet.
-    let saved: string | null = refused ? "" : null;
+    let saved: string | null;
+    const start = () => {
+      saved = refused && hasKeptInput(id) ? "" : null;
+    };
+    start();
     const begin = () => {
       saved ??= written(form);
     };
@@ -66,17 +70,21 @@ export function WarnUnsaved() {
 
     for (const type of ["pointerdown", "keydown", "focusin"]) form.addEventListener(type, begin, true);
     form.addEventListener("submit", submitted);
+    // React does this once the server has answered: with what it stored, which can
+    // differ from what was typed, or with a second refusal.
+    form.addEventListener("reset", start);
     document.addEventListener("click", leaving, true);
     document.addEventListener("submit", otherForm, true);
     window.addEventListener("beforeunload", closing);
     return () => {
       for (const type of ["pointerdown", "keydown", "focusin"]) form.removeEventListener(type, begin, true);
       form.removeEventListener("submit", submitted);
+      form.removeEventListener("reset", start);
       document.removeEventListener("click", leaving, true);
       document.removeEventListener("submit", otherForm, true);
       window.removeEventListener("beforeunload", closing);
     };
-  }, [refused]);
+  }, [id, refused]);
 
   return <span hidden ref={marker} />;
 }

@@ -70,6 +70,37 @@ function eventFromRow(row: typeof events.$inferSelect): MessageEventRecord {
 
 type BatchStatement = Parameters<typeof db.batch>[0][number];
 
+const RANDOM_UUID = sql`lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' ||
+  substr(hex(randomblob(2)), 2) || '-' ||
+  substr('89ab', 1 + (random() & 3), 1) ||
+  substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6)))`;
+
+/** One delivery of each event that `which` picks for every enabled endpoint of its organisation. */
+function webhooksForEvents(createdAt: Date, type: MessageEventType, which: SQL): BatchStatement {
+  const at = createdAt.getTime();
+  return db.run(sql`
+    insert into ${webhookDeliveries}
+      (id, org_id, endpoint_id, event_id, url, encrypted_secret, body, status,
+       attempt_count, next_attempt_at, created_at, updated_at)
+    select ${RANDOM_UUID}, ${webhookEndpoints.orgId}, ${webhookEndpoints.id}, ${events.id},
+           ${webhookEndpoints.url}, ${webhookEndpoints.encryptedSecret},
+           json_object(
+             'created_at', ${createdAt.toISOString()},
+             'data', json_object(
+               'email_id', ${messages.id},
+               'environment', case when ${messages.environment} = 'live' then 'live' else 'test' end
+             ),
+             'type', ${`email.${type}`}
+           ),
+           'queued', 0, ${at}, ${at}, ${at}
+    from ${events}
+    join ${messages} on ${messages.id} = ${events.messageId}
+    join ${webhookEndpoints} on ${webhookEndpoints.orgId} = ${messages.orgId}
+    where ${webhookEndpoints.enabled} = 1 and ${which}
+    on conflict do nothing
+  `);
+}
+
 /**
  * Build the D1 statements that record one message event and fan it out to the
  * organisation's enabled webhook endpoints. The caller runs them inside its own
@@ -101,35 +132,39 @@ export function messageEventStatements(input: {
     where ${messages.id} = ${input.messageId} ${guard}
   `);
 
-  const createdIso = createdAt.toISOString();
-  const typeName = `email.${input.type}`;
-  const insertWebhooks = db.run(sql`
-    insert into ${webhookDeliveries}
-      (id, org_id, endpoint_id, event_id, url, encrypted_secret, body, status,
-       attempt_count, next_attempt_at, created_at, updated_at)
-    select lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' ||
-             substr(hex(randomblob(2)), 2) || '-' ||
-             substr('89ab', 1 + (random() & 3), 1) ||
-             substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))),
-           ${webhookEndpoints.orgId}, ${webhookEndpoints.id}, ${eventId},
-           ${webhookEndpoints.url}, ${webhookEndpoints.encryptedSecret},
-           json_object(
-             'created_at', ${createdIso},
-             'data', json_object(
-               'email_id', ${messages.id},
-               'environment', case when ${messages.environment} = 'live' then 'live' else 'test' end
-             ),
-             'type', ${typeName}
-           ),
-           'queued', 0, ${createdAt.getTime()}, ${createdAt.getTime()}, ${createdAt.getTime()}
-    from ${webhookEndpoints}
-    join ${messages} on ${messages.orgId} = ${webhookEndpoints.orgId}
-    where ${messages.id} = ${input.messageId}
-      and ${webhookEndpoints.enabled} = 1
-      and exists (select 1 from ${events} where ${events.id} = ${eventId})
-  `);
+  const insertWebhooks = webhooksForEvents(createdAt, input.type, sql`${events.id} = ${eventId}`);
 
   return { createdAt, eventId, statements: [insertEvent, insertWebhooks] };
+}
+
+/**
+ * The same for many messages at once: one event for each of `messageIds` that the
+ * predicate holds for and that has none of this type yet. `createdAt` must be the
+ * time of this very change, as it is what tells these events from older ones.
+ */
+export function manyMessageEventStatements(input: {
+  createdAt: Date;
+  messageIds: string[];
+  onlyIf: SQL;
+  type: MessageEventType;
+}): [BatchStatement, BatchStatement] {
+  const ids = sql`(select value from json_each(${JSON.stringify(input.messageIds)}))`;
+  const createdAt = input.createdAt.getTime();
+  return [
+    db.run(sql`
+      insert into ${events} (id, sequence, message_id, type, data, created_at)
+      select ${RANDOM_UUID}, ${nextEventSequence()}, ${messages.id}, ${input.type}, '{}', ${createdAt}
+      from ${messages}
+      where ${messages.id} in ${ids} and ${input.onlyIf}
+        and not exists (select 1 from ${events}
+          where ${events.messageId} = ${messages.id} and ${events.type} = ${input.type})
+    `),
+    webhooksForEvents(
+      input.createdAt,
+      input.type,
+      sql`${events.messageId} in ${ids} and ${events.type} = ${input.type} and ${events.createdAt} = ${createdAt}`,
+    ),
+  ];
 }
 
 /** Load an event written by `messageEventStatements`, or null if its guard skipped it. */

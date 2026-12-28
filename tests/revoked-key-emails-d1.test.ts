@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { LocalDatabase } from "../src/db/local";
-import { messages } from "../src/db/schema";
+import { events, messages, webhookDeliveries, webhookEndpoints } from "../src/db/schema";
 import { createApiKey, revokeApiKey } from "../src/lib/api-keys";
 import { AuthorizationError } from "../src/lib/authorization";
 import { setJobQueueProducer } from "../src/lib/job-queue";
@@ -79,4 +79,40 @@ test("what a revoked key has waiting is counted and can be cancelled, and nothin
   for (const id of [...planted, held]) expect(await status(id)).toBe("cancelled");
   expect([await status(sent), await status(wanted)]).toEqual(["sent", "queued"]);
   expect(await waitingEmailsByKey({ orgId })).toEqual(new Map([[good, 1]]));
+});
+
+test("apps are told of each cancelled email once, however many there are", async () => {
+  const [stolen, good] = [await newKey("Stolen"), await newKey("Good")];
+  const hook = (org: string, enabled = true) => ({
+    enabled,
+    encryptedSecret: "s".repeat(80),
+    orgId: org,
+    url: `https://hooks.example.com/${crypto.randomUUID()}`,
+  });
+  const planted: string[] = [];
+  for (let count = 0; count < 5; count += 1) planted.push(await schedule(stolen, later));
+  await schedule(good, later);
+  const [first, second] = await local.db
+    .insert(webhookEndpoints)
+    .values([hook(orgId), hook(orgId), hook(orgId, false), hook(otherOrgId)])
+    .returning();
+  await revokeApiKey({ actorUserId: owner, apiKeyId: stolen, orgId });
+  const cancel = () => cancelEmailsOfRevokedKey({ actorUserId: owner, apiKeyId: stolen, atOnce: 2, orgId });
+  expect(await cancel()).toBe(5);
+  expect(await cancel()).toBe(0);
+
+  const told = await local.db.select().from(events).where(eq(events.type, "cancelled"));
+  expect(told.map(({ messageId }) => messageId).toSorted()).toEqual(planted.toSorted());
+  const deliveries = await local.db.select().from(webhookDeliveries);
+  expect(deliveries.map(({ endpointId, eventId }) => `${endpointId} ${eventId}`).toSorted()).toEqual(
+    [first, second].flatMap(({ id }) => told.map((event) => `${id} ${event.id}`)).toSorted(),
+  );
+  const [delivery] = deliveries;
+  const event = told.find(({ id }) => id === delivery.eventId)!;
+  expect(JSON.parse(delivery.body)).toEqual({
+    created_at: event.createdAt.toISOString(),
+    data: { email_id: event.messageId, environment: "test" },
+    type: "email.cancelled",
+  });
+  expect(delivery).toMatchObject({ encryptedSecret: "s".repeat(80), status: "queued" });
 });

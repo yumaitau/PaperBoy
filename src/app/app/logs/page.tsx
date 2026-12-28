@@ -23,6 +23,7 @@ import {
   type MessageLogSort,
 } from "@/lib/message-status-core";
 import { getMessageDeliveryOverview } from "@/lib/message-statuses";
+import { countHeldByDailyLimit } from "@/lib/daily-limit";
 import { requireOrganization } from "@/lib/session";
 import {
   formatDateTime,
@@ -189,7 +190,7 @@ export default async function Logs({ searchParams }: LogsPageProps) {
     sortDirection: order,
     status,
   };
-  const [domains, firstPage, jobsLive, fullPercent] = await Promise.all([
+  const [domains, firstPage, jobsLive, fullPercent, heldToday] = await Promise.all([
     listDomains({
       actorUserId: session.user.id,
       orgId: organization.id,
@@ -200,6 +201,7 @@ export default async function Logs({ searchParams }: LogsPageProps) {
     }),
     jobsWorkerIsLive(),
     databaseBytes().then(databaseNearlyFull, () => null),
+    countHeldByDailyLimit({ orgId: organization.id }),
   ]);
   const totalPages = Math.max(
     1,
@@ -301,6 +303,17 @@ export default async function Logs({ searchParams }: LogsPageProps) {
             Queued mail is not going out. The background job has not run in the
             last few minutes. Ask the operator to check the Worker&apos;s
             per-minute Cron Trigger and its <code>JOBS</code> queue.
+          </p>
+        </div>
+      ) : null}
+
+      {heldToday > 0 ? (
+        <div className="form-error delivery-jobs-alert" role="alert">
+          <p>
+            The email provider&apos;s daily limit has been reached. {heldToday}{" "}
+            {heldToday === 1 ? "email waits" : "emails wait"} for it, and so does everything else you
+            send today, urgent or not. PaperBoy tries again every hour and loses nothing. If this
+            happens often, ask the provider for a higher limit.
           </p>
         </div>
       ) : null}
