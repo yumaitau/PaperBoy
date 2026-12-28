@@ -1,3 +1,6 @@
+import { asciiLower } from "@/lib/ascii";
+import { contentBytes, MAX_ROW_CONTENT_BYTES } from "@/lib/row-size";
+
 export const MAX_TEMPLATE_NAME_LENGTH = 120;
 export const MAX_TEMPLATE_SUBJECT_LENGTH = 998;
 export const MAX_TEMPLATE_BODY_LENGTH = 2 * 1024 * 1024;
@@ -12,6 +15,7 @@ export type TemplateValidationIssue = {
 export type TemplateErrorCode =
   | "MEMBERSHIP_REQUIRED"
   | "MISSING_REQUIRED_VARIABLES"
+  | "TEMPLATE_CHANGED"
   | "TEMPLATE_EXISTS"
   | "TEMPLATE_NOT_FOUND"
   | "TEMPLATE_NOT_PUBLISHED"
@@ -98,32 +102,61 @@ function validVariablePath(path: string): boolean {
   return TEMPLATE_PATH_PATTERN.test(path) && !hasForbiddenPathPart(path);
 }
 
+/**
+ * HTML without the braces of its style sheets, but with their variables. Minified
+ * CSS ends in "}}", or "}}}", which has nothing to do with templates.
+ */
+function withoutStyleBraces(html: string): string {
+  const lower = asciiLower(html);
+  let checked = "";
+  let cursor = 0;
+  for (;;) {
+    const open = lower.indexOf("<style", cursor);
+    if (open === -1) return checked + html.slice(cursor);
+    const close = lower.indexOf("</style", open);
+    const end = close === -1 ? html.length : close;
+    const variables = html.slice(open, end).match(TEMPLATE_TOKEN_PATTERN) ?? [];
+    checked += `${html.slice(cursor, open)} ${variables.join(" ")} `;
+    if (close === -1) return checked;
+    cursor = close;
+  }
+}
+
 function validTemplateSyntax(source: string): boolean {
   if (source.includes("{{{") || source.includes("}}}")) {
     return false;
   }
 
   let cursor = 0;
-  const matcher = /{{([\s\S]*?)}}/g;
 
-  for (const match of source.matchAll(matcher)) {
-    const index = match.index;
-    const between = source.slice(cursor, index);
-    const path = match[1].trim();
+  while (cursor < source.length) {
+    const open = source.indexOf("{{", cursor);
+    const strayClose = source.indexOf("}}", cursor);
 
-    if (
-      between.includes("{{") ||
-      between.includes("}}") ||
-      !validVariablePath(path)
-    ) {
+    if (open === -1) {
+      return strayClose === -1;
+    }
+
+    if (strayClose !== -1 && strayClose < open) {
       return false;
     }
 
-    cursor = index + match[0].length;
+    const close = source.indexOf("}}", open + 2);
+
+    if (close === -1) {
+      return false;
+    }
+
+    const inner = source.slice(open + 2, close);
+
+    if (inner.includes("{{") || !validVariablePath(inner.trim())) {
+      return false;
+    }
+
+    cursor = close + 2;
   }
 
-  const tail = source.slice(cursor);
-  return !tail.includes("{{") && !tail.includes("}}");
+  return true;
 }
 
 function variablePathsFromSources(sources: Array<string | null>): string[] {
@@ -177,7 +210,10 @@ function parseRequiredVariables(
   const seen = new Set<string>();
 
   value.slice(0, 100).forEach((candidate, index) => {
-    const path = typeof candidate === "string" ? candidate.trim() : "";
+    const path =
+      typeof candidate === "string" && !/[\u0000-\u001f\u007f]/.test(candidate)
+        ? candidate.trim()
+        : "";
 
     if (!path || !validVariablePath(path)) {
       issues.push({
@@ -233,7 +269,7 @@ function validateSyntax(
   field: "html" | "subject" | "text",
   issues: TemplateValidationIssue[],
 ): void {
-  if (!validTemplateSyntax(source)) {
+  if (!validTemplateSyntax(field === "html" ? withoutStyleBraces(source) : source)) {
     issues.push({
       field,
       message:
@@ -246,12 +282,13 @@ function parseName(
   value: unknown,
   issues: TemplateValidationIssue[],
 ): string {
-  const name = typeof value === "string" ? value.trim() : "";
+  const rawName = typeof value === "string" ? value : "";
+  const name = rawName.trim();
 
   if (
     !name ||
     name.length > MAX_TEMPLATE_NAME_LENGTH ||
-    /[\u0000-\u001f\u007f]/.test(name)
+    /[\u0000-\u001f\u007f]/.test(rawName)
   ) {
     issues.push({
       field: "name",
@@ -270,7 +307,7 @@ function parseSubject(
     typeof value !== "string" ||
     value.trim().length === 0 ||
     value.length > MAX_TEMPLATE_SUBJECT_LENGTH ||
-    /[\r\n]/.test(value)
+    /[\u0000-\u001f\u007f]/.test(value)
   ) {
     issues.push({
       field: "subject",
@@ -297,11 +334,22 @@ function parseBody(
     return null;
   }
 
-  if (value.trim().length === 0 || value.length > MAX_TEMPLATE_BODY_LENGTH) {
+  if (value.length > MAX_TEMPLATE_BODY_LENGTH) {
     issues.push({
       field,
       message: "Must be non-empty and no larger than 2 MiB.",
     });
+    return value;
+  }
+
+  if (value.trim().length === 0) {
+    issues.push({
+      field,
+      message: "Must be non-empty and no larger than 2 MiB.",
+    });
+  } else if (value.includes("\0")) {
+    // Not allowed in mail, and SQLite measures text only up to the first one.
+    issues.push({ field, message: "Must not contain null characters." });
   }
 
   validateSyntax(value, field, issues);
@@ -358,11 +406,23 @@ function definitionFromValues(input: {
       message: "Provide non-empty html or text template content.",
     });
   }
+  if (contentBytes(...Object.values(definition)) > MAX_ROW_CONTENT_BYTES) {
+    issues.push({
+      field: "body",
+      message: "The HTML, text, and React source must not exceed 1.95 MB together.",
+    });
+  }
 
   const variables = variablePathsFromSources([
-    definition.subject,
-    definition.html,
-    definition.text,
+    definition.subject.length <= MAX_TEMPLATE_SUBJECT_LENGTH
+      ? definition.subject
+      : null,
+    definition.html && definition.html.length <= MAX_TEMPLATE_BODY_LENGTH
+      ? definition.html
+      : null,
+    definition.text && definition.text.length <= MAX_TEMPLATE_BODY_LENGTH
+      ? definition.text
+      : null,
   ]);
   validateVariableRelationships(
     variables,
@@ -371,7 +431,7 @@ function definitionFromValues(input: {
   );
 
   if (issues.length > 0) {
-    throw new TemplateError("VALIDATION_ERROR", issues);
+    throw new TemplateError("VALIDATION_ERROR", issues.slice(0, 100));
   }
 
   return definition;
@@ -391,7 +451,7 @@ function templateObject(value: unknown): Record<string, unknown> {
   if (unsupported.length > 0) {
     throw new TemplateError(
       "VALIDATION_ERROR",
-      unsupported.map((field) => ({
+      unsupported.slice(0, 100).map((field) => ({
         field,
         message: "This field is not supported.",
       })),
@@ -490,9 +550,11 @@ function validateTemplateData(data: unknown): Record<string, unknown> {
   const issues: TemplateValidationIssue[] = [];
   const seen = new WeakSet<object>();
   let nodes = 0;
+  let rawChars = 0;
+  let exceedsDataLimit = false;
 
   function visit(value: unknown, path: string, depth: number): void {
-    if (issues.length >= 25) {
+    if (issues.length >= 25 || exceedsDataLimit) {
       return;
     }
 
@@ -511,6 +573,10 @@ function validateTemplateData(data: unknown): Record<string, unknown> {
     }
 
     if (typeof value === "string") {
+      rawChars += value.length;
+      if (rawChars > MAX_TEMPLATE_DATA_BYTES) {
+        exceedsDataLimit = true;
+      }
       return;
     }
 
@@ -560,6 +626,12 @@ function validateTemplateData(data: unknown): Record<string, unknown> {
         continue;
       }
 
+      rawChars += key.length;
+      if (rawChars > MAX_TEMPLATE_DATA_BYTES) {
+        exceedsDataLimit = true;
+        break;
+      }
+
       visit(child, childPath, depth + 1);
     }
 
@@ -570,7 +642,8 @@ function validateTemplateData(data: unknown): Record<string, unknown> {
 
   if (
     issues.length === 0 &&
-    Buffer.byteLength(JSON.stringify(data), "utf8") > MAX_TEMPLATE_DATA_BYTES
+    (exceedsDataLimit ||
+      Buffer.byteLength(JSON.stringify(data), "utf8") > MAX_TEMPLATE_DATA_BYTES)
   ) {
     issues.push({
       field: "data",
@@ -664,9 +737,20 @@ function renderSource(
   }
 
   const renderingPattern = new RegExp(TEMPLATE_TOKEN_PATTERN.source, "g");
-  return source.replace(renderingPattern, (_token, path: string) => {
+  const rendered = source.replace(renderingPattern, (_token, path: string) => {
     return replacement(path);
   });
+
+  if (field === "subject" && /[\u0000-\u001f\u007f]/.test(rendered)) {
+    throw new TemplateError("VALIDATION_ERROR", [
+      {
+        field: "subject",
+        message: "Rendered subject must be a single line without control characters.",
+      },
+    ]);
+  }
+
+  return rendered;
 }
 
 type RenderableTemplate = Pick<

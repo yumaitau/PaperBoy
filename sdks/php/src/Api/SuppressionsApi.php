@@ -150,7 +150,7 @@ class SuppressionsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return \PaperBoy\OpenApi\Model\Suppression|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     * @return \PaperBoy\OpenApi\Model\Suppression|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
     public function createSuppression($suppression_input, string $contentType = self::contentTypes['createSuppression'][0])
     {
@@ -168,7 +168,7 @@ class SuppressionsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return array of \PaperBoy\OpenApi\Model\Suppression|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     * @return array of \PaperBoy\OpenApi\Model\Suppression|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
     public function createSuppressionWithHttpInfo($suppression_input, string $contentType = self::contentTypes['createSuppression'][0])
     {
@@ -217,6 +217,18 @@ class SuppressionsApi
                         $response,
                     );
                 case 403:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 409:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 413:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -283,6 +295,22 @@ class SuppressionsApi
                     $e->setResponseObject($data);
                     throw $e;
                 case 403:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 409:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 413:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
@@ -1147,7 +1175,7 @@ class SuppressionsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return array<string,mixed>|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     * @return array<string,mixed>|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
     public function importSuppressions($body, string $contentType = self::contentTypes['importSuppressions'][0])
     {
@@ -1165,7 +1193,7 @@ class SuppressionsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return array of array<string,mixed>|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     * @return array of array<string,mixed>|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
     public function importSuppressionsWithHttpInfo($body, string $contentType = self::contentTypes['importSuppressions'][0])
     {
@@ -1214,6 +1242,12 @@ class SuppressionsApi
                         $response,
                     );
                 case 413:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 415:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -1280,6 +1314,14 @@ class SuppressionsApi
                     $e->setResponseObject($data);
                     throw $e;
                 case 413:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 415:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
@@ -1485,16 +1527,17 @@ class SuppressionsApi
      *
      * @param  string|null $query query (optional)
      * @param  \PaperBoy\OpenApi\Model\SuppressionReason|null $reason reason (optional)
-     * @param  int|null $limit limit (optional)
+     * @param  int|null $limit limit (optional, default to 100)
+     * @param  string|null $after The ID of the last suppression you received, to continue from there. The last page has fewer suppressions than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listSuppressions'] to see the possible values for this operation
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
      * @return \PaperBoy\OpenApi\Model\SuppressionListEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
-    public function listSuppressions($query = null, $reason = null, $limit = null, string $contentType = self::contentTypes['listSuppressions'][0])
+    public function listSuppressions($query = null, $reason = null, $limit = 100, $after = null, string $contentType = self::contentTypes['listSuppressions'][0])
     {
-        list($response) = $this->listSuppressionsWithHttpInfo($query, $reason, $limit, $contentType);
+        list($response) = $this->listSuppressionsWithHttpInfo($query, $reason, $limit, $after, $contentType);
         return $response;
     }
 
@@ -1505,16 +1548,17 @@ class SuppressionsApi
      *
      * @param  string|null $query (optional)
      * @param  \PaperBoy\OpenApi\Model\SuppressionReason|null $reason (optional)
-     * @param  int|null $limit (optional)
+     * @param  int|null $limit (optional, default to 100)
+     * @param  string|null $after The ID of the last suppression you received, to continue from there. The last page has fewer suppressions than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listSuppressions'] to see the possible values for this operation
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
      * @return array of \PaperBoy\OpenApi\Model\SuppressionListEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
-    public function listSuppressionsWithHttpInfo($query = null, $reason = null, $limit = null, string $contentType = self::contentTypes['listSuppressions'][0])
+    public function listSuppressionsWithHttpInfo($query = null, $reason = null, $limit = 100, $after = null, string $contentType = self::contentTypes['listSuppressions'][0])
     {
-        $request = $this->listSuppressionsRequest($query, $reason, $limit, $contentType);
+        $request = $this->listSuppressionsRequest($query, $reason, $limit, $after, $contentType);
 
         try {
             $options = $this->createHttpClientOption();
@@ -1648,15 +1692,16 @@ class SuppressionsApi
      *
      * @param  string|null $query (optional)
      * @param  \PaperBoy\OpenApi\Model\SuppressionReason|null $reason (optional)
-     * @param  int|null $limit (optional)
+     * @param  int|null $limit (optional, default to 100)
+     * @param  string|null $after The ID of the last suppression you received, to continue from there. The last page has fewer suppressions than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listSuppressions'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Promise\PromiseInterface
      */
-    public function listSuppressionsAsync($query = null, $reason = null, $limit = null, string $contentType = self::contentTypes['listSuppressions'][0])
+    public function listSuppressionsAsync($query = null, $reason = null, $limit = 100, $after = null, string $contentType = self::contentTypes['listSuppressions'][0])
     {
-        return $this->listSuppressionsAsyncWithHttpInfo($query, $reason, $limit, $contentType)
+        return $this->listSuppressionsAsyncWithHttpInfo($query, $reason, $limit, $after, $contentType)
             ->then(
                 function ($response) {
                     return $response[0];
@@ -1671,16 +1716,17 @@ class SuppressionsApi
      *
      * @param  string|null $query (optional)
      * @param  \PaperBoy\OpenApi\Model\SuppressionReason|null $reason (optional)
-     * @param  int|null $limit (optional)
+     * @param  int|null $limit (optional, default to 100)
+     * @param  string|null $after The ID of the last suppression you received, to continue from there. The last page has fewer suppressions than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listSuppressions'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Promise\PromiseInterface
      */
-    public function listSuppressionsAsyncWithHttpInfo($query = null, $reason = null, $limit = null, string $contentType = self::contentTypes['listSuppressions'][0])
+    public function listSuppressionsAsyncWithHttpInfo($query = null, $reason = null, $limit = 100, $after = null, string $contentType = self::contentTypes['listSuppressions'][0])
     {
         $returnType = '\PaperBoy\OpenApi\Model\SuppressionListEnvelope';
-        $request = $this->listSuppressionsRequest($query, $reason, $limit, $contentType);
+        $request = $this->listSuppressionsRequest($query, $reason, $limit, $after, $contentType);
 
         return $this->client
             ->sendAsync($request, $this->createHttpClientOption())
@@ -1723,13 +1769,14 @@ class SuppressionsApi
      *
      * @param  string|null $query (optional)
      * @param  \PaperBoy\OpenApi\Model\SuppressionReason|null $reason (optional)
-     * @param  int|null $limit (optional)
+     * @param  int|null $limit (optional, default to 100)
+     * @param  string|null $after The ID of the last suppression you received, to continue from there. The last page has fewer suppressions than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listSuppressions'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Psr7\Request
      */
-    public function listSuppressionsRequest($query = null, $reason = null, $limit = null, string $contentType = self::contentTypes['listSuppressions'][0])
+    public function listSuppressionsRequest($query = null, $reason = null, $limit = 100, $after = null, string $contentType = self::contentTypes['listSuppressions'][0])
     {
 
 
@@ -1741,6 +1788,7 @@ class SuppressionsApi
             throw new \InvalidArgumentException('invalid value for "$limit" when calling SuppressionsApi.listSuppressions, must be bigger than or equal to 1.');
         }
         
+
 
         $resourcePath = '/api/v1/suppressions';
         $formParams = [];
@@ -1772,6 +1820,15 @@ class SuppressionsApi
             $limit,
             'limit', // param base name
             'integer', // openApiType
+            'form', // style
+            true, // explode
+            false // required
+        ) ?? []);
+        // query params
+        $queryParams = array_merge($queryParams, ObjectSerializer::toQueryValue(
+            $after,
+            'after', // param base name
+            'string', // openApiType
             'form', // style
             true, // explode
             false // required
@@ -1848,7 +1905,7 @@ class SuppressionsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return \PaperBoy\OpenApi\Model\Suppression|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     * @return \PaperBoy\OpenApi\Model\Suppression|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
     public function updateSuppression($suppression_id, $suppression_update_input, string $contentType = self::contentTypes['updateSuppression'][0])
     {
@@ -1867,7 +1924,7 @@ class SuppressionsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return array of \PaperBoy\OpenApi\Model\Suppression|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     * @return array of \PaperBoy\OpenApi\Model\Suppression|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
     public function updateSuppressionWithHttpInfo($suppression_id, $suppression_update_input, string $contentType = self::contentTypes['updateSuppression'][0])
     {
@@ -1922,6 +1979,18 @@ class SuppressionsApi
                         $response,
                     );
                 case 404:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 409:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 413:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -1996,6 +2065,22 @@ class SuppressionsApi
                     $e->setResponseObject($data);
                     throw $e;
                 case 404:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 409:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 413:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',

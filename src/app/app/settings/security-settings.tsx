@@ -2,8 +2,11 @@
 
 import { getAuthenticatorName } from "@better-auth/passkey";
 import QRCode from "react-qr-code";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import { SubmitButton } from "@/components/ui/submit-button";
 import { authClient } from "@/lib/auth-client";
+import { authErrorMessage } from "@/lib/auth-errors";
+import { formatDateTime } from "@/lib/time";
 
 type PasskeyRecord = {
   aaguid?: string | null;
@@ -20,7 +23,8 @@ type TotpEnrollment = {
 };
 
 function password(form: FormData): string {
-  return String(form.get("password"));
+  const value = form.get("password");
+  return typeof value === "string" ? value : "";
 }
 
 export function SecuritySettings({
@@ -43,170 +47,289 @@ export function SecuritySettings({
   const [twoFactorEnabled, setTwoFactorEnabled] = useState(
     initialTwoFactorEnabled,
   );
+  const mountedRef = useRef(true);
+  const pendingRef = useRef(false);
 
-  function begin() {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  function begin(): boolean {
+    if (pendingRef.current) return false;
+    pendingRef.current = true;
     setError(null);
     setStatus(null);
     setIsPending(true);
+    return true;
+  }
+
+  function finish() {
+    pendingRef.current = false;
+    if (mountedRef.current) {
+      setIsPending(false);
+    }
   }
 
   async function changePassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    begin();
+    if (!begin()) return;
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
-    const currentPassword = String(form.get("currentPassword"));
-    const newPassword = String(form.get("newPassword"));
-    const confirmation = String(form.get("confirmPassword"));
+    const rawCurrent = form.get("currentPassword");
+    const rawNew = form.get("newPassword");
+    const rawConfirm = form.get("confirmPassword");
+    const currentPassword = typeof rawCurrent === "string" ? rawCurrent : "";
+    const newPassword = typeof rawNew === "string" ? rawNew : "";
+    const confirmation = typeof rawConfirm === "string" ? rawConfirm : "";
 
     if (newPassword !== confirmation) {
       setError("New password and confirmation do not match.");
-      setIsPending(false);
+      finish();
       return;
     }
 
-    const result = await authClient.changePassword({
-      currentPassword,
-      newPassword,
-      revokeOtherSessions: true,
-    });
-    if (result.error) {
-      setError(
-        result.error.message ||
-          "Password could not be changed. Check your current password.",
-      );
-      setIsPending(false);
-      return;
-    }
+    try {
+      const result = await authClient.changePassword({
+        currentPassword,
+        newPassword,
+        revokeOtherSessions: true,
+      });
+      if (!mountedRef.current) return;
+      if (result.error) {
+        setError(
+          authErrorMessage(
+            result.error,
+            "Password could not be changed. Check your current password and ensure the new password meets requirements.",
+          ),
+        );
+        return;
+      }
 
-    formElement.reset();
-    setStatus("Password changed. Other signed-in devices were signed out.");
-    setIsPending(false);
+      formElement.reset();
+      setStatus("Password changed. Other signed-in devices were signed out.");
+    } catch {
+      if (mountedRef.current) {
+        setError("Password could not be changed. Check your connection and try again.");
+      }
+    } finally {
+      finish();
+    }
   }
 
   async function enableTwoFactor(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    begin();
-    const form = new FormData(event.currentTarget);
-    const result = await authClient.twoFactor.enable({
-      issuer: "PaperBoy",
-      method: "totp",
-      password: password(form),
-    });
-    if (result.error || result.data?.method !== "totp") {
-      setError("Two-factor setup could not start. Check your password.");
-      setIsPending(false);
-      return;
+    if (!begin()) return;
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    try {
+      const result = await authClient.twoFactor.enable({
+        issuer: "PaperBoy",
+        method: "totp",
+        password: password(form),
+      });
+      if (!mountedRef.current) return;
+      if (result.error || result.data?.method !== "totp") {
+        setError(
+          authErrorMessage(
+            result.error ?? {},
+            "Two-factor setup could not start. Check your password.",
+          ),
+        );
+        return;
+      }
+      formElement.reset();
+      setEnrollment({
+        backupCodes: result.data.backupCodes ?? [],
+        totpURI: result.data.totpURI,
+      });
+      setBackupCodes(result.data.backupCodes ?? []);
+      setStatus("Scan the QR code, then verify one authenticator code.");
+    } catch {
+      if (mountedRef.current) {
+        setError("Two-factor setup could not start. Check your connection and try again.");
+      }
+    } finally {
+      finish();
     }
-    setEnrollment({
-      backupCodes: result.data.backupCodes ?? [],
-      totpURI: result.data.totpURI,
-    });
-    setBackupCodes(result.data.backupCodes ?? []);
-    setStatus("Scan the QR code, then verify one authenticator code.");
-    setIsPending(false);
   }
 
   async function confirmTwoFactor(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    begin();
-    const form = new FormData(event.currentTarget);
-    const result = await authClient.twoFactor.verifyTotp({
-      code: String(form.get("code")).trim(),
-      trustDevice: false,
-    });
-    if (result.error) {
-      setError("That authenticator code is invalid or expired.");
-      setIsPending(false);
-      return;
+    if (!begin()) return;
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    const rawCode = form.get("code");
+    const code = typeof rawCode === "string" ? rawCode.trim() : "";
+    try {
+      const result = await authClient.twoFactor.verifyTotp({
+        code,
+        trustDevice: false,
+      });
+      if (!mountedRef.current) return;
+      if (result.error) {
+        setError(
+          authErrorMessage(
+            result.error,
+            "That authenticator code is invalid or expired.",
+          ),
+        );
+        return;
+      }
+      formElement.reset();
+      setEnrollment(null);
+      setTwoFactorEnabled(true);
+      setStatus("Two-factor authentication is enabled. Save the recovery codes now.");
+    } catch {
+      if (mountedRef.current) {
+        setError("Authenticator verification failed. Check your connection and try again.");
+      }
+    } finally {
+      finish();
     }
-    setEnrollment(null);
-    setTwoFactorEnabled(true);
-    setStatus("Two-factor authentication is enabled. Save the recovery codes now.");
-    setIsPending(false);
   }
 
   async function disableTwoFactor(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    begin();
-    const result = await authClient.twoFactor.disable({
-      password: password(new FormData(event.currentTarget)),
-    });
-    if (result.error) {
-      setError("Two-factor authentication could not be disabled. Check your password.");
-      setIsPending(false);
-      return;
+    if (!begin()) return;
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    try {
+      const result = await authClient.twoFactor.disable({
+        password: password(form),
+      });
+      if (!mountedRef.current) return;
+      if (result.error) {
+        setError(
+          authErrorMessage(
+            result.error,
+            "Two-factor authentication could not be disabled. Check your password.",
+          ),
+        );
+        return;
+      }
+      formElement.reset();
+      setBackupCodes([]);
+      setEnrollment(null);
+      setTwoFactorEnabled(false);
+      setStatus("Two-factor authentication is disabled.");
+    } catch {
+      if (mountedRef.current) {
+        setError("Two-factor authentication could not be disabled. Check your connection and try again.");
+      }
+    } finally {
+      finish();
     }
-    setBackupCodes([]);
-    setEnrollment(null);
-    setTwoFactorEnabled(false);
-    setStatus("Two-factor authentication is disabled.");
-    setIsPending(false);
   }
 
   async function regenerateBackupCodes(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    begin();
-    const result = await authClient.twoFactor.generateBackupCodes({
-      password: password(new FormData(event.currentTarget)),
-    });
-    if (result.error) {
-      setError("Recovery codes could not be regenerated. Check your password.");
-      setIsPending(false);
-      return;
+    if (!begin()) return;
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    try {
+      const result = await authClient.twoFactor.generateBackupCodes({
+        password: password(form),
+      });
+      if (!mountedRef.current) return;
+      if (result.error) {
+        setError(
+          authErrorMessage(
+            result.error,
+            "Recovery codes could not be regenerated. Check your password.",
+          ),
+        );
+        return;
+      }
+      formElement.reset();
+      setBackupCodes(result.data?.backupCodes ?? []);
+      setStatus("Old recovery codes are invalid. Save this new set now.");
+    } catch {
+      if (mountedRef.current) {
+        setError("Recovery codes could not be regenerated. Check your connection and try again.");
+      }
+    } finally {
+      finish();
     }
-    setBackupCodes(result.data?.backupCodes ?? []);
-    setStatus("Old recovery codes are invalid. Save this new set now.");
-    setIsPending(false);
   }
 
   async function addPasskey(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    begin();
+    if (!begin()) return;
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
-    const result = await authClient.passkey.addPasskey({
-      name: String(form.get("name")).trim() || undefined,
-    });
-    if (result.error) {
-      setError(
-        result.error.message ||
-          "Passkey registration was cancelled or could not be verified.",
-      );
-      setIsPending(false);
-      return;
+    const rawName = form.get("name");
+    const passkeyName = typeof rawName === "string" ? rawName.trim() : "";
+    try {
+      const result = await authClient.passkey.addPasskey({
+        name: passkeyName || undefined,
+      });
+      if (!mountedRef.current) return;
+      if (result.error) {
+        setError(
+          authErrorMessage(
+            result.error,
+            "Passkey registration was cancelled or could not be verified.",
+          ),
+        );
+        return;
+      }
+      formElement.reset();
+      if (result.data) setPasskeys((current) => [...current, result.data]);
+      setStatus("Passkey added. You can use it from the sign-in page.");
+    } catch {
+      if (mountedRef.current) {
+        setError("Passkey registration was cancelled or could not be verified.");
+      }
+    } finally {
+      finish();
     }
-    formElement.reset();
-    if (result.data) setPasskeys((current) => [...current, result.data]);
-    setStatus("Passkey added. You can use it from the sign-in page.");
-    setIsPending(false);
   }
 
   async function deletePasskey(passkey: PasskeyRecord) {
+    if (pendingRef.current) return;
     const label =
       passkey.name || getAuthenticatorName(passkey.aaguid) || "this passkey";
     if (!window.confirm(`Delete ${label}? This cannot be undone.`)) return;
-    begin();
-    const result = await authClient.passkey.deletePasskey({ id: passkey.id });
-    if (result.error) {
-      setError("The passkey could not be deleted.");
-      setIsPending(false);
-      return;
+    if (!begin()) return;
+    try {
+      const result = await authClient.passkey.deletePasskey({ id: passkey.id });
+      if (!mountedRef.current) return;
+      if (result.error) {
+        setError(
+          authErrorMessage(
+            result.error,
+            "The passkey could not be deleted.",
+          ),
+        );
+        return;
+      }
+      setPasskeys((current) => current.filter((item) => item.id !== passkey.id));
+      setStatus("Passkey deleted.");
+    } catch {
+      if (mountedRef.current) {
+        setError("The passkey could not be deleted. Check your connection and try again.");
+      }
+    } finally {
+      finish();
     }
-    setPasskeys((current) => current.filter((item) => item.id !== passkey.id));
-    setStatus("Passkey deleted.");
-    setIsPending(false);
   }
 
   async function copyBackupCodes() {
-    begin();
+    if (!begin()) return;
     try {
       await navigator.clipboard.writeText(backupCodes.join("\n"));
-      setStatus("Recovery codes copied. Store them somewhere secure.");
+      if (mountedRef.current) {
+        setStatus("Recovery codes copied. Store them somewhere secure.");
+      }
     } catch {
-      setError("Recovery codes could not be copied. Select and save them manually.");
+      if (mountedRef.current) {
+        setError("Recovery codes could not be copied. Select and save them manually.");
+      }
     } finally {
-      setIsPending(false);
+      finish();
     }
   }
 
@@ -226,7 +349,7 @@ export function SecuritySettings({
       <section className="security-section" aria-labelledby="password-heading">
         <h3 id="password-heading">Password</h3>
         <p>Change your password and sign out every other active session.</p>
-        <form className="settings-form" onSubmit={changePassword}>
+        <form className="settings-form" method="post" onSubmit={changePassword}>
           <div className="field">
             <label htmlFor="password-current">Current password</label>
             <input
@@ -262,9 +385,9 @@ export function SecuritySettings({
               type="password"
             />
           </div>
-          <button className="btn btn-primary" disabled={isPending} type="submit">
+          <SubmitButton className="btn btn-primary" disabled={isPending}>
             Change password
-          </button>
+          </SubmitButton>
         </form>
       </section>
 
@@ -276,20 +399,21 @@ export function SecuritySettings({
         </p>
 
         {!twoFactorEnabled && !enrollment ? (
-          <form className="settings-form" onSubmit={enableTwoFactor}>
+          <form className="settings-form" method="post" onSubmit={enableTwoFactor}>
             <div className="field">
               <label htmlFor="mfa-enable-password">Current password</label>
               <input
                 autoComplete="current-password"
                 id="mfa-enable-password"
+                maxLength={128}
                 name="password"
                 required
                 type="password"
               />
             </div>
-            <button className="btn btn-primary" disabled={isPending} type="submit">
+            <SubmitButton className="btn btn-primary" disabled={isPending}>
               Set up authenticator MFA
-            </button>
+            </SubmitButton>
           </form>
         ) : null}
 
@@ -302,7 +426,7 @@ export function SecuritySettings({
               <summary>Can’t scan the QR code?</summary>
               <code className="secret-uri">{enrollment.totpURI}</code>
             </details>
-            <form className="settings-form" onSubmit={confirmTwoFactor}>
+            <form className="settings-form" method="post" onSubmit={confirmTwoFactor}>
               <div className="field">
                 <label htmlFor="mfa-confirm-code">Six-digit code</label>
                 <input
@@ -317,9 +441,9 @@ export function SecuritySettings({
                   type="text"
                 />
               </div>
-              <button className="btn btn-primary" disabled={isPending} type="submit">
+              <SubmitButton className="btn btn-primary" disabled={isPending}>
                 Verify and enable
-              </button>
+              </SubmitButton>
             </form>
           </div>
         ) : null}
@@ -327,35 +451,37 @@ export function SecuritySettings({
         {twoFactorEnabled ? (
           <div className="security-actions">
             <p><span className="pill">Enabled</span></p>
-            <form className="settings-form" onSubmit={regenerateBackupCodes}>
+            <form className="settings-form" method="post" onSubmit={regenerateBackupCodes}>
               <div className="field">
                 <label htmlFor="mfa-backup-password">Current password</label>
                 <input
                   autoComplete="current-password"
                   id="mfa-backup-password"
+                  maxLength={128}
                   name="password"
                   required
                   type="password"
                 />
               </div>
-              <button className="btn" disabled={isPending} type="submit">
+              <SubmitButton className="btn" disabled={isPending}>
                 Generate new recovery codes
-              </button>
+              </SubmitButton>
             </form>
-            <form className="settings-form" onSubmit={disableTwoFactor}>
+            <form className="settings-form" method="post" onSubmit={disableTwoFactor}>
               <div className="field">
                 <label htmlFor="mfa-disable-password">Current password</label>
                 <input
                   autoComplete="current-password"
                   id="mfa-disable-password"
+                  maxLength={128}
                   name="password"
                   required
                   type="password"
                 />
               </div>
-              <button className="btn btn-danger" disabled={isPending} type="submit">
+              <SubmitButton className="btn btn-danger" disabled={isPending}>
                 Disable MFA
-              </button>
+              </SubmitButton>
             </form>
           </div>
         ) : null}
@@ -382,10 +508,10 @@ export function SecuritySettings({
         <h3 id="passkeys-heading">Passkeys</h3>
         <p>
           Passkeys provide phishing-resistant sign-in using your device,
-          password manager, or hardware security key. Ceremonies are bound to
+          password manager, or hardware security key. They work only at
           <span className="inline-url"> {passkeyOrigin}</span>.
         </p>
-        <form className="settings-form" onSubmit={addPasskey}>
+        <form className="settings-form" method="post" onSubmit={addPasskey}>
           <div className="field">
             <label htmlFor="passkey-name">Passkey name</label>
             <input
@@ -396,42 +522,41 @@ export function SecuritySettings({
               type="text"
             />
           </div>
-          <button className="btn btn-primary" disabled={isPending} type="submit">
+          <SubmitButton className="btn btn-primary" disabled={isPending}>
             Add passkey
-          </button>
+          </SubmitButton>
         </form>
 
         {passkeys.length === 0 ? (
-          <p>No passkeys enrolled.</p>
+          <p className="passkey-empty">No passkeys enrolled.</p>
         ) : (
           <ul className="passkey-list">
-            {passkeys.map((passkey) => (
-              <li key={passkey.id}>
-                <div>
-                  <strong>
-                    {passkey.name ||
-                      getAuthenticatorName(passkey.aaguid) ||
-                      "Passkey"}
-                  </strong>
-                  <p>
-                    Added {new Intl.DateTimeFormat("en-AU", {
-                      dateStyle: "medium",
-                      timeStyle: "short",
-                      timeZone,
-                    }).format(new Date(passkey.createdAt))}
-                    {passkey.backedUp ? " · synced" : " · device-bound"}
-                  </p>
-                </div>
-                <button
-                  className="btn btn-danger"
-                  disabled={isPending}
-                  onClick={() => deletePasskey(passkey)}
-                  type="button"
-                >
-                  Delete
-                </button>
-              </li>
-            ))}
+            {passkeys.map((passkey) => {
+              const label =
+                passkey.name ||
+                getAuthenticatorName(passkey.aaguid) ||
+                "Passkey";
+              return (
+                <li key={passkey.id}>
+                  <div>
+                    <strong>{label}</strong>
+                    <p>
+                      Added {formatDateTime(passkey.createdAt, timeZone)}
+                      {passkey.backedUp ? " · synced" : " · device-bound"}
+                    </p>
+                  </div>
+                  <button
+                    aria-label={`Delete ${label}`}
+                    className="btn btn-danger"
+                    disabled={isPending}
+                    onClick={() => deletePasskey(passkey)}
+                    type="button"
+                  >
+                    Delete
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>

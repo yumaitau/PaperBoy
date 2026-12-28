@@ -9,6 +9,7 @@ import {
 } from "@/lib/open-tracking-core";
 import { protocolTimestamp } from "@/lib/time";
 import { PAPERBOY_MCP_SCHEMA_VERSION } from "@/mcp/contract";
+import { issueText } from "@/mcp/issue-text";
 
 export const PAPERBOY_OPEN_TRACKING_MCP_TOOL_NAMES = [
   "paperboy_get_open_tracking",
@@ -72,7 +73,7 @@ function errorResult(error: unknown) {
     message =
       error.code === "MEMBERSHIP_REQUIRED"
         ? "Create a new API key from a current organization member."
-        : error.issues[0]?.message ?? "Check the open-tracking setting.";
+        : issueText(error.issues, "Check the open-tracking setting.");
   } else if (error instanceof OpenTrackingConfigurationError) {
     message =
       "The operator must configure PaperBoy's public URL and dedicated open-tracking signing key.";
@@ -124,9 +125,9 @@ export function registerPaperBoyOpenTrackingTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async () => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         return success(await input.services.get(principal), now());
       } catch (error) {
         return errorResult(error);
@@ -150,9 +151,9 @@ export function registerPaperBoyOpenTrackingTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ enabled }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         return success(
           await input.services.update(principal, { enabled }),
           now(),

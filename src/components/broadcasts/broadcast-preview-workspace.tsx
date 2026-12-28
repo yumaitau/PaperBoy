@@ -14,22 +14,27 @@ import { CopyBroadcastHtml } from "@/components/broadcasts/copy-broadcast-html";
 import { NaturalLanguageScheduleField } from "@/components/broadcasts/natural-language-schedule-field";
 import { SandboxedHtmlPreview } from "@/components/broadcasts/sandboxed-html-preview";
 import { WorkspaceWindow } from "@/components/broadcasts/workspace-window";
+import { ConfirmForm } from "@/components/ui/confirm-form";
+import { KeepFormInput, useRestoredInput } from "@/components/ui/keep-form-input";
 import {
   cancelBroadcastAction,
+  resumeBroadcastAction,
   sendBroadcastTestEmailAction,
   updateBroadcastAction,
 } from "@/app/app/broadcasts/actions";
+import { ActionButton } from "@/components/ui/submit-button";
 import {
   defaultBroadcastWindowLayout,
   type BroadcastWindowLayout,
   type WindowBounds,
 } from "@/lib/broadcast-workspace-windows";
 import type { BroadcastTestSendState } from "@/lib/broadcast-test-send";
+import { lookupFlashMessage } from "@/lib/console-flash";
 import { templateBrowserPreviewDocument } from "@/lib/template-browser-preview";
 
 type BroadcastPreviewWorkspaceProps = {
   audienceName: string;
-  audiences: Array<{ activeContactCount: number; id: string; name: string }>;
+  audiences: Array<{ id: string; name: string; recipientCount: number }>;
   broadcastId: string;
   canCancel: boolean;
   canEdit: boolean;
@@ -38,6 +43,7 @@ type BroadcastPreviewWorkspaceProps = {
   from: string;
   html: string | null;
   name: string;
+  holdMessage?: string;
   scheduledLabel: string;
   scheduleInput: string;
   sourceAudienceId: string | null;
@@ -45,7 +51,8 @@ type BroadcastPreviewWorkspaceProps = {
   subject: string;
   success?: string;
   referenceTime: string;
-  text: string;
+  /** What the edit is made to, so that somebody else's is not undone. */
+  version: number;
   timeZone: string;
   userEmail: string;
   userInitial: string;
@@ -54,6 +61,24 @@ type BroadcastPreviewWorkspaceProps = {
 const INITIAL_TEST_STATE: BroadcastTestSendState = {
   error: null,
   queuedId: null,
+};
+
+const EDIT_ERROR_MESSAGES: Record<string, string> = {
+  "audience-empty": "Choose an audience with at least one active subscribed contact.",
+  "audience-not-found": "That audience is no longer available.",
+  "changed-elsewhere":
+    "Somebody has changed this broadcast since you opened it. What you typed is still here, but saving it again replaces their version. To see theirs, open the broadcast in another tab.",
+  forbidden: "Your role does not allow editing this broadcast.",
+  "invalid-schedule": "Type one unambiguous future date and time.",
+  "invalid-transition": "This broadcast can no longer be edited.",
+  "not-found": "That broadcast is no longer available.",
+  "template-not-found": "That template is no longer available.",
+  "template-not-published": "Publish the template before using it in a broadcast.",
+  "template-variables":
+    "The subject or HTML has a variable that broadcasts cannot fill in, so it would be blank for everybody. They have name, email, contact.name, contact.email, and unsubscribe_url.",
+  "unsubscribe-unavailable": "Public unsubscribe signing is not configured.",
+  unexpected: "That broadcast update could not be completed. Try again.",
+  validation: "Check the sender address, subject, HTML body, and schedule.",
 };
 
 export function BroadcastPreviewWorkspace({
@@ -67,6 +92,7 @@ export function BroadcastPreviewWorkspace({
   from,
   html,
   name,
+  holdMessage,
   referenceTime,
   scheduledLabel,
   scheduleInput,
@@ -74,15 +100,24 @@ export function BroadcastPreviewWorkspace({
   status,
   subject,
   success,
-  text,
+  version,
   timeZone,
   userEmail,
   userInitial,
 }: BroadcastPreviewWorkspaceProps) {
   const deskRef = useRef<HTMLDivElement>(null);
+  const persistedVersion = `${from}\0${subject}\0${html ?? ""}\0${scheduleInput}\0${sourceAudienceId ?? ""}`;
+  const [syncedVersion, setSyncedVersion] = useState(persistedVersion);
   const [htmlValue, setHtmlValue] = useState(html ?? "");
+  const htmlField = useRestoredInput(setHtmlValue);
   const [fromValue, setFromValue] = useState(from);
   const [subjectValue, setSubjectValue] = useState(subject);
+  if (persistedVersion !== syncedVersion) {
+    setSyncedVersion(persistedVersion);
+    setHtmlValue(html ?? "");
+    setFromValue(from);
+    setSubjectValue(subject);
+  }
   const previewDocument = useMemo(
     () => templateBrowserPreviewDocument(htmlValue),
     [htmlValue],
@@ -110,7 +145,7 @@ export function BroadcastPreviewWorkspace({
 
   useEffect(() => {
     const node = deskRef.current;
-    if (!node) return;
+    if (!node || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver((entries) => {
       const box = entries[0]?.contentRect;
       if (!box || box.width < 1 || box.height < 1) return;
@@ -162,7 +197,6 @@ export function BroadcastPreviewWorkspace({
       <input name="from" type="hidden" value={fromValue} />
       <input name="html" type="hidden" value={htmlValue} />
       <input name="subject" type="hidden" value={subjectValue} />
-      <input name="text" type="hidden" value={text} />
     </>
   );
 
@@ -196,6 +230,7 @@ export function BroadcastPreviewWorkspace({
                 autoComplete="email"
                 defaultValue={userEmail}
                 id="broadcast-test-to"
+                maxLength={320}
                 name="to"
                 required
                 spellCheck={false}
@@ -211,6 +246,9 @@ export function BroadcastPreviewWorkspace({
             </form>
           ) : null}
         </div>
+        {holdMessage ? (
+          <p className="form-error broadcast-test-status">{holdMessage}</p>
+        ) : null}
         {testState.error ? (
           <p className="form-error broadcast-test-status" role="alert">
             {testState.error}
@@ -268,7 +306,13 @@ export function BroadcastPreviewWorkspace({
             tone="envelope"
             zIndex={10 + zOrder.indexOf("envelope")}
           >
-            <div className="broadcast-render-summary">
+            {/* These scroll, so a keyboard needs to be able to reach them. */}
+            <div
+              aria-label="Envelope details"
+              className="broadcast-render-summary"
+              role="group"
+              tabIndex={0}
+            >
               {canEdit ? (
                 <div className="broadcast-locked-note">
                   <Pencil aria-hidden="true" strokeWidth={1.8} />
@@ -281,9 +325,8 @@ export function BroadcastPreviewWorkspace({
 
               {error ? (
                 <p className="form-error broadcast-edit-message" role="alert">
-                  {error === "invalid-schedule"
-                    ? "Type one unambiguous future date and time."
-                    : "Broadcast changes could not be saved."}
+                  {lookupFlashMessage(EDIT_ERROR_MESSAGES, error) ??
+                    "Broadcast changes could not be saved."}
                 </p>
               ) : null}
               {success === "updated" ? (
@@ -295,14 +338,23 @@ export function BroadcastPreviewWorkspace({
               {canEdit ? (
                 <>
                   <form action={updateBroadcastAction} className="broadcast-edit-form">
+                    <KeepFormInput id="broadcast-edit" />
                     <input name="broadcastId" type="hidden" value={broadcastId} />
-                    <input name="html" type="hidden" value={htmlValue} />
+                    <input name="version" type="hidden" value={version} />
+                    <input
+                      data-keep-input
+                      name="html"
+                      ref={htmlField}
+                      type="hidden"
+                      value={htmlValue}
+                    />
                     <div className="field">
                       <label htmlFor="broadcast-edit-from">From</label>
                       <input
                         autoCapitalize="none"
                         id="broadcast-edit-from"
                         inputMode="email"
+                        maxLength={320}
                         name="from"
                         onChange={(event) => setFromValue(event.currentTarget.value)}
                         required
@@ -315,12 +367,13 @@ export function BroadcastPreviewWorkspace({
                       <select
                         defaultValue={sourceAudienceId ?? ""}
                         id="broadcast-edit-audience"
+                        key={sourceAudienceId ?? ""}
                         name="audienceId"
                       >
                         <option value="">Keep current recipients</option>
                         {audiences.map((audience) => (
                           <option key={audience.id} value={audience.id}>
-                            {audience.name} · {audience.activeContactCount} active
+                            {audience.name} · {audience.recipientCount} {audience.recipientCount === 1 ? "recipient" : "recipients"}
                           </option>
                         ))}
                       </select>
@@ -328,6 +381,7 @@ export function BroadcastPreviewWorkspace({
                     <NaturalLanguageScheduleField
                       defaultValue={scheduleInput}
                       inputId="broadcast-edit-schedule"
+                      key={scheduleInput}
                       referenceTime={referenceTime}
                       timeZone={timeZone}
                     />
@@ -344,18 +398,22 @@ export function BroadcastPreviewWorkspace({
                     </div>
                     <div className="broadcast-edit-footer">
                       <p>Signed unsubscribe link stays attached.</p>
-                      <button className="btn btn-primary btn-compact" type="submit">
+                      <ActionButton className="btn btn-primary btn-compact">
                         Save changes
-                      </button>
+                      </ActionButton>
                     </div>
                   </form>
                   {canCancel ? (
-                    <form action={cancelBroadcastAction} className="broadcast-preview-cancel">
+                    <ConfirmForm
+                      action={cancelBroadcastAction}
+                      className="broadcast-preview-cancel"
+                      message={`Permanently cancel "${name}"? Nobody else will get it.`}
+                    >
                       <input name="broadcastId" type="hidden" value={broadcastId} />
-                      <button className="btn btn-danger btn-compact" type="submit">
+                      <ActionButton className="btn btn-danger btn-compact">
                         Cancel broadcast
-                      </button>
-                    </form>
+                      </ActionButton>
+                    </ConfirmForm>
                   ) : null}
                 </>
               ) : (
@@ -367,13 +425,25 @@ export function BroadcastPreviewWorkspace({
                     <div><dt>When</dt><dd>{scheduledLabel}</dd></div>
                     <div><dt>Subject</dt><dd>{subject}</dd></div>
                   </dl>
-                  {canCancel ? (
-                    <form action={cancelBroadcastAction} className="broadcast-preview-cancel">
+                  {canCancel && status === "paused" ? (
+                    <form action={resumeBroadcastAction} className="broadcast-preview-cancel">
                       <input name="broadcastId" type="hidden" value={broadcastId} />
-                      <button className="btn btn-danger btn-compact" type="submit">
-                        Cancel broadcast
-                      </button>
+                      <ActionButton className="btn btn-compact">
+                        Resume broadcast
+                      </ActionButton>
                     </form>
+                  ) : null}
+                  {canCancel ? (
+                    <ConfirmForm
+                      action={cancelBroadcastAction}
+                      className="broadcast-preview-cancel"
+                      message={`Permanently cancel "${name}"? Nobody else will get it.`}
+                    >
+                      <input name="broadcastId" type="hidden" value={broadcastId} />
+                      <ActionButton className="btn btn-danger btn-compact">
+                        Cancel broadcast
+                      </ActionButton>
+                    </ConfirmForm>
                   ) : null}
                 </>
               )}
@@ -405,9 +475,14 @@ export function BroadcastPreviewWorkspace({
                 value={htmlValue}
               />
             ) : (
-              <pre aria-label="Broadcast HTML source" className="broadcast-source-code">
+              <pre
+                aria-label="Broadcast HTML source"
+                className="broadcast-source-code"
+                role="region"
+                tabIndex={0}
+              >
                 {sourceLines.map((line, index) => (
-                  <span className="broadcast-source-line" key={`${index}-${line.slice(0, 24)}`}>
+                  <span className="broadcast-source-line" key={index}>
                     <span aria-hidden="true" className="broadcast-source-number">{index + 1}</span>
                     <code>{line || " "}</code>
                   </span>

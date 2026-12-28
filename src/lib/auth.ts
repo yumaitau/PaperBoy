@@ -3,10 +3,12 @@ import "server-only";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import { passkey } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
 import { twoFactor } from "better-auth/plugins";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
+import { consumeAuthRateLimit } from "@/lib/auth-rate-limits";
 import {
   canCreateAccountForEmail,
   ensureDefaultOrganization,
@@ -17,6 +19,7 @@ import {
   defaultApplicationTimeZone,
   effectiveUserTimeZone,
 } from "@/lib/timezone-policy";
+import { checkedProfile } from "@/lib/user-profile";
 
 const secret = process.env.BETTER_AUTH_SECRET;
 const baseURL = process.env.BETTER_AUTH_URL;
@@ -32,7 +35,7 @@ if (!baseURL) {
 // The callback carries an independent emailed token, never the public record ID.
 function signUpInvitationToken(context: unknown): string | null {
   const body = (context as { body?: { callbackURL?: unknown } } | null)?.body;
-  const match = /^\/invite\/([^/?#]+)/.exec(
+  const match = /^\/invite\/([^/?#]+)(?:[?#]|$)/.exec(
     typeof body?.callbackURL === "string" ? body.callbackURL : "",
   );
   return match && isOrganizationInvitationId(match[1]) ? match[1] : null;
@@ -42,21 +45,53 @@ export const auth = betterAuth({
   appName: "PaperBoy",
   baseURL,
   secret,
+  // D1 is SQLite. The adapter reaches `db` lazily (per query), so the lazy
+  // proxy in src/db/index.ts resolves the Worker binding at request time.
+  // `transaction: false` (also the adapter default) is required: D1 rejects
+  // BEGIN/COMMIT, and the sqlite provider never takes the MySQL-only
+  // db.transaction fallbacks in create/consumeOne/incrementOne.
   database: drizzleAdapter(db, {
-    provider: "pg",
+    provider: "sqlite",
     schema,
+    transaction: false,
     usePlural: true,
   }),
   emailAndPassword: {
     disableSignUp: false,
     enabled: true,
   },
+  advanced: {
+    ipAddress: {
+      // Cloudflare sets CF-Connecting-IP and clients cannot override it, unlike
+      // X-Forwarded-For, which only serves runs behind another proxy.
+      ipAddressHeaders: ["cf-connecting-ip", "x-forwarded-for"],
+    },
+  },
+  // Better Auth enables this only when NODE_ENV is "production" at run time,
+  // which Workers does not set, so password guessing would be unlimited.
+  rateLimit: { customStorage: { consume: consumeAuthRateLimit }, enabled: true },
+  hooks: {
+    // The hook below refuses an account without an invitation, but only after
+    // Better Auth has said that an address already has one, to anybody who asks.
+    before: createAuthMiddleware(async (context) => {
+      const email: unknown = context.path === "/sign-up/email" ? context.body?.email : null;
+      if (typeof email !== "string") return;
+      if (await canCreateAccountForEmail(email, signUpInvitationToken(context))) return;
+      throw new APIError("BAD_REQUEST", {
+        code: "FAILED_TO_CREATE_USER",
+        message: "Failed to create user",
+      });
+    }),
+  },
   databaseHooks: {
     user: {
+      update: {
+        before: async (changes) => ({ data: checkedProfile(changes) }),
+      },
       create: {
         before: async (user, context) => {
           if (await canCreateAccountForEmail(user.email, signUpInvitationToken(context))) {
-            return { data: user };
+            return { data: checkedProfile(user) };
           }
 
           return false;

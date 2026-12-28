@@ -1,7 +1,17 @@
 export const DEFAULT_TIME_ZONE = "Australia/Sydney";
 
+const MAX_TIME_CACHE_SIZE = 500;
 const calendarFormatters = new Map<string, Intl.DateTimeFormat>();
+const dateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
 const localDateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function setBoundedCache<V>(cache: Map<string, V>, key: string, value: V): void {
+  if (cache.size >= MAX_TIME_CACHE_SIZE) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, value);
+}
 const canonicalTimeZones = new Set([
   ...Intl.supportedValuesOf("timeZone"),
   "UTC",
@@ -43,6 +53,8 @@ for (const [current, former] of timeZoneRenames) {
   else if (canonicalTimeZones.has(former)) timeZoneAliases.set(current, former);
 }
 
+const canonicalTimeZoneCache = new Map<string, string>();
+
 export function canonicalTimeZone(value: unknown): string | null {
   if (
     typeof value !== "string" ||
@@ -53,12 +65,18 @@ export function canonicalTimeZone(value: unknown): string | null {
     return null;
   }
 
+  const cached = canonicalTimeZoneCache.get(value);
+  if (cached) return cached;
+
   const listed = canonicalTimeZones.has(value) ? value : timeZoneAliases.get(value);
   if (!listed) return null;
 
   try {
-    return new Intl.DateTimeFormat("en-AU", { timeZone: listed }).resolvedOptions()
-      .timeZone;
+    const resolved = new Intl.DateTimeFormat("en-AU", {
+      timeZone: listed,
+    }).resolvedOptions().timeZone;
+    setBoundedCache(canonicalTimeZoneCache, value, resolved);
+    return resolved;
   } catch {
     return null;
   }
@@ -112,7 +130,7 @@ function calendarDateString(value: Date, timeZone: string): string {
       timeZone,
       year: "numeric",
     });
-    calendarFormatters.set(timeZone, formatter);
+    setBoundedCache(calendarFormatters, timeZone, formatter);
   }
   const values = Object.fromEntries(
     formatter
@@ -166,15 +184,21 @@ export function formatDateTime(
   value: Date | number | string,
   timeZone: string,
 ): string {
-  return new Intl.DateTimeFormat("en-AU", {
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    month: "short",
-    timeZone: normalizeTimeZone(timeZone),
-    timeZoneName: "short",
-    year: "numeric",
-  }).format(new Date(value));
+  const zone = normalizeTimeZone(timeZone);
+  let formatter = dateTimeFormatters.get(zone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-AU", {
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      month: "short",
+      timeZone: zone,
+      timeZoneName: "short",
+      year: "numeric",
+    });
+    setBoundedCache(dateTimeFormatters, zone, formatter);
+  }
+  return formatter.format(new Date(value));
 }
 
 export function protocolTimestamp(value: Date | number | string): string {
@@ -226,7 +250,7 @@ function localDateTimeFormatter(timeZone: string): Intl.DateTimeFormat {
       timeZone,
       year: "numeric",
     });
-    localDateTimeFormatters.set(timeZone, formatter);
+    setBoundedCache(localDateTimeFormatters, timeZone, formatter);
   }
   return formatter;
 }

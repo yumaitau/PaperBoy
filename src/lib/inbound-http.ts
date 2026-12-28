@@ -6,15 +6,22 @@ import {
   emailJson,
 } from "@/lib/email-http";
 import {
+  MAX_EMAIL_JSON_BYTES,
+  readBoundedJsonOrResponse,
+} from "@/lib/request-json";
+import {
   inboundEmailApiBody,
+  inboundEmailSummaryApiBody,
   isDiscardedInboundEmail,
   type DiscardedInboundEmail,
 } from "@/lib/inbound-core";
 import type {
   ReceivedEmailAttachmentRecord,
   ReceivedEmailRecord,
+  ReceivedEmailSummary,
 } from "@/lib/inbound";
 import { MessageStatusError } from "@/lib/message-status-core";
+import { ShareConfigurationError } from "@/lib/share-links";
 
 export type InboundHttpDependencies = {
   authenticate: (request: Request) => Promise<ApiKeyPrincipal | null>;
@@ -22,6 +29,10 @@ export type InboundHttpDependencies = {
     principal: ApiKeyPrincipal,
     receivedEmailId: string,
   ) => Promise<ReceivedEmailRecord>;
+  list?: (
+    principal: ApiKeyPrincipal,
+    page: { after?: string; limit?: number },
+  ) => Promise<ReceivedEmailSummary[]>;
   listAttachments?: (
     principal: ApiKeyPrincipal,
     receivedEmailId: string,
@@ -64,19 +75,55 @@ function unauthorized(): Response {
 }
 
 function inboundFailure(error: unknown): Response {
-  if (error instanceof MessageStatusError && error.code === "MESSAGE_NOT_FOUND") {
+  if (error instanceof MessageStatusError) {
+    if (error.code === "MESSAGE_NOT_FOUND") {
+      return emailJson(
+        {
+          error: {
+            code: "email_not_found",
+            message: "No received email with that ID exists in this environment.",
+          },
+        },
+        404,
+      );
+    }
+
     return emailJson(
       {
         error: {
-          code: "email_not_found",
-          message: "No received email with that ID exists in this environment.",
+          code: "membership_required",
+          message: "Create a new API key from a current organization member.",
         },
       },
-      404,
+      403,
+    );
+  }
+
+  if (error instanceof ShareConfigurationError) {
+    return emailJson(
+      {
+        error: {
+          code: "share_unavailable",
+          message:
+            "The operator must configure PAPERBOY_SHARE_SIGNING_KEY to enable attachment download links.",
+        },
+      },
+      503,
     );
   }
 
   if (error instanceof DomainError) {
+    if (error.code === "MEMBERSHIP_REQUIRED") {
+      return emailJson(
+        {
+          error: {
+            code: "membership_required",
+            message: "Create a new API key from a current organization member.",
+          },
+        },
+        403,
+      );
+    }
     const invalid = error.code === "INVALID_DOMAIN";
     return emailJson(
       {
@@ -100,24 +147,21 @@ export async function handleReceiveInboundEmailRequest(
   dependencies: InboundHttpDependencies,
 ): Promise<Response> {
   const principal = await dependencies.authenticate(request);
-  if (!principal) return unauthorized();
-  const denied = scopeDenied(principal, "feedback.ingest");
-  if (denied) return denied;
-
-  let payload: unknown;
-  try {
-    payload = await request.json();
-  } catch {
-    return emailJson(
-      {
-        error: {
-          code: "invalid_json",
-          message: "Provide a valid JSON request body.",
-        },
-      },
-      400,
-    );
+  if (!principal) {
+    await request.body?.cancel().catch(() => undefined);
+    return unauthorized();
   }
+  const denied = scopeDenied(principal, "feedback.ingest");
+  if (denied) {
+    await request.body?.cancel().catch(() => undefined);
+    return denied;
+  }
+
+  const parsed = await readBoundedJsonOrResponse(request, {
+    maxBytes: MAX_EMAIL_JSON_BYTES,
+  });
+  if (!parsed.ok) return parsed.response;
+  const payload = parsed.value;
 
   try {
     const receive =
@@ -144,6 +188,40 @@ export async function handleReceiveInboundEmailRequest(
   }
 }
 
+export async function handleListReceivedEmailsRequest(
+  request: Request,
+  dependencies: InboundHttpDependencies,
+): Promise<Response> {
+  const principal = await dependencies.authenticate(request);
+  if (!principal) return unauthorized();
+  const denied = scopeDenied(principal, "messages.read");
+  if (denied) return denied;
+
+  try {
+    const list =
+      dependencies.list ??
+      (async (actor, page) => {
+        const { listReceivedEmails } = await import("@/lib/inbound");
+        return listReceivedEmails({
+          ...page,
+          actorUserId: actor.actorUserId,
+          environment: actor.environment,
+          orgId: actor.orgId,
+        });
+      });
+    const query = new URL(request.url).searchParams;
+    const after = query.get("after");
+    const limit = query.get("limit");
+    const emails = await list(principal, {
+      ...(after ? { after } : {}),
+      ...(limit ? { limit: /^\d+$/.test(limit) ? Number(limit) : Number.NaN } : {}),
+    });
+    return emailJson({ data: emails.map(inboundEmailSummaryApiBody), object: "list" }, 200);
+  } catch (error) {
+    return inboundFailure(error);
+  }
+}
+
 export async function handleGetReceivedEmailRequest(
   request: Request,
   receivedEmailId: string,
@@ -158,9 +236,9 @@ export async function handleGetReceivedEmailRequest(
     const get =
       dependencies.get ??
       (async (actor, id) => {
-        const { getReceivedEmail, requireInboundActor } = await import("@/lib/inbound");
-        await requireInboundActor(actor, "messages.read");
+        const { getReceivedEmail } = await import("@/lib/inbound");
         return getReceivedEmail({
+          actorUserId: actor.actorUserId,
           environment: actor.environment,
           orgId: actor.orgId,
           receivedEmailId: id,
@@ -186,24 +264,25 @@ function serializeReceivedAttachment(
   };
 }
 
-async function receivedAttachmentUrl(
-  principal: ApiKeyPrincipal,
-  receivedEmailId: string,
-  attachmentId: string,
+async function signReceivedAttachmentUrls(
+  attachments: ReceivedEmailAttachmentRecord[],
   origin: string,
-): Promise<string> {
-  const { receivedAttachmentDownloadUrl: downloadUrl } = await import(
+): Promise<ReturnType<typeof serializeReceivedAttachment>[]> {
+  if (attachments.length === 0) return [];
+  const { resolveShareOrigin, signReceivedAttachmentDownloadUrl } = await import(
     "@/lib/message-sharing"
   );
-  return (
-    await downloadUrl({
-      attachmentId,
-      baseUrl: origin,
-      environment: principal.environment,
-      orgId: principal.orgId,
-      receivedEmailId,
-    })
-  ).url;
+  const baseUrl = resolveShareOrigin(origin);
+  return attachments.map((attachment) =>
+    serializeReceivedAttachment(
+      attachment,
+      signReceivedAttachmentDownloadUrl({
+        attachmentId: attachment.id,
+        baseUrl,
+        receivedEmailId: attachment.receivedEmailId,
+      }).url,
+    ),
+  );
 }
 
 export async function handleListReceivedEmailAttachmentsRequest(
@@ -220,9 +299,9 @@ export async function handleListReceivedEmailAttachmentsRequest(
     const list =
       dependencies.listAttachments ??
       (async (actor, id) => {
-        const { listReceivedEmailAttachments, requireInboundActor } = await import("@/lib/inbound");
-        await requireInboundActor(actor, "messages.read");
+        const { listReceivedEmailAttachments } = await import("@/lib/inbound");
         return listReceivedEmailAttachments({
+          actorUserId: actor.actorUserId,
           environment: actor.environment,
           orgId: actor.orgId,
           receivedEmailId: id,
@@ -230,19 +309,7 @@ export async function handleListReceivedEmailAttachmentsRequest(
       });
     const attachments = await list(principal, receivedEmailId);
     const origin = new URL(request.url).origin;
-    const data = await Promise.all(
-      attachments.map(async (attachment) =>
-        serializeReceivedAttachment(
-          attachment,
-          await receivedAttachmentUrl(
-            principal,
-            receivedEmailId,
-            attachment.id,
-            origin,
-          ),
-        ),
-      ),
-    );
+    const data = await signReceivedAttachmentUrls(attachments, origin);
     return emailJson({ data, object: "list" }, 200);
   } catch (error) {
     return inboundFailure(error);
@@ -264,9 +331,9 @@ export async function handleGetReceivedEmailAttachmentRequest(
     const get =
       dependencies.getAttachment ??
       (async (actor, id, attachment) => {
-        const { getReceivedEmailAttachment, requireInboundActor } = await import("@/lib/inbound");
-        await requireInboundActor(actor, "messages.read");
+        const { getReceivedEmailAttachment } = await import("@/lib/inbound");
         return getReceivedEmailAttachment({
+          actorUserId: actor.actorUserId,
           attachmentId: attachment,
           environment: actor.environment,
           orgId: actor.orgId,
@@ -275,18 +342,8 @@ export async function handleGetReceivedEmailAttachmentRequest(
       });
     const attachment = await get(principal, receivedEmailId, attachmentId);
     const origin = new URL(request.url).origin;
-    return emailJson(
-      serializeReceivedAttachment(
-        attachment,
-        await receivedAttachmentUrl(
-          principal,
-          receivedEmailId,
-          attachment.id,
-          origin,
-        ),
-      ),
-      200,
-    );
+    const [serialized] = await signReceivedAttachmentUrls([attachment], origin);
+    return emailJson(serialized, 200);
   } catch (error) {
     return inboundFailure(error);
   }

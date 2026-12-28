@@ -53,8 +53,9 @@ export async function checkMcpCids(cases) {
   }
 }
 
-export async function checkQueuedCids(cases, databaseUrl) {
-  process.env.DATABASE_URL = databaseUrl;
+export async function checkQueuedCids(cases) {
+  const { installTestDatabase } = await import("../../src/db/local.ts");
+  const local = installTestDatabase();
   const previousDispatch = process.env.PAPERBOY_INLINE_JOB_DISPATCH;
   process.env.PAPERBOY_INLINE_JOB_DISPATCH = "false";
   const [{ eq }, { db }, { orgs, messages, messageAttachments, emailTemplates }, { queueEmail, loadMessageAttachments }, { describeEmailFailure }] = await Promise.all([
@@ -95,7 +96,7 @@ export async function checkQueuedCids(cases, databaseUrl) {
           assert.equal(queued.status, "queued");
           assert.equal(queued.provider, "test-sink");
           const [stored] = await db.select().from(messageAttachments).where(eq(messageAttachments.messageId, queued.id));
-          assert.equal(stored.contentId, value, "PostgreSQL must retain the exact logical ID");
+          assert.equal(stored.contentId, value, "the database must retain the exact logical ID");
           const loaded = await loadMessageAttachments({ messageId: queued.id, attachmentStore });
           assert.equal(loaded[0].contentId, value, "delivery reconstruction must retain identity");
           assert.deepEqual(loaded[0].content, Buffer.from("image"));
@@ -110,6 +111,7 @@ export async function checkQueuedCids(cases, databaseUrl) {
     assert.deepEqual(stored.map(({ contentId }) => contentId).sort(), labels.sort());
   } finally {
     await db.delete(orgs).where(eq(orgs.id, orgId));
+    local.close();
     if (previousDispatch === undefined) delete process.env.PAPERBOY_INLINE_JOB_DISPATCH;
     else process.env.PAPERBOY_INLINE_JOB_DISPATCH = previousDispatch;
   }

@@ -69,3 +69,25 @@ for (const body of [null, "not json", new ReadableStream({ start(controller) { c
     assert.equal(response.status, 422);
   });
 }
+
+test("SNS cancels request body streams on 404 for unknown orgs or invalid org UUIDs", async () => {
+  for (const [badOrgId, env] of [
+    ["not-a-uuid", environment],
+    ["22222222-2222-4222-8222-222222222222", {}],
+  ]) {
+    let cancelled = false;
+    const stream = new ReadableStream({
+      pull(controller) {
+        controller.enqueue(new Uint8Array([123, 125]));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const response = await handleAwsSesSnsRequest(request(stream), badOrgId, {
+      environment: env,
+    });
+    assert.equal(response.status, 404);
+    assert.equal(cancelled, true);
+  }
+});

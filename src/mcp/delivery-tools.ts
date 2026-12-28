@@ -80,7 +80,7 @@ const deliveryStatusSchema = z.object({
     "test-sink",
   ]),
   sentAt: z.iso.datetime({ offset: true }).nullable(),
-  status: z.enum(["queued", "sending", "sent", "failed"]),
+  status: z.enum(["queued", "sending", "sent", "failed", "cancelled"]),
   updatedAt: z.iso.datetime({ offset: true }),
 });
 
@@ -118,7 +118,7 @@ const deliveryListInputSchema = z
     createdAtFrom: z.iso.datetime({ offset: true }).optional(),
     domainId: z.string().uuid().optional(),
     limit: z.number().int().min(1).max(100).optional(),
-    status: z.enum(["queued", "sending", "sent", "failed"]).optional(),
+    status: z.enum(["queued", "sending", "sent", "failed", "cancelled"]).optional(),
   })
   .strict()
   .refine(
@@ -233,10 +233,9 @@ export function registerPaperBoyDeliveryTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ createdAtBefore, createdAtFrom, domainId, limit, status }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const records = await input.services.list(principal, {
           createdAtBefore: createdAtBefore
             ? new Date(createdAtBefore)
@@ -267,10 +266,9 @@ export function registerPaperBoyDeliveryTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ messageId }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const record = await input.services.get(principal, messageId);
         return successResult({
           delivery: serializeDelivery(record),
@@ -293,10 +291,9 @@ export function registerPaperBoyDeliveryTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ messageId }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const records = await input.services.listEvents(principal, messageId);
         return successResult({
           events: records.map(serializeEvent),

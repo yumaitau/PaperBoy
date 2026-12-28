@@ -43,6 +43,7 @@ export interface ListSuppressionsRequest {
     query?: string;
     reason?: SuppressionReason;
     limit?: number;
+    after?: string;
 }
 
 export interface UpdateSuppressionRequest {
@@ -289,6 +290,10 @@ export class SuppressionsApi extends runtime.BaseAPI {
 
         if (requestParameters['limit'] != null) {
             queryParameters['limit'] = requestParameters['limit'];
+        }
+
+        if (requestParameters['after'] != null) {
+            queryParameters['after'] = requestParameters['after'];
         }
 
         const headerParameters: runtime.HTTPHeaders = {};

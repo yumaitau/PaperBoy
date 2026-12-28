@@ -1,5 +1,15 @@
-import { smtpTransportOptions } from "@/lib/smtp-adapter";
+import { normalizeSendingDomain } from "@/lib/domain-core";
 import {
+  configuredBounceAddress,
+  smtpTransportOptions,
+} from "@/lib/smtp-adapter";
+import {
+  isWorkersRuntime,
+  workerEmailBinding,
+  type CloudflareEmailBinding,
+} from "@/lib/workers-runtime";
+import {
+  LIVE_OUTBOUND_PROVIDERS,
   type LiveOutboundProvider,
   providerLabel,
 } from "@/lib/outbound-provider-core";
@@ -32,6 +42,66 @@ export type AwsSesCredentialSource =
       roleArn: string;
       sourceCredentials?: AwsSesStaticCredentials;
     };
+
+/**
+ * Runtime facts that decide which adapters can run. Defaults are detected from
+ * the Worker env; tests inject them.
+ */
+export type ProviderRuntime = {
+  /** The Workers `EMAIL` send_email binding, when bound. */
+  emailBinding?: CloudflareEmailBinding | null;
+  /** True on Cloudflare Workers, where nodemailer's TCP SMTP cannot run. */
+  workers?: boolean;
+};
+
+function resolvedRuntime(runtime: ProviderRuntime | undefined) {
+  return {
+    emailBinding:
+      runtime && "emailBinding" in runtime
+        ? (runtime.emailBinding ?? null)
+        : workerEmailBinding(),
+    workers: runtime?.workers ?? isWorkersRuntime(),
+  };
+}
+
+/** The `EMAIL` binding when it should carry Cloudflare Email Service mail. */
+/**
+ * Sender domains onboarded in Cloudflare Email Sending, from the comma-separated
+ * `PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS` operator variable.
+ */
+export function cloudflareEmailSenderDomains(
+  environment: Readonly<Record<string, string | undefined>> = process.env,
+): string[] {
+  const seen = new Set<string>();
+  for (const part of (environment.PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS ?? "").split(",")) {
+    const normalized = normalizeSendingDomain(part);
+    if (normalized) seen.add(normalized);
+  }
+  return [...seen];
+}
+
+/**
+ * Whether the provider, not PaperBoy's DNS/DKIM checks, decides which From
+ * domains may send. True for Amazon SES (verified identities) and for
+ * Cloudflare Email Service over the Workers binding (onboarded domains, which
+ * Cloudflare signs with its own DKIM).
+ */
+export function providerManagesSenderIdentity(input: {
+  provider: LiveOutboundProvider;
+  runtime?: ProviderRuntime;
+}): boolean {
+  if (input.provider === "aws-ses") return true;
+  return (
+    input.provider === "cloudflare-email" &&
+    resolvedRuntime(input.runtime).emailBinding !== null
+  );
+}
+
+export function providerCloudflareEmailBinding(input: {
+  runtime?: ProviderRuntime;
+}): CloudflareEmailBinding | null {
+  return resolvedRuntime(input.runtime).emailBinding;
+}
 
 export type ProviderAwsSesConfiguration = {
   configurationSetName: string | null;
@@ -95,7 +165,10 @@ function firstDefined(
   names: string[],
 ): { name: string; value: string | undefined } | null {
   for (const name of names) {
-    if (Object.prototype.hasOwnProperty.call(environment, name)) {
+    if (
+      Object.prototype.hasOwnProperty.call(environment, name) &&
+      environment[name] !== undefined
+    ) {
       return { name, value: environment[name] };
     }
   }
@@ -103,7 +176,9 @@ function firstDefined(
 }
 
 function isCloudflareSmtpUrl(value: string | undefined): boolean {
-  if (!value) return false;
+  if (!value || value !== value.trim() || /[\u0000-\u001f\u007f]/.test(value)) {
+    return false;
+  }
   try {
     return new URL(value).hostname.toLowerCase() === "smtp.mx.cloudflare.net";
   } catch {
@@ -370,11 +445,54 @@ export function providerSmtpConfiguration(input: {
   };
 }
 
+/**
+ * Whether an organization may use the operator's own credentials and sender
+ * domains. Everybody who signs up or accepts an invitation also gets a workspace
+ * of their own, so without this setting they may all send as those domains. If it
+ * is set, only the organizations it lists may.
+ */
+function mayUseOperatorDefaults(
+  orgId: string,
+  environment: Readonly<Record<string, string | undefined>> = process.env,
+): boolean {
+  const allowed = environment.PAPERBOY_OPERATOR_PROVIDER_ORGS;
+  if (!allowed?.trim()) return true;
+  return allowed
+    .split(",")
+    .some((entry) => entry.trim().toLowerCase() === orgId.toLowerCase());
+}
+
 export function providerRuntimeStatus(input: {
   environment?: Readonly<Record<string, string | undefined>>;
   orgId: string;
   provider: LiveOutboundProvider;
+  runtime?: ProviderRuntime;
 }): ProviderRuntimeStatus {
+  const status = credentialStatus(input);
+  return status.credentialScope !== "operator-default" ||
+    mayUseOperatorDefaults(input.orgId, input.environment)
+    ? status
+    : { configured: false, credentialScope: null, state: "credentials-missing" };
+}
+
+function credentialStatus(input: {
+  environment?: Readonly<Record<string, string | undefined>>;
+  orgId: string;
+  provider: LiveOutboundProvider;
+  runtime?: ProviderRuntime;
+}): ProviderRuntimeStatus {
+  const runtime = resolvedRuntime(input.runtime);
+
+  // Cloudflare Email Service sends through the Workers binding when present;
+  // the binding is operator infrastructure, so its scope is operator-default.
+  if (input.provider === "cloudflare-email" && runtime.emailBinding) {
+    return {
+      configured: true,
+      credentialScope: "operator-default",
+      state: "ready",
+    };
+  }
+
   if (input.provider === "azure-email") {
     return {
       configured: false,
@@ -420,8 +538,21 @@ export function providerRuntimeStatus(input: {
     };
   }
 
+  // nodemailer needs raw TCP sockets, which Workers do not provide, so an SMTP
+  // configuration can never deliver there.
+  if (runtime.workers) {
+    return {
+      configured: false,
+      credentialScope: configuration.scope,
+      state: "configuration-invalid",
+    };
+  }
+
   try {
     const options = smtpTransportOptions(configuration.environment);
+    if (input.provider === "smtp") {
+      configuredBounceAddress(configuration.environment);
+    }
     if (
       input.provider === "cloudflare-email" &&
       (options.host?.toLowerCase() !== "smtp.mx.cloudflare.net" ||
@@ -446,10 +577,24 @@ export function providerRuntimeStatus(input: {
   };
 }
 
+/** What a new workspace sends through: the first provider that can send here. */
+export function startingProvider(input: {
+  environment?: Readonly<Record<string, string | undefined>>;
+  orgId: string;
+  runtime?: ProviderRuntime;
+}): LiveOutboundProvider {
+  return (
+    LIVE_OUTBOUND_PROVIDERS.find(
+      (provider) => providerRuntimeStatus({ ...input, provider }).configured,
+    ) ?? "smtp"
+  );
+}
+
 export function requireProviderConfigured(input: {
   environment?: Readonly<Record<string, string | undefined>>;
   orgId: string;
   provider: LiveOutboundProvider;
+  runtime?: ProviderRuntime;
 }): ProviderRuntimeStatus {
   const status = providerRuntimeStatus(input);
 
@@ -472,10 +617,21 @@ export function providerConfigurationErrorMessage(
     return `${label} is selectable, but this PaperBoy build does not include its delivery adapter yet.`;
   }
   if (error.code === "CONFIGURATION_INVALID") {
+    if (
+      (error.provider === "smtp" || error.provider === "cloudflare-email") &&
+      isWorkersRuntime()
+    ) {
+      return error.provider === "smtp"
+        ? "SMTP delivery cannot run on Cloudflare Workers. Choose Cloudflare Email Service instead."
+        : "Cloudflare Email Service needs the EMAIL send_email binding on Cloudflare Workers; SMTP delivery cannot run there.";
+    }
     return `The operator must correct the ${label} secret-store configuration.`;
   }
   if (error.code === "CONNECTION_FAILED") {
     return `${label} did not accept the provider connection test.`;
+  }
+  if (error.provider === "smtp" && isWorkersRuntime()) {
+    return "SMTP delivery cannot run on Cloudflare Workers. Choose Cloudflare Email Service instead.";
   }
   return `The operator must add ${label} credentials to the PaperBoy secret store.`;
 }

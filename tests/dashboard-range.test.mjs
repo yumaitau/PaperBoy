@@ -15,6 +15,8 @@ test("dashboard range accepts presets and all time", () => {
   assert.equal(parseDashboardRange("all"), "all");
   assert.equal(parseDashboardRange("90"), 7);
   assert.equal(parseDashboardRange("forever"), 7);
+  assert.equal(parseDashboardRange(" 14 "), 7);
+  assert.equal(parseDashboardRange(["14"]), 7);
 });
 
 test("all-time label does not invent a calendar window", () => {
@@ -94,4 +96,26 @@ test("all-time activity rolls up to months after 90 days", () => {
   assert.equal(plan.keys[0], "2025-01");
   assert.equal(plan.keys.at(-1), "2026-08");
   assert.equal(plan.keys.length, 20);
+});
+
+test("preset range label includes both years when spanning New Year", () => {
+  assert.equal(
+    dashboardRangeLabel({
+      now: new Date("2027-01-03T02:00:00.000Z"),
+      range: 7,
+      timeZone: "Australia/Sydney",
+    }),
+    "28 Dec 2026 – 3 Jan 2027",
+  );
+});
+
+test("all-time plan clamps future firstDateKey to today instead of returning an empty series", () => {
+  assert.deepEqual(
+    dashboardSeriesPlan({
+      firstDateKey: "2026-08-27",
+      range: "all",
+      today: "2026-08-25",
+    }),
+    { bucket: "day", keys: ["2026-08-25"] },
+  );
 });

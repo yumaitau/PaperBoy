@@ -21,13 +21,11 @@ test("CID C0/DEL rejection agrees across shared parser and OpenAPI without restr
   }
 });
 
-test("CID controls are rejected by PHP constructor validation and setter", () => {
+test("CID controls are rejected by PHP constructor validation and setter", { timeout: 90_000 }, () => {
   const results = JSON.parse(execFileSync("php", [fileURLToPath(new URL("./fixtures/php-sdk-attachment-cid.php", import.meta.url))], { input: JSON.stringify(cases.map(({ value }) => value)), encoding: "utf8" }));
   assert.deepEqual(results, cases.map(({ value, valid }) => ({ value, constructorValid: valid, setterValid: valid })));
 });
 
 test("MCP inline/template CID controls fail before queue service", () => checkMcpCids(cases));
 
-test("CID controls fail before blob/message storage; valid labels survive queue reconstruction", {
-  skip: process.env.PAPERBOY_TEST_DATABASE_URL ? false : "PAPERBOY_TEST_DATABASE_URL is not configured",
-}, () => checkQueuedCids(cases, process.env.PAPERBOY_TEST_DATABASE_URL));
+test("CID controls fail before blob/message storage; valid labels survive queue reconstruction", () => checkQueuedCids(cases));

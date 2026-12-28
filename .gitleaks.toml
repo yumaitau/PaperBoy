@@ -4,9 +4,20 @@ title = "PaperBoy secret detection"
 useDefault = true
 
 [[allowlists]]
-description = "Published Svix HMAC test-vector secret"
+description = "Published Svix HMAC test-vector secret and test/documentation placeholder tokens"
 regexTarget = "secret"
-regexes = ['''^whsec_plJ3nmyCDGBKInavdOK15jsl$''']
+regexes = [
+  '''^whsec_plJ3nmyCDGBKInavdOK15jsl$''',
+  '''^pb_live_\.\.\.$''',
+  '''^encrypted-placeholder-secret-32chars$''',
+]
+
+[[allowlists]]
+description = "SDK idempotency-key unit test fixture in git history"
+condition = "AND"
+paths = ['''^tests/sdk-http\.test\.mjs$''']
+regexTarget = "secret"
+regexes = ['''^valid-key_123$''']
 
 [[rules]]
 id = "paperboy-api-key"
@@ -45,6 +56,14 @@ keywords = ["smtp://", "smtps://"]
 description = "Deliberately weak SMTP adapter test credentials"
 regexTarget = "secret"
 regexes = ['''^(p%40ss|secret|test-token|<password>|<URL-encoded-token>)$''']
+
+[[rules.allowlists]]
+description = "SMTP adapter control-char credential test fixture in git history"
+condition = "AND"
+commits = ["b5f0dfc8b87ebf89577d98adc78673959d6fb992"]
+paths = ['''^tests/smtp-adapter\.test\.mjs$''']
+regexTarget = "secret"
+regexes = ['''^pass$''']
 
 [[rules]]
 id = "paperboy-aws-access-key-id"

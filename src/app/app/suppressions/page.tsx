@@ -1,3 +1,6 @@
+import { TableScroll } from "@/components/ui/table-scroll";
+import { TableTime } from "@/components/ui/table-time";
+import { KeepFormInput } from "@/components/ui/keep-form-input";
 import Link from "next/link";
 import {
   createSuppressionAction,
@@ -5,7 +8,14 @@ import {
   importSuppressionsAction,
   updateSuppressionAction,
 } from "./actions";
+import { ActionButton } from "@/components/ui/submit-button";
 import { can } from "@/lib/authorization";
+import {
+  firstSearchParam,
+  safeConsoleErrorMessage,
+  safeConsoleSearchQuery,
+  safeNonNegativeIntParam,
+} from "@/lib/console-flash";
 import { requireOrganization } from "@/lib/session";
 import {
   isSuppressionReason,
@@ -17,13 +27,13 @@ import { formatDateTime } from "@/lib/time";
 
 type SuppressionsPageProps = {
   searchParams: Promise<{
-    created?: string;
-    error?: string;
-    query?: string;
-    reason?: string;
-    saved?: string;
-    unchanged?: string;
-    updated?: string;
+    created?: string | string[];
+    error?: string | string[];
+    query?: string | string[];
+    reason?: string | string[];
+    saved?: string | string[];
+    unchanged?: string | string[];
+    updated?: string | string[];
   }>;
 };
 
@@ -34,8 +44,8 @@ const reasonLabels: Record<SuppressionReason, string> = {
   unsubscribed: "Unsubscribed",
 };
 
-function safeCount(value: string | undefined): number {
-  return value && /^\d+$/.test(value) ? Number(value) : 0;
+function safeCount(value: unknown): number {
+  return safeNonNegativeIntParam(firstSearchParam(value)) ?? 0;
 }
 
 export default async function SuppressionsPage({
@@ -49,8 +59,9 @@ export default async function SuppressionsPage({
   const canDelete = can(organization.role, "suppressions.delete");
   const canMutate = canManage || canDelete;
   const canRead = can(organization.role, "suppressions.read");
-  const reason = isSuppressionReason(status.reason) ? status.reason : null;
-  const query = status.query?.trim() ?? "";
+  const rawReason = firstSearchParam(status.reason);
+  const reason = isSuppressionReason(rawReason) ? rawReason : null;
+  const query = safeConsoleSearchQuery(firstSearchParam(status.query), 254);
   const suppressions = canRead
     ? await listSuppressions({
         actorUserId: session.user.id,
@@ -58,14 +69,16 @@ export default async function SuppressionsPage({
         orgId: organization.id,
       })
     : [];
+  const errorMessage = safeConsoleErrorMessage(firstSearchParam(status.error));
+  const savedKey = firstSearchParam(status.saved);
   const savedMessage =
-    status.saved === "created"
+    savedKey === "created"
       ? "Address suppressed. New sends will stop before provider delivery."
-      : status.saved === "updated"
+      : savedKey === "updated"
         ? "Suppression updated."
-        : status.saved === "deleted"
+        : savedKey === "deleted"
           ? "Suppression removed. The address may receive future mail."
-          : status.saved === "imported"
+          : savedKey === "imported"
             ? `CSV imported: ${safeCount(status.created)} created, ${safeCount(
                 status.updated,
               )} strengthened, ${safeCount(status.unchanged)} unchanged.`
@@ -75,7 +88,7 @@ export default async function SuppressionsPage({
     <section className="dashboard-wide">
       <h1 className="page-title">Suppressions</h1>
       <p className="page-sub">
-        Organization blocklist for {organization.name}. The gate runs before
+        Organisation blocklist for {organization.name}. The gate runs before
         SMTP or Cloudflare delivery. Times use <code>{session.user.timezone}</code>.
       </p>
 
@@ -84,9 +97,9 @@ export default async function SuppressionsPage({
           {savedMessage}
         </p>
       ) : null}
-      {status.error ? (
+      {errorMessage ? (
         <p className="form-error" role="alert">
-          {status.error}
+          {errorMessage}
         </p>
       ) : null}
 
@@ -94,6 +107,7 @@ export default async function SuppressionsPage({
         <h2>Add address</h2>
         {canManage ? (
           <form action={createSuppressionAction} className="suppression-create-form">
+            <KeepFormInput id="suppression" />
             <div className="field">
               <label htmlFor="suppression-email">Email</label>
               <input
@@ -116,9 +130,9 @@ export default async function SuppressionsPage({
                 ))}
               </select>
             </div>
-            <button className="btn btn-primary" type="submit">
+            <ActionButton className="btn btn-primary">
               Suppress address
-            </button>
+            </ActionButton>
           </form>
         ) : (
           <p>Owners and admins manage suppressions.</p>
@@ -147,9 +161,9 @@ export default async function SuppressionsPage({
                 strongest reason: complaint, then bounce, unsubscribe, then manual.
               </p>
             </div>
-            <button className="btn" type="submit">
+            <ActionButton className="btn">
               Import suppressions
-            </button>
+            </ActionButton>
           </form>
         ) : (
           <p>Owners and admins import suppressions.</p>
@@ -200,15 +214,15 @@ export default async function SuppressionsPage({
         {!canRead ? (
           <p>Your role cannot read suppressions.</p>
         ) : (
-          <div className="table-scroll">
+          <TableScroll label="Suppressed addresses">
             <table className="table suppression-table">
               <thead>
                 <tr>
-                  <th>Email</th>
-                  <th>Reason</th>
-                  <th>Created</th>
-                  <th>Updated</th>
-                  {canMutate ? <th>Manage</th> : null}
+                  <th scope="col">Email</th>
+                  <th scope="col">Reason</th>
+                  <th scope="col">Created</th>
+                  <th scope="col">Updated</th>
+                  {canMutate ? <th scope="col">Manage</th> : null}
                 </tr>
               </thead>
               <tbody>
@@ -259,16 +273,10 @@ export default async function SuppressionsPage({
                         )}
                       </td>
                       <td>
-                        {formatDateTime(
-                          suppression.createdAt,
-                          session.user.timezone,
-                        )}
+                        <TableTime timeZone={session.user.timezone} value={suppression.createdAt} />
                       </td>
                       <td>
-                        {formatDateTime(
-                          suppression.updatedAt,
-                          session.user.timezone,
-                        )}
+                        <TableTime timeZone={session.user.timezone} value={suppression.updatedAt} />
                       </td>
                       {canMutate ? (
                         <td>
@@ -283,9 +291,9 @@ export default async function SuppressionsPage({
                                   type="hidden"
                                   value={suppression.id}
                                 />
-                                <button className="btn btn-compact" type="submit">
+                                <ActionButton className="btn btn-compact">
                                   Save
-                                </button>
+                                </ActionButton>
                               </form>
                             ) : null}
                             {canDelete ? (
@@ -305,14 +313,13 @@ export default async function SuppressionsPage({
                                     type="checkbox"
                                     value="yes"
                                   />
-                                  Allow future mail
+                                  Confirm removal
                                 </label>
-                                <button
+                                <ActionButton
                                   className="btn btn-danger btn-compact"
-                                  type="submit"
                                 >
                                   Remove
-                                </button>
+                                </ActionButton>
                               </form>
                             ) : null}
                           </div>
@@ -323,7 +330,7 @@ export default async function SuppressionsPage({
                 )}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         )}
         {suppressions.length === 500 ? (
           <p className="field-help">

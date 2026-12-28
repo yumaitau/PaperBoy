@@ -17,11 +17,11 @@ function actorUserId(
   principal: ApiKeyPrincipal,
   permission: OrgPermission,
 ): string {
+  requireKeyScope(principal.scopes, permission);
+
   if (!principal.actorUserId) {
     throw new TemplateError("MEMBERSHIP_REQUIRED");
   }
-
-  requireKeyScope(principal.scopes, permission);
 
   return principal.actorUserId;
 }

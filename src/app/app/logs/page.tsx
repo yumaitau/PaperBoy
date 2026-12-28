@@ -4,9 +4,13 @@ import {
   MessageLogTable,
   type MessageLogRow,
 } from "./message-log-table";
+import { Pager } from "@/components/ui/pager";
+import { ActionButton } from "@/components/ui/submit-button";
 import { can } from "@/lib/authorization";
+import { firstSearchParam, safeNonNegativeIntParam } from "@/lib/console-flash";
 import { listDomains } from "@/lib/domains";
 import { MESSAGE_STATUSES, type MessageStatus } from "@/lib/email-core";
+import { databaseBytes, databaseNearlyFull } from "@/lib/database-size";
 import { jobsWorkerIsLive } from "@/lib/job-heartbeat";
 import {
   MESSAGE_LOG_PAGE_SIZE,
@@ -30,22 +34,21 @@ const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 type LogsQuery = {
-  dispatched?: string;
-  domain?: string;
-  error?: string;
-  from?: string;
-  order?: string;
-  page?: string;
-  q?: string;
-  remaining?: string;
-  sort?: string;
-  status?: string;
-  to?: string;
+  dispatched?: string | string[];
+  domain?: string | string[];
+  error?: string | string[];
+  from?: string | string[];
+  order?: string | string[];
+  page?: string | string[];
+  q?: string | string[];
+  remaining?: string | string[];
+  sort?: string | string[];
+  status?: string | string[];
+  to?: string | string[];
 };
 
-function integerParam(value: string | undefined): number | null {
-  if (!value || !/^\d+$/.test(value)) return null;
-  return Number(value);
+function integerParam(value: unknown): number | null {
+  return safeNonNegativeIntParam(firstSearchParam(value));
 }
 
 type LogsPageProps = {
@@ -65,6 +68,7 @@ function eventTime(
 ) {
   if (message.status === "sent") return message.sentAt;
   if (message.status === "failed") return message.failedAt;
+  if (message.status === "cancelled") return message.cancelledAt;
   if (message.status === "sending") return message.leaseExpiresAt;
   return message.nextAttemptAt;
 }
@@ -72,6 +76,7 @@ function eventTime(
 function eventLabel(status: string): string {
   if (status === "sent") return "Sent";
   if (status === "failed") return "Failed";
+  if (status === "cancelled") return "Cancelled";
   if (status === "sending") return "Lease expires";
   return "Next attempt";
 }
@@ -136,27 +141,32 @@ export default async function Logs({ searchParams }: LogsPageProps) {
     );
   }
 
-  const status = messageStatus(query.status);
+  const errorQuery = firstSearchParam(query.error);
+  const fromQuery = firstSearchParam(query.from);
+  const toQuery = firstSearchParam(query.to);
+  const statusQuery = firstSearchParam(query.status);
+  const domainQuery = firstSearchParam(query.domain);
+  const status = messageStatus(statusQuery);
   const domainId =
-    typeof query.domain === "string" && UUID_PATTERN.test(query.domain)
-      ? query.domain
+    domainQuery && UUID_PATTERN.test(domainQuery)
+      ? domainQuery
       : undefined;
-  const search = parseMessageLogQuery(query.q);
-  const sort = parseMessageLogSort(query.sort);
-  const order = parseMessageLogOrder(query.order);
-  const requestedPage = parseMessageLogPage(query.page);
-  let createdAtFrom = query.from
-    ? startOfCalendarDate(query.from, session.user.timezone)
+  const search = parseMessageLogQuery(firstSearchParam(query.q));
+  const sort = parseMessageLogSort(firstSearchParam(query.sort));
+  const order = parseMessageLogOrder(firstSearchParam(query.order));
+  const requestedPage = parseMessageLogPage(firstSearchParam(query.page));
+  let createdAtFrom = fromQuery
+    ? startOfCalendarDate(fromQuery, session.user.timezone)
     : null;
-  let createdAtBefore = query.to
-    ? startOfNextCalendarDate(query.to, session.user.timezone)
+  let createdAtBefore = toQuery
+    ? startOfNextCalendarDate(toQuery, session.user.timezone)
     : null;
   const filterErrors: string[] = [];
 
-  if (query.status && !status) filterErrors.push("Choose a valid status.");
-  if (query.domain && !domainId) filterErrors.push("Choose a valid domain.");
-  if (query.from && !createdAtFrom) filterErrors.push("Choose a valid start date.");
-  if (query.to && !createdAtBefore) filterErrors.push("Choose a valid end date.");
+  if (statusQuery && !status) filterErrors.push("Choose a valid status.");
+  if (domainQuery && !domainId) filterErrors.push("Choose a valid domain.");
+  if (fromQuery && !createdAtFrom) filterErrors.push("Choose a valid start date.");
+  if (toQuery && !createdAtBefore) filterErrors.push("Choose a valid end date.");
   if (
     createdAtFrom &&
     createdAtBefore &&
@@ -166,16 +176,6 @@ export default async function Logs({ searchParams }: LogsPageProps) {
     createdAtFrom = null;
     createdAtBefore = null;
   }
-
-  const currentFilters = {
-    domain: domainId,
-    from: createdAtFrom ? query.from : undefined,
-    order,
-    q: search,
-    sort,
-    status,
-    to: createdAtBefore ? query.to : undefined,
-  };
 
   const overviewInput = {
     actorUserId: session.user.id,
@@ -189,7 +189,7 @@ export default async function Logs({ searchParams }: LogsPageProps) {
     sortDirection: order,
     status,
   };
-  const [domains, firstPage, jobsLive] = await Promise.all([
+  const [domains, firstPage, jobsLive, fullPercent] = await Promise.all([
     listDomains({
       actorUserId: session.user.id,
       orgId: organization.id,
@@ -199,6 +199,7 @@ export default async function Logs({ searchParams }: LogsPageProps) {
       offset: (requestedPage - 1) * MESSAGE_LOG_PAGE_SIZE,
     }),
     jobsWorkerIsLive(),
+    databaseBytes().then(databaseNearlyFull, () => null),
   ]);
   const totalPages = Math.max(
     1,
@@ -208,15 +209,28 @@ export default async function Logs({ searchParams }: LogsPageProps) {
   const overview =
     page === requestedPage
       ? firstPage
-      : await getMessageDeliveryOverview({
-          ...overviewInput,
-          offset: (page - 1) * MESSAGE_LOG_PAGE_SIZE,
-        });
+      : {
+          ...(await getMessageDeliveryOverview({
+            ...overviewInput,
+            includeCounts: false,
+            offset: (page - 1) * MESSAGE_LOG_PAGE_SIZE,
+          })),
+          counts: firstPage.counts,
+        };
   const domainNames = new Map(domains.map((domain) => [domain.id, domain.name]));
   const selectedDomain = domainId && domainNames.has(domainId) ? domainId : "";
   if (domainId && !selectedDomain) {
     filterErrors.push("That domain is no longer available in this organisation.");
   }
+  const currentFilters = {
+    domain: selectedDomain || undefined,
+    from: createdAtFrom ? fromQuery : undefined,
+    order,
+    q: search,
+    sort,
+    status,
+    to: createdAtBefore ? toQuery : undefined,
+  };
   const rows: MessageLogRow[] = overview.messages.map((message) => {
     const stateTime = eventTime(message);
     return {
@@ -230,6 +244,7 @@ export default async function Logs({ searchParams }: LogsPageProps) {
           : "—",
       environment: message.environment,
       failureReason: message.failureReason,
+      feedback: message.feedback,
       id: message.id,
       lastErrorCode: message.lastErrorCode,
       subject: message.subject,
@@ -242,7 +257,7 @@ export default async function Logs({ searchParams }: LogsPageProps) {
     };
   });
   const hasFilters = Boolean(
-    search || query.status || query.domain || query.from || query.to,
+    search || statusQuery || domainQuery || fromQuery || toQuery,
   );
   const rangeStart =
     overview.total === 0 ? 0 : (page - 1) * MESSAGE_LOG_PAGE_SIZE + 1;
@@ -258,28 +273,17 @@ export default async function Logs({ searchParams }: LogsPageProps) {
     ]),
   ) as Record<MessageLogSort, string>;
 
-  const pager = (label: string) =>
-    overview.total > MESSAGE_LOG_PAGE_SIZE ? (
-      <nav aria-label={label} className="message-log-pager">
-        {page > 1 ? (
-          <Link href={logsHref({ ...currentFilters, page: page - 1 })}>
-            Previous
-          </Link>
-        ) : (
-          <span>Previous</span>
-        )}
-        <span>
-          Page {page} of {totalPages}
-        </span>
-        {page < totalPages ? (
-          <Link href={logsHref({ ...currentFilters, page: page + 1 })}>
-            Next
-          </Link>
-        ) : (
-          <span>Next</span>
-        )}
-      </nav>
-    ) : null;
+  const pager = (label: string) => (
+    <Pager
+      href={(target) => logsHref({ ...currentFilters, page: target })}
+      label={label}
+      page={page}
+      totalPages={totalPages}
+    />
+  );
+
+  const dispatchedCount = integerParam(query.dispatched);
+  const remainingCount = integerParam(query.remaining) ?? 0;
 
   return (
     <section className="dashboard-wide">
@@ -294,32 +298,40 @@ export default async function Logs({ searchParams }: LogsPageProps) {
       {!jobsLive ? (
         <div className="form-error delivery-jobs-alert" role="alert">
           <p>
-            The dedicated BullMQ jobs worker is not heartbeating. Queued mail
-            stays queued until the Coolify PaperBoy Jobs service is up with{" "}
-            <code>PAPERBOY_PROCESS_TYPE=jobs</code> and the same{" "}
-            <code>DATABASE_URL</code>, <code>REDIS_URL</code>, and SES
-            credentials as web.
+            Queued mail is not going out. The background job has not run in the
+            last few minutes. Ask the operator to check the Worker&apos;s
+            per-minute Cron Trigger and its <code>JOBS</code> queue.
           </p>
         </div>
       ) : null}
 
-      {query.error === "forbidden" ? (
+      {fullPercent !== null ? (
+        <div className="form-error delivery-jobs-alert" role="alert">
+          <p>
+            The database is {fullPercent}% full, and nothing can be sent or saved once it is
+            full. Ask the operator to set <code>PAPERBOY_EMAIL_CONTENT_RETENTION_DAYS</code>,
+            which removes the bodies of old emails.
+          </p>
+        </div>
+      ) : null}
+
+      {errorQuery === "forbidden" ? (
         <p className="form-error" role="alert">
           Your role cannot send queued mail.
         </p>
       ) : null}
-      {query.error === "send" ? (
+      {errorQuery === "send" ? (
         <p className="form-error" role="alert">
-          Queued mail could not be dispatched to the jobs worker. Check Redis
-          and try again.
+          Queued mail could not be dispatched to the jobs queue. Check the
+          Worker&apos;s <code>JOBS</code> queue binding and try again.
         </p>
       ) : null}
-      {integerParam(query.dispatched) !== null ? (
+      {dispatchedCount !== null ? (
         <p className="form-success" role="status">
-          Dispatched {query.dispatched} queued message
-          {query.dispatched === "1" ? "" : "s"} to the BullMQ worker.{" "}
-          {query.remaining ?? "0"} still queued
-          {Number(query.remaining) > 0 ? " — dispatch again to continue." : "."}
+          Dispatched {dispatchedCount} queued message
+          {dispatchedCount === 1 ? "" : "s"} to the jobs queue.{" "}
+          {remainingCount} still queued
+          {remainingCount > 0 ? " — dispatch again to continue." : "."}
         </p>
       ) : null}
 
@@ -328,11 +340,11 @@ export default async function Logs({ searchParams }: LogsPageProps) {
           <p>
             {firstPage.counts.queued} message
             {firstPage.counts.queued === 1 ? "" : "s"} queued. Dispatch up to 25
-            to the dedicated BullMQ jobs worker now.
+            to the jobs queue now.
           </p>
-          <button className="btn btn-primary" type="submit">
+          <ActionButton className="btn btn-primary">
             Send queued now
-          </button>
+          </ActionButton>
         </form>
       ) : null}
 
@@ -350,6 +362,7 @@ export default async function Logs({ searchParams }: LogsPageProps) {
           <input
             defaultValue={search ?? ""}
             id="log-query"
+            maxLength={200}
             name="q"
             placeholder="Subject, recipient, or sender"
             type="search"
@@ -380,7 +393,7 @@ export default async function Logs({ searchParams }: LogsPageProps) {
         <div className="field">
           <label htmlFor="log-from">From date</label>
           <input
-            defaultValue={createdAtFrom ? query.from : ""}
+            defaultValue={createdAtFrom ? fromQuery : ""}
             id="log-from"
             name="from"
             type="date"
@@ -389,7 +402,7 @@ export default async function Logs({ searchParams }: LogsPageProps) {
         <div className="field">
           <label htmlFor="log-to">To date</label>
           <input
-            defaultValue={createdAtBefore ? query.to : ""}
+            defaultValue={createdAtBefore ? toQuery : ""}
             id="log-to"
             name="to"
             type="date"
@@ -438,13 +451,14 @@ export default async function Logs({ searchParams }: LogsPageProps) {
         {pager("Delivery pages")}
       </div>
       <MessageLogTable
+        canSend={canSend}
         order={order}
         rows={rows}
         sort={sort}
         sortLinks={sortLinks}
       />
       {overview.total > MESSAGE_LOG_PAGE_SIZE ? (
-        <div className="message-log-toolbar message-log-pager-after">
+        <div className="message-log-toolbar pager-after">
           {pager("Delivery pages (end)")}
         </div>
       ) : null}

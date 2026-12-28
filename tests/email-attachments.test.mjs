@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -7,7 +7,9 @@ import { simpleParser } from "mailparser";
 import {
   AttachmentStorageError,
   attachmentStorageKey,
+  createConfiguredAttachmentStore,
   createLocalAttachmentStore,
+  createR2AttachmentStore,
   verifyStoredAttachment,
 } from "../src/lib/attachment-storage.ts";
 import {
@@ -155,6 +157,24 @@ test("content_id marks one attachment as an inline CID image", async () => {
       ),
     EmailError,
   );
+});
+
+test("content_type is derived from the filename only when it is omitted", () => {
+  const typeOf = (filename, content_type) =>
+    parseSendEmailInput(
+      input([{ content: "aGk=", ...(content_type ? { content_type } : {}), filename }]),
+    ).attachments[0].contentType;
+
+  assert.equal(typeOf("Invoice.PDF"), "application/pdf");
+  assert.equal(typeOf("report.final.csv"), "text/csv");
+  assert.equal(typeOf("archive.unknown"), "application/octet-stream");
+  assert.equal(typeOf("README"), "application/octet-stream");
+  assert.equal(typeOf("odd.constructor"), "application/octet-stream");
+  assert.equal(typeOf("data.pdf", "Application/X-Custom"), "application/x-custom");
+  // The same file with and without an explicit type is the same request.
+  const hash = (attachment) => emailRequestHash(parseSendEmailInput(input([attachment])));
+  const file = { content: "aGk=", filename: "a.txt" };
+  assert.equal(hash(file), hash({ ...file, content_type: "text/plain" }));
 });
 
 test("attachment validation rejects paths, malformed MIME types, and bad Base64", () => {  assert.throws(
@@ -361,14 +381,15 @@ test("Cloudflare receives structured Base64 attachments without Date or DKIM", a
       prepareCloudflareEmailMessage({
         attachments: [
           {
-            content: Buffer.alloc(4 * 1024 * 1024),
+            // Cloudflare Email Service allows 25 MiB in total.
+            content: Buffer.alloc(25 * 1024 * 1024),
             contentType: "application/octet-stream",
             filename: "provider-too-large.bin",
           },
         ],
         from: "sender@example.com",
         html: null,
-        subject: "Too large after Base64",
+        subject: "Over the 25 MiB total",
         text: "Body",
         to: ["reader@example.net"],
       }),
@@ -376,4 +397,172 @@ test("Cloudflare receives structured Base64 attachments without Date or DKIM", a
       error instanceof DeliveryProviderError &&
       error.code === "MESSAGE_TOO_LARGE",
   );
+});
+
+test("attachment storage rejects control-char roots/prefixes and bounds streaming R2 reads", async () => {
+  const storageKey = attachmentStorageKey({
+    attachmentId: "33333333-3333-4333-8333-333333333333",
+    messageId: "22222222-2222-4222-8222-222222222222",
+    orgId: "11111111-1111-4111-8111-111111111111",
+  });
+  const badLocal = createLocalAttachmentStore("/tmp/paperboy\u0000bad");
+  await assert.rejects(
+    badLocal.read(storageKey),
+    (error) =>
+      error instanceof AttachmentStorageError &&
+      error.code === "CONFIGURATION_INVALID",
+  );
+
+  assert.throws(
+    () => createR2AttachmentStore({ prefix: "attachments\r\n" }),
+    (error) =>
+      error instanceof AttachmentStorageError &&
+      error.code === "CONFIGURATION_INVALID",
+  );
+
+  for (const badDriver of ["local\r\n", "\nr2", "local\u0000", "r2\t"]) {
+    assert.throws(
+      () =>
+        createConfiguredAttachmentStore({
+          PAPERBOY_ATTACHMENT_STORAGE_DRIVER: badDriver,
+          PAPERBOY_ATTACHMENT_STORAGE_PATH: "/tmp/paperboy-attachments",
+        }),
+      (error) =>
+        error instanceof AttachmentStorageError &&
+        error.code === "CONFIGURATION_INVALID",
+    );
+  }
+
+  // R2 read cancels early if actual stream exceeds 10 MiB despite a small reported size.
+  let pulls = 0;
+  let cancelled = false;
+  const r2Store = createR2AttachmentStore({
+    bucket: {
+      delete: async () => undefined,
+      get: async () => ({
+        arrayBuffer: async () => {
+          throw new Error("should stream instead of arrayBuffer");
+        },
+        body: new ReadableStream({
+          cancel() {
+            cancelled = true;
+          },
+          pull(controller) {
+            pulls += 1;
+            controller.enqueue(new Uint8Array(2 * 1024 * 1024));
+          },
+        }),
+        size: 16,
+      }),
+      put: async () => ({}),
+    },
+    prefix: "attachments",
+  });
+  await assert.rejects(
+    r2Store.read(storageKey),
+    (error) =>
+      error instanceof AttachmentStorageError &&
+      error.code === "INTEGRITY_FAILED",
+  );
+  assert.equal(cancelled, true);
+  assert.ok(pulls <= 7, `expected bounded stream cancel, got ${pulls} pulls`);
+
+  // Non-finite / negative R2 object size is rejected before reading.
+  const badSizeStore = createR2AttachmentStore({
+    bucket: {
+      delete: async () => undefined,
+      get: async () => ({
+        arrayBuffer: async () => new ArrayBuffer(0),
+        size: Number.NaN,
+      }),
+      put: async () => ({}),
+    },
+    prefix: "attachments",
+  });
+  await assert.rejects(
+    badSizeStore.read(storageKey),
+    (error) =>
+      error instanceof AttachmentStorageError &&
+      error.code === "INTEGRITY_FAILED",
+  );
+});
+
+test("local attachment store refuses symlinks and oversized blobs via fd checks", async () => {
+  const root = await mkdtemp(join(tmpdir(), "paperboy-attachments-nofollow-"));
+  const store = createLocalAttachmentStore(root);
+  const storageKey = attachmentStorageKey({
+    attachmentId: "44444444-4444-4444-8444-444444444444",
+    messageId: "22222222-2222-4222-8222-222222222222",
+    orgId: "11111111-1111-4111-8111-111111111111",
+  });
+  const blobPath = join(root, storageKey);
+  const targetPath = join(root, "outside-secret.txt");
+
+  try {
+    await mkdir(join(root, "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"), {
+      recursive: true,
+    });
+    await writeFile(targetPath, "secret");
+    await symlink(targetPath, blobPath);
+
+    await assert.rejects(
+      store.read(storageKey),
+      (error) =>
+        error instanceof AttachmentStorageError &&
+        error.code === "READ_FAILED",
+    );
+
+    await rm(blobPath);
+    await writeFile(blobPath, Buffer.alloc(MAX_ATTACHMENT_BYTES + 1));
+    await assert.rejects(
+      store.read(storageKey),
+      (error) =>
+        error instanceof AttachmentStorageError &&
+        error.code === "INTEGRITY_FAILED",
+    );
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test("R2 attachment store cancels stream readers on mid-stream errors", async () => {
+  const { createR2AttachmentStore } = await import("../src/lib/attachment-storage.ts");
+  let cancelled = false;
+  let reads = 0;
+  const storageKey = attachmentStorageKey({
+    attachmentId: "44444444-4444-4444-8444-444444444444",
+    messageId: "22222222-2222-4222-8222-222222222222",
+    orgId: "11111111-1111-4111-8111-111111111111",
+  });
+  const store = createR2AttachmentStore({
+    bucket: {
+      delete: async () => undefined,
+      get: async () => ({
+        arrayBuffer: async () => new ArrayBuffer(0),
+        body: {
+          getReader: () => ({
+            read: async () => {
+              reads += 1;
+              if (reads === 1) return { done: false, value: new Uint8Array([1, 2]) };
+              throw new Error("socket reset");
+            },
+            cancel: async () => {
+              cancelled = true;
+            },
+            releaseLock() {},
+          }),
+        },
+        size: 16,
+      }),
+      put: async () => ({}),
+    },
+    prefix: "attachments",
+  });
+
+  await assert.rejects(
+    store.read(storageKey),
+    (error) =>
+      error instanceof AttachmentStorageError && error.code === "READ_FAILED",
+  );
+  assert.equal(cancelled, true);
 });

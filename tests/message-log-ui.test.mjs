@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
+  MESSAGE_LOG_QUERY_MAX,
   parseMessageLogOrder,
   parseMessageLogPage,
   parseMessageLogQuery,
@@ -28,7 +29,7 @@ test("emails log shows subject in the list and body in the drawer", async () => 
   assert.match(page, /sendQueuedMessagesAction/);
   assert.match(page, /jobsWorkerIsLive/);
   assert.match(page, /Send queued now/);
-  assert.match(page, /BullMQ jobs worker/);
+  assert.match(page, /jobs queue/);
   assert.match(page, /className="dashboard-wide"/);
   assert.match(page, /Newest first/);
   assert.match(page, /message-log-toolbar/);
@@ -39,13 +40,13 @@ test("emails log shows subject in the list and body in the drawer", async () => 
   assert.match(table, /SandboxedHtmlPreview/);
   assert.match(table, /templateBrowserPreviewDocument\(result\.message\.html\)/);
   assert.match(table, /result\.message\.text/);
-  assert.match(table, /This message has no stored body/);
+  assert.match(table, /The body of this email is no longer stored/);
   assert.match(table, /sortLinks\.subject/);
   assert.match(actions, /html: message\.html/);
   assert.match(actions, /text: message\.text/);
   assert.match(statuses, /subject: messages\.subject/);
   assert.match(statuses, /overviewFromRow/);
-  assert.match(statuses, /ilike/);
+  assert.match(statuses, /containsInsensitive/);
   assert.match(statuses, /offset\(/);
   assert.doesNotMatch(
     statuses,
@@ -64,11 +65,21 @@ test("emails log shows subject in the list and body in the drawer", async () => 
 
 test("delivery log query params parse search, sort, and page", () => {
   assert.equal(parseMessageLogQuery("  ticket 118  "), "ticket 118");
+  assert.equal(parseMessageLogQuery("  ticket\r\n\x00118 "), "ticket 118");
+  assert.equal(
+    parseMessageLogQuery(`${"a".repeat(MESSAGE_LOG_QUERY_MAX - 1)}🚀tail`),
+    "a".repeat(MESSAGE_LOG_QUERY_MAX - 1),
+  );
   assert.equal(parseMessageLogQuery(""), undefined);
+  assert.equal(parseMessageLogQuery(["a", "b"]), undefined);
   assert.equal(parseMessageLogSort("subject"), "subject");
   assert.equal(parseMessageLogSort("nope"), "created");
+  assert.equal(parseMessageLogSort(["subject"]), "created");
   assert.equal(parseMessageLogOrder("asc"), "asc");
   assert.equal(parseMessageLogOrder("sideways"), "desc");
   assert.equal(parseMessageLogPage("3"), 3);
   assert.equal(parseMessageLogPage("0"), 1);
+  assert.equal(parseMessageLogPage("1e5"), 1);
+  assert.equal(parseMessageLogPage("9999999999999999"), 1);
+  assert.equal(parseMessageLogPage(["3"]), 1);
 });

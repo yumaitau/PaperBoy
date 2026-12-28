@@ -1,12 +1,18 @@
-import { RedisClient } from "bun";
-import {
-  Queue,
-  createBunRedisClient,
-  type IRedisClient,
-} from "bullmq";
-import { and, asc, eq, inArray, lte, or } from "drizzle-orm";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { and, asc, eq, exists, inArray, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { broadcasts, messages, webhookDeliveries } from "@/db/schema";
+import { broadcasts, messages, webhookDeliveries, webhookEndpoints } from "@/db/schema";
+import { jsonChunks, jsonValuesChunk, type BatchStatement } from "@/lib/d1-bulk";
+
+/**
+ * Job dispatch on Cloudflare Queues (binding `JOBS`).
+ *
+ * Postgres-era BullMQ semantics are kept: D1 rows remain the source of truth,
+ * a queue message is only a wake-up hint, and the per-row claim/lease guards
+ * in the worker stores make duplicate or stale messages harmless. A per-minute
+ * Cron Trigger runs `reconcilePendingJobs`, which re-dispatches anything due
+ * (including work scheduled beyond the 24 h Queues delay cap).
+ */
 
 export const JOB_QUEUE_NAMES = {
   broadcasts: "broadcasts",
@@ -30,57 +36,57 @@ export type WebhookJobData = {
   deliveryId: string;
 };
 
-export type JobQueueBundle = {
-  broadcasts: Queue<BroadcastJobData, void, "process">;
-  connection: IRedisClient;
-  maintenance: Queue<MaintenanceJobData, void, "reconcile">;
-  messages: Queue<MessageJobData, void, "deliver">;
-  prefix: string;
-  webhooks: Queue<WebhookJobData, void, "deliver">;
+export type JobMessage =
+  | ({ kind: "message" } & MessageJobData)
+  | ({ kind: "broadcast" } & BroadcastJobData)
+  | ({ kind: "webhook" } & WebhookJobData);
+
+export type JobQueueBatchItem = {
+  body: JobMessage;
+  delaySeconds?: number;
+};
+
+export type JobQueueProducer = {
+  send(body: JobMessage, options?: { delaySeconds?: number }): Promise<void>;
+  sendBatch?(messages: JobQueueBatchItem[]): Promise<void>;
 };
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const QUEUE_PREFIX_PATTERN = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 const DEFAULT_RECONCILE_LIMIT = 250;
+/** Cloudflare Queues caps delaySeconds at 24 hours. */
+export const MAX_QUEUE_DELAY_SECONDS = 24 * 60 * 60;
+/** Cloudflare Queues caps sendBatch at 100 messages per call. */
+const MAX_QUEUE_SEND_BATCH = 100;
 
-let sharedQueues: Promise<JobQueueBundle> | null = null;
+let installedProducer: JobQueueProducer | null = null;
 
-function configuredRedisUrl(
-  environment: Readonly<Record<string, string | undefined>> = process.env,
-): string {
-  const value = environment.REDIS_URL?.trim();
-
-  if (!value) {
-    throw new Error("REDIS_URL is required for PaperBoy jobs.");
-  }
-
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    throw new Error("REDIS_URL must be a valid Redis URL.");
-  }
-
-  if (!['redis:', 'rediss:'].includes(url.protocol) || url.hash) {
-    throw new Error("REDIS_URL must use redis:// or rediss:// without a fragment.");
-  }
-
-  return value;
+/** Install an explicit producer (tests, local scripts). `null` restores the binding. */
+export function setJobQueueProducer(producer: JobQueueProducer | null): void {
+  installedProducer = producer;
 }
 
-function configuredQueuePrefix(
-  environment: Readonly<Record<string, string | undefined>> = process.env,
-): string {
-  const value = environment.PAPERBOY_QUEUE_PREFIX?.trim() || "paperboy";
+function bindingProducer(): JobQueueProducer | null {
+  const env = (globalThis as { __PAPERBOY_ENV__?: { JOBS?: Queue<JobMessage> } })
+    .__PAPERBOY_ENV__;
+  const queue = env?.JOBS;
+  if (!queue) return null;
+  return {
+    send: async (body, options) => {
+      await queue.send(body, options);
+    },
+    ...(typeof queue.sendBatch === "function"
+      ? {
+          sendBatch: async (messages: JobQueueBatchItem[]) => {
+            await queue.sendBatch(messages);
+          },
+        }
+      : {}),
+  };
+}
 
-  if (!QUEUE_PREFIX_PATTERN.test(value)) {
-    throw new Error(
-      "PAPERBOY_QUEUE_PREFIX must be 1-40 lowercase letters, digits, underscores, or hyphens.",
-    );
-  }
-
-  return value;
+function producer(): JobQueueProducer | null {
+  return installedProducer ?? bindingProducer();
 }
 
 function requireUuid(value: string, field: string): void {
@@ -90,134 +96,93 @@ function requireUuid(value: string, field: string): void {
 }
 
 function validRunAt(runAt: Date): Date {
-  if (!Number.isFinite(runAt.getTime())) {
-    throw new Error("Job run time must be a valid instant.");
+  if (Number.isNaN(runAt.getTime())) {
+    throw new Error("Job run time must be a valid date.");
   }
-
   return runAt;
 }
 
-function delayUntil(runAt: Date, now = new Date()): number {
-  return Math.max(0, validRunAt(runAt).getTime() - now.getTime());
-}
-
-function versionedJobId(input: {
-  attemptCount: number;
-  entityId: string;
-  kind: "message" | "webhook";
-  runAt: Date;
-}): string {
-  return `${input.kind}-${input.entityId}-${input.attemptCount}-${validRunAt(input.runAt).getTime()}`;
+/** Seconds until `runAt`, or null when it is beyond the queue delay cap (cron picks it up). */
+export function queueDelaySeconds(
+  runAt: Date,
+  now = new Date(),
+): number | null {
+  if (Number.isNaN(now.getTime())) {
+    throw new Error("Current time must be a valid date.");
+  }
+  const seconds = Math.max(
+    0,
+    Math.ceil((validRunAt(runAt).getTime() - now.getTime()) / 1000),
+  );
+  return seconds > MAX_QUEUE_DELAY_SECONDS ? null : seconds;
 }
 
 function reconcileLimit(
-  environment: Readonly<Record<string, string | undefined>> = process.env,
+  environment: Readonly<Record<string, string | undefined>>,
 ): number {
-  const parsed = Number(
-    environment.PAPERBOY_JOB_RECONCILE_LIMIT ?? DEFAULT_RECONCILE_LIMIT,
-  );
-  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 1_000
+  const raw = environment.PAPERBOY_JOB_RECONCILE_LIMIT;
+  if (raw === undefined || /[\u0000-\u001f\u007f]/.test(raw)) {
+    return DEFAULT_RECONCILE_LIMIT;
+  }
+  const trimmed = raw.trim();
+  const parsed = /^\d+$/.test(trimmed) ? Number(trimmed) : Number.NaN;
+  return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= 5_000
     ? parsed
     : DEFAULT_RECONCILE_LIMIT;
 }
 
-export function jobQueueConfigured(
-  environment: Readonly<Record<string, string | undefined>> = process.env,
-): boolean {
-  return (
-    Boolean(environment.REDIS_URL?.trim()) &&
-    environment.PAPERBOY_INLINE_JOB_DISPATCH !== "false"
-  );
+export function jobQueueConfigured(): boolean {
+  return producer() !== null;
 }
 
-export async function openJobQueues(
-  environment: Readonly<Record<string, string | undefined>> = process.env,
-): Promise<JobQueueBundle> {
-  const prefix = configuredQueuePrefix(environment);
-  const rawClient = new RedisClient(configuredRedisUrl(environment));
-  const connection = createBunRedisClient(rawClient);
-  const common = {
-    connection,
-    prefix,
-  };
-  const defaultJobOptions = {
-    attempts: 10,
-    backoff: { delay: 1_000, type: "exponential" as const },
-    removeOnComplete: { age: 24 * 60 * 60, count: 10_000 },
-    removeOnFail: { age: 7 * 24 * 60 * 60, count: 10_000 },
-    sizeLimit: 8_192,
-  };
-
-  return {
-    broadcasts: new Queue<BroadcastJobData, void, "process">(
-      JOB_QUEUE_NAMES.broadcasts,
-      {
-        ...common,
-        defaultJobOptions: {
-          ...defaultJobOptions,
-          removeOnComplete: true,
-        },
-      },
-    ),
-    connection,
-    maintenance: new Queue<MaintenanceJobData, void, "reconcile">(
-      JOB_QUEUE_NAMES.maintenance,
-      { ...common, defaultJobOptions },
-    ),
-    messages: new Queue<MessageJobData, void, "deliver">(
-      JOB_QUEUE_NAMES.messages,
-      { ...common, defaultJobOptions },
-    ),
-    prefix,
-    webhooks: new Queue<WebhookJobData, void, "deliver">(
-      JOB_QUEUE_NAMES.webhooks,
-      { ...common, defaultJobOptions },
-    ),
-  };
+async function dispatch(body: JobMessage, runAt: Date): Promise<void> {
+  const queue = producer();
+  if (!queue) {
+    throw new Error("PaperBoy job queue binding `JOBS` is unavailable.");
+  }
+  const delaySeconds = queueDelaySeconds(runAt);
+  if (delaySeconds === null) return; // Beyond 24 h: the cron reconcile dispatches it later.
+  await queue.send(body, delaySeconds > 0 ? { delaySeconds } : undefined);
 }
 
-export function getJobQueues(): Promise<JobQueueBundle> {
-  sharedQueues ??= openJobQueues();
-  return sharedQueues;
-}
-
-export async function closeJobQueues(
-  queues: JobQueueBundle,
+async function dispatchBatch(
+  entries: ReadonlyArray<{ body: JobMessage; runAt: Date }>,
+  now = new Date(),
 ): Promise<void> {
-  await Promise.all([
-    queues.broadcasts.close(),
-    queues.maintenance.close(),
-    queues.messages.close(),
-    queues.webhooks.close(),
-  ]);
-  await queues.connection.quit();
-
-  if (sharedQueues && (await sharedQueues) === queues) {
-    sharedQueues = null;
+  if (entries.length === 0) return;
+  const queue = producer();
+  if (!queue) {
+    throw new Error("PaperBoy job queue binding `JOBS` is unavailable.");
   }
-}
-
-type VersionedJobHandle = {
-  changeDelay: (delay: number) => Promise<unknown>;
-  getState: () => Promise<string>;
-  remove: () => Promise<unknown>;
-};
-
-async function replaceFinishedVersionedJob(input: {
-  delay: number;
-  existing: VersionedJobHandle | undefined;
-}): Promise<"reuse" | "replaced" | "missing"> {
-  if (!input.existing) return "missing";
-  const state = await input.existing.getState();
-  if (state === "delayed") {
-    await input.existing.changeDelay(input.delay);
-    return "reuse";
+  const pending: JobQueueBatchItem[] = [];
+  for (const entry of entries) {
+    const delaySeconds = queueDelaySeconds(entry.runAt, now);
+    if (delaySeconds === null) continue; // Beyond 24 h: the cron reconcile dispatches it later.
+    pending.push(
+      delaySeconds > 0
+        ? { body: entry.body, delaySeconds }
+        : { body: entry.body },
+    );
   }
-  if (["active", "waiting", "waiting-children", "prioritized"].includes(state)) {
-    return "reuse";
+  if (pending.length === 0) return;
+
+  for (let i = 0; i < pending.length; i += MAX_QUEUE_SEND_BATCH) {
+    const chunk = pending.slice(i, i + MAX_QUEUE_SEND_BATCH);
+    if (queue.sendBatch) {
+      await queue.sendBatch(chunk);
+    } else {
+      await Promise.all(
+        chunk.map((item) =>
+          queue.send(
+            item.body,
+            item.delaySeconds !== undefined
+              ? { delaySeconds: item.delaySeconds }
+              : undefined,
+          ),
+        ),
+      );
+    }
   }
-  await input.existing.remove();
-  return "replaced";
 }
 
 export async function enqueueMessageJob(input: {
@@ -226,54 +191,20 @@ export async function enqueueMessageJob(input: {
   runAt: Date;
 }): Promise<void> {
   requireUuid(input.messageId, "Message ID");
-  const queues = await getJobQueues();
-  const jobId = versionedJobId({
-    attemptCount: input.attemptCount,
-    entityId: input.messageId,
-    kind: "message",
-    runAt: input.runAt,
-  });
-  const delay = delayUntil(input.runAt);
-  const existing = await queues.messages.getJob(jobId);
-  if (
-    (await replaceFinishedVersionedJob({ delay, existing })) === "reuse"
-  ) {
-    return;
-  }
-  await queues.messages.add(
-    "deliver",
-    { messageId: input.messageId },
-    { delay, jobId },
-  );
+  await dispatch({ kind: "message", messageId: input.messageId }, input.runAt);
 }
 
+/**
+ * Queue messages cannot be withdrawn once sent. Cancellation is enforced by the
+ * worker claim guard (a cancelled row is never claimed), so this is a no-op kept
+ * for call-site compatibility.
+ */
 export async function removeMessageJob(input: {
   attemptCount: number;
   messageId: string;
   runAt: Date;
 }): Promise<void> {
-  if (!jobQueueConfigured()) return;
   requireUuid(input.messageId, "Message ID");
-  try {
-    const queues = await getJobQueues();
-    const job = await queues.messages.getJob(
-      versionedJobId({
-        attemptCount: input.attemptCount,
-        entityId: input.messageId,
-        kind: "message",
-        runAt: input.runAt,
-      }),
-    );
-    if (!job) return;
-    const state = await job.getState();
-    if (state === "delayed" || state === "waiting" || state === "prioritized") {
-      await job.remove();
-    }
-  } catch (error) {
-    console.error(
-      `PaperBoy could not remove message job ${input.messageId}; the worker claim guard remains authoritative.`,
-    );
-  }
 }
 
 export async function enqueueBroadcastJob(input: {
@@ -283,28 +214,9 @@ export async function enqueueBroadcastJob(input: {
 }): Promise<void> {
   requireUuid(input.broadcastId, "Broadcast ID");
   requireUuid(input.orgId, "Organization ID");
-  const queues = await getJobQueues();
-  const jobId = `broadcast-${input.broadcastId}`;
-  const delay = delayUntil(input.runAt);
-  const existing = await queues.broadcasts.getJob(jobId);
-  if (existing) {
-    const state = await existing.getState();
-    if (state === "delayed") {
-      await existing.changeDelay(delay);
-      return;
-    }
-    if (["active", "waiting", "waiting-children", "prioritized"].includes(state)) {
-      return;
-    }
-    await existing.remove();
-  }
-  await queues.broadcasts.add(
-    "process",
-    { broadcastId: input.broadcastId, orgId: input.orgId },
-    {
-      delay,
-      jobId,
-    },
+  await dispatch(
+    { broadcastId: input.broadcastId, kind: "broadcast", orgId: input.orgId },
+    input.runAt,
   );
 }
 
@@ -314,25 +226,62 @@ export async function enqueueWebhookJob(input: {
   runAt: Date;
 }): Promise<void> {
   requireUuid(input.deliveryId, "Webhook delivery ID");
-  const queues = await getJobQueues();
-  const jobId = versionedJobId({
-    attemptCount: input.attemptCount,
-    entityId: input.deliveryId,
-    kind: "webhook",
-    runAt: input.runAt,
-  });
-  const delay = delayUntil(input.runAt);
-  const existing = await queues.webhooks.getJob(jobId);
-  if (
-    (await replaceFinishedVersionedJob({ delay, existing })) === "reuse"
-  ) {
-    return;
+  await dispatch({ deliveryId: input.deliveryId, kind: "webhook" }, input.runAt);
+}
+
+/**
+ * One Worker invocation: its ExecutionContext and the background work it began.
+ *
+ * An isolate serves many invocations at once. Work must be tracked per
+ * invocation, because a promise belongs to the request that created it: waiting
+ * on another request's work can hang, and on a busy isolate a shared set might
+ * never empty, so a queue job would never finish.
+ */
+type Invocation = {
+  ctx: ExecutionContext | undefined;
+  pending: Set<Promise<void>>;
+};
+
+const invocationStorage = new AsyncLocalStorage<Invocation>();
+
+/** Work begun outside a Worker handler: local scripts and tests. */
+const processInvocation: Invocation = { ctx: undefined, pending: new Set() };
+
+/** Run a Worker handler with its ExecutionContext bound to the current async scope. */
+export function runWithExecutionContext<T>(
+  ctx: ExecutionContext,
+  fn: () => T,
+): T {
+  return invocationStorage.run({ ctx, pending: new Set() }, fn);
+}
+
+function currentInvocation(): Invocation {
+  return invocationStorage.getStore() ?? processInvocation;
+}
+
+/** Keep the invocation alive until `promise` settles, without delaying its response. */
+function track(promise: Promise<void>): void {
+  const { ctx, pending } = currentInvocation();
+  let tracked: Promise<void>;
+  const cleanup = () => {
+    pending.delete(tracked);
+  };
+  tracked = promise.then(cleanup, cleanup);
+  pending.add(tracked);
+  ctx?.waitUntil(tracked);
+}
+
+/** Register best-effort post-response work with Workers ExecutionContext.waitUntil. */
+export function waitUntilBackground(promise: Promise<void>): void {
+  track(promise);
+}
+
+/** Await the current invocation's background work, including work it leads to. */
+export async function flushJobDispatches(): Promise<void> {
+  const { pending } = currentInvocation();
+  while (pending.size > 0) {
+    await Promise.allSettled([...pending]);
   }
-  await queues.webhooks.add(
-    "deliver",
-    { deliveryId: input.deliveryId },
-    { delay, jobId },
-  );
 }
 
 export function requestMessageJob(input: {
@@ -341,11 +290,13 @@ export function requestMessageJob(input: {
   runAt: Date;
 }): void {
   if (!jobQueueConfigured()) return;
-  void enqueueMessageJob(input).catch(() => {
-    console.error(
-      `PaperBoy could not dispatch message job ${input.messageId}; BullMQ reconciliation will retry it.`,
-    );
-  });
+  track(
+    enqueueMessageJob(input).catch(() => {
+      console.error(
+        `PaperBoy could not dispatch message job ${input.messageId}; the cron reconcile will retry it.`,
+      );
+    }),
+  );
 }
 
 export function requestBroadcastJob(input: {
@@ -354,11 +305,116 @@ export function requestBroadcastJob(input: {
   runAt: Date;
 }): void {
   if (!jobQueueConfigured()) return;
-  void enqueueBroadcastJob(input).catch(() => {
-    console.error(
-      `PaperBoy could not dispatch broadcast job ${input.broadcastId}; BullMQ reconciliation will retry it.`,
-    );
-  });
+  track(
+    enqueueBroadcastJob(input).catch(() => {
+      console.error(
+        `PaperBoy could not dispatch broadcast job ${input.broadcastId}; the cron reconcile will retry it.`,
+      );
+    }),
+  );
+}
+
+export function requestWebhookJob(input: {
+  attemptCount: number;
+  deliveryId: string;
+  runAt: Date;
+}): void {
+  if (!jobQueueConfigured()) return;
+  track(
+    enqueueWebhookJob(input).catch(() => {
+      console.error(
+        `PaperBoy could not dispatch webhook job ${input.deliveryId}; the cron reconcile will retry it.`,
+      );
+    }),
+  );
+}
+
+/** Dispatch many deliveries that are due now, in as few queue calls as possible. */
+export function requestWebhookJobs(deliveryIds: readonly string[]): void {
+  if (!jobQueueConfigured() || deliveryIds.length === 0) return;
+  const now = new Date();
+  track(
+    dispatchBatch(
+      deliveryIds.map((deliveryId) => ({
+        body: { deliveryId, kind: "webhook" as const },
+        runAt: now,
+      })),
+      now,
+    ).catch(() => {
+      console.error(
+        `PaperBoy could not dispatch ${deliveryIds.length} webhook jobs; the cron reconcile will retry them.`,
+      );
+    }),
+  );
+}
+
+export function requestPendingWebhook(deliveryId: string): void {
+  if (!jobQueueConfigured()) return;
+  track(
+    enqueuePendingWebhook(deliveryId).catch(() => {
+      console.error(
+        `PaperBoy could not dispatch webhook job ${deliveryId}; the cron reconcile will retry it.`,
+      );
+    }),
+  );
+}
+
+/**
+ * Dispatch queued webhook deliveries fanned out from newly committed events.
+ * Uses waitUntil / flushJobDispatches so responses do not block on queue I/O,
+ * and skips the DB query entirely when no queue producer is configured.
+ */
+export function requestEventWebhookJobs(eventIds: readonly string[]): void {
+  if (!jobQueueConfigured() || eventIds.length === 0) return;
+  const uniqueIds = [...new Set(eventIds)].filter((id) => UUID_PATTERN.test(id));
+  if (uniqueIds.length === 0) return;
+  track(
+    (async () => {
+      const idChunks = jsonChunks(uniqueIds);
+      const queries: BatchStatement[] = idChunks.map((chunk) =>
+        db
+          .select({
+            id: webhookDeliveries.id,
+            nextAttemptAt: webhookDeliveries.nextAttemptAt,
+          })
+          .from(webhookDeliveries)
+          .where(
+            and(
+              eq(webhookDeliveries.status, "queued"),
+              inArray(webhookDeliveries.eventId, jsonValuesChunk(chunk)),
+              exists(
+                db
+                  .select({ one: sql`1` })
+                  .from(webhookEndpoints)
+                  .where(
+                    and(
+                      eq(webhookEndpoints.id, webhookDeliveries.endpointId),
+                      eq(webhookEndpoints.enabled, true),
+                    ),
+                  ),
+              ),
+            ),
+          ),
+      );
+      const batched = (await db.batch(
+        queries as [BatchStatement, ...BatchStatement[]],
+      )) as Array<Array<{ id: string; nextAttemptAt: Date }>>;
+      const rows = batched.flat();
+      await dispatchBatch(
+        rows.map((row) => {
+          requireUuid(row.id, "Webhook delivery ID");
+          return {
+            body: { deliveryId: row.id, kind: "webhook" as const },
+            runAt: row.nextAttemptAt,
+          };
+        }),
+      );
+    })().catch(() => {
+      console.error(
+        "PaperBoy could not dispatch event webhook jobs; the cron reconcile will retry them.",
+      );
+    }),
+  );
 }
 
 export async function enqueuePendingMessage(messageId: string): Promise<void> {
@@ -403,7 +459,22 @@ export async function enqueuePendingWebhook(deliveryId: string): Promise<void> {
       status: webhookDeliveries.status,
     })
     .from(webhookDeliveries)
-    .where(eq(webhookDeliveries.id, deliveryId))
+    .where(
+      and(
+        eq(webhookDeliveries.id, deliveryId),
+        exists(
+          db
+            .select({ one: sql`1` })
+            .from(webhookEndpoints)
+            .where(
+              and(
+                eq(webhookEndpoints.id, webhookDeliveries.endpointId),
+                eq(webhookEndpoints.enabled, true),
+              ),
+            ),
+        ),
+      ),
+    )
     .limit(1);
 
   if (!delivery) return;
@@ -423,12 +494,19 @@ export async function enqueuePendingWebhook(deliveryId: string): Promise<void> {
   });
 }
 
+/**
+ * Re-dispatch due or soon-due work. Only rows due within the queue delay cap are
+ * sent; later rows are left for a future cron tick. Runs every minute.
+ */
 export async function reconcilePendingJobs(
   environment: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<{ broadcasts: number; messages: number; webhooks: number }> {
   const now = new Date();
+  // Only dispatch what is due before the next couple of ticks; anything later
+  // will be picked up by a subsequent reconcile, avoiding duplicate hints.
+  const horizon = new Date(now.getTime() + 2 * 60_000);
   const limit = reconcileLimit(environment);
-  const [messageRows, broadcastRows, webhookRows] = await Promise.all([
+  const [messageRows, broadcastRows, webhookRows] = await db.batch([
     db
       .select({
         attemptCount: messages.attemptCount,
@@ -440,7 +518,10 @@ export async function reconcilePendingJobs(
       .from(messages)
       .where(
         or(
-          eq(messages.status, "queued"),
+          and(
+            eq(messages.status, "queued"),
+            lte(messages.nextAttemptAt, horizon),
+          ),
           and(
             eq(messages.status, "sending"),
             lte(messages.leaseExpiresAt, now),
@@ -457,8 +538,19 @@ export async function reconcilePendingJobs(
         status: broadcasts.status,
       })
       .from(broadcasts)
-      .where(inArray(broadcasts.status, ["running", "scheduled"]))
-      .orderBy(asc(broadcasts.scheduledFor), asc(broadcasts.createdAt))
+      .where(
+        or(
+          eq(broadcasts.status, "running"),
+          and(
+            eq(broadcasts.status, "scheduled"),
+            lte(broadcasts.scheduledFor, horizon),
+          ),
+        ),
+      )
+      .orderBy(
+        sql`${broadcasts.scheduledFor} asc nulls first`,
+        asc(broadcasts.createdAt),
+      )
       .limit(limit),
     db
       .select({
@@ -470,11 +562,27 @@ export async function reconcilePendingJobs(
       })
       .from(webhookDeliveries)
       .where(
-        or(
-          eq(webhookDeliveries.status, "queued"),
-          and(
-            eq(webhookDeliveries.status, "sending"),
-            lte(webhookDeliveries.leaseExpiresAt, now),
+        and(
+          or(
+            and(
+              eq(webhookDeliveries.status, "queued"),
+              lte(webhookDeliveries.nextAttemptAt, horizon),
+            ),
+            and(
+              eq(webhookDeliveries.status, "sending"),
+              lte(webhookDeliveries.leaseExpiresAt, now),
+            ),
+          ),
+          exists(
+            db
+              .select({ one: sql`1` })
+              .from(webhookEndpoints)
+              .where(
+                and(
+                  eq(webhookEndpoints.id, webhookDeliveries.endpointId),
+                  eq(webhookEndpoints.enabled, true),
+                ),
+              ),
           ),
         ),
       )
@@ -485,38 +593,46 @@ export async function reconcilePendingJobs(
       .limit(limit),
   ]);
 
-  await Promise.all([
-    ...messageRows.map((message) =>
-      enqueueMessageJob({
-        attemptCount: message.attemptCount,
-        messageId: message.id,
-        runAt:
-          message.status === "sending" && message.leaseExpiresAt
-            ? message.leaseExpiresAt
-            : message.nextAttemptAt,
+  await dispatchBatch(
+    [
+      ...messageRows.map((message) => {
+        requireUuid(message.id, "Message ID");
+        return {
+          body: { kind: "message" as const, messageId: message.id },
+          runAt:
+            message.status === "sending" && message.leaseExpiresAt
+              ? message.leaseExpiresAt
+              : message.nextAttemptAt,
+        };
       }),
-    ),
-    ...broadcastRows.map((broadcast) =>
-      enqueueBroadcastJob({
-        broadcastId: broadcast.id,
-        orgId: broadcast.orgId,
-        runAt:
-          broadcast.status === "scheduled" && broadcast.scheduledFor
-            ? broadcast.scheduledFor
-            : now,
+      ...broadcastRows.map((broadcast) => {
+        requireUuid(broadcast.id, "Broadcast ID");
+        requireUuid(broadcast.orgId, "Organization ID");
+        return {
+          body: {
+            broadcastId: broadcast.id,
+            kind: "broadcast" as const,
+            orgId: broadcast.orgId,
+          },
+          runAt:
+            broadcast.status === "scheduled" && broadcast.scheduledFor
+              ? broadcast.scheduledFor
+              : now,
+        };
       }),
-    ),
-    ...webhookRows.map((delivery) =>
-      enqueueWebhookJob({
-        attemptCount: delivery.attemptCount,
-        deliveryId: delivery.id,
-        runAt:
-          delivery.status === "sending" && delivery.leaseExpiresAt
-            ? delivery.leaseExpiresAt
-            : delivery.nextAttemptAt,
+      ...webhookRows.map((delivery) => {
+        requireUuid(delivery.id, "Webhook delivery ID");
+        return {
+          body: { deliveryId: delivery.id, kind: "webhook" as const },
+          runAt:
+            delivery.status === "sending" && delivery.leaseExpiresAt
+              ? delivery.leaseExpiresAt
+              : delivery.nextAttemptAt,
+        };
       }),
-    ),
-  ]);
+    ],
+    now,
+  );
 
   return {
     broadcasts: broadcastRows.length,

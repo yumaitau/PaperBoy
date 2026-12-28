@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 };
 
 type SignInPageProps = {
-  searchParams: Promise<{ callbackURL?: string }>;
+  searchParams: Promise<{ callbackURL?: string | string[] }>;
 };
 
 export default async function SignInPage({ searchParams }: SignInPageProps) {

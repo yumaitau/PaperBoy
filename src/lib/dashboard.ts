@@ -8,10 +8,13 @@ import {
   gte,
   inArray,
   lt,
+  notExists,
   sql,
 } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import { db } from "@/db";
-import { events, messages } from "@/db/schema";
+import { events, messages, orgMembers } from "@/db/schema";
+import { isOrgRole, requirePermission } from "@/lib/authorization";
 import {
   DASHBOARD_EXPORT_MESSAGE_LIMIT,
   type DashboardExportMessage,
@@ -30,7 +33,7 @@ import {
   resolveDashboardEmailStatus,
   type DashboardEmailStatus,
 } from "@/lib/dashboard-status";
-import { requireMessageRead } from "@/lib/message-statuses";
+import { MessageStatusError } from "@/lib/message-status-core";
 import { normalizeTimeZone } from "@/lib/time";
 
 export type { DashboardEmailStatus } from "@/lib/dashboard-status";
@@ -94,6 +97,7 @@ export type PaperBoyDashboardExport = {
 
 type DashboardEventType =
   | "bounced"
+  | "clicked"
   | "complained"
   | "delivered"
   | "opened";
@@ -101,6 +105,7 @@ type DashboardEventType =
 const EVENT_TYPES: DashboardEventType[] = [
   "delivered",
   "opened",
+  "clicked",
   "bounced",
   "complained",
 ];
@@ -110,65 +115,183 @@ function percentageDelta(current: number, previous: number): number | null {
   return Number((((current - previous) / previous) * 100).toFixed(1));
 }
 
-function emptyBucketCounts() {
-  return { bounced: 0, complained: 0, delivered: 0, opened: 0 };
+const DASHBOARD_SLOT_MS = 15 * 60 * 1000;
+
+/** Fold per-slot event counts into per-local-day counts. */
+function dailyEventCounts(
+  rows: { count: number; slot: number; type: string }[],
+  timeZone: string,
+): { count: number; dateKey: string; type: string }[] {
+  const dateKeys = new Map<number, string>();
+  const totals = new Map<string, { count: number; dateKey: string; type: string }>();
+  for (const row of rows) {
+    const slot = Number(row.slot);
+    let dateKey = dateKeys.get(slot);
+    if (!dateKey) {
+      dateKey = localDateKey(new Date(slot * DASHBOARD_SLOT_MS), timeZone);
+      dateKeys.set(slot, dateKey);
+    }
+    const key = `${dateKey}\u0000${row.type}`;
+    const total = totals.get(key);
+    if (total) total.count += Number(row.count);
+    else totals.set(key, { count: Number(row.count), dateKey, type: row.type });
+  }
+  return [...totals.values()];
 }
 
-export async function getPaperBoyDashboard(input: {
+function emptyBucketCounts() {
+  return { bounced: 0, clicked: 0, complained: 0, delivered: 0, opened: 0 };
+}
+
+async function loadPaperBoyDashboard(input: {
   actorUserId: string;
+  includeExportMessages: boolean;
   now?: Date;
   orgId: string;
   range: DashboardRange;
   timeZone: string;
-}): Promise<PaperBoyDashboard> {
+}): Promise<{
+  dashboard: PaperBoyDashboard;
+  exportMessages: DashboardExportMessage[];
+  messagesTruncated: boolean;
+}> {
   const timeZone = normalizeTimeZone(input.timeZone);
   const now = input.now ?? new Date();
+  if (!Number.isFinite(now.getTime())) {
+    throw new RangeError("Dashboard timestamp must be a valid date.");
+  }
   const today = localDateKey(now, timeZone);
   const window = dashboardWindow({ range: input.range, today });
+  const currentStart = window.currentStartKey
+    ? rangeBoundary(window.currentStartKey, timeZone)
+    : null;
   const previousStart = window.previousStartKey
     ? rangeBoundary(window.previousStartKey, timeZone)
     : null;
   const end = rangeBoundary(window.endKey, timeZone);
 
-  // Reuse the established permission boundary before dashboard-only queries.
-  await requireMessageRead({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-  });
-
-  // Aggregate before crossing the database boundary; work scales with days, not events.
-  const eventDate = sql<string>`to_char(${events.createdAt} at time zone ${timeZone}, 'YYYY-MM-DD')`;
-  const [eventRows, recentRows] = await Promise.all([
-    db
-      .select({
-        dateKey: eventDate.as("date_key"),
-        count: count(),
-        type: events.type,
-      })
-      .from(events)
-      .innerJoin(messages, eq(events.messageId, messages.id))
-      .where(
-        and(
-          eq(messages.orgId, input.orgId),
-          inArray(events.type, EVENT_TYPES),
-          previousStart ? gte(events.createdAt, previousStart) : undefined,
-          lt(events.createdAt, end),
+  // Aggregate before crossing the database boundary. SQLite has no time zones,
+  // so SQL groups by 15-minute UTC slot (every current IANA offset is a
+  // multiple of 15 minutes) and JS maps slots to local dates; work scales with
+  // slots in the range, not events. Batch the membership check alongside the
+  // read queries to save a D1 round trip, verifying membership before returning
+  // or using any row.
+  const earlier = alias(events, "earlier");
+  const slot = sql<number>`cast(${events.createdAt} / ${DASHBOARD_SLOT_MS} as integer)`;
+  const membershipQuery = db
+    .select({ role: orgMembers.role })
+    .from(orgMembers)
+    .where(
+      and(
+        eq(orgMembers.orgId, input.orgId),
+        eq(orgMembers.userId, input.actorUserId),
+      ),
+    )
+    .limit(1);
+  const slotQuery = db
+    .select({
+      count: count(),
+      slot: slot.as("slot"),
+      type: events.type,
+    })
+    .from(events)
+    .innerJoin(messages, eq(events.messageId, messages.id))
+    .where(
+      and(
+        eq(messages.orgId, input.orgId),
+        inArray(events.type, EVENT_TYPES),
+        previousStart ? gte(events.createdAt, previousStart) : undefined,
+        lt(events.createdAt, end),
+        // Count messages, not reports: Amazon SES confirms a delivery that is
+        // already recorded, and a message to two people can bounce twice.
+        notExists(
+          db
+            .select({ id: earlier.id })
+            .from(earlier)
+            .where(
+              and(
+                eq(earlier.messageId, events.messageId),
+                eq(earlier.type, events.type),
+                lt(earlier.sequence, events.sequence),
+              ),
+            ),
         ),
-      )
-      .groupBy(sql`date_key`, events.type),
-    db
-      .select({
-        createdAt: messages.createdAt,
-        id: messages.id,
-        recipient: messages.to,
-        status: messages.status,
-        subject: messages.subject,
-      })
-      .from(messages)
-      .where(eq(messages.orgId, input.orgId))
-      .orderBy(desc(messages.createdAt), desc(messages.id))
-      .limit(5),
-  ]);
+      ),
+    )
+    .groupBy(sql`slot`, events.type);
+  // What happened to an email says more than its status: a bounced one was sent.
+  const emailSelection = {
+    createdAt: messages.createdAt,
+    eventTypes: sql<string | null>`(
+      select group_concat(distinct "events"."type")
+      from "events"
+      where "events"."message_id" = "messages"."id"
+    )`,
+    id: messages.id,
+    recipient: messages.to,
+    status: messages.status,
+    subject: messages.subject,
+  };
+  const recentQuery = db
+    .select(emailSelection)
+    .from(messages)
+    .where(eq(messages.orgId, input.orgId))
+    .orderBy(desc(messages.createdAt), desc(messages.id))
+    .limit(5);
+
+  type MessageRow = {
+    createdAt: Date;
+    id: string;
+    recipient: string[];
+    status: typeof messages.$inferSelect.status;
+    subject: string;
+  };
+  type RecentMessageRow = MessageRow & { eventTypes: string | null };
+  let membership: { role: string } | undefined;
+  let slotRows: { count: number; slot: number; type: string }[];
+  let recentRows: RecentMessageRow[];
+  let exportMessageRows: RecentMessageRow[] = [];
+
+  if (input.includeExportMessages) {
+    const [[foundMembership], foundSlots, foundRecent, foundExport] =
+      await db.batch([
+        membershipQuery,
+        slotQuery,
+        recentQuery,
+        db
+          .select(emailSelection)
+          .from(messages)
+          .where(
+            and(
+              eq(messages.orgId, input.orgId),
+              currentStart ? gte(messages.createdAt, currentStart) : undefined,
+              lt(messages.createdAt, end),
+            ),
+          )
+          .orderBy(desc(messages.createdAt), desc(messages.id))
+          .limit(DASHBOARD_EXPORT_MESSAGE_LIMIT + 1),
+      ]);
+    membership = foundMembership;
+    slotRows = foundSlots;
+    recentRows = foundRecent;
+    exportMessageRows = foundExport;
+  } else {
+    const [[foundMembership], foundSlots, foundRecent] = await db.batch([
+      membershipQuery,
+      slotQuery,
+      recentQuery,
+    ]);
+    membership = foundMembership;
+    slotRows = foundSlots;
+    recentRows = foundRecent;
+  }
+
+  if (!membership || !isOrgRole(membership.role)) {
+    throw new MessageStatusError("MEMBERSHIP_REQUIRED");
+  }
+  requirePermission(membership.role, "messages.read");
+
+  const eventRows = dailyEventCounts(slotRows, timeZone);
 
   const firstDateKey = eventRows.reduce<string | null>((earliest, event) => {
     const key = event.dateKey;
@@ -208,7 +331,6 @@ export async function getPaperBoyDashboard(input: {
       plan.keys.map((key) => bucketCounts.get(key)?.[type] ?? 0),
     ]),
   ) as Record<DashboardEventType, number[]>;
-  const emptyTrend = plan.keys.map(() => 0);
   const periodDelta = (current: number, previous: number) =>
     comparison === "none" ? null : percentageDelta(current, previous);
   const metrics: DashboardMetric[] = [
@@ -230,12 +352,11 @@ export async function getPaperBoyDashboard(input: {
     },
     {
       comparison,
-      delta: null,
+      delta: periodDelta(currentCounts.clicked, previousCounts.clicked),
       id: "clicked",
       label: "Clicked",
-      note: "Click events are not collected yet.",
-      trend: emptyTrend,
-      value: null,
+      trend: trends.clicked,
+      value: currentCounts.clicked,
     },
     {
       comparison,
@@ -259,7 +380,7 @@ export async function getPaperBoyDashboard(input: {
     return {
       bounced: counts.bounced,
       bucket: key,
-      clicked: 0,
+      clicked: counts.clicked,
       complained: counts.complained,
       delivered: counts.delivered,
       opened: counts.opened,
@@ -275,26 +396,7 @@ export async function getPaperBoyDashboard(input: {
     opened: point.opened,
   }));
 
-  const recentIds = recentRows.map((message) => message.id);
-  const recentEventRows = recentIds.length
-    ? await db
-        .selectDistinct({ messageId: events.messageId, type: events.type })
-        .from(events)
-        .where(inArray(events.messageId, recentIds))
-    : [];
-  const eventTypesByMessage = new Map<string, string[]>();
-
-  for (const event of recentEventRows) {
-    const types = eventTypesByMessage.get(event.messageId);
-
-    if (types) {
-      types.push(event.type);
-    } else {
-      eventTypesByMessage.set(event.messageId, [event.type]);
-    }
-  }
-
-  return {
+  const dashboard: PaperBoyDashboard = {
     activity,
     bucket: plan.bucket,
     metrics,
@@ -304,12 +406,39 @@ export async function getPaperBoyDashboard(input: {
       recipient: message.recipient[0] ?? "No recipient",
       status: resolveDashboardEmailStatus(
         message.status,
-        eventTypesByMessage.get(message.id) ?? [],
+        message.eventTypes ? message.eventTypes.split(",") : [],
       ),
       subject: message.subject,
     })),
     series,
   };
+  const messagesTruncated =
+    exportMessageRows.length > DASHBOARD_EXPORT_MESSAGE_LIMIT;
+  const exportMessages = exportMessageRows
+    .slice(0, DASHBOARD_EXPORT_MESSAGE_LIMIT)
+    .map((message) => ({
+      createdAt: message.createdAt.toISOString(),
+      id: message.id,
+      recipient: message.recipient[0] ?? "No recipient",
+      status: resolveDashboardEmailStatus(message.status, message.eventTypes?.split(",") ?? []),
+      subject: message.subject,
+    }));
+
+  return { dashboard, exportMessages, messagesTruncated };
+}
+
+export async function getPaperBoyDashboard(input: {
+  actorUserId: string;
+  now?: Date;
+  orgId: string;
+  range: DashboardRange;
+  timeZone: string;
+}): Promise<PaperBoyDashboard> {
+  const { dashboard } = await loadPaperBoyDashboard({
+    ...input,
+    includeExportMessages: false,
+  });
+  return dashboard;
 }
 
 export async function getPaperBoyDashboardExport(input: {
@@ -319,44 +448,14 @@ export async function getPaperBoyDashboardExport(input: {
   range: DashboardRange;
   timeZone: string;
 }): Promise<PaperBoyDashboardExport> {
-  const timeZone = normalizeTimeZone(input.timeZone);
-  const now = input.now ?? new Date();
-  const dashboard = await getPaperBoyDashboard({ ...input, now, timeZone });
-  const today = localDateKey(now, timeZone);
-  const window = dashboardWindow({ range: input.range, today });
-  const currentStart = window.currentStartKey
-    ? rangeBoundary(window.currentStartKey, timeZone)
-    : null;
-  const end = rangeBoundary(window.endKey, timeZone);
-  const messageRows = await db
-    .select({
-      createdAt: messages.createdAt,
-      id: messages.id,
-      recipient: messages.to,
-      status: messages.status,
-      subject: messages.subject,
-    })
-    .from(messages)
-    .where(
-      and(
-        eq(messages.orgId, input.orgId),
-        currentStart ? gte(messages.createdAt, currentStart) : undefined,
-        lt(messages.createdAt, end),
-      ),
-    )
-    .orderBy(desc(messages.createdAt), desc(messages.id))
-    .limit(DASHBOARD_EXPORT_MESSAGE_LIMIT + 1);
-  const messagesTruncated = messageRows.length > DASHBOARD_EXPORT_MESSAGE_LIMIT;
-
+  const { dashboard, exportMessages, messagesTruncated } =
+    await loadPaperBoyDashboard({
+      ...input,
+      includeExportMessages: true,
+    });
   return {
     dashboard,
-    messages: messageRows.slice(0, DASHBOARD_EXPORT_MESSAGE_LIMIT).map((message) => ({
-      createdAt: message.createdAt.toISOString(),
-      id: message.id,
-      recipient: message.recipient[0] ?? "No recipient",
-      status: message.status,
-      subject: message.subject,
-    })),
+    messages: exportMessages,
     messagesTruncated,
   };
 }

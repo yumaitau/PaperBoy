@@ -1,8 +1,11 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac } from "node:crypto";
+import { escapeHtmlAttribute, forEachTag } from "./html-tags";
 import {
   openTrackingPublicUrl,
+  openTrackingSigningKeys,
   parseOpenTrackingSigningKey,
 } from "./open-tracking-core";
+import { sameSignature } from "./signing-keys";
 
 const SIGNATURE_CONTEXT = "paperboy:click-tracking:v1";
 const UUID_PATTERN =
@@ -31,11 +34,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export function parseTrackingSubdomain(value: unknown): string | null {
   if (value === undefined || value === null || value === "") return null;
-  if (typeof value !== "string") return null;
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
+    return null;
+  }
   const input = value.trim().toLowerCase().replace(/\.$/, "");
   if (input.length === 0 || input.length > 253) return null;
   const labels = input.split(".");
   if (
+    labels.length < 2 ||
+    /^\d+$/.test(labels[labels.length - 1] ?? "") ||
     labels.some(
       (label) =>
         label.length === 0 ||
@@ -59,7 +66,7 @@ export function parseUpdateDomainClickTrackingInput(value: unknown): {
   }
   const issues: ClickTrackingValidationIssue[] = [];
   for (const field of Object.keys(value)) {
-    if (field !== "enabled" && field !== "tracking_subdomain") {
+    if (field !== "enabled" && field !== "tracking_subdomain" && issues.length < 100) {
       issues.push({ field, message: "This field is not supported." });
     }
   }
@@ -92,7 +99,7 @@ export function parseUpdateDomainClickTrackingInput(value: unknown): {
     }
   }
   if (issues.length > 0) {
-    throw new ClickTrackingError("VALIDATION_ERROR", issues);
+    throw new ClickTrackingError("VALIDATION_ERROR", issues.slice(0, 100));
   }
   return {
     enabled: value.enabled as boolean,
@@ -132,6 +139,9 @@ export function verifyClickTrackingSignature(input: {
   targetUrl: string;
 }): boolean {
   if (
+    typeof input.messageId !== "string" ||
+    typeof input.signature !== "string" ||
+    typeof input.targetUrl !== "string" ||
     !UUID_PATTERN.test(input.messageId) ||
     input.signature.length > 128 ||
     input.targetUrl.length === 0 ||
@@ -146,12 +156,15 @@ export function verifyClickTrackingSignature(input: {
     return false;
   }
   if (actual.toString("base64url") !== input.signature) return false;
-  const expected = signature(
-    input.messageId,
-    input.targetUrl,
-    input.key ?? parseOpenTrackingSigningKey(),
+  let keys: Buffer[];
+  try {
+    keys = input.key ? [input.key] : openTrackingSigningKeys();
+  } catch {
+    return false;
+  }
+  return keys.some((key) =>
+    sameSignature(actual, signature(input.messageId, input.targetUrl, key)),
   );
-  return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
 export function createClickTrackingUrl(input: {
@@ -167,42 +180,73 @@ export function createClickTrackingUrl(input: {
   return url.toString();
 }
 
+/**
+ * A link that is tracked already, or one to unsubscribe. Leaving is not interest in
+ * what was sent, and the link itself would be stored with the click, where whoever
+ * may read that could use it.
+ */
+const OWN_LINK = /\/c\/[0-9a-f-]{36}\/|\/unsubscribe\?token=pbunsub_/i;
+
 export function isTrackableUrl(value: string): boolean {
-  if (!/^https?:\/\//i.test(value)) return false;
+  if (
+    value.length === 0 ||
+    value.length > 2048 ||
+    value !== value.trim() ||
+    /[\u0000-\u001f\u007f]/.test(value) ||
+    !/^https?:\/\//i.test(value)
+  ) {
+    return false;
+  }
   try {
     const parsed = new URL(value);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
+    return (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      Boolean(parsed.hostname) &&
+      !parsed.username &&
+      !parsed.password
+    );
   } catch {
     return false;
   }
 }
 
-function escapeHtmlAttribute(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
+/** The links a reader can follow, `<a>` and `<area>`, with their targets as a browser reads them. */
+function forEachLink(html: string, visit: (target: string, start: number, end: number) => void): void {
+  forEachTag(html, {
+    start: ({ attrs, location, tagName }) => {
+      if (tagName !== "a" && tagName !== "area") return;
+      const place = location.attrs?.href;
+      const target = attrs.find(({ name }) => name === "href")?.value.trim();
+      if (!place || !target || !isTrackableUrl(target) || OWN_LINK.test(target)) return;
+      visit(target, place.startOffset, place.endOffset);
+    },
+  });
 }
 
+/** Sends links through `rewrite` and leaves everything else in the HTML as it was. */
 export function rewriteHtmlLinks(input: {
   html: string;
   rewrite: (targetUrl: string) => string;
 }): { html: string; rewritten: number } {
+  const { html } = input;
   let rewritten = 0;
-  const html = input.html.replaceAll(
-    /href\s*=\s*("([^"]*)"|'([^']*)')/gi,
-    (match, _quoted: string, doubleQuoted?: string, singleQuoted?: string) => {
-      const quote = match.includes('"') ? '"' : "'";
-      const target = (doubleQuoted ?? singleQuoted ?? "").trim();
-      if (!isTrackableUrl(target)) return match;
-      // Never double-wrap an already-signed PaperBoy redirect.
-      if (/\/c\/[0-9a-f-]{36}\//i.test(target)) return match;
-      rewritten += 1;
-      return `href=${quote}${escapeHtmlAttribute(input.rewrite(target))}${quote}`;
-    },
-  );
-  return { html, rewritten };
+  let out = "";
+  let copied = 0;
+  forEachLink(html, (target, start, end) => {
+    const [name] = /^[^=]*=\s*/.exec(html.slice(start, end))!;
+    const quote = html[start + name.length] === "'" ? "'" : '"';
+    out += `${html.slice(copied, start)}${name}${quote}${escapeHtmlAttribute(input.rewrite(target))}${quote}`;
+    copied = end;
+    rewritten += 1;
+  });
+  return { html: out + html.slice(copied), rewritten };
+}
+
+/** The different targets that `rewriteHtmlLinks` would rewrite. */
+export function extractHtmlLinks(html: string): string[] {
+  const links = new Set<string>();
+  forEachLink(html, (target) => links.add(target));
+  return [...links];
 }
 
 export function rewriteHtmlLinksForMessage(input: {

@@ -1,6 +1,15 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  turbopack: {
+    rules: {
+      // `import spec from "../openapi.yaml?raw"` (see src/lib/openapi-document.ts)
+      "*.yaml": {
+        loaders: ["./scripts/raw-text-loader.cjs"],
+        as: "*.js",
+      },
+    },
+  },
   experimental: {
     serverActions: {
       // HTML and text each accept 2 MiB of UTF-16 code units. Allow their
@@ -8,9 +17,6 @@ const nextConfig: NextConfig = {
       bodySizeLimit: "16mb",
     },
   },
-  // Next externalizes the S3 client by default. Under `bun --bun`, Turbopack's
-  // hashed external alias can fail to resolve on a cold dev start, so bundle it.
-  transpilePackages: ["@aws-sdk/client-s3"],
 };
 
 export default nextConfig;

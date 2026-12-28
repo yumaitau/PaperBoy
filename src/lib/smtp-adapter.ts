@@ -1,8 +1,9 @@
 import nodemailer, { type SendMailOptions } from "nodemailer";
 import type SMTPTransport from "nodemailer/lib/smtp-transport";
+import { mapCloudflareEmailEvent } from "@/lib/cloudflare-email-event-core";
 import {
   buildSmtpMimeMessage,
-  CLOUDFLARE_EMAIL_MAX_BYTES,
+  CLOUDFLARE_EMAIL_SMTP_MAX_BYTES,
 } from "@/lib/email-delivery";
 import { normalizeEmailAddress } from "@/lib/email-core";
 import { parseFeedbackReport } from "@/lib/feedback-core";
@@ -54,12 +55,11 @@ type SmtpAdapterInput = {
   ) => SmtpTransportClient;
 };
 
-const PERMANENT_SMTP_ERROR_CODES = new Set([
-  "EAUTH",
-  "EENVELOPE",
-  "EMESSAGE",
-  "ESTREAM",
-]);
+const PERMANENT_SMTP_ERROR_CODES = new Set(["EENVELOPE", "EMESSAGE", "ESTREAM"]);
+
+// The server refused PaperBoy, not the email, so the email waits for a fix.
+const SMTP_CREDENTIAL_ERROR_CODES = new Set(["EAUTH", "ENOAUTH", "EOAUTH2"]);
+const SMTP_CREDENTIAL_RESPONSES = new Set([530, 534, 535, 538]);
 
 function configurationError(message: string): Error {
   const error = new Error(message);
@@ -68,11 +68,16 @@ function configurationError(message: string): Error {
 }
 
 function decodeCredential(value: string): string {
+  let decoded: string;
   try {
-    return decodeURIComponent(value);
+    decoded = decodeURIComponent(value);
   } catch {
     throw configurationError("SMTP_URL contains invalid credentials.");
   }
+  if (/[\u0000-\u001f\u007f]/.test(decoded)) {
+    throw configurationError("SMTP_URL contains invalid credentials.");
+  }
+  return decoded;
 }
 
 function tlsMode(
@@ -98,7 +103,11 @@ export function configuredBounceAddress(
 
   const normalized = normalizeEmailAddress(configured);
 
-  if (!normalized || configured !== configured.trim() || /[<>\r\n]/.test(configured)) {
+  if (
+    !normalized ||
+    configured !== configured.trim() ||
+    /[<>\u0000-\u001f\u007f]/.test(configured)
+  ) {
     throw configurationError(
       "PAPERBOY_BOUNCE_ADDRESS must be one plain email address.",
     );
@@ -112,7 +121,11 @@ export function smtpTransportOptions(
 ): SMTPTransport.Options {
   const configuredUrl = environment.SMTP_URL;
 
-  if (!configuredUrl || configuredUrl !== configuredUrl.trim()) {
+  if (
+    !configuredUrl ||
+    configuredUrl !== configuredUrl.trim() ||
+    /[\u0000-\u001f\u007f]/.test(configuredUrl)
+  ) {
     throw configurationError(
       "SMTP_URL must be a valid smtp:// or smtps:// URL.",
     );
@@ -213,6 +226,17 @@ function smtpError(error: unknown): OutboundDeliveryError {
     const candidate = error as { code?: unknown; responseCode?: unknown };
 
     if (
+      SMTP_CREDENTIAL_ERROR_CODES.has(String(candidate.code)) ||
+      SMTP_CREDENTIAL_RESPONSES.has(Number(candidate.responseCode))
+    ) {
+      return new OutboundDeliveryError({
+        code: "smtp_credentials_rejected",
+        reason: "The SMTP server refused PaperBoy's username or password.",
+        retryable: true,
+      });
+    }
+
+    if (
       typeof candidate.responseCode === "number" &&
       Number.isInteger(candidate.responseCode)
     ) {
@@ -225,7 +249,7 @@ function smtpError(error: unknown): OutboundDeliveryError {
     ) {
       return new OutboundDeliveryError({
         code: "smtp_configuration_error",
-        reason: "SMTP rejected the configured sender, recipient, message, or credentials.",
+        reason: "SMTP rejected the sender, recipient, or message.",
         retryable: false,
       });
     }
@@ -236,64 +260,6 @@ function smtpError(error: unknown): OutboundDeliveryError {
     reason: "SMTP connection failed before delivery completed.",
     retryable: true,
   });
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function cloudflareProviderEvent(input: {
-  payload: unknown;
-  receivedAt: Date;
-}) {
-  if (!isRecord(input.payload)) {
-    throw new TypeError("Cloudflare Email provider events must be JSON objects.");
-  }
-
-  const source = input.payload.source;
-  const body = input.payload.payload;
-  if (
-    !isRecord(source) ||
-    source.type !== "email.sending" ||
-    !isRecord(body)
-  ) {
-    throw new TypeError("Cloudflare Email provider event shape is invalid.");
-  }
-
-  const eventTypes = {
-    "cf.email.sending.message.bounced": "bounced",
-    "cf.email.sending.message.complained": "complained",
-    "cf.email.sending.message.delivered": "delivered",
-  } as const;
-  const providerType = input.payload.type;
-  if (
-    typeof providerType !== "string" ||
-    !Object.hasOwn(eventTypes, providerType)
-  ) {
-    return [];
-  }
-
-  const messageId = body.messageId;
-  if (
-    typeof messageId !== "string" ||
-    messageId.length === 0 ||
-    messageId.length > 1000 ||
-    /[\u0000-\u001f\u007f]/.test(messageId)
-  ) {
-    throw new TypeError("Cloudflare Email provider event message ID is invalid.");
-  }
-
-  return [
-    {
-      data: {
-        provider: "cloudflare-email",
-        provider_event: providerType,
-      },
-      messageId,
-      occurredAt: input.receivedAt,
-      type: eventTypes[providerType as keyof typeof eventTypes],
-    },
-  ];
 }
 
 /**
@@ -335,7 +301,7 @@ export function createSmtpAdapter(
     },
     async mapEvent({ payload, receivedAt }) {
       if (provider === "cloudflare-email") {
-        return cloudflareProviderEvent({ payload, receivedAt });
+        return mapCloudflareEmailEvent({ payload, receivedAt });
       }
       if (!Buffer.isBuffer(payload)) {
         throw new TypeError("SMTP provider events must be raw report bytes.");
@@ -373,8 +339,8 @@ export function createSmtpAdapter(
         });
       }
 
-      const envelopeFrom =
-        bounceAddress ?? normalizeEmailAddress(message.from);
+      const normalizedFrom = normalizeEmailAddress(message.from);
+      const envelopeFrom = bounceAddress ?? normalizedFrom;
       // Nodemailer deduplicates the envelope before issuing RCPT TO. Compare
       // acceptance with that same set while preserving the original MIME fields.
       const envelopeTo = [
@@ -385,7 +351,12 @@ export function createSmtpAdapter(
         ].map(normalizeEmailAddress)),
       ];
 
-      if (!envelopeFrom || envelopeTo.some((address) => !address)) {
+      if (
+        !normalizedFrom ||
+        !envelopeFrom ||
+        envelopeTo.length === 0 ||
+        envelopeTo.some((address) => !address)
+      ) {
         throw new OutboundDeliveryError({
           code: "invalid_envelope",
           reason: "The queued SMTP envelope is invalid.",
@@ -402,7 +373,7 @@ export function createSmtpAdapter(
       });
       if (
         provider === "cloudflare-email" &&
-        raw.byteLength > CLOUDFLARE_EMAIL_MAX_BYTES
+        raw.byteLength > CLOUDFLARE_EMAIL_SMTP_MAX_BYTES
       ) {
         throw new OutboundDeliveryError({
           code: "provider_message_too_large",
@@ -427,10 +398,9 @@ export function createSmtpAdapter(
           raw,
         });
 
-        if (
-          result.rejected.length > 0 ||
-          result.accepted.length !== envelopeTo.length
-        ) {
+        const accepted = Array.isArray(result?.accepted) ? result.accepted : [];
+        const rejected = Array.isArray(result?.rejected) ? result.rejected : [];
+        if (rejected.length > 0 || accepted.length !== envelopeTo.length) {
           throw new OutboundDeliveryError({
             code: "smtp_recipient_rejected",
             reason: "SMTP rejected one or more recipients after accepting the message transaction.",
@@ -438,7 +408,8 @@ export function createSmtpAdapter(
           });
         }
         const providerMessageId =
-          typeof result.messageId === "string" &&
+          typeof result?.messageId === "string" &&
+          result.messageId.length > 0 &&
           result.messageId.length <= 1000 &&
           !/[\u0000-\u001f\u007f]/.test(result.messageId)
             ? result.messageId

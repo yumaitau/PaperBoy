@@ -3,6 +3,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import {
   attachmentStore as configuredAttachmentStore,
+  verifyStoredAttachment,
   type AttachmentStore,
 } from "@/lib/attachment-storage";
 import {
@@ -51,15 +52,8 @@ export type MessageAttachmentRecord = {
   messageId: string;
 };
 
-async function requireSharePermission(input: {
-  actorUserId: string | null;
-  orgId: string;
-}): Promise<void> {
-  if (!input.actorUserId) {
-    throw new MessageStatusError("MEMBERSHIP_REQUIRED");
-  }
-
-  const [membership] = await db
+function membershipQuery(input: { actorUserId: string; orgId: string }) {
+  return db
     .select({ role: orgMembers.role })
     .from(orgMembers)
     .where(
@@ -69,12 +63,33 @@ async function requireSharePermission(input: {
       ),
     )
     .limit(1);
+}
 
+function assertMessagePermission(
+  membership: { role: string } | undefined,
+  permission: "emails.share" | "messages.read",
+): void {
   if (!membership || !isOrgRole(membership.role)) {
     throw new MessageStatusError("MEMBERSHIP_REQUIRED");
   }
 
-  requirePermission(membership.role, "emails.share");
+  requirePermission(membership.role, permission);
+}
+
+async function requireMessagePermission(input: {
+  actorUserId: string | null;
+  orgId: string;
+  permission: "emails.share" | "messages.read";
+}): Promise<void> {
+  if (!input.actorUserId) {
+    throw new MessageStatusError("MEMBERSHIP_REQUIRED");
+  }
+
+  const [membership] = await membershipQuery({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+  });
+  assertMessagePermission(membership, input.permission);
 }
 
 async function requireMessageInOrg(input: {
@@ -87,39 +102,26 @@ async function requireMessageInOrg(input: {
   if (!input.actorUserId) {
     throw new MessageStatusError("MEMBERSHIP_REQUIRED");
   }
-
-  const [membership] = await db
-    .select({ role: orgMembers.role })
-    .from(orgMembers)
-    .where(
-      and(
-        eq(orgMembers.orgId, input.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
-    .limit(1);
-
-  if (!membership || !isOrgRole(membership.role)) {
-    throw new MessageStatusError("MEMBERSHIP_REQUIRED");
-  }
-
-  requirePermission(membership.role, input.permission);
-
   if (!UUID_PATTERN.test(input.messageId)) {
+    await requireMessagePermission(input);
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
-  const [row] = await db
-    .select({ environment: messages.environment, id: messages.id })
-    .from(messages)
-    .where(
-      and(
-        eq(messages.id, input.messageId),
-        eq(messages.orgId, input.orgId),
-        eq(messages.environment, input.environment),
-      ),
-    )
-    .limit(1);
+  const [[membership], [row]] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    db
+      .select({ environment: messages.environment, id: messages.id })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.id, input.messageId),
+          eq(messages.orgId, input.orgId),
+          eq(messages.environment, input.environment),
+        ),
+      )
+      .limit(1),
+  ]);
+  assertMessagePermission(membership, input.permission);
 
   if (!row) {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
@@ -130,8 +132,14 @@ async function requireMessageInOrg(input: {
 
 function publicBaseUrl(baseUrl?: string): string {
   const raw =
-    baseUrl ?? process.env.PAPERBOY_PUBLIC_URL ?? process.env.BETTER_AUTH_URL;
-  if (!raw) throw new ShareConfigurationError();
+    baseUrl !== undefined
+      ? baseUrl
+      : process.env.PAPERBOY_PUBLIC_URL !== undefined
+        ? process.env.PAPERBOY_PUBLIC_URL
+        : process.env.BETTER_AUTH_URL;
+  if (!raw || raw !== raw.trim() || /[\u0000-\u001f\u007f]/.test(raw)) {
+    throw new ShareConfigurationError();
+  }
 
   let url: URL;
   try {
@@ -139,10 +147,43 @@ function publicBaseUrl(baseUrl?: string): string {
   } catch {
     throw new ShareConfigurationError();
   }
-  if (url.protocol !== "https:" && url.protocol !== "http:") {
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(
+    url.hostname.toLowerCase(),
+  );
+  const insecureLoopback =
+    url.protocol === "http:" &&
+    loopback &&
+    process.env.NODE_ENV !== "production";
+  if (
+    (url.protocol !== "https:" && !insecureLoopback) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  ) {
     throw new ShareConfigurationError();
   }
-  return url.toString().replace(/\/$/, "");
+  return url.toString().replace(/\/+$/, "");
+}
+
+/**
+ * Resolve the trusted public origin for signed share and attachment download
+ * URLs. Always prefers operator-configured `PAPERBOY_PUBLIC_URL` (then
+ * `BETTER_AUTH_URL`) over an untrusted HTTP request Host/origin so Host-header
+ * spoofing cannot redirect signed bearer tokens to an attacker origin. In
+ * production, fails closed if neither environment variable is configured.
+ */
+export function resolveShareOrigin(fallbackOrigin?: string): string {
+  if (process.env.PAPERBOY_PUBLIC_URL !== undefined) {
+    return publicBaseUrl(process.env.PAPERBOY_PUBLIC_URL);
+  }
+  if (process.env.BETTER_AUTH_URL !== undefined) {
+    return publicBaseUrl(process.env.BETTER_AUTH_URL);
+  }
+  if (process.env.NODE_ENV === "production") {
+    throw new ShareConfigurationError();
+  }
+  return publicBaseUrl(fallbackOrigin);
 }
 
 export async function shareEmail(input: {
@@ -154,7 +195,6 @@ export async function shareEmail(input: {
   now?: Date;
   orgId: string;
 }): Promise<{ expiresAt: Date; id: string; url: string }> {
-  await requireSharePermission({ actorUserId: input.actorUserId, orgId: input.orgId });
   const message = await requireMessageInOrg({
     actorUserId: input.actorUserId,
     environment: input.environment,
@@ -242,19 +282,43 @@ export async function listMessageAttachments(input: {
   messageId: string;
   orgId: string;
 }): Promise<MessageAttachmentRecord[]> {
-  const message = await requireMessageInOrg({
-    actorUserId: input.actorUserId,
-    environment: input.environment,
-    messageId: input.messageId,
-    orgId: input.orgId,
-    permission: "messages.read",
-  });
+  if (!input.actorUserId) {
+    throw new MessageStatusError("MEMBERSHIP_REQUIRED");
+  }
+  if (!UUID_PATTERN.test(input.messageId)) {
+    await requireMessagePermission({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "messages.read",
+    });
+    throw new MessageStatusError("MESSAGE_NOT_FOUND");
+  }
 
-  return db
-    .select(attachmentSelection)
-    .from(messageAttachments)
-    .where(eq(messageAttachments.messageId, message.id))
-    .orderBy(asc(messageAttachments.position));
+  const [[membership], [message], attachments] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.id, input.messageId),
+          eq(messages.orgId, input.orgId),
+          eq(messages.environment, input.environment),
+        ),
+      )
+      .limit(1),
+    db
+      .select(attachmentSelection)
+      .from(messageAttachments)
+      .where(eq(messageAttachments.messageId, input.messageId))
+      .orderBy(asc(messageAttachments.position), asc(messageAttachments.id)),
+  ]);
+  assertMessagePermission(membership, "messages.read");
+  if (!message) {
+    throw new MessageStatusError("MESSAGE_NOT_FOUND");
+  }
+
+  return attachments;
 }
 
 export async function getMessageAttachment(input: {
@@ -264,34 +328,95 @@ export async function getMessageAttachment(input: {
   messageId: string;
   orgId: string;
 }): Promise<MessageAttachmentRecord> {
-  const message = await requireMessageInOrg({
-    actorUserId: input.actorUserId,
-    environment: input.environment,
-    messageId: input.messageId,
-    orgId: input.orgId,
-    permission: "messages.read",
-  });
-
-  if (!UUID_PATTERN.test(input.attachmentId)) {
+  if (!input.actorUserId) {
+    throw new MessageStatusError("MEMBERSHIP_REQUIRED");
+  }
+  if (
+    !UUID_PATTERN.test(input.messageId) ||
+    !UUID_PATTERN.test(input.attachmentId)
+  ) {
+    await requireMessagePermission({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "messages.read",
+    });
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
-  const [row] = await db
-    .select(attachmentSelection)
-    .from(messageAttachments)
-    .where(
-      and(
-        eq(messageAttachments.id, input.attachmentId),
-        eq(messageAttachments.messageId, message.id),
-      ),
-    )
-    .limit(1);
+  const [[membership], [row]] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    db
+      .select(attachmentSelection)
+      .from(messageAttachments)
+      .innerJoin(messages, eq(messages.id, messageAttachments.messageId))
+      .where(
+        and(
+          eq(messageAttachments.id, input.attachmentId),
+          eq(messageAttachments.messageId, input.messageId),
+          eq(messages.orgId, input.orgId),
+          eq(messages.environment, input.environment),
+        ),
+      )
+      .limit(1),
+  ]);
+  assertMessagePermission(membership, "messages.read");
 
   if (!row) {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
   return row;
+}
+
+const ATTACHMENT_DOWNLOAD_TTL_SECONDS = 60 * 60;
+
+/**
+ * Sign a short-lived download URL for an outbound attachment that the caller
+ * has already authorized and loaded for the current tenant/environment.
+ */
+export function signMessageAttachmentDownloadUrl(input: {
+  attachmentId: string;
+  baseUrl?: string;
+  messageId: string;
+  now?: Date;
+}): { expiresAt: Date; url: string } {
+  const now = input.now ?? new Date();
+  const token = createShareToken({
+    expiresInSeconds: ATTACHMENT_DOWNLOAD_TTL_SECONDS,
+    now,
+    subject: { attachmentId: input.attachmentId, messageId: input.messageId },
+  });
+
+  return {
+    expiresAt: new Date(now.getTime() + ATTACHMENT_DOWNLOAD_TTL_SECONDS * 1000),
+    url: `${publicBaseUrl(input.baseUrl)}/api/v1/attachments/download?token=${token}`,
+  };
+}
+
+/**
+ * Sign a short-lived download URL for a received attachment that the caller
+ * has already authorized and loaded for the current tenant/environment.
+ */
+export function signReceivedAttachmentDownloadUrl(input: {
+  attachmentId: string;
+  baseUrl?: string;
+  now?: Date;
+  receivedEmailId: string;
+}): { expiresAt: Date; url: string } {
+  const now = input.now ?? new Date();
+  const token = createShareToken({
+    expiresInSeconds: ATTACHMENT_DOWNLOAD_TTL_SECONDS,
+    now,
+    subject: {
+      attachmentId: input.attachmentId,
+      receivedEmailId: input.receivedEmailId,
+    },
+  });
+
+  return {
+    expiresAt: new Date(now.getTime() + ATTACHMENT_DOWNLOAD_TTL_SECONDS * 1000),
+    url: `${publicBaseUrl(input.baseUrl)}/api/v1/attachments/download?token=${token}`,
+  };
 }
 
 export async function attachmentDownloadUrl(input: {
@@ -303,45 +428,49 @@ export async function attachmentDownloadUrl(input: {
   now?: Date;
   orgId: string;
 }): Promise<{ expiresAt: Date; url: string }> {
-  const message = await requireMessageInOrg({
-    actorUserId: input.actorUserId,
-    environment: input.environment,
-    messageId: input.messageId,
-    orgId: input.orgId,
-    permission: "messages.read",
-  });
-
-  if (!UUID_PATTERN.test(input.attachmentId)) {
+  if (!input.actorUserId) {
+    throw new MessageStatusError("MEMBERSHIP_REQUIRED");
+  }
+  if (
+    !UUID_PATTERN.test(input.messageId) ||
+    !UUID_PATTERN.test(input.attachmentId)
+  ) {
+    await requireMessagePermission({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "messages.read",
+    });
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
-  const [row] = await db
-    .select({ id: messageAttachments.id })
-    .from(messageAttachments)
-    .where(
-      and(
-        eq(messageAttachments.id, input.attachmentId),
-        eq(messageAttachments.messageId, message.id),
-      ),
-    )
-    .limit(1);
+  const [[membership], [row]] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    db
+      .select({ id: messageAttachments.id, messageId: messageAttachments.messageId })
+      .from(messageAttachments)
+      .innerJoin(messages, eq(messages.id, messageAttachments.messageId))
+      .where(
+        and(
+          eq(messageAttachments.id, input.attachmentId),
+          eq(messageAttachments.messageId, input.messageId),
+          eq(messages.orgId, input.orgId),
+          eq(messages.environment, input.environment),
+        ),
+      )
+      .limit(1),
+  ]);
+  assertMessagePermission(membership, "messages.read");
 
   if (!row) {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
-  const now = input.now ?? new Date();
-  const ttl = 60 * 60;
-  const token = createShareToken({
-    expiresInSeconds: ttl,
-    now,
-    subject: { attachmentId: row.id, messageId: message.id },
+  return signMessageAttachmentDownloadUrl({
+    attachmentId: row.id,
+    baseUrl: input.baseUrl,
+    messageId: row.messageId,
+    now: input.now,
   });
-
-  return {
-    expiresAt: new Date(now.getTime() + ttl * 1000),
-    url: `${publicBaseUrl(input.baseUrl)}/api/v1/attachments/download?token=${token}`,
-  };
 }
 
 export async function downloadSharedAttachment(input: {
@@ -360,6 +489,8 @@ export async function downloadSharedAttachment(input: {
   if ("receivedEmailId" in verified) {
     const [row] = await db
       .select({
+        byteSize: receivedEmailAttachments.byteSize,
+        contentSha256: receivedEmailAttachments.contentSha256,
         contentType: receivedEmailAttachments.contentType,
         filename: receivedEmailAttachments.filename,
         storageKey: receivedEmailAttachments.storageKey,
@@ -378,11 +509,18 @@ export async function downloadSharedAttachment(input: {
     }
 
     const bytes = await store.read(row.storageKey);
+    verifyStoredAttachment({
+      content: bytes,
+      contentSha256: row.contentSha256,
+      size: row.byteSize,
+    });
     return { bytes, contentType: row.contentType, filename: row.filename };
   }
 
   const [row] = await db
     .select({
+      byteSize: messageAttachments.byteSize,
+      contentSha256: messageAttachments.contentSha256,
       contentType: messageAttachments.contentType,
       filename: messageAttachments.filename,
       storageKey: messageAttachments.storageKey,
@@ -401,11 +539,17 @@ export async function downloadSharedAttachment(input: {
   }
 
   const bytes = await store.read(row.storageKey);
+  verifyStoredAttachment({
+    content: bytes,
+    contentSha256: row.contentSha256,
+    size: row.byteSize,
+  });
 
   return { bytes, contentType: row.contentType, filename: row.filename };
 }
 
 export async function receivedAttachmentDownloadUrl(input: {
+  actorUserId?: string | null;
   attachmentId: string;
   baseUrl?: string;
   environment: "live" | "test";
@@ -413,14 +557,24 @@ export async function receivedAttachmentDownloadUrl(input: {
   orgId: string;
   receivedEmailId: string;
 }): Promise<{ expiresAt: Date; url: string }> {
+  if (input.actorUserId !== undefined && !input.actorUserId) {
+    throw new MessageStatusError("MEMBERSHIP_REQUIRED");
+  }
   if (
     !UUID_PATTERN.test(input.receivedEmailId) ||
     !UUID_PATTERN.test(input.attachmentId)
   ) {
+    if (input.actorUserId !== undefined) {
+      await requireMessagePermission({
+        actorUserId: input.actorUserId,
+        orgId: input.orgId,
+        permission: "messages.read",
+      });
+    }
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
-  const [row] = await db
+  const attachmentQuery = db
     .select({ id: receivedEmailAttachments.id })
     .from(receivedEmailAttachments)
     .innerJoin(
@@ -437,23 +591,26 @@ export async function receivedAttachmentDownloadUrl(input: {
     )
     .limit(1);
 
+  let row: { id: string } | undefined;
+  if (input.actorUserId !== undefined) {
+    const [[membership], [found]] = await db.batch([
+      membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+      attachmentQuery,
+    ]);
+    assertMessagePermission(membership, "messages.read");
+    row = found;
+  } else {
+    [row] = await attachmentQuery;
+  }
+
   if (!row) {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
-  const now = input.now ?? new Date();
-  const ttl = 60 * 60;
-  const token = createShareToken({
-    expiresInSeconds: ttl,
-    now,
-    subject: {
-      attachmentId: row.id,
-      receivedEmailId: input.receivedEmailId,
-    },
+  return signReceivedAttachmentDownloadUrl({
+    attachmentId: row.id,
+    baseUrl: input.baseUrl,
+    now: input.now,
+    receivedEmailId: input.receivedEmailId,
   });
-
-  return {
-    expiresAt: new Date(now.getTime() + ttl * 1000),
-    url: `${publicBaseUrl(input.baseUrl)}/api/v1/attachments/download?token=${token}`,
-  };
 }

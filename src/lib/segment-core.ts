@@ -1,13 +1,17 @@
 import { normalizeEmailAddress } from "@/lib/email-core";
-import { parseContactCsv } from "@/lib/audience-core";
+import { MAX_CONTACT_CSV_BYTES, parseContactCsv } from "@/lib/audience-core";
 
-export { parseContactCsv };
+export { MAX_CONTACT_CSV_BYTES, parseContactCsv };
 
 export const MAX_SEGMENT_NAME_LENGTH = 120;
 export const MAX_TOPIC_NAME_LENGTH = 50;
 export const MAX_TOPIC_DESCRIPTION_LENGTH = 200;
 export const MAX_CONTACT_PROPERTY_KEY_LENGTH = 50;
+export const MAX_CONTACT_PROPERTY_FALLBACK_LENGTH = 1000;
+export const MAX_CONTACT_PROPERTY_STRING_LENGTH = 4000;
 export const MAX_CONTACT_PROPERTY_COUNT = 100;
+export const MAX_CONTACT_SEGMENT_REFS = 200;
+export const MAX_CONTACT_TOPIC_REFS = 200;
 
 export type SegmentValidationIssue = {
   field: string;
@@ -105,17 +109,16 @@ function unsupportedFields(
 ): SegmentValidationIssue[] {
   return Object.keys(value)
     .filter((field) => !allowed.has(field))
+    .slice(0, 100)
     .map((field) => ({ field, message: "This field is not supported." }));
 }
 
 function cleanName(value: unknown, maxLength: number): string | null {
-  if (typeof value !== "string") return null;
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
+    return null;
+  }
   const name = value.trim();
-  return name.length > 0 &&
-    name.length <= maxLength &&
-    !/[\u0000-\u001f\u007f]/.test(name)
-    ? name
-    : null;
+  return name.length > 0 && name.length <= maxLength ? name : null;
 }
 
 function invalid(
@@ -143,7 +146,7 @@ export function parseCreateSegmentInput(value: unknown): { name: string } {
     );
   }
   if (issues.length > 0 || !name) {
-    throw new SegmentError("VALIDATION_ERROR", issues);
+    throw new SegmentError("VALIDATION_ERROR", issues.slice(0, 100));
   }
   return { name };
 }
@@ -223,7 +226,7 @@ export function parseCreateTopicInput(value: unknown): {
     !visibility ||
     description === undefined
   ) {
-    throw new SegmentError("VALIDATION_ERROR", issues);
+    throw new SegmentError("VALIDATION_ERROR", issues.slice(0, 100));
   }
   return { defaultSubscription: subscription, description, name, visibility };
 }
@@ -289,6 +292,7 @@ export function parseUpdateTopicInput(value: unknown): {
   }
 
   if (
+    issues.length === 0 &&
     result.name === undefined &&
     result.description === undefined &&
     result.visibility === undefined
@@ -298,11 +302,20 @@ export function parseUpdateTopicInput(value: unknown): {
       message: "Provide name, description, or visibility to update.",
     });
   }
-  if (issues.length > 0) throw new SegmentError("VALIDATION_ERROR", issues);
+  if (issues.length > 0) throw new SegmentError("VALIDATION_ERROR", issues.slice(0, 100));
   return result;
 }
 
 const PROPERTY_KEY_PATTERN = /^[A-Za-z0-9_]{1,50}$/;
+const RESERVED_PROPERTY_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function isValidPropertyKey(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    PROPERTY_KEY_PATTERN.test(value) &&
+    !RESERVED_PROPERTY_KEYS.has(value)
+  );
+}
 
 export function parseCreateContactPropertyInput(value: unknown): {
   fallbackValue: string | null;
@@ -319,10 +332,7 @@ export function parseCreateContactPropertyInput(value: unknown): {
     value,
     new Set(["fallback_value", "key", "type"]),
   );
-  const key =
-    typeof value.key === "string" && PROPERTY_KEY_PATTERN.test(value.key)
-      ? value.key
-      : null;
+  const key = isValidPropertyKey(value.key) ? value.key : null;
   const type = value.type === "string" || value.type === "number" ? value.type : null;
   let fallbackValue: string | null = null;
 
@@ -338,9 +348,24 @@ export function parseCreateContactPropertyInput(value: unknown): {
     issues.push(invalid("type", "Must be string or number."));
   }
   if (value.fallback_value !== undefined && value.fallback_value !== null) {
-    if (
-      (type === "string" && typeof value.fallback_value === "string") ||
-      (type === "number" && typeof value.fallback_value === "number")
+    if (type === "string" && typeof value.fallback_value === "string") {
+      if (
+        value.fallback_value.length <= MAX_CONTACT_PROPERTY_FALLBACK_LENGTH &&
+        !/[\u0000-\u001f\u007f]/.test(value.fallback_value)
+      ) {
+        fallbackValue = value.fallback_value;
+      } else {
+        issues.push(
+          invalid(
+            "fallback_value",
+            `Must be at most ${MAX_CONTACT_PROPERTY_FALLBACK_LENGTH} characters without control characters.`,
+          ),
+        );
+      }
+    } else if (
+      type === "number" &&
+      typeof value.fallback_value === "number" &&
+      Number.isFinite(value.fallback_value)
     ) {
       fallbackValue = String(value.fallback_value);
     } else {
@@ -350,12 +375,15 @@ export function parseCreateContactPropertyInput(value: unknown): {
     }
   }
   if (issues.length > 0 || !key || !type) {
-    throw new SegmentError("VALIDATION_ERROR", issues);
+    throw new SegmentError("VALIDATION_ERROR", issues.slice(0, 100));
   }
   return { fallbackValue, key, type };
 }
 
-export function parseUpdateContactPropertyInput(value: unknown): {
+export function parseUpdateContactPropertyInput(
+  value: unknown,
+  expectedType?: "string" | "number",
+): {
   fallbackValue: string | null;
 } {
   if (!isRecord(value)) {
@@ -366,35 +394,61 @@ export function parseUpdateContactPropertyInput(value: unknown): {
 
   const issues = unsupportedFields(value, new Set(["fallback_value"]));
 
-  if (!Object.hasOwn(value, "fallback_value")) {
+  if (issues.length === 0 && !Object.hasOwn(value, "fallback_value")) {
     issues.push(
       invalid("body", "Provide fallback_value to update."),
     );
   }
 
-  const fallbackValue =
+  let fallbackValue: string | null | undefined;
+  let fallbackIssue: string | null = null;
+  if (
     value.fallback_value === null ||
     value.fallback_value === undefined ||
     value.fallback_value === ""
-      ? null
-      : typeof value.fallback_value === "string" ||
-          typeof value.fallback_value === "number"
-        ? String(value.fallback_value)
-        : undefined;
+  ) {
+    fallbackValue = null;
+  } else if (
+    typeof value.fallback_value === "string" &&
+    (expectedType === undefined || expectedType === "string")
+  ) {
+    if (
+      value.fallback_value.length <= MAX_CONTACT_PROPERTY_FALLBACK_LENGTH &&
+      !/[\u0000-\u001f\u007f]/.test(value.fallback_value)
+    ) {
+      fallbackValue = value.fallback_value;
+    } else {
+      fallbackIssue = `Must be at most ${MAX_CONTACT_PROPERTY_FALLBACK_LENGTH} characters without control characters.`;
+    }
+  } else if (
+    typeof value.fallback_value === "number" &&
+    Number.isFinite(value.fallback_value) &&
+    (expectedType === undefined || expectedType === "number")
+  ) {
+    fallbackValue = String(value.fallback_value);
+  }
 
   if (fallbackValue === undefined) {
     issues.push(
-      invalid("fallback_value", "Must be a string, a number, or null."),
+      invalid(
+        "fallback_value",
+        fallbackIssue ??
+          (expectedType
+            ? `Must be a ${expectedType} or null.`
+            : "Must be a finite number, a string, or null."),
+      ),
     );
   }
   if (issues.length > 0 || fallbackValue === undefined) {
-    throw new SegmentError("VALIDATION_ERROR", issues);
+    throw new SegmentError("VALIDATION_ERROR", issues.slice(0, 100));
   }
   return { fallbackValue };
 }
 
 export function contactEmail(value: unknown): string | null {
-  if (typeof value !== "string" || /[<>\r\n]/.test(value)) return null;
+  if (typeof value !== "string" || /[<>\u0000-\u001f\u007f]/.test(value)) {
+    return null;
+  }
   return normalizeEmailAddress(value.trim());
 }
 
@@ -403,12 +457,12 @@ function personName(
 ): string | null | undefined {
   if (value === undefined) return undefined;
   if (value === null || value === "") return null;
-  if (typeof value !== "string") return undefined;
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
+    return undefined;
+  }
   const name = value.trim();
   if (!name) return null;
-  return name.length <= 200 && !/[\u0000-\u001f\u007f]/.test(name)
-    ? name
-    : undefined;
+  return name.length <= 200 ? name : undefined;
 }
 
 export function parseContactProperties(
@@ -422,11 +476,15 @@ export function parseContactProperties(
 
   const result: Record<string, string | number | boolean> = {};
   for (const [key, entry] of entries) {
-    if (!PROPERTY_KEY_PATTERN.test(key)) return undefined;
+    if (!isValidPropertyKey(key)) return undefined;
     if (
-      typeof entry !== "string" &&
-      typeof entry !== "number" &&
-      typeof entry !== "boolean"
+      (typeof entry !== "string" &&
+        typeof entry !== "number" &&
+        typeof entry !== "boolean") ||
+      (typeof entry === "number" && !Number.isFinite(entry)) ||
+      (typeof entry === "string" &&
+        (entry.length > MAX_CONTACT_PROPERTY_STRING_LENGTH ||
+          entry.includes("\u0000")))
     ) {
       return undefined;
     }
@@ -438,21 +496,40 @@ export function parseContactProperties(
 function parseSegmentRef(
   value: unknown,
 ): { id: string } | null {
-  if (!isRecord(value) || typeof value.id !== "string") return null;
+  if (
+    !isRecord(value) ||
+    typeof value.id !== "string" ||
+    Object.keys(value).some((field) => field !== "id")
+  ) {
+    return null;
+  }
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
     value.id,
   )
-    ? { id: value.id }
+    ? { id: value.id.toLowerCase() }
     : null;
 }
 
 function parseTopicRef(
   value: unknown,
 ): { id: string; subscription: "opt_in" | "opt_out" } | null {
-  if (!isRecord(value) || typeof value.id !== "string") return null;
+  if (
+    !isRecord(value) ||
+    typeof value.id !== "string" ||
+    Object.keys(value).some((field) => field !== "id" && field !== "subscription")
+  ) {
+    return null;
+  }
   const subscription = parseTopicSubscription(value.subscription);
-  if (!parseSegmentRef(value) || !subscription) return null;
-  return { id: value.id, subscription };
+  if (
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      value.id,
+    ) ||
+    !subscription
+  ) {
+    return null;
+  }
+  return { id: value.id.toLowerCase(), subscription };
 }
 
 export function parseTopLevelCreateContactInput(value: unknown): {
@@ -518,6 +595,13 @@ export function parseTopLevelCreateContactInput(value: unknown): {
   if (value.segments !== undefined) {
     if (!Array.isArray(value.segments)) {
       issues.push(invalid("segments", "Must be an array of segment IDs."));
+    } else if (value.segments.length > MAX_CONTACT_SEGMENT_REFS) {
+      issues.push(
+        invalid(
+          "segments",
+          `Provide at most ${MAX_CONTACT_SEGMENT_REFS} segments.`,
+        ),
+      );
     } else {
       const parsed = value.segments.map(parseSegmentRef);
       if (parsed.some((entry) => !entry)) {
@@ -532,6 +616,10 @@ export function parseTopLevelCreateContactInput(value: unknown): {
   if (value.topics !== undefined) {
     if (!Array.isArray(value.topics)) {
       issues.push(invalid("topics", "Must be an array of topic subscriptions."));
+    } else if (value.topics.length > MAX_CONTACT_TOPIC_REFS) {
+      issues.push(
+        invalid("topics", `Provide at most ${MAX_CONTACT_TOPIC_REFS} topics.`),
+      );
     } else {
       const parsed = value.topics.map(parseTopicRef);
       if (parsed.some((entry) => !entry)) {
@@ -554,7 +642,7 @@ export function parseTopLevelCreateContactInput(value: unknown): {
     lastName === undefined ||
     properties === undefined
   ) {
-    throw new SegmentError("VALIDATION_ERROR", issues);
+    throw new SegmentError("VALIDATION_ERROR", issues.slice(0, 100));
   }
   return {
     email,
@@ -627,20 +715,26 @@ export function parseTopLevelUpdateContactInput(value: unknown): {
     }
   }
 
-  if (Object.keys(result).length === 0) {
+  if (issues.length === 0 && Object.keys(result).length === 0) {
     issues.push({
       field: "body",
       message: "Provide email, a name, properties, or unsubscribed to update.",
     });
   }
-  if (issues.length > 0) throw new SegmentError("VALIDATION_ERROR", issues);
+  if (issues.length > 0) throw new SegmentError("VALIDATION_ERROR", issues.slice(0, 100));
   return result;
 }
+
+const MAX_COLUMN_MAP_JSON_BYTES = 16 * 1024;
+const MAX_CONTACT_REFS_JSON_BYTES = 64 * 1024;
 
 export function parseColumnMap(value: unknown): Record<string, string> | null {
   if (value === undefined || value === null) return {};
   let parsed: unknown = value;
   if (typeof value === "string") {
+    if (Buffer.byteLength(value, "utf8") > MAX_COLUMN_MAP_JSON_BYTES) {
+      return null;
+    }
     try {
       parsed = JSON.parse(value);
     } catch {
@@ -654,7 +748,9 @@ export function parseColumnMap(value: unknown): Record<string, string> | null {
     if (
       !["email", "first_name", "last_name", "unsubscribed"].includes(field) ||
       typeof column !== "string" ||
-      !column.trim()
+      /[\u0000-\u001f\u007f]/.test(column) ||
+      !column.trim() ||
+      column.trim().length > 200
     ) {
       return null;
     }
@@ -699,6 +795,8 @@ export function parseContactImportInput(value: unknown): {
         : null;
   if (!csv) {
     issues.push(invalid("csv", "Provide CSV text to import."));
+  } else if (Buffer.byteLength(csv, "utf8") > MAX_CONTACT_CSV_BYTES) {
+    throw new SegmentError("CSV_TOO_LARGE");
   }
 
   const columnMap = parseColumnMap(value.column_map);
@@ -723,16 +821,30 @@ export function parseContactImportInput(value: unknown): {
   if (value.segments !== undefined && value.segments !== null) {
     let parsed: unknown = value.segments;
     if (typeof parsed === "string") {
-      try {
-        parsed = JSON.parse(parsed);
-      } catch {
+      if (Buffer.byteLength(parsed, "utf8") > MAX_CONTACT_REFS_JSON_BYTES) {
         parsed = null;
+      } else {
+        try {
+          parsed = JSON.parse(parsed);
+        } catch {
+          parsed = null;
+        }
       }
     }
-    if (!Array.isArray(parsed) || parsed.map(parseSegmentRef).some((e) => !e)) {
-      issues.push(invalid("segments", "Each entry needs a valid segment ID."));
+    if (Array.isArray(parsed) && parsed.length > MAX_CONTACT_SEGMENT_REFS) {
+      issues.push(
+        invalid(
+          "segments",
+          `Provide at most ${MAX_CONTACT_SEGMENT_REFS} segments.`,
+        ),
+      );
     } else {
-      segments = parsed.map(parseSegmentRef) as { id: string }[];
+      const mapped = Array.isArray(parsed) ? parsed.map(parseSegmentRef) : null;
+      if (!mapped || mapped.some((entry) => !entry)) {
+        issues.push(invalid("segments", "Each entry needs a valid segment ID."));
+      } else {
+        segments = mapped as { id: string }[];
+      }
     }
   }
 
@@ -740,34 +852,63 @@ export function parseContactImportInput(value: unknown): {
   if (value.topics !== undefined && value.topics !== null) {
     let parsed: unknown = value.topics;
     if (typeof parsed === "string") {
-      try {
-        parsed = JSON.parse(parsed);
-      } catch {
+      if (Buffer.byteLength(parsed, "utf8") > MAX_CONTACT_REFS_JSON_BYTES) {
         parsed = null;
+      } else {
+        try {
+          parsed = JSON.parse(parsed);
+        } catch {
+          parsed = null;
+        }
       }
     }
-    if (!Array.isArray(parsed) || parsed.map(parseTopicRef).some((e) => !e)) {
+    if (Array.isArray(parsed) && parsed.length > MAX_CONTACT_TOPIC_REFS) {
       issues.push(
-        invalid(
-          "topics",
-          "Each entry needs a valid topic ID and an opt_in or opt_out subscription.",
-        ),
+        invalid("topics", `Provide at most ${MAX_CONTACT_TOPIC_REFS} topics.`),
       );
     } else {
-      topics = parsed.map(parseTopicRef) as {
-        id: string;
-        subscription: "opt_in" | "opt_out";
-      }[];
+      const mapped = Array.isArray(parsed) ? parsed.map(parseTopicRef) : null;
+      if (!mapped || mapped.some((entry) => !entry)) {
+        issues.push(
+          invalid(
+            "topics",
+            "Each entry needs a valid topic ID and an opt_in or opt_out subscription.",
+          ),
+        );
+      } else {
+        topics = mapped as {
+          id: string;
+          subscription: "opt_in" | "opt_out";
+        }[];
+      }
     }
   }
 
-  const fileName =
-    typeof value.file_name === "string" && value.file_name.trim()
-      ? value.file_name.trim().slice(0, 254)
-      : null;
+  let fileName: string | null = null;
+  if (value.file_name !== undefined && value.file_name !== null) {
+    if (typeof value.file_name !== "string") {
+      issues.push(invalid("file_name", "Must be a string."));
+    } else if (value.file_name.length > 1024) {
+      issues.push(
+        invalid("file_name", "File name must be at most 1,024 characters."),
+      );
+    } else {
+      const cleaned = value.file_name
+        .toWellFormed()
+        .replace(/[\u0000-\u001f\u007f]+/g, " ")
+        .trim();
+      if (cleaned) {
+        let bounded = cleaned.slice(0, 254);
+        if (/[\ud800-\udbff]$/.test(bounded)) {
+          bounded = bounded.slice(0, -1);
+        }
+        fileName = bounded.trimEnd() || null;
+      }
+    }
+  }
 
   if (issues.length > 0 || !csv || !columnMap || !onConflict) {
-    throw new SegmentError("VALIDATION_ERROR", issues);
+    throw new SegmentError("VALIDATION_ERROR", issues.slice(0, 100));
   }
   return {
     columnMap,

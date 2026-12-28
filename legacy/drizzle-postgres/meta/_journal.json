@@ -1,0 +1,321 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1787472628243,
+      "tag": "0000_initial_schema",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1787473646017,
+      "tag": "0001_legal_joystick",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1787474614315,
+      "tag": "0002_illegal_doctor_octopus",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1787475370884,
+      "tag": "0003_thankful_winter_soldier",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1787477503985,
+      "tag": "0004_bouncy_the_enforcers",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1787479798754,
+      "tag": "0005_misty_freak",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1787482106785,
+      "tag": "0006_shallow_anita_blake",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1787484338825,
+      "tag": "0007_tidy_pet_avengers",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1787485436292,
+      "tag": "0008_serious_sebastian_shaw",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1787486829081,
+      "tag": "0009_lame_shiver_man",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1787488829145,
+      "tag": "0010_cynical_sprite",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1787490348192,
+      "tag": "0011_careless_ted_forrester",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1787493912144,
+      "tag": "0012_nebulous_magneto",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1787495499423,
+      "tag": "0013_chief_multiple_man",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1787497511211,
+      "tag": "0014_worried_hulk",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1787499330032,
+      "tag": "0015_chunky_blackheart",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1787501148119,
+      "tag": "0016_demonic_riptide",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1787503108113,
+      "tag": "0017_pink_natasha_romanoff",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1787505254366,
+      "tag": "0018_pink_mikhail_rasputin",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1787522252645,
+      "tag": "0019_amazing_human_torch",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1787524562423,
+      "tag": "0020_brown_wilson_fisk",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1787527265692,
+      "tag": "0021_smiling_quicksilver",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1787537459081,
+      "tag": "0022_strong_vampiro",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1787562981561,
+      "tag": "0023_cold_rocket_racer",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1787620524984,
+      "tag": "0024_flawless_texas_twister",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1787628021175,
+      "tag": "0025_remove_legacy_chunked_broadcasts",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1787702889990,
+      "tag": "0026_powerful_mysterio",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1788590658364,
+      "tag": "0027_fuzzy_groot",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1788592701493,
+      "tag": "0028_secret_lenny_balinger",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1788593850001,
+      "tag": "0029_bitter_hiroim",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1788595072703,
+      "tag": "0030_noisy_mister_sinister",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1788602044427,
+      "tag": "0031_api-key-scopes",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1788603750612,
+      "tag": "0032_segments-topics",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1788613355203,
+      "tag": "0033_webhook-endpoints",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1788614073596,
+      "tag": "0034_received-attachments",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1788614467200,
+      "tag": "0035_automations-events-logs",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1789705255092,
+      "tag": "0036_delete_revoked_api_keys",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1790492708840,
+      "tag": "0037_agency_role",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1790502764272,
+      "tag": "0038_delete_permission_scopes",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1792405693066,
+      "tag": "0039_api_key_ttl_and_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1793086502326,
+      "tag": "0040_invitation_tokens",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1793088407171,
+      "tag": "0041_received_email_environment",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1793089246334,
+      "tag": "0042_webhook_endpoint_fanout",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1793099851844,
+      "tag": "0043_cid_storage_locale",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1795424674158,
+      "tag": "0044_drop_accounts_issuer",
+      "breakpoints": true
+    }
+  ]
+}

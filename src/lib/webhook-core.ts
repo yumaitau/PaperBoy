@@ -5,12 +5,8 @@ import {
   randomBytes,
   timingSafeEqual,
 } from "node:crypto";
-import { parseEmailAddressField } from "@/lib/email-core";
+import { mailboxAddress } from "@/lib/email-core";
 import type { MessageEventType } from "@/lib/message-event-core";
-
-function webhookAddress(value: string): string {
-  return parseEmailAddressField(value)?.address ?? value;
-}
 
 const ENCRYPTION_ALGORITHM = "aes-256-gcm";
 const ENCRYPTION_VERSION = "v1";
@@ -31,11 +27,14 @@ export type WebhookDeliveryStatus =
 export type WebhookErrorCode =
   | "CONFIGURATION_INVALID"
   | "ENDPOINT_DISABLED"
+  | "EVENT_IN_PROGRESS"
   | "EVENT_NOT_FOUND"
   | "INVALID_INPUT"
+  | "INVALID_LIST_FILTER"
   | "INVALID_URL"
   | "MEMBERSHIP_REQUIRED"
   | "SECRET_UNAVAILABLE"
+  | "SEVERAL_WEBHOOKS"
   | "WEBHOOK_NOT_FOUND";
 
 export class WebhookError extends Error {
@@ -88,17 +87,31 @@ export function parseWebhookEncryptionKey(value: unknown): Buffer {
 
   const encoded = value.trim();
 
-  if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(encoded)) {
+  if (!encoded || encoded.length > 64) {
     throw new WebhookError("CONFIGURATION_INVALID");
   }
 
-  const key = Buffer.from(encoded, "base64");
-
-  if (key.length !== 32) {
+  if (/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+    const key = Buffer.from(encoded, "base64");
+    const canonical = key.toString("base64");
+    if (
+      key.length === 32 &&
+      (encoded === canonical || encoded === canonical.replace(/=+$/, ""))
+    ) {
+      return key;
+    }
     throw new WebhookError("CONFIGURATION_INVALID");
   }
 
-  return key;
+  if (/^[A-Za-z0-9_-]+={0,2}$/.test(encoded)) {
+    const unpadded = encoded.replace(/=+$/, "");
+    const key = Buffer.from(unpadded, "base64url");
+    if (key.length === 32 && key.toString("base64url") === unpadded) {
+      return key;
+    }
+  }
+
+  throw new WebhookError("CONFIGURATION_INVALID");
 }
 
 export function configuredWebhookEncryptionKey(): Buffer {
@@ -156,7 +169,10 @@ export function decryptWebhookSigningSecret(input: {
     version !== ENCRYPTION_VERSION ||
     !encodedIv ||
     !encodedTag ||
-    !encodedCiphertext
+    !encodedCiphertext ||
+    !/^[A-Za-z0-9_-]+$/.test(encodedIv) ||
+    !/^[A-Za-z0-9_-]+$/.test(encodedTag) ||
+    !/^[A-Za-z0-9_-]+$/.test(encodedCiphertext)
   ) {
     throw new WebhookError("SECRET_UNAVAILABLE");
   }
@@ -208,7 +224,7 @@ function ipv4Octets(address: string): number[] | null {
   return octets.every((octet) => octet >= 0 && octet <= 255) ? octets : null;
 }
 
-function isNonPublicIpv4([a, b]: number[]): boolean {
+function isNonPublicIpv4([a, b, c]: number[]): boolean {
   return (
     a === 0 ||
     a === 10 ||
@@ -219,6 +235,9 @@ function isNonPublicIpv4([a, b]: number[]): boolean {
     (a === 192 && b === 0) ||
     (a === 192 && b === 168) ||
     (a === 198 && (b === 18 || b === 19)) ||
+    // 198.51.100.0/24 (TEST-NET-2) and 203.0.113.0/24 (TEST-NET-3), RFC 5737
+    (a === 198 && b === 51 && c === 100) ||
+    (a === 203 && b === 0 && c === 113) ||
     a >= 224
   );
 }
@@ -250,6 +269,11 @@ function ipv6Groups(address: string): number[] | null {
   return groups.length === 8 && groups.every((group) => Number.isInteger(group)) ? groups : null;
 }
 
+/** True when `address` parses as an IPv4 or IPv6 literal. */
+export function isIpAddressLiteral(address: string): boolean {
+  return ipv4Octets(address) !== null || ipv6Groups(address) !== null;
+}
+
 /** True for any address a tenant webhook must not reach by default. */
 export function isNonPublicAddress(address: string): boolean {
   const v4 = ipv4Octets(address);
@@ -261,22 +285,59 @@ export function isNonPublicAddress(address: string): boolean {
     // ::ffff:a.b.c.d, ::a.b.c.d, ::1 and ::
     return g[5] === 0 && g[6] === 0 && g[7] <= 1 ? true : isNonPublicIpv4(embedded);
   }
+  // ::ffff:0:a.b.c.d (RFC 2765 IPv4-translated addresses)
+  if (g.slice(0, 4).every((x) => x === 0) && g[4] === 0xffff && g[5] === 0) {
+    return isNonPublicIpv4(embedded);
+  }
+  // 64:ff9b:1::/48 (RFC 8215 local-use NAT64) is always private
+  if (g[0] === 0x64 && g[1] === 0xff9b && g[2] === 1) return true;
+  // 64:ff9b::/96 (RFC 6052 well-known NAT64 prefix)
   if (g[0] === 0x64 && g[1] === 0xff9b) return isNonPublicIpv4(embedded);
   return (
+    // 100::/64 (RFC 6666 discard-only)
+    (g[0] === 0x0100 && g[1] === 0 && g[2] === 0 && g[3] === 0) ||
     (g[0] & 0xfe00) === 0xfc00 ||
     (g[0] & 0xffc0) === 0xfe80 ||
+    // fec0::/10 (deprecated site-local)
+    (g[0] & 0xffc0) === 0xfec0 ||
     (g[0] & 0xff00) === 0xff00 ||
-    (g[0] === 0x2001 && g[1] === 0x0db8)
+    // 2001::/32 (Teredo, RFC 4380)
+    (g[0] === 0x2001 && g[1] === 0x0000) ||
+    // 2001:2::/48 (benchmarking, RFC 5180)
+    (g[0] === 0x2001 && g[1] === 0x0002 && g[2] === 0) ||
+    // 2001:10::/28 (ORCHID) and 2001:20::/28 (ORCHIDv2)
+    (g[0] === 0x2001 && ((g[1] & 0xfff0) === 0x0010 || (g[1] & 0xfff0) === 0x0020)) ||
+    // 2001:db8::/32 (documentation, RFC 3849)
+    (g[0] === 0x2001 && g[1] === 0x0db8) ||
+    // 2002::/16 (deprecated 6to4, RFC 7526 — embeds IPv4)
+    g[0] === 0x2002
+  );
+}
+
+/** True when `address` parses as an IPv4 (127.0.0.0/8) or IPv6 (::1) loopback literal. */
+export function isLoopbackIp(address: string): boolean {
+  const v4 = ipv4Octets(address);
+  if (v4) return v4[0] === 127;
+  const g = ipv6Groups(address);
+  if (!g) return false;
+  return (
+    g[0] === 0 &&
+    g[1] === 0 &&
+    g[2] === 0 &&
+    g[3] === 0 &&
+    g[4] === 0 &&
+    g[5] === 0 &&
+    g[6] === 0 &&
+    g[7] === 1
   );
 }
 
 function isLoopbackHost(hostname: string): boolean {
-  const host = hostname.replace(/^\[|\]$/g, "");
+  const host = hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, "");
   return (
     host === "localhost" ||
     host.endsWith(".localhost") ||
-    host === "::1" ||
-    (ipv4Octets(host)?.[0] ?? -1) === 127
+    isLoopbackIp(host)
   );
 }
 
@@ -284,7 +345,7 @@ export function parseWebhookUrl(
   value: unknown,
   options: { allowInsecureLoopback?: boolean; allowPrivateNetwork?: boolean } = {},
 ): string {
-  if (typeof value !== "string") {
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
     throw new WebhookError("INVALID_URL");
   }
 
@@ -303,7 +364,8 @@ export function parseWebhookUrl(
   }
 
   const hostname = url.hostname.toLowerCase();
-  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
+  const normalizedHost = hostname.replace(/\.+$/, "");
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(normalizedHost);
   const insecureLoopback =
     url.protocol === "http:" &&
     loopback &&
@@ -323,21 +385,37 @@ export function parseWebhookUrl(
   if (
     !allowPrivate &&
     !devLoopback &&
-    (hostname === "localhost" ||
-      hostname.endsWith(".localhost") ||
-      isNonPublicAddress(hostname))
+    (normalizedHost === "localhost" ||
+      normalizedHost.endsWith(".localhost") ||
+      normalizedHost.endsWith(".local") ||
+      normalizedHost.endsWith(".internal") ||
+      normalizedHost.endsWith(".home.arpa") ||
+      (!normalizedHost.includes(".") && !normalizedHost.startsWith("[")) ||
+      isNonPublicAddress(normalizedHost))
   ) {
     throw new WebhookError("INVALID_URL");
   }
 
-  return url.toString();
+  const normalized = url.toString();
+  if (normalized.length > WEBHOOK_URL_MAX_LENGTH) {
+    throw new WebhookError("INVALID_URL");
+  }
+
+  return normalized;
 }
 
 export function parseWebhookConfigurationInput(
   value: unknown,
   options?: { allowInsecureLoopback?: boolean },
 ): { url: string } {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
+  const prototype =
+    value && typeof value === "object" ? Object.getPrototypeOf(value) : null;
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    (prototype !== Object.prototype && prototype !== null)
+  ) {
     throw new WebhookError("INVALID_INPUT");
   }
 
@@ -366,6 +444,18 @@ export function webhookEventBody(input: {
   });
 }
 
+/**
+ * The addresses of a received email that fit in its webhook, which is stored in
+ * at most 65,536 characters. Hundreds do, unless they are made to be long.
+ */
+function announcedRecipients(to: string[]): string[] {
+  let room = 50_000;
+  return to.map(mailboxAddress).filter((address) => {
+    room -= JSON.stringify(address).length + 1;
+    return room >= 0;
+  });
+}
+
 export function receivedEmailWebhookBody(input: {
   createdAt: Date;
   environment: "live" | "test";
@@ -380,10 +470,10 @@ export function receivedEmailWebhookBody(input: {
     data: {
       email_id: input.receivedEmailId,
       environment: input.environment,
-      from: webhookAddress(input.from),
+      from: mailboxAddress(input.from),
       message_id: input.messageId,
       subject: input.subject,
-      to: input.to.map(webhookAddress),
+      to: announcedRecipients(input.to),
     },
     type: "email.received",
   });
@@ -415,7 +505,7 @@ function headerValue(headers: WebhookHeaders, name: string): string | null {
   const entry = Object.entries(headers).find(
     ([key]) => key.toLowerCase() === name,
   );
-  return entry?.[1] ?? null;
+  return typeof entry?.[1] === "string" ? entry[1] : null;
 }
 
 export function verifyWebhookSignature(input: {
@@ -430,7 +520,13 @@ export function verifyWebhookSignature(input: {
     const timestampText = headerValue(input.headers, "webhook-timestamp");
     const signatures = headerValue(input.headers, "webhook-signature");
 
-    if (!id || !timestampText || !signatures || !/^\d{1,12}$/.test(timestampText)) {
+    if (
+      !id ||
+      !timestampText ||
+      !signatures ||
+      signatures.length > 4096 ||
+      !/^\d{1,12}$/.test(timestampText)
+    ) {
       return false;
     }
 
@@ -441,6 +537,7 @@ export function verifyWebhookSignature(input: {
 
     if (
       !Number.isSafeInteger(timestamp) ||
+      !Number.isSafeInteger(nowSeconds) ||
       !Number.isFinite(tolerance) ||
       tolerance < 0 ||
       Math.abs(nowSeconds - timestamp) > tolerance
@@ -455,15 +552,31 @@ export function verifyWebhookSignature(input: {
       "base64",
     );
 
-    return signatures.split(/\s+/).some((candidate) => {
+    const candidates = signatures.trim().split(/\s+/);
+    if (candidates.length > 16) {
+      return false;
+    }
+
+    return candidates.some((candidate) => {
       const [version, encoded, extra] = candidate.split(",");
 
-      if (version !== "v1" || !encoded || extra !== undefined) {
+      if (
+        version !== "v1" ||
+        !encoded ||
+        encoded.length > 128 ||
+        encoded.length % 4 !== 0 ||
+        extra !== undefined ||
+        !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)
+      ) {
         return false;
       }
 
       const actual = Buffer.from(encoded, "base64");
-      return actual.length === expected.length && timingSafeEqual(actual, expected);
+      return (
+        actual.toString("base64") === encoded &&
+        actual.length === expected.length &&
+        timingSafeEqual(actual, expected)
+      );
     });
   } catch {
     return false;

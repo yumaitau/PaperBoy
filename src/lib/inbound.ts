@@ -1,11 +1,15 @@
-import { randomUUID } from "node:crypto";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import {
   attachmentStorageKey,
   attachmentStore as configuredAttachmentStore,
+  verifyStoredAttachment,
+  type AttachmentStore,
 } from "@/lib/attachment-storage";
 import {
+  apiKeys,
+  domainDkimKeys,
+  domains,
   orgMembers,
   orgs,
   receivedEmailAttachments,
@@ -18,10 +22,13 @@ import {
   AuthorizationError,
   isOrgRole,
   requirePermission,
+  rolesWithPermission,
   type OrgPermission,
 } from "@/lib/authorization";
 import { DomainError } from "@/lib/domain-core";
+import { jsonValues } from "@/lib/d1-bulk";
 import { authorizeSendingDomain } from "@/lib/domains";
+import { EmailError } from "@/lib/email-core";
 import { MessageStatusError } from "@/lib/message-status-core";
 import {
   inboundRecipientDomains,
@@ -29,9 +36,41 @@ import {
   parseInboundEmailInput,
   type DiscardedInboundEmail,
 } from "@/lib/inbound-core";
-import { enqueuePendingWebhook } from "@/lib/job-queue";
+import { requestPendingWebhook } from "@/lib/job-queue";
+import { OutcomeUnknownError, writtenAfterAll } from "@/lib/lost-answer";
+import { withoutInvitationLinks } from "@/lib/organization-invite-content";
+import { OutboundProviderConfigurationError } from "@/lib/outbound-provider-configuration";
 import { isPostgresErrorCode } from "@/lib/postgres-errors";
+import { containsInsensitive } from "@/lib/postgres-search";
 import { receivedEmailWebhookBody } from "@/lib/webhook-core";
+
+const INBOUND_INGEST_ROLES = rolesWithPermission("feedback.ingest");
+
+function inboundActorMembershipQuery(input: {
+  actorUserId: string;
+  orgId: string;
+}) {
+  return db
+    .select({ role: orgMembers.role })
+    .from(orgMembers)
+    .where(
+      and(
+        eq(orgMembers.orgId, input.orgId),
+        eq(orgMembers.userId, input.actorUserId),
+      ),
+    )
+    .limit(1);
+}
+
+function assertInboundActor(
+  membership: { role: string } | undefined,
+  permission: OrgPermission,
+): void {
+  if (!membership || !isOrgRole(membership.role)) {
+    throw new AuthorizationError(permission);
+  }
+  requirePermission(membership.role, permission);
+}
 
 /** Received-mail API calls act for the key's creator, like every other key route. */
 export async function requireInboundActor(
@@ -39,20 +78,11 @@ export async function requireInboundActor(
   permission: OrgPermission,
 ): Promise<void> {
   if (!principal.actorUserId) throw new AuthorizationError(permission);
-  const [membership] = await db
-    .select({ role: orgMembers.role })
-    .from(orgMembers)
-    .where(
-      and(
-        eq(orgMembers.orgId, principal.orgId),
-        eq(orgMembers.userId, principal.actorUserId),
-      ),
-    )
-    .limit(1);
-  if (!membership || !isOrgRole(membership.role)) {
-    throw new AuthorizationError(permission);
-  }
-  requirePermission(membership.role, permission);
+  const [membership] = await inboundActorMembershipQuery({
+    actorUserId: principal.actorUserId,
+    orgId: principal.orgId,
+  });
+  assertInboundActor(membership, permission);
 }
 
 export type ReceivedEmailRecord = {
@@ -102,47 +132,67 @@ async function findExistingReceivedEmail(input: {
   orgId: string;
   rfc822MessageId: string | null;
 }) {
-  const [byHash] = await db
-    .select()
-    .from(receivedEmails)
-    .where(
-      and(
-        eq(receivedEmails.orgId, input.orgId),
-        eq(receivedEmails.environment, input.environment),
+  const matchPredicate = input.rfc822MessageId
+    ? or(
         eq(receivedEmails.contentSha256, input.contentSha256),
-      ),
-    )
-    .limit(1);
-  if (byHash) return byHash;
+        eq(receivedEmails.rfc822MessageId, input.rfc822MessageId),
+      )
+    : eq(receivedEmails.contentSha256, input.contentSha256);
 
-  if (!input.rfc822MessageId) return null;
-
-  const [byMessageId] = await db
+  const rows = await db
     .select()
     .from(receivedEmails)
     .where(
       and(
         eq(receivedEmails.orgId, input.orgId),
         eq(receivedEmails.environment, input.environment),
-        eq(receivedEmails.rfc822MessageId, input.rfc822MessageId),
+        matchPredicate,
       ),
     )
-    .limit(1);
-  return byMessageId ?? null;
+    .limit(2);
+
+  return (
+    rows.find((row) => row.contentSha256 === input.contentSha256) ??
+    rows[0] ??
+    null
+  );
 }
 
 async function authorizeInboundRecipient(input: {
   environment: ApiKeyPrincipal["environment"];
   orgId: string;
   to: string[];
-}) {
-  const domains = inboundRecipientDomains(input.to);
-  if (domains.length === 0) {
+}): Promise<{ domainId: string | null }> {
+  const recipientDomains = inboundRecipientDomains(input.to);
+  if (recipientDomains.length === 0) {
     throw new DomainError("INVALID_DOMAIN");
   }
 
-  let lastError: unknown = new DomainError("DOMAIN_NOT_VERIFIED");
-  for (const domain of domains) {
+  if (input.environment === "live") {
+    // Owning the domain is enough to receive for it. The rules for sending come
+    // second: they also need a working provider, and mail must not bounce
+    // because someone is replacing its credentials.
+    const [owned] = await db
+      .select({ domainId: domains.id })
+      .from(domains)
+      .innerJoin(
+        domainDkimKeys,
+        and(eq(domainDkimKeys.domainId, domains.id), eq(domainDkimKeys.status, "active")),
+      )
+      .where(
+        and(
+          eq(domains.orgId, input.orgId),
+          eq(domains.status, "verified"),
+          sql`${domains.name} in ${jsonValues(recipientDomains)}`,
+        ),
+      )
+      .limit(1);
+    if (owned) return owned;
+  }
+
+  let refusal: unknown = new DomainError("DOMAIN_NOT_VERIFIED");
+  let undecided: unknown;
+  for (const domain of recipientDomains) {
     try {
       return await authorizeSendingDomain({
         environment: input.environment,
@@ -150,129 +200,340 @@ async function authorizeInboundRecipient(input: {
         orgId: input.orgId,
       });
     } catch (error) {
-      lastError = error;
+      if (isInboundRefusal(error)) refusal = error;
+      else undecided = error;
     }
   }
 
-  throw lastError;
+  throw undecided ?? refusal;
 }
 
-type InboundTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+/**
+ * True when an error means "this organisation does not receive for the domain".
+ * Anything else, such as a D1 or provider outage, means "could not tell".
+ */
+function isInboundRefusal(error: unknown): boolean {
+  return (
+    error instanceof DomainError ||
+    (error instanceof OutboundProviderConfigurationError &&
+      error.code !== "CONNECTION_FAILED")
+  );
+}
 
-async function insertReceivedEmailWebhooks(tx: InboundTransaction, input: {
+type BatchStatement = Parameters<typeof db.batch>[0][number];
+
+/**
+ * Build the statement that fans an `email.received` webhook out to every
+ * enabled endpoint of the organisation. INSERT ... SELECT reads the endpoint
+ * set inside the caller's atomic batch, and it only writes when the received
+ * email row exists, so a deduplicated (conflicting) insert writes nothing.
+ * Delivery IDs are generated in SQL (UUID v4 form) and read back afterwards.
+ */
+function receivedEmailWebhookStatement(input: {
   email: ReceivedEmailRecord;
   orgId: string;
-}) {
-  const endpoints = await tx
-    .select({
-      encryptedSecret: webhookEndpoints.encryptedSecret,
-      id: webhookEndpoints.id,
-      url: webhookEndpoints.url,
-    })
-    .from(webhookEndpoints)
-    .where(
-      and(
-        eq(webhookEndpoints.orgId, input.orgId),
-        eq(webhookEndpoints.enabled, true),
-      ),
-    );
-
-  if (endpoints.length === 0) return [];
-
-  const created = await tx
-    .insert(webhookDeliveries)
-    .values(
-      endpoints.map((endpoint) => ({
-        body: receivedEmailWebhookBody({
-          createdAt: input.email.createdAt,
-          environment: input.email.environment,
-          from: input.email.from,
-          messageId: input.email.messageId,
-          receivedEmailId: input.email.id,
-          subject: input.email.subject,
-          to: input.email.to,
-        }),
-        createdAt: input.email.createdAt,
-        encryptedSecret: endpoint.encryptedSecret,
-        endpointId: endpoint.id,
-        nextAttemptAt: input.email.createdAt,
-        orgId: input.orgId,
-        receivedEmailId: input.email.id,
-        updatedAt: input.email.createdAt,
-        url: endpoint.url,
-      })),
-    )
-    .onConflictDoNothing({
-      target: [webhookDeliveries.receivedEmailId, webhookDeliveries.endpointId],
-      where: sql`${webhookDeliveries.receivedEmailId} is not null`,
-    })
-    .returning({ id: webhookDeliveries.id });
-
-  return created.map((delivery) => delivery.id);
+}): BatchStatement {
+  const body = receivedEmailWebhookBody({
+    createdAt: input.email.createdAt,
+    environment: input.email.environment,
+    from: input.email.from,
+    messageId: input.email.messageId,
+    receivedEmailId: input.email.id,
+    subject: input.email.subject,
+    to: input.email.to,
+  });
+  const at = input.email.createdAt.getTime();
+  return db.run(sql`
+    insert into ${webhookDeliveries}
+      (id, org_id, endpoint_id, received_email_id, url, encrypted_secret, body,
+       status, attempt_count, next_attempt_at, created_at, updated_at)
+    select lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' ||
+             substr(hex(randomblob(2)), 2) || '-' ||
+             substr('89ab', 1 + (random() & 3), 1) ||
+             substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))),
+           ${webhookEndpoints.orgId}, ${webhookEndpoints.id}, ${input.email.id},
+           ${webhookEndpoints.url}, ${webhookEndpoints.encryptedSecret}, ${body},
+           'queued', 0, ${at}, ${at}, ${at}
+    from ${webhookEndpoints}
+    where ${webhookEndpoints.orgId} = ${input.orgId}
+      and ${webhookEndpoints.enabled} = 1
+      and exists (select 1 from ${receivedEmails} where ${receivedEmails.id} = ${input.email.id})
+    on conflict (received_email_id, endpoint_id) where received_email_id is not null do nothing
+  `);
 }
 
+const MAX_INBOUND_RECIPIENT_DOMAINS = 100;
+
+/**
+ * The one live organisation that receives mail for these recipients, or null
+ * when none or several do. Throws if no owner was found but some check could not
+ * be completed, so the caller asks the sender to retry instead of bouncing mail
+ * that may well have an owner.
+ */
 export async function findLiveOrgForInboundRecipients(
   to: string[],
 ): Promise<string | null> {
-  const organizations = await db.select({ id: orgs.id }).from(orgs);
-  const matches: string[] = [];
+  const recipientDomains = inboundRecipientDomains(to);
+  if (
+    recipientDomains.length === 0 ||
+    recipientDomains.length > MAX_INBOUND_RECIPIENT_DOMAINS
+  ) {
+    return null;
+  }
 
-  for (const organization of organizations) {
+  const domainOwners = await db
+    .selectDistinct({ orgId: domains.orgId, status: domains.status })
+    .from(domains)
+    .where(sql`${domains.name} in ${jsonValues(recipientDomains)}`);
+
+  const checkedOrgIds = new Set<string>();
+  const matches: string[] = [];
+  let undecided: unknown;
+
+  async function checkOrganization(orgId: string): Promise<boolean> {
+    if (checkedOrgIds.has(orgId)) return true;
+    checkedOrgIds.add(orgId);
     try {
       await authorizeInboundRecipient({
         environment: "live",
-        orgId: organization.id,
+        orgId,
         to,
       });
-      matches.push(organization.id);
-    } catch {
-      continue;
+      matches.push(orgId);
+    } catch (error) {
+      if (!isInboundRefusal(error)) undecided = error;
+      return true;
     }
 
-    if (matches.length > 1) {
+    return matches.length <= 1;
+  }
+
+  // Anybody can add the name of a domain. Whoever has proven in its DNS that it
+  // is theirs gets its mail, whatever others have added.
+  for (const { orgId } of domainOwners.filter(({ status }) => status === "verified")) {
+    if (!(await checkOrganization(orgId))) return null;
+  }
+  if (matches.length === 1) return matches[0];
+
+  for (const owner of domainOwners) {
+    if (!(await checkOrganization(owner.orgId))) {
       return null;
     }
   }
 
+  if (matches.length === 0) {
+    // Orgs whose default provider owns sender identity (SES identities or
+    // Cloudflare Email Sending onboarded domains) may receive for domains that
+    // have no PaperBoy domain row; authorizeInboundRecipient checks each.
+    const providerManagedOrganizations = await db
+      .select({ id: orgs.id })
+      .from(orgs)
+      .where(inArray(orgs.outboundProvider, ["aws-ses", "cloudflare-email"]));
+
+    for (const organization of providerManagedOrganizations) {
+      if (!(await checkOrganization(organization.id))) {
+        return null;
+      }
+    }
+  }
+
+  if (matches.length === 0 && undecided) throw undecided;
   return matches[0] ?? null;
 }
 
 export async function receiveInboundEmail(input: {
+  attachmentStore?: AttachmentStore;
   /** Transport-owned recipients; never read this from the public API payload. */
   envelopeRecipients?: string[];
   payload: unknown;
   principal: Pick<ApiKeyPrincipal, "environment" | "orgId"> & {
+    actorUserId?: string | null;
     apiKeyId?: string | null;
   };
+  /** Other mail with the same Message-ID has arrived, and there can be one. */
+  withoutMessageId?: boolean;
 }): Promise<ReceivedEmailRecord | DiscardedInboundEmail> {
   const discarded = inboundSinkholeReasonFromPayload(input.payload);
   if (discarded) {
     return { discarded: true, reason: discarded };
   }
+  if (input.principal.actorUserId !== undefined && !input.principal.actorUserId) {
+    throw new AuthorizationError("feedback.ingest");
+  }
 
-  const email = await parseInboundEmailInput(input.payload);
+  const parsed = await parseInboundEmailInput(input.payload, input.envelopeRecipients);
+  const email = {
+    ...parsed,
+    html: withoutInvitationLinks(parsed.html),
+    rfc822MessageId: input.withoutMessageId ? null : parsed.rfc822MessageId,
+    text: withoutInvitationLinks(parsed.text),
+  };
   const domain = await authorizeInboundRecipient({
     environment: input.principal.environment,
     orgId: input.principal.orgId,
     to: input.envelopeRecipients ?? email.to,
   });
 
-  try {
-    const created = await db.transaction(async (tx) => {
-      await tx
-        .select({ id: orgs.id })
-        .from(orgs)
-        .where(eq(orgs.id, input.principal.orgId))
-        .for("share");
+  const attachmentStore = input.attachmentStore ?? configuredAttachmentStore;
+  const storedKeys: string[] = [];
+  const receivedEmailId = crypto.randomUUID();
 
-      const [inserted] = await tx
-        .insert(receivedEmails)
-        .values({
-          apiKeyId: input.principal.apiKeyId ?? null,
+  try {
+    const uploadResults = await Promise.allSettled(
+      email.attachments.map(async (attachment, position) => {
+        const attachmentId = crypto.randomUUID();
+        const storageKey = attachmentStorageKey({
+          attachmentId,
+          messageId: receivedEmailId,
+          orgId: input.principal.orgId,
+        });
+
+        // First, as an upload that fails can have been stored all the same.
+        storedKeys.push(storageKey);
+        await attachmentStore.put({
+          content: attachment.content,
+          storageKey,
+        });
+        return {
+          attachment,
+          attachmentId,
+          position,
+          storageKey,
+        };
+      }),
+    );
+    const failedUpload = uploadResults.find(
+      (result): result is PromiseRejectedResult => result.status === "rejected",
+    );
+    if (failedUpload) {
+      throw failedUpload.reason;
+    }
+    const preparedAttachments = uploadResults.map(
+      (result) =>
+        (
+          result as PromiseFulfilledResult<{
+            attachment: (typeof email.attachments)[number];
+            attachmentId: string;
+            position: number;
+            storageKey: string;
+          }>
+        ).value,
+    );
+
+    // D1 has no interactive transactions: the received email, its attachment
+    // rows, the webhook outbox rows, and the delivery-ID readback commit
+    // together in one batch. IDs are generated in JS. A unique conflict on the
+    // dedup indexes aborts the whole batch and is answered with the existing
+    // record below.
+    const createdAt = new Date();
+    const record: ReceivedEmailRecord = {
+      bcc: email.bcc,
+      cc: email.cc,
+      createdAt,
+      environment: input.principal.environment === "live" ? "live" : "test",
+      from: email.from,
+      html: email.html,
+      id: receivedEmailId,
+      messageId: email.rfc822MessageId,
+      replayed: false,
+      subject: email.subject,
+      text: email.text,
+      to: email.to,
+    };
+    const hasActorContext = input.principal.actorUserId !== undefined;
+    const actorUserId = input.principal.actorUserId ?? null;
+    const apiKeyId = input.principal.apiKeyId ?? null;
+    const actorGuard = hasActorContext
+      ? actorUserId
+        ? and(
+            sql`exists (select 1 from ${orgMembers}
+              where ${orgMembers.orgId} = ${input.principal.orgId}
+                and ${orgMembers.userId} = ${actorUserId}
+                and ${inArray(orgMembers.role, INBOUND_INGEST_ROLES)})`,
+            apiKeyId
+              ? sql`exists (select 1 from ${apiKeys}
+                  where ${apiKeys.id} = ${apiKeyId}
+                    and ${apiKeys.orgId} = ${input.principal.orgId}
+                    and ${apiKeys.revokedAt} is null
+                    and ${apiKeys.deletedAt} is null
+                    and (${apiKeys.expiresAt} is null or ${apiKeys.expiresAt} > ${createdAt.getTime()}))`
+              : undefined,
+          )
+        : sql`0`
+      : undefined;
+    const receivedEmailExists = sql`exists (select 1 from ${receivedEmails} where ${receivedEmails.id} = ${receivedEmailId})`;
+    const writeStatements: BatchStatement[] = [];
+    if (hasActorContext && actorUserId) {
+      writeStatements.push(
+        db
+          .select({ role: orgMembers.role })
+          .from(orgMembers)
+          .where(
+            and(
+              eq(orgMembers.orgId, input.principal.orgId),
+              eq(orgMembers.userId, actorUserId),
+            ),
+          )
+          .limit(1),
+      );
+      if (apiKeyId) {
+        writeStatements.push(
+          db
+            .select({
+              deletedAt: apiKeys.deletedAt,
+              expiresAt: apiKeys.expiresAt,
+              revokedAt: apiKeys.revokedAt,
+            })
+            .from(apiKeys)
+            .where(
+              and(
+                eq(apiKeys.id, apiKeyId),
+                eq(apiKeys.orgId, input.principal.orgId),
+              ),
+            )
+            .limit(1),
+        );
+      }
+    }
+    if (actorGuard) {
+      writeStatements.push(
+        db.run(sql`
+          insert into ${receivedEmails}
+            (id, org_id, domain_id, api_key_id, environment, "from", "to", cc, bcc,
+             subject, html, text, rfc822_message_id, content_sha256, created_at, updated_at)
+          select ${receivedEmailId}, ${input.principal.orgId}, ${domain.domainId},
+            ${apiKeyId}, ${input.principal.environment}, ${email.from},
+            ${JSON.stringify(email.to)}, ${JSON.stringify(email.cc)}, ${JSON.stringify(email.bcc)},
+            ${email.subject}, ${email.html}, ${email.text},
+            ${email.rfc822MessageId}, ${email.contentSha256},
+            ${createdAt.getTime()}, ${createdAt.getTime()}
+          from (select 1)
+          where ${actorGuard}
+        `),
+        ...preparedAttachments.map(
+          ({ attachment, attachmentId, position, storageKey }) =>
+            db.run(sql`
+              insert into ${receivedEmailAttachments}
+                (id, received_email_id, position, filename, content_type, content_id,
+                 byte_size, content_sha256, storage_key, created_at)
+              select ${attachmentId}, ${receivedEmailId}, ${position},
+                ${attachment.filename}, ${attachment.contentType}, ${attachment.contentId},
+                ${attachment.size}, ${attachment.contentSha256}, ${storageKey},
+                ${createdAt.getTime()}
+              from (select 1)
+              where ${receivedEmailExists}
+            `),
+        ),
+      );
+    } else {
+      writeStatements.push(
+        db.insert(receivedEmails).values({
+          apiKeyId,
           domainId: domain.domainId,
           environment: input.principal.environment,
           from: email.from,
           html: email.html,
+          id: receivedEmailId,
           orgId: input.principal.orgId,
           rfc822MessageId: email.rfc822MessageId,
           contentSha256: email.contentSha256,
@@ -281,69 +542,92 @@ export async function receiveInboundEmail(input: {
           to: email.to,
           cc: email.cc,
           bcc: email.bcc,
-        })
-        .returning();
+          createdAt,
+          updatedAt: createdAt,
+        }),
+        ...preparedAttachments.map(
+          ({ attachment, attachmentId, position, storageKey }) =>
+            db.insert(receivedEmailAttachments).values({
+              byteSize: attachment.size,
+              contentId: attachment.contentId,
+              contentSha256: attachment.contentSha256,
+              contentType: attachment.contentType,
+              createdAt,
+              filename: attachment.filename,
+              id: attachmentId,
+              position,
+              receivedEmailId,
+              storageKey,
+            }),
+        ),
+      );
+    }
+    writeStatements.push(
+      receivedEmailWebhookStatement({ email: record, orgId: input.principal.orgId }),
+      db
+        .select({ id: webhookDeliveries.id })
+        .from(webhookDeliveries)
+        .where(eq(webhookDeliveries.receivedEmailId, receivedEmailId)),
+    );
+    let batchResults: unknown[];
+    try {
+      batchResults = await db.batch(writeStatements as [BatchStatement, ...BatchStatement[]]);
+    } catch (error) {
+      await writtenAfterAll(error, () =>
+        db
+          .select({ id: receivedEmails.id })
+          .from(receivedEmails)
+          .where(eq(receivedEmails.id, receivedEmailId)),
+      );
+      // It was stored, so whoever asked was allowed to. The cron sends its webhooks.
+      return record;
+    }
 
-      if (!inserted) {
-        throw new Error("Inbound email insert returned no row.");
+    if (hasActorContext) {
+      if (!actorUserId) {
+        throw new AuthorizationError("feedback.ingest");
       }
-
-      const record = recordFromRow(inserted);
-      const deliveryIds = await insertReceivedEmailWebhooks(tx, {
-        email: record,
-        orgId: input.principal.orgId,
-      });
-      const storedKeys: string[] = [];
-      try {
-        for (const [position, attachment] of email.attachments.entries()) {
-          const attachmentId = randomUUID();
-          const storageKey = attachmentStorageKey({
-            attachmentId,
-            messageId: inserted.id,
-            orgId: input.principal.orgId,
-          });
-
-          await configuredAttachmentStore.put({
-            content: attachment.content,
-            storageKey,
-          });
-          storedKeys.push(storageKey);
-
-          await tx.insert(receivedEmailAttachments).values({
-            byteSize: attachment.size,
-            contentId: attachment.contentId,
-            contentSha256: attachment.contentSha256,
-            contentType: attachment.contentType,
-            filename: attachment.filename,
-            id: attachmentId,
-            position,
-            receivedEmailId: inserted.id,
-            storageKey,
-          });
+      const [writeMembership] = batchResults[0] as Array<{ role: string }>;
+      if (!writeMembership || !isOrgRole(writeMembership.role)) {
+        throw new AuthorizationError("feedback.ingest");
+      }
+      requirePermission(writeMembership.role, "feedback.ingest");
+      if (apiKeyId) {
+        const [key] = batchResults[1] as Array<{
+          deletedAt: Date | null;
+          expiresAt: Date | null;
+          revokedAt: Date | null;
+        }>;
+        if (
+          !key ||
+          key.revokedAt !== null ||
+          key.deletedAt !== null ||
+          (key.expiresAt !== null && key.expiresAt <= createdAt)
+        ) {
+          throw new AuthorizationError("feedback.ingest");
         }
-      } catch (error) {
-        await Promise.allSettled(
-          storedKeys.map((storageKey) =>
-            configuredAttachmentStore.delete(storageKey),
-          ),
-        );
-        throw error;
       }
+    }
 
-      return { email: record, deliveryIds };
-    });
+    const deliveries = batchResults[batchResults.length - 1] as Array<{
+      id: string;
+    }>;
+    const created = { deliveryIds: deliveries.map((row) => row.id), email: record };
 
     // Dispatch only after email, attachments and the webhook outbox commit.
-    // A queue outage is recoverable by the existing outbox reconciliation.
+    // A queue outage is recoverable by the cron reconcile. On Workers the
+    // dispatch outlives the response via waitUntil and is tracked by flushJobDispatches.
     for (const deliveryId of created.deliveryIds) {
-      void enqueuePendingWebhook(deliveryId).catch(() => {
-        console.error(
-          `PaperBoy could not dispatch inbound webhook ${deliveryId}; BullMQ reconciliation will retry it.`,
-        );
-      });
+      requestPendingWebhook(deliveryId);
     }
     return created.email;
   } catch (error) {
+    // An email that may have been stored keeps its attachments.
+    if (error instanceof OutcomeUnknownError) throw error;
+    await Promise.allSettled(
+      storedKeys.map((storageKey) => attachmentStore.delete(storageKey)),
+    );
+
     if (isUniqueViolation(error)) {
       const existing = await findExistingReceivedEmail({
         contentSha256: email.contentSha256,
@@ -351,18 +635,248 @@ export async function receiveInboundEmail(input: {
         orgId: input.principal.orgId,
         rfc822MessageId: email.rfc822MessageId,
       });
-      if (existing) return recordFromRow(existing, true);
+      // A Message-ID ought to be unique, but some senders repeat one, and anybody
+      // can use somebody else's. Only the same email counts as a repeat.
+      const same =
+        existing &&
+        (existing.contentSha256 === email.contentSha256 ||
+          (existing.from === email.from &&
+            existing.subject === email.subject &&
+            existing.html === email.html &&
+            existing.textBody === email.text));
+      if (same) return recordFromRow(existing, true);
+      if (existing && email.rfc822MessageId) {
+        return receiveInboundEmail({ ...input, withoutMessageId: true });
+      }
     }
     throw error;
   }
 }
 
+/** A received email without its body, for lists. */
+export type ReceivedEmailSummary = {
+  attachmentCount: number;
+  cc: string[];
+  createdAt: Date;
+  from: string;
+  id: string;
+  messageId: string | null;
+  subject: string;
+  to: string[];
+};
+
+const receivedSummarySelection = {
+  attachmentCount: sql<number>`(select count(*) from ${receivedEmailAttachments}
+    where ${receivedEmailAttachments.receivedEmailId} = ${sql.raw('"received_emails"."id"')})`.as(
+    "attachment_count",
+  ),
+  cc: receivedEmails.cc,
+  createdAt: receivedEmails.createdAt,
+  from: receivedEmails.from,
+  id: receivedEmails.id,
+  messageId: receivedEmails.rfc822MessageId,
+  subject: receivedEmails.subject,
+  to: receivedEmails.to,
+};
+
+export const MAX_RECEIVED_EMAIL_LIST_LIMIT = 100;
+
+/** Received mail, newest first, for one environment. */
+export async function listReceivedEmails(input: {
+  actorUserId: string | null;
+  /** The ID of the last email already received from this list. */
+  after?: string;
+  environment: "live" | "test";
+  limit?: number;
+  orgId: string;
+}): Promise<ReceivedEmailSummary[]> {
+  if (!input.actorUserId) throw new AuthorizationError("messages.read");
+  const actor = { actorUserId: input.actorUserId, orgId: input.orgId };
+  const limit = input.limit ?? 20;
+  if (!(Number.isInteger(limit) && limit >= 1 && limit <= MAX_RECEIVED_EMAIL_LIST_LIMIT)) {
+    await requireInboundActor(actor, "messages.read");
+    throw new EmailError("VALIDATION_ERROR", [
+      {
+        field: "limit",
+        message: `Must be a whole number from 1 to ${MAX_RECEIVED_EMAIL_LIST_LIMIT}.`,
+      },
+    ]);
+  }
+
+  const inScope = and(
+    eq(receivedEmails.orgId, input.orgId),
+    eq(receivedEmails.environment, input.environment),
+  );
+  let start: SQL | undefined;
+  if (input.after) {
+    const [[membership], [last]] = await db.batch([
+      inboundActorMembershipQuery(actor),
+      db
+        .select({ createdAt: receivedEmails.createdAt, id: receivedEmails.id })
+        .from(receivedEmails)
+        .where(and(eq(receivedEmails.id, input.after), inScope))
+        .limit(1),
+    ]);
+    assertInboundActor(membership, "messages.read");
+    if (!last) {
+      throw new EmailError("VALIDATION_ERROR", [
+        { field: "after", message: "Use the ID of the last received email you were given." },
+      ]);
+    }
+    start = sql`(${receivedEmails.createdAt}, ${receivedEmails.id}) < (${last.createdAt.getTime()}, ${last.id})`;
+  }
+
+  const [[membership], rows] = await db.batch([
+    inboundActorMembershipQuery(actor),
+    db
+      .select(receivedSummarySelection)
+      .from(receivedEmails)
+      .where(and(inScope, start))
+      .orderBy(desc(receivedEmails.createdAt), desc(receivedEmails.id))
+      .limit(limit),
+  ]);
+  assertInboundActor(membership, "messages.read");
+  return rows;
+}
+
+type ConsoleReader = { actorUserId: string; orgId: string };
+
+export const RECEIVED_EMAIL_PAGE_SIZE = 50;
+
+/** One console page of received mail from both environments, newest first. */
+export async function listReceivedEmailPage(
+  input: ConsoleReader & {
+    /** From 1. A page past the end gives the last one. */
+    page: number;
+    search?: string | null;
+  },
+): Promise<{
+  emails: Array<ReceivedEmailSummary & { environment: string }>;
+  page: number;
+  total: number;
+  totalPages: number;
+}> {
+  const matching = and(
+    eq(receivedEmails.orgId, input.orgId),
+    input.search
+      ? or(
+          containsInsensitive(receivedEmails.from, input.search),
+          containsInsensitive(receivedEmails.subject, input.search),
+          containsInsensitive(receivedEmails.to, input.search),
+        )
+      : undefined,
+  );
+  const read = async (page: number) => {
+    const [[membership], emails, [counted]] = await db.batch([
+      inboundActorMembershipQuery(input),
+      db
+        .select({ ...receivedSummarySelection, environment: receivedEmails.environment })
+        .from(receivedEmails)
+        .where(matching)
+        .orderBy(desc(receivedEmails.createdAt), desc(receivedEmails.id))
+        .limit(RECEIVED_EMAIL_PAGE_SIZE)
+        .offset((page - 1) * RECEIVED_EMAIL_PAGE_SIZE),
+      db.select({ total: count() }).from(receivedEmails).where(matching),
+    ]);
+    assertInboundActor(membership, "messages.read");
+    const total = Number(counted?.total ?? 0);
+    return {
+      emails,
+      page,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / RECEIVED_EMAIL_PAGE_SIZE)),
+    };
+  };
+
+  const requested = Number.isSafeInteger(input.page) && input.page > 0 ? input.page : 1;
+  const found = await read(Math.min(requested, 1_000_000));
+  return found.page > found.totalPages ? read(found.totalPages) : found;
+}
+
+/** One received email with its attachments' details, for the console. */
+export async function openReceivedEmail(
+  input: ConsoleReader & { receivedEmailId: string },
+): Promise<{ attachments: ReceivedEmailAttachmentRecord[]; email: ReceivedEmailRecord }> {
+  const [[membership], [row], attachments] = await db.batch([
+    inboundActorMembershipQuery(input),
+    db
+      .select()
+      .from(receivedEmails)
+      .where(
+        and(eq(receivedEmails.id, input.receivedEmailId), eq(receivedEmails.orgId, input.orgId)),
+      )
+      .limit(1),
+    db
+      .select(RECEIVED_ATTACHMENT_SELECTION)
+      .from(receivedEmailAttachments)
+      .where(eq(receivedEmailAttachments.receivedEmailId, input.receivedEmailId))
+      .orderBy(asc(receivedEmailAttachments.position), asc(receivedEmailAttachments.id)),
+  ]);
+  assertInboundActor(membership, "messages.read");
+  if (!row) throw new MessageStatusError("MESSAGE_NOT_FOUND");
+  return { attachments, email: recordFromRow(row) };
+}
+
+/** The bytes of one received attachment, for a signed-in member. */
+export async function readReceivedEmailAttachment(
+  input: ConsoleReader & {
+    attachmentId: string;
+    receivedEmailId: string;
+    store?: AttachmentStore;
+  },
+): Promise<{ bytes: Buffer; contentType: string; filename: string }> {
+  const [[membership], [row]] = await db.batch([
+    inboundActorMembershipQuery(input),
+    db
+      .select({
+        byteSize: receivedEmailAttachments.byteSize,
+        contentSha256: receivedEmailAttachments.contentSha256,
+        contentType: receivedEmailAttachments.contentType,
+        filename: receivedEmailAttachments.filename,
+        storageKey: receivedEmailAttachments.storageKey,
+      })
+      .from(receivedEmailAttachments)
+      .innerJoin(receivedEmails, eq(receivedEmails.id, receivedEmailAttachments.receivedEmailId))
+      .where(
+        and(
+          eq(receivedEmailAttachments.id, input.attachmentId),
+          eq(receivedEmails.id, input.receivedEmailId),
+          eq(receivedEmails.orgId, input.orgId),
+        ),
+      )
+      .limit(1),
+  ]);
+  assertInboundActor(membership, "messages.read");
+  if (!row) throw new MessageStatusError("MESSAGE_NOT_FOUND");
+  const bytes = await (input.store ?? configuredAttachmentStore).read(row.storageKey);
+  verifyStoredAttachment({
+    content: bytes,
+    contentSha256: row.contentSha256,
+    size: row.byteSize,
+  });
+  return { bytes, contentType: row.contentType, filename: row.filename };
+}
+
 export async function getReceivedEmail(input: {
+  actorUserId?: string | null;
   orgId: string;
   receivedEmailId: string;
   environment: "live" | "test";
 }): Promise<ReceivedEmailRecord> {
-  const [row] = await db
+  if (input.actorUserId !== undefined && !input.actorUserId) {
+    throw new AuthorizationError("messages.read");
+  }
+  if (!UUID_PATTERN.test(input.receivedEmailId)) {
+    if (input.actorUserId !== undefined) {
+      await requireInboundActor(
+        { actorUserId: input.actorUserId, orgId: input.orgId },
+        "messages.read",
+      );
+    }
+    throw new MessageStatusError("MESSAGE_NOT_FOUND");
+  }
+
+  const emailQuery = db
     .select()
     .from(receivedEmails)
     .where(
@@ -373,6 +887,21 @@ export async function getReceivedEmail(input: {
       ),
     )
     .limit(1);
+
+  let row: typeof receivedEmails.$inferSelect | undefined;
+  if (input.actorUserId !== undefined) {
+    const [[membership], [found]] = await db.batch([
+      inboundActorMembershipQuery({
+        actorUserId: input.actorUserId,
+        orgId: input.orgId,
+      }),
+      emailQuery,
+    ]);
+    assertInboundActor(membership, "messages.read");
+    row = found;
+  } else {
+    [row] = await emailQuery;
+  }
 
   if (!row) {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
@@ -407,16 +936,26 @@ const RECEIVED_ATTACHMENT_SELECTION = {
   receivedEmailId: receivedEmailAttachments.receivedEmailId,
 };
 
-async function requireReceivedEmail(input: {
+export async function listReceivedEmailAttachments(input: {
+  actorUserId?: string | null;
   environment: "live" | "test";
   orgId: string;
   receivedEmailId: string;
-}): Promise<{ id: string }> {
+}): Promise<ReceivedEmailAttachmentRecord[]> {
+  if (input.actorUserId !== undefined && !input.actorUserId) {
+    throw new AuthorizationError("messages.read");
+  }
   if (!UUID_PATTERN.test(input.receivedEmailId)) {
+    if (input.actorUserId !== undefined) {
+      await requireInboundActor(
+        { actorUserId: input.actorUserId, orgId: input.orgId },
+        "messages.read",
+      );
+    }
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
-  const [row] = await db
+  const emailQuery = db
     .select({ id: receivedEmails.id })
     .from(receivedEmails)
     .where(
@@ -427,50 +966,94 @@ async function requireReceivedEmail(input: {
       ),
     )
     .limit(1);
+  const attachmentsQuery = db
+    .select(RECEIVED_ATTACHMENT_SELECTION)
+    .from(receivedEmailAttachments)
+    .where(eq(receivedEmailAttachments.receivedEmailId, input.receivedEmailId))
+    .orderBy(
+      asc(receivedEmailAttachments.position),
+      asc(receivedEmailAttachments.id),
+    );
 
-  if (!row) {
+  let email: { id: string } | undefined;
+  let attachments: ReceivedEmailAttachmentRecord[];
+  if (input.actorUserId !== undefined) {
+    const [[membership], [foundEmail], foundAttachments] = await db.batch([
+      inboundActorMembershipQuery({
+        actorUserId: input.actorUserId,
+        orgId: input.orgId,
+      }),
+      emailQuery,
+      attachmentsQuery,
+    ]);
+    assertInboundActor(membership, "messages.read");
+    email = foundEmail;
+    attachments = foundAttachments;
+  } else {
+    [[email], attachments] = await db.batch([emailQuery, attachmentsQuery]);
+  }
+
+  if (!email) {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
-  return row;
-}
-
-export async function listReceivedEmailAttachments(input: {
-  environment: "live" | "test";
-  orgId: string;
-  receivedEmailId: string;
-}): Promise<ReceivedEmailAttachmentRecord[]> {
-  const email = await requireReceivedEmail(input);
-
-  return db
-    .select(RECEIVED_ATTACHMENT_SELECTION)
-    .from(receivedEmailAttachments)
-    .where(eq(receivedEmailAttachments.receivedEmailId, email.id))
-    .orderBy(asc(receivedEmailAttachments.position));
+  return attachments;
 }
 
 export async function getReceivedEmailAttachment(input: {
+  actorUserId?: string | null;
   attachmentId: string;
   environment: "live" | "test";
   orgId: string;
   receivedEmailId: string;
 }): Promise<ReceivedEmailAttachmentRecord> {
-  const email = await requireReceivedEmail(input);
-
-  if (!UUID_PATTERN.test(input.attachmentId)) {
+  if (input.actorUserId !== undefined && !input.actorUserId) {
+    throw new AuthorizationError("messages.read");
+  }
+  if (
+    !UUID_PATTERN.test(input.receivedEmailId) ||
+    !UUID_PATTERN.test(input.attachmentId)
+  ) {
+    if (input.actorUserId !== undefined) {
+      await requireInboundActor(
+        { actorUserId: input.actorUserId, orgId: input.orgId },
+        "messages.read",
+      );
+    }
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
-  const [row] = await db
+  const attachmentQuery = db
     .select(RECEIVED_ATTACHMENT_SELECTION)
     .from(receivedEmailAttachments)
+    .innerJoin(
+      receivedEmails,
+      eq(receivedEmails.id, receivedEmailAttachments.receivedEmailId),
+    )
     .where(
       and(
         eq(receivedEmailAttachments.id, input.attachmentId),
-        eq(receivedEmailAttachments.receivedEmailId, email.id),
+        eq(receivedEmailAttachments.receivedEmailId, input.receivedEmailId),
+        eq(receivedEmails.orgId, input.orgId),
+        eq(receivedEmails.environment, input.environment),
       ),
     )
     .limit(1);
+
+  let row: ReceivedEmailAttachmentRecord | undefined;
+  if (input.actorUserId !== undefined) {
+    const [[membership], [found]] = await db.batch([
+      inboundActorMembershipQuery({
+        actorUserId: input.actorUserId,
+        orgId: input.orgId,
+      }),
+      attachmentQuery,
+    ]);
+    assertInboundActor(membership, "messages.read");
+    row = found;
+  } else {
+    [row] = await attachmentQuery;
+  }
 
   if (!row) {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");

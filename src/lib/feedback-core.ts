@@ -4,12 +4,18 @@ import {
   type AddressObject,
   type ParsedMail,
   type SimpleParserOptions,
+  type StructuredHeader,
 } from "mailparser";
 import { normalizeEmailAddress } from "@/lib/email-core";
 
 export const MAX_FEEDBACK_REPORT_BYTES = 10 * 1024 * 1024;
 export const MAX_FEEDBACK_REPORT_BASE64_LENGTH =
   Math.ceil(MAX_FEEDBACK_REPORT_BYTES / 3) * 4;
+const MAX_ORIGINAL_HEADERS_BYTES = 64 * 1024;
+const MAX_ORIGINAL_MESSAGE_PARTS = 10;
+const MAX_REPORT_STATUS_PART_BYTES = 256 * 1024;
+const MAX_REPORT_STATUS_PARTS = 10;
+const MAX_HEADER_BLOCKS = 200;
 
 export const FEEDBACK_CLASSIFICATIONS = [
   "hard_bounce",
@@ -49,23 +55,55 @@ type HeaderFields = Map<string, string[]>;
 
 function pushField(fields: HeaderFields, name: string, value: string): void {
   const normalized = name.toLowerCase();
-  fields.set(normalized, [...(fields.get(normalized) ?? []), value.trim()]);
+  const trimmed = value.trim();
+  const existing = fields.get(normalized);
+  if (existing) {
+    existing.push(trimmed);
+  } else {
+    fields.set(normalized, [trimmed]);
+  }
+}
+
+function headerBlockBuffer(content: Buffer, maxBytes: number): Buffer {
+  const limit = Math.min(content.length, maxBytes);
+  let lineStart = 0;
+
+  for (let index = 0; index < limit; index += 1) {
+    if (content[index] !== 0x0a) continue;
+    const lineEnd =
+      index > lineStart && content[index - 1] === 0x0d ? index - 1 : index;
+    if (lineEnd === lineStart) {
+      return content.subarray(0, lineStart);
+    }
+    lineStart = index + 1;
+  }
+
+  return content.subarray(0, limit);
 }
 
 function parseHeaderBlocks(content: Buffer, headersOnly = false): HeaderFields[] {
+  if (!headersOnly && content.length > MAX_REPORT_STATUS_PART_BYTES) {
+    throw new FeedbackError("INVALID_REPORT");
+  }
   const blocks: HeaderFields[] = [];
   let current = new Map<string, string[]>();
   let currentName: string | null = null;
+  const source = headersOnly
+    ? headerBlockBuffer(content, MAX_ORIGINAL_HEADERS_BYTES)
+    : content;
 
   const finish = () => {
     if (current.size > 0) {
+      if (blocks.length >= MAX_HEADER_BLOCKS) {
+        throw new FeedbackError("INVALID_REPORT");
+      }
       blocks.push(current);
     }
     current = new Map<string, string[]>();
     currentName = null;
   };
 
-  for (const line of content.toString("utf8").split(/\r?\n/)) {
+  for (const line of source.toString("utf8").split(/\r?\n/)) {
     if (line.length === 0) {
       finish();
       if (headersOnly) break;
@@ -90,6 +128,10 @@ function parseHeaderBlocks(content: Buffer, headersOnly = false): HeaderFields[]
     }
 
     currentName = line.slice(0, separator).trim().toLowerCase();
+    if (!currentName) {
+      currentName = null;
+      continue;
+    }
     pushField(current, currentName, line.slice(separator + 1));
   }
 
@@ -103,7 +145,7 @@ function firstField(fields: HeaderFields, name: string): string | null {
 
 function uuidFrom(value: string | null): string | null {
   if (!value) return null;
-  const match = /(?:^|[^0-9a-f])([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})(?:[^0-9a-f]|$)/i.exec(
+  const match = /(?:^|[^0-9a-f])([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})(?:[^0-9a-f]|$)/i.exec(
     value,
   );
   return match?.[1]?.toLowerCase() ?? null;
@@ -124,14 +166,20 @@ function addressValues(value: AddressObject | AddressObject[] | undefined) {
 }
 
 async function originalMessageMetadata(mail: ParsedMail): Promise<{
+  deliveryStatusBlocks: HeaderFields[];
+  feedbackReportBlocks: HeaderFields[];
   messageIds: string[];
   recipients: string[];
 }> {
+  const deliveryStatusBlocks: HeaderFields[] = [];
+  const feedbackReportBlocks: HeaderFields[] = [];
   const messageIds: string[] = [];
   const recipients: string[] = [];
+  let originalParts = 0;
+  let statusParts = 0;
   const parserOptions = {
     keepDeliveryStatus: true,
-    maxHtmlLengthToParse: MAX_FEEDBACK_REPORT_BYTES,
+    maxHtmlLengthToParse: MAX_ORIGINAL_HEADERS_BYTES,
     skipHtmlToText: true,
     skipImageLinks: true,
     skipTextLinks: true,
@@ -139,31 +187,62 @@ async function originalMessageMetadata(mail: ParsedMail): Promise<{
   } as SimpleParserOptions & { keepDeliveryStatus: boolean };
 
   for (const attachment of mail.attachments) {
+    const attachmentType = attachment.contentType.toLowerCase();
     // DSN/ARF parts contain structured fields across multiple blocks. Original
     // messages contribute only their first header block, never body text or
     // unrelated attachments, even when those contain header-looking lines.
     if (
-      attachment.contentType === "message/delivery-status" ||
-      attachment.contentType === "message/feedback-report"
+      attachmentType === "message/delivery-status" ||
+      attachmentType === "message/feedback-report"
     ) {
-      messageIds.push(...correlationMessageIds(parseHeaderBlocks(attachment.content)));
+      statusParts += 1;
+      if (statusParts > MAX_REPORT_STATUS_PARTS) {
+        throw new FeedbackError("INVALID_REPORT");
+      }
+      const blocks = parseHeaderBlocks(attachment.content);
+      if (
+        deliveryStatusBlocks.length + feedbackReportBlocks.length + blocks.length >
+        MAX_HEADER_BLOCKS
+      ) {
+        throw new FeedbackError("INVALID_REPORT");
+      }
+      if (attachmentType === "message/delivery-status") {
+        deliveryStatusBlocks.push(...blocks);
+      } else {
+        feedbackReportBlocks.push(...blocks);
+      }
+      messageIds.push(...correlationMessageIds(blocks));
       continue;
     }
 
     if (
-      attachment.contentType !== "message/rfc822" &&
-      attachment.contentType !== "text/rfc822-headers"
+      attachmentType !== "message/rfc822" &&
+      attachmentType !== "text/rfc822-headers"
     ) {
       continue;
     }
 
-    messageIds.push(...correlationMessageIds(parseHeaderBlocks(attachment.content, true)));
+    originalParts += 1;
+    if (originalParts > MAX_ORIGINAL_MESSAGE_PARTS) {
+      throw new FeedbackError("INVALID_REPORT");
+    }
+
+    const headerSlice = headerBlockBuffer(
+      attachment.content,
+      MAX_ORIGINAL_HEADERS_BYTES,
+    );
+    messageIds.push(...correlationMessageIds(parseHeaderBlocks(headerSlice, true)));
     try {
-      const original = await simpleParser(attachment.content, parserOptions);
+      const original = await simpleParser(
+        Buffer.concat([headerSlice, Buffer.from("\r\n\r\n", "ascii")]),
+        parserOptions,
+      );
       recipients.push(
-        ...addressValues(original.to).flatMap(
-          (value) => normalizeEmailAddress(value) ?? [],
-        ),
+        ...[
+          ...addressValues(original.to),
+          ...addressValues(original.cc),
+          ...addressValues(original.bcc),
+        ].flatMap((value) => normalizeEmailAddress(value) ?? []),
       );
     } catch {
       // Explicit header scanning above remains available for truncated reports.
@@ -171,6 +250,8 @@ async function originalMessageMetadata(mail: ParsedMail): Promise<{
   }
 
   return {
+    deliveryStatusBlocks,
+    feedbackReportBlocks,
     messageIds: [...new Set(messageIds)],
     recipients: [...new Set(recipients)],
   };
@@ -199,9 +280,10 @@ function contentType(mail: ParsedMail): {
     return { reportType: null, value: null };
   }
 
+  const { params, value } = header as StructuredHeader;
   return {
-    reportType: header.params["report-type"]?.toLowerCase() ?? null,
-    value: header.value.toLowerCase(),
+    reportType: params["report-type"]?.toLowerCase() ?? null,
+    value: value.toLowerCase(),
   };
 }
 
@@ -216,13 +298,9 @@ function uniqueMessageId(ids: string[]): string {
 }
 
 function parseDsn(
-  mail: ParsedMail,
+  blocks: HeaderFields[],
   messageIds: string[],
 ): ParsedFeedbackOutcome[] {
-  const deliveryParts = mail.attachments.filter(
-    (attachment) => attachment.contentType === "message/delivery-status",
-  );
-  const blocks = deliveryParts.flatMap((part) => parseHeaderBlocks(part.content));
   const ids = [
     ...messageIds,
     ...blocks.flatMap((block) => uuidFrom(firstField(block, "original-envelope-id")) ?? []),
@@ -246,7 +324,10 @@ function parseDsn(
     }
 
     outcomes.push({
-      classification: status.startsWith("5.") ? "hard_bounce" : "soft_bounce",
+      classification:
+        action === "failed" && status.startsWith("5.")
+          ? "hard_bounce"
+          : "soft_bounce",
       messageId,
       recipient,
       status,
@@ -257,14 +338,10 @@ function parseDsn(
 }
 
 function parseArf(
-  mail: ParsedMail,
+  blocks: HeaderFields[],
   messageIds: string[],
   originalRecipients: string[],
 ): ParsedFeedbackOutcome[] {
-  const feedbackParts = mail.attachments.filter(
-    (attachment) => attachment.contentType === "message/feedback-report",
-  );
-  const blocks = feedbackParts.flatMap((part) => parseHeaderBlocks(part.content));
   const feedbackTypes = blocks.flatMap(
     (block) => firstField(block, "feedback-type")?.toLowerCase() ?? [],
   );
@@ -308,6 +385,7 @@ export function decodeFeedbackReportBase64(value: unknown): Buffer {
     typeof value !== "string" ||
     value.length === 0 ||
     value.length > MAX_FEEDBACK_REPORT_BASE64_LENGTH ||
+    value.length % 4 !== 0 ||
     !/^[A-Za-z0-9+/]+={0,2}$/.test(value)
   ) {
     throw new FeedbackError(
@@ -370,30 +448,35 @@ export async function parseFeedbackReport(
   let outcomes: ParsedFeedbackOutcome[];
 
   if (type.reportType === "delivery-status") {
-    outcomes = parseDsn(mail, original.messageIds);
+    outcomes = parseDsn(original.deliveryStatusBlocks, original.messageIds);
   } else if (type.reportType === "feedback-report") {
-    outcomes = parseArf(mail, original.messageIds, original.recipients);
+    outcomes = parseArf(
+      original.feedbackReportBlocks,
+      original.messageIds,
+      original.recipients,
+    );
   } else {
     throw new FeedbackError("INVALID_REPORT");
   }
 
-  outcomes = outcomes.filter(
-    (outcome, index, all) =>
-      index ===
-      all.findIndex(
-        (candidate) =>
-          candidate.classification === outcome.classification &&
-          candidate.messageId === outcome.messageId &&
-          candidate.recipient === outcome.recipient,
-      ),
-  );
+  const uniqueOutcomes: ParsedFeedbackOutcome[] = [];
+  const seenOutcomes = new Set<string>();
+  for (const outcome of outcomes) {
+    const key = `${outcome.classification}\0${outcome.messageId}\0${outcome.recipient}`;
+    if (seenOutcomes.has(key)) continue;
+    seenOutcomes.add(key);
+    uniqueOutcomes.push(outcome);
+    if (uniqueOutcomes.length > 50) {
+      throw new FeedbackError("INVALID_REPORT");
+    }
+  }
 
-  if (outcomes.length === 0 || outcomes.length > 50) {
+  if (uniqueOutcomes.length === 0) {
     throw new FeedbackError("INVALID_REPORT");
   }
 
   return {
-    outcomes,
+    outcomes: uniqueOutcomes,
     reportSha256: createHash("sha256").update(raw).digest("hex"),
   };
 }

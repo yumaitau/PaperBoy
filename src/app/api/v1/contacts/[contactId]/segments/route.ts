@@ -19,5 +19,5 @@ export async function GET(
   context: ContactSegmentsRouteContext,
 ) {
   const { contactId } = await context.params;
-  return withApiLog(request, dependencies, async (scoped) => handleListContactSegmentsRequest(request, decodeURIComponent(contactId), scoped));
+  return withApiLog(request, dependencies, async (scoped) => handleListContactSegmentsRequest(request, contactId, scoped));
 }

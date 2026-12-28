@@ -1,17 +1,13 @@
 import { sql } from "drizzle-orm";
 import {
-  bigserial,
-  boolean,
   check,
   customType,
   index,
   integer,
-  pgTable,
+  sqliteTable,
   text,
-  timestamp,
   uniqueIndex,
-  uuid,
-} from "drizzle-orm/pg-core";
+} from "drizzle-orm/sqlite-core";
 import type { ApiKeyAuditAction, ApiKeyAuditDetails } from "@/lib/api-key-audit-core";
 import type { DomainDnsCheckSnapshot } from "@/lib/domain-core";
 import type { DkimKeyStatus } from "@/lib/dkim-core";
@@ -32,12 +28,34 @@ import type { FeedbackClassification } from "@/lib/feedback-core";
 import type { SuppressionReason } from "@/lib/suppression-core";
 import type { WebhookDeliveryStatus } from "@/lib/webhook-core";
 
-const bunJsonb = customType<{ data: unknown; driverData: unknown }>({
-  dataType: () => "jsonb",
-});
 
-export const orgs = pgTable("orgs", {
-  id: uuid("id").defaultRandom().primaryKey(),
+// Monotonic event ordering key (replaces the Postgres bigserial). Milliseconds
+// scaled by 1000, clamped strictly above the previous value in this isolate,
+// keeps events strictly ordered even within the same millisecond or slight
+// clock jitter.
+let lastEventSequence = 0;
+export function nextEventSequence(): number {
+  const next = Math.max(Date.now() * 1000, lastEventSequence + 1);
+  lastEventSequence = next;
+  return next;
+}
+
+// JSON columns are stored as TEXT and (de)serialised by Drizzle.
+const json = (name: string) => text(name, { mode: "json" });
+// Timestamps are stored as integer milliseconds since the epoch.
+const timestamp = (name: string, _options?: unknown) =>
+  integer(name, { mode: "timestamp_ms" });
+const boolean = (name: string) => integer(name, { mode: "boolean" });
+// UUIDs are stored as canonical lowercase text. SQLite compares text exactly,
+// so values are lowercased on the way in: callers may send either case.
+const uuid = customType<{ data: string; driverData: string }>({
+  dataType: () => "text",
+  toDriver: (value) => value.toLowerCase(),
+});
+const nowMs = sql`(cast(unixepoch('subsec') * 1000 as integer))`;
+
+export const orgs = sqliteTable("orgs", {
+  id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
   name: text("name").notNull(),
   liveRateLimitPerMinute: integer("live_rate_limit_per_minute"),
   outboundProvider: text("outbound_provider")
@@ -49,10 +67,10 @@ export const orgs = pgTable("orgs", {
     .notNull(),
   testRateLimitPerMinute: integer("test_rate_limit_per_minute"),
   createdAt: timestamp("created_at", { withTimezone: true })
-    .defaultNow()
+    .default(nowMs)
     .notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true })
-    .defaultNow()
+    .default(nowMs)
     .notNull(),
 }, (table) => [
   check(
@@ -73,7 +91,7 @@ export const orgs = pgTable("orgs", {
   ),
 ]);
 
-export const users = pgTable(
+export const users = sqliteTable(
   "users",
   {
     id: text("id").primaryKey(),
@@ -90,10 +108,10 @@ export const users = pgTable(
       onDelete: "set null",
     }),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .$onUpdate(() => new Date())
       .notNull(),
   },
@@ -104,7 +122,7 @@ export const users = pgTable(
   ],
 );
 
-export const twoFactors = pgTable(
+export const twoFactors = sqliteTable(
   "two_factors",
   {
     id: text("id").primaryKey(),
@@ -129,7 +147,7 @@ export const twoFactors = pgTable(
   ],
 );
 
-export const passkeys = pgTable(
+export const passkeys = sqliteTable(
   "passkeys",
   {
     id: text("id").primaryKey(),
@@ -144,7 +162,7 @@ export const passkeys = pgTable(
     backedUp: boolean("backed_up").notNull(),
     transports: text("transports"),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     aaguid: text("aaguid"),
   },
@@ -155,10 +173,10 @@ export const passkeys = pgTable(
   ],
 );
 
-export const orgMembers = pgTable(
+export const orgMembers = sqliteTable(
   "org_members",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     orgId: uuid("org_id")
       .notNull()
       .references(() => orgs.id, { onDelete: "cascade" }),
@@ -167,10 +185,10 @@ export const orgMembers = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     role: text("role").default("member").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .$onUpdate(() => new Date())
       .notNull(),
   },
@@ -188,10 +206,10 @@ export const orgMembers = pgTable(
   ],
 );
 
-export const orgInvites = pgTable(
+export const orgInvites = sqliteTable(
   "org_invites",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     orgId: uuid("org_id")
       .notNull()
       .references(() => orgs.id, { onDelete: "cascade" }),
@@ -207,10 +225,10 @@ export const orgInvites = pgTable(
     acceptedAt: timestamp("accepted_at", { withTimezone: true }),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .$onUpdate(() => new Date())
       .notNull(),
   },
@@ -224,7 +242,7 @@ export const orgInvites = pgTable(
     uniqueIndex("org_invites_token_hash_unique").on(table.tokenHash),
     check(
       "org_invites_token_hash_check",
-      sql`${table.tokenHash} is null or ${table.tokenHash} ~ '^[0-9a-f]{64}$'`,
+      sql`${table.tokenHash} is null or length(${table.tokenHash}) = 64 and ${table.tokenHash} not glob '*[^0-9a-f]*'`,
     ),
     check(
       "org_invites_role_check",
@@ -233,17 +251,17 @@ export const orgInvites = pgTable(
   ],
 );
 
-export const sessions = pgTable(
+export const sessions = sqliteTable(
   "sessions",
   {
     id: text("id").primaryKey(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     token: text("token").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .$onUpdate(() => new Date())
       .notNull(),
     ipAddress: text("ip_address"),
@@ -258,11 +276,10 @@ export const sessions = pgTable(
   ],
 );
 
-export const accounts = pgTable(
+export const accounts = sqliteTable(
   "accounts",
   {
     id: text("id").primaryKey(),
-    issuer: text("issuer").notNull(),
     accountId: text("account_id").notNull(),
     providerId: text("provider_id").notNull(),
     userId: text("user_id")
@@ -280,23 +297,19 @@ export const accounts = pgTable(
     scope: text("scope"),
     password: text("password"),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .$onUpdate(() => new Date())
       .notNull(),
   },
   (table) => [
-    uniqueIndex("accounts_issuer_account_id_unique").on(
-      table.issuer,
-      table.accountId,
-    ),
     index("accounts_user_id_idx").on(table.userId),
   ],
 );
 
-export const verifications = pgTable(
+export const verifications = sqliteTable(
   "verifications",
   {
     id: text("id").primaryKey(),
@@ -304,10 +317,10 @@ export const verifications = pgTable(
     value: text("value").notNull(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .$onUpdate(() => new Date())
       .notNull(),
   },
@@ -316,10 +329,10 @@ export const verifications = pgTable(
   ],
 );
 
-export const apiKeys = pgTable(
+export const apiKeys = sqliteTable(
   "api_keys",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     orgId: uuid("org_id")
       .notNull()
       .references(() => orgs.id, { onDelete: "cascade" }),
@@ -327,7 +340,7 @@ export const apiKeys = pgTable(
     keyId: text("key_id").notNull(),
     keyHash: text("key_hash").notNull(),
     environment: text("environment").default("live").notNull(),
-    scopes: text("scopes").array(),
+    scopes: json("scopes").$type<string[]>(),
     createdByUserId: text("created_by_user_id").references(() => users.id, {
       onDelete: "set null",
     }),
@@ -338,7 +351,7 @@ export const apiKeys = pgTable(
     // Legacy soft delete from before keys were hard-deleted; new deletes remove the row.
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
   },
   (table) => [
@@ -352,10 +365,10 @@ export const apiKeys = pgTable(
   ],
 );
 
-export const apiKeyAuditEvents = pgTable(
+export const apiKeyAuditEvents = sqliteTable(
   "api_key_audit_events",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     orgId: uuid("org_id")
       .notNull()
       .references(() => orgs.id, { onDelete: "cascade" }),
@@ -371,11 +384,11 @@ export const apiKeyAuditEvents = pgTable(
     keyName: text("key_name").notNull(),
     keyPublicId: text("key_public_id").notNull(),
     environment: text("environment").notNull(),
-    scopes: text("scopes").array(),
+    scopes: json("scopes").$type<string[]>(),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
-    details: bunJsonb("details").$type<ApiKeyAuditDetails | null>(),
+    details: json("details").$type<ApiKeyAuditDetails | null>(),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
   },
   (table) => [
@@ -391,10 +404,10 @@ export const apiKeyAuditEvents = pgTable(
   ],
 );
 
-export const sendRateLimitWindows = pgTable(
+export const sendRateLimitWindows = sqliteTable(
   "send_rate_limit_windows",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     orgId: uuid("org_id")
       .notNull()
       .references(() => orgs.id, { onDelete: "cascade" }),
@@ -403,7 +416,7 @@ export const sendRateLimitWindows = pgTable(
       .notNull(),
     acceptedCount: integer("accepted_count").notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
   },
   (table) => [
@@ -422,28 +435,28 @@ export const sendRateLimitWindows = pgTable(
   ],
 );
 
-export const awsSesRateLimitStates = pgTable(
+export const awsSesRateLimitStates = sqliteTable(
   "aws_ses_rate_limit_states",
   {
     scopeHash: text("scope_hash").primaryKey(),
     nextAvailableAt: timestamp("next_available_at", { withTimezone: true })
       .notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
   },
   (table) => [
     check(
       "aws_ses_rate_limit_states_scope_hash_check",
-      sql`${table.scopeHash} ~ '^[0-9a-f]{64}$'`,
+      sql`length(${table.scopeHash}) = 64 and ${table.scopeHash} not glob '*[^0-9a-f]*'`,
     ),
   ],
 );
 
-export const awsSesSendReservations = pgTable(
+export const awsSesSendReservations = sqliteTable(
   "aws_ses_send_reservations",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     scopeHash: text("scope_hash")
       .notNull()
       .references(() => awsSesRateLimitStates.scopeHash, {
@@ -453,7 +466,7 @@ export const awsSesSendReservations = pgTable(
     recipientCount: integer("recipient_count").notNull(),
     scheduledAt: timestamp("scheduled_at", { withTimezone: true }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
   },
   (table) => [
@@ -467,11 +480,11 @@ export const awsSesSendReservations = pgTable(
     ),
     check(
       "aws_ses_send_reservations_scope_hash_check",
-      sql`${table.scopeHash} ~ '^[0-9a-f]{64}$'`,
+      sql`length(${table.scopeHash}) = 64 and ${table.scopeHash} not glob '*[^0-9a-f]*'`,
     ),
     check(
       "aws_ses_send_reservations_reservation_key_check",
-      sql`${table.reservationKey} ~ '^[0-9a-f]{64}$'`,
+      sql`length(${table.reservationKey}) = 64 and ${table.reservationKey} not glob '*[^0-9a-f]*'`,
     ),
     check(
       "aws_ses_send_reservations_recipient_count_check",
@@ -480,10 +493,10 @@ export const awsSesSendReservations = pgTable(
   ],
 );
 
-export const domains = pgTable(
+export const domains = sqliteTable(
   "domains",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     orgId: uuid("org_id")
       .notNull()
       .references(() => orgs.id, { onDelete: "cascade" }),
@@ -495,16 +508,16 @@ export const domains = pgTable(
     clickTrackingSubdomain: text("click_tracking_subdomain"),
     status: text("status").default("pending").notNull(),
     verificationToken: uuid("verification_token")
-      .defaultRandom()
+      .$defaultFn(() => crypto.randomUUID())
       .notNull(),
-    dnsChecks: bunJsonb("dns_checks").$type<DomainDnsCheckSnapshot>(),
+    dnsChecks: json("dns_checks").$type<DomainDnsCheckSnapshot>(),
     lastCheckedAt: timestamp("last_checked_at", { withTimezone: true }),
     verifiedAt: timestamp("verified_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .$onUpdate(() => new Date())
       .notNull(),
   },
@@ -525,10 +538,10 @@ export const domains = pgTable(
   ],
 );
 
-export const domainDkimKeys = pgTable(
+export const domainDkimKeys = sqliteTable(
   "domain_dkim_keys",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     domainId: uuid("domain_id")
       .notNull()
       .references(() => domains.id, { onDelete: "cascade" }),
@@ -541,10 +554,10 @@ export const domainDkimKeys = pgTable(
     activatedAt: timestamp("activated_at", { withTimezone: true }),
     retiredAt: timestamp("retired_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .$onUpdate(() => new Date())
       .notNull(),
   },
@@ -578,17 +591,17 @@ export const domainDkimKeys = pgTable(
   ],
 );
 
-export const emailTemplates = pgTable(
+export const emailTemplates = sqliteTable(
   "email_templates",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     orgId: uuid("org_id")
       .notNull()
       .references(() => orgs.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
-    requiredVariables: bunJsonb("required_variables")
+    requiredVariables: json("required_variables")
       .$type<string[]>()
-      .default(sql`'[]'::jsonb`)
+      .default(sql`'[]'`)
       .notNull(),
     subject: text("subject").notNull(),
     html: text("html"),
@@ -599,10 +612,10 @@ export const emailTemplates = pgTable(
     publishedVersion: integer("published_version"),
     publishedAt: timestamp("published_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .$onUpdate(() => new Date())
       .notNull(),
   },
@@ -614,23 +627,23 @@ export const emailTemplates = pgTable(
     index("email_templates_org_id_idx").on(table.orgId),
     check(
       "email_templates_name_length_check",
-      sql`char_length(btrim(${table.name})) between 1 and 120`,
+      sql`length(trim(${table.name})) between 1 and 120`,
     ),
     check(
       "email_templates_required_variables_array_check",
-      sql`jsonb_typeof(${table.requiredVariables}) = 'array'`,
+      sql`json_type(${table.requiredVariables}) = 'array'`,
     ),
     check(
       "email_templates_subject_length_check",
-      sql`char_length(btrim(${table.subject})) between 1 and 998 and ${table.subject} !~ '[\r\n]'`,
+      sql`length(trim(${table.subject})) between 1 and 998 and instr(${table.subject}, char(13)) = 0 and instr(${table.subject}, char(10)) = 0`,
     ),
     check(
       "email_templates_html_length_check",
-      sql`${table.html} is null or char_length(${table.html}) between 1 and 2097152`,
+      sql`${table.html} is null or length(${table.html}) between 1 and 2097152`,
     ),
     check(
       "email_templates_text_length_check",
-      sql`${table.textBody} is null or char_length(${table.textBody}) between 1 and 2097152`,
+      sql`${table.textBody} is null or length(${table.textBody}) between 1 and 2097152`,
     ),
     check(
       "email_templates_body_check",
@@ -650,15 +663,15 @@ export const emailTemplates = pgTable(
     ),
     check(
       "email_templates_react_length_check",
-      sql`${table.react} is null or char_length(${table.react}) between 1 and 524288`,
+      sql`${table.react} is null or length(${table.react}) between 1 and 524288`,
     ),
   ],
 );
 
-export const emailSuppressions = pgTable(
+export const emailSuppressions = sqliteTable(
   "email_suppressions",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     orgId: uuid("org_id")
       .notNull()
       .references(() => orgs.id, { onDelete: "cascade" }),
@@ -668,10 +681,10 @@ export const emailSuppressions = pgTable(
       .default("manual")
       .notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .$onUpdate(() => new Date())
       .notNull(),
   },
@@ -680,10 +693,14 @@ export const emailSuppressions = pgTable(
       table.orgId,
       table.email,
     ),
-    index("email_suppressions_org_id_idx").on(table.orgId),
+    // Newest-first listing. The unique (org_id, email) index covers org_id alone.
+    index("email_suppressions_org_id_updated_at_idx").on(
+      table.orgId,
+      table.updatedAt,
+    ),
     check(
       "email_suppressions_email_check",
-      sql`char_length(${table.email}) between 3 and 254 and lower(${table.email}) = ${table.email}`,
+      sql`length(${table.email}) between 3 and 254 and lower(${table.email}) = ${table.email}`,
     ),
     check(
       "email_suppressions_reason_check",
@@ -692,19 +709,19 @@ export const emailSuppressions = pgTable(
   ],
 );
 
-export const audiences = pgTable(
+export const audiences = sqliteTable(
   "audiences",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     orgId: uuid("org_id")
       .notNull()
       .references(() => orgs.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .$onUpdate(() => new Date())
       .notNull(),
   },
@@ -716,15 +733,15 @@ export const audiences = pgTable(
     index("audiences_org_id_created_at_idx").on(table.orgId, table.createdAt),
     check(
       "audiences_name_length_check",
-      sql`char_length(btrim(${table.name})) between 1 and 120`,
+      sql`length(trim(${table.name})) between 1 and 120`,
     ),
   ],
 );
 
-export const contacts = pgTable(
+export const contacts = sqliteTable(
   "contacts",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     orgId: uuid("org_id")
       .notNull()
       .references(() => orgs.id, { onDelete: "cascade" }),
@@ -735,16 +752,16 @@ export const contacts = pgTable(
     name: text("name"),
     firstName: text("first_name"),
     lastName: text("last_name"),
-    properties: bunJsonb("properties")
+    properties: json("properties")
       .$type<Record<string, string | number | boolean>>()
-      .default(sql`'{}'::jsonb`)
+      .default(sql`'{}'`)
       .notNull(),
     unsubscribedAt: timestamp("unsubscribed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .$onUpdate(() => new Date())
       .notNull(),
   },
@@ -756,47 +773,48 @@ export const contacts = pgTable(
     uniqueIndex("contacts_org_id_email_unique")
       .on(table.orgId, sql`lower(${table.email})`)
       .where(sql`${table.audienceId} is null`),
-    index("contacts_org_id_idx").on(table.orgId),
+    // Serves lookups by address and the listing order; also covers org_id alone.
+    index("contacts_org_id_email_id_idx").on(table.orgId, table.email, table.id),
     index("contacts_audience_id_created_at_idx").on(
       table.audienceId,
       table.createdAt,
     ),
     check(
       "contacts_email_check",
-      sql`char_length(${table.email}) between 3 and 254 and lower(${table.email}) = ${table.email}`,
+      sql`length(${table.email}) between 3 and 254 and lower(${table.email}) = ${table.email}`,
     ),
     check(
       "contacts_name_length_check",
-      sql`${table.name} is null or char_length(btrim(${table.name})) between 1 and 200`,
+      sql`${table.name} is null or length(trim(${table.name})) between 1 and 200`,
     ),
     check(
       "contacts_first_name_length_check",
-      sql`${table.firstName} is null or char_length(btrim(${table.firstName})) between 1 and 200`,
+      sql`${table.firstName} is null or length(trim(${table.firstName})) between 1 and 200`,
     ),
     check(
       "contacts_last_name_length_check",
-      sql`${table.lastName} is null or char_length(btrim(${table.lastName})) between 1 and 200`,
+      sql`${table.lastName} is null or length(trim(${table.lastName})) between 1 and 200`,
     ),
     check(
       "contacts_properties_object_check",
-      sql`jsonb_typeof(${table.properties}) = 'object'`,
+      sql`json_type(${table.properties}) = 'object'`,
     ),
   ],
 );
 
-export const segments = pgTable(
+export const segments = sqliteTable(
   "segments",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     orgId: uuid("org_id")
       .notNull()
       .references(() => orgs.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .$onUpdate(() => new Date())
       .notNull(),
   },
@@ -808,15 +826,15 @@ export const segments = pgTable(
     index("segments_org_id_created_at_idx").on(table.orgId, table.createdAt),
     check(
       "segments_name_length_check",
-      sql`char_length(btrim(${table.name})) between 1 and 120`,
+      sql`length(trim(${table.name})) between 1 and 120`,
     ),
   ],
 );
 
-export const topics = pgTable(
+export const topics = sqliteTable(
   "topics",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     orgId: uuid("org_id")
       .notNull()
       .references(() => orgs.id, { onDelete: "cascade" }),
@@ -825,10 +843,10 @@ export const topics = pgTable(
     description: text("description"),
     visibility: text("visibility").default("private").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .$onUpdate(() => new Date())
       .notNull(),
   },
@@ -840,7 +858,7 @@ export const topics = pgTable(
     index("topics_org_id_created_at_idx").on(table.orgId, table.createdAt),
     check(
       "topics_name_length_check",
-      sql`char_length(btrim(${table.name})) between 1 and 50`,
+      sql`length(trim(${table.name})) between 1 and 50`,
     ),
     check(
       "topics_default_subscription_check",
@@ -848,7 +866,7 @@ export const topics = pgTable(
     ),
     check(
       "topics_description_length_check",
-      sql`${table.description} is null or char_length(${table.description}) between 1 and 200`,
+      sql`${table.description} is null or length(${table.description}) between 1 and 200`,
     ),
     check(
       "topics_visibility_check",
@@ -857,10 +875,10 @@ export const topics = pgTable(
   ],
 );
 
-export const contactProperties = pgTable(
+export const contactProperties = sqliteTable(
   "contact_properties",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     orgId: uuid("org_id")
       .notNull()
       .references(() => orgs.id, { onDelete: "cascade" }),
@@ -868,10 +886,10 @@ export const contactProperties = pgTable(
     type: text("type").notNull(),
     fallbackValue: text("fallback_value"),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .$onUpdate(() => new Date())
       .notNull(),
   },
@@ -883,7 +901,7 @@ export const contactProperties = pgTable(
     index("contact_properties_org_id_idx").on(table.orgId),
     check(
       "contact_properties_key_check",
-      sql`${table.key} ~ '^[A-Za-z0-9_]{1,50}$'`,
+      sql`length(${table.key}) between 1 and 50 and ${table.key} not glob '*[^A-Za-z0-9_]*'`,
     ),
     check(
       "contact_properties_type_check",
@@ -892,7 +910,7 @@ export const contactProperties = pgTable(
   ],
 );
 
-export const contactSegments = pgTable(
+export const contactSegments = sqliteTable(
   "contact_segments",
   {
     contactId: uuid("contact_id")
@@ -902,7 +920,7 @@ export const contactSegments = pgTable(
       .notNull()
       .references(() => segments.id, { onDelete: "cascade" }),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
   },
   (table) => [
@@ -914,7 +932,7 @@ export const contactSegments = pgTable(
   ],
 );
 
-export const contactTopics = pgTable(
+export const contactTopics = sqliteTable(
   "contact_topics",
   {
     contactId: uuid("contact_id")
@@ -925,10 +943,10 @@ export const contactTopics = pgTable(
       .references(() => topics.id, { onDelete: "cascade" }),
     subscription: text("subscription").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .$onUpdate(() => new Date())
       .notNull(),
   },
@@ -945,10 +963,10 @@ export const contactTopics = pgTable(
   ],
 );
 
-export const contactImports = pgTable(
+export const contactImports = sqliteTable(
   "contact_imports",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     orgId: uuid("org_id")
       .notNull()
       .references(() => orgs.id, { onDelete: "cascade" }),
@@ -960,10 +978,10 @@ export const contactImports = pgTable(
     skippedRows: integer("skipped_rows").default(0).notNull(),
     error: text("error"),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .$onUpdate(() => new Date())
       .notNull(),
   },
@@ -979,10 +997,10 @@ export const contactImports = pgTable(
   ],
 );
 
-export const broadcasts = pgTable(
+export const broadcasts = sqliteTable(
   "broadcasts",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     orgId: uuid("org_id")
       .notNull()
       .references(() => orgs.id, { onDelete: "cascade" }),
@@ -1002,9 +1020,9 @@ export const broadcasts = pgTable(
     name: text("name").notNull(),
     from: text("from").notNull(),
     templateName: text("template_name").notNull(),
-    templateRequiredVariables: bunJsonb("template_required_variables")
+    templateRequiredVariables: json("template_required_variables")
       .$type<string[]>()
-      .default(sql`'[]'::jsonb`)
+      .default(sql`'[]'`)
       .notNull(),
     templateSubject: text("template_subject").notNull(),
     templateHtml: text("template_html"),
@@ -1018,10 +1036,10 @@ export const broadcasts = pgTable(
     completedAt: timestamp("completed_at", { withTimezone: true }),
     cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .$onUpdate(() => new Date())
       .notNull(),
   },
@@ -1034,11 +1052,11 @@ export const broadcasts = pgTable(
     ),
     check(
       "broadcasts_name_length_check",
-      sql`char_length(btrim(${table.name})) between 1 and 120`,
+      sql`length(trim(${table.name})) between 1 and 120`,
     ),
     check(
       "broadcasts_from_length_check",
-      sql`char_length(${table.from}) between 3 and 320`,
+      sql`length(${table.from}) between 3 and 320`,
     ),
     check(
       "broadcasts_status_check",
@@ -1054,7 +1072,7 @@ export const broadcasts = pgTable(
     ),
     check(
       "broadcasts_template_required_variables_array_check",
-      sql`jsonb_typeof(${table.templateRequiredVariables}) = 'array'`,
+      sql`json_type(${table.templateRequiredVariables}) = 'array'`,
     ),
     check(
       "broadcasts_template_body_check",
@@ -1063,10 +1081,10 @@ export const broadcasts = pgTable(
   ],
 );
 
-export const messages = pgTable(
+export const messages = sqliteTable(
   "messages",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     orgId: uuid("org_id")
       .notNull()
       .references(() => orgs.id, { onDelete: "cascade" }),
@@ -1077,20 +1095,20 @@ export const messages = pgTable(
       onDelete: "set null",
     }),
     from: text("from").notNull(),
-    to: bunJsonb("to").$type<string[]>().notNull(),
-    cc: bunJsonb("cc").$type<string[]>().default(sql`'[]'::jsonb`).notNull(),
-    bcc: bunJsonb("bcc").$type<string[]>().default(sql`'[]'::jsonb`).notNull(),
-    headers: bunJsonb("headers")
+    to: json("to").$type<string[]>().notNull(),
+    cc: json("cc").$type<string[]>().default(sql`'[]'`).notNull(),
+    bcc: json("bcc").$type<string[]>().default(sql`'[]'`).notNull(),
+    headers: json("headers")
       .$type<Record<string, string>>()
-      .default(sql`'{}'::jsonb`)
+      .default(sql`'{}'`)
       .notNull(),
-    replyTo: bunJsonb("reply_to").$type<string[]>().default(sql`'[]'::jsonb`).notNull(),
+    replyTo: json("reply_to").$type<string[]>().default(sql`'[]'`).notNull(),
     subject: text("subject").notNull(),
     html: text("html"),
     textBody: text("text"),
-    tags: bunJsonb("tags")
+    tags: json("tags")
       .$type<EmailTag[]>()
-      .default(sql`'[]'::jsonb`)
+      .default(sql`'[]'`)
       .notNull(),
     environment: text("environment").default("test").notNull(),
     deliveryMode: text("delivery_mode")
@@ -1114,7 +1132,7 @@ export const messages = pgTable(
     status: text("status").$type<MessageStatus>().default("queued").notNull(),
     attemptCount: integer("attempt_count").default(0).notNull(),
     nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     lastAttemptAt: timestamp("last_attempt_at", { withTimezone: true }),
     workerId: text("worker_id"),
@@ -1125,10 +1143,10 @@ export const messages = pgTable(
     lastErrorCode: text("last_error_code"),
     failureReason: text("failure_reason"),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .$onUpdate(() => new Date())
       .notNull(),
   },
@@ -1155,6 +1173,10 @@ export const messages = pgTable(
       table.id,
     ),
     index("messages_domain_id_idx").on(table.domainId),
+    // Finds the message that a provider's bounce or complaint is about.
+    index("messages_provider_message_id_idx")
+      .on(table.providerMessageId)
+      .where(sql`${table.providerMessageId} is not null`),
     index("messages_created_at_idx").on(table.createdAt),
     index("messages_status_created_at_idx").on(table.status, table.createdAt),
     index("messages_status_next_attempt_at_created_at_idx").on(
@@ -1184,27 +1206,27 @@ export const messages = pgTable(
     ),
     check(
       "messages_to_array_check",
-      sql`jsonb_typeof(${table.to}) = 'array'`,
+      sql`json_type(${table.to}) = 'array'`,
     ),
     check(
       "messages_cc_array_check",
-      sql`jsonb_typeof(${table.cc}) = 'array'`,
+      sql`json_type(${table.cc}) = 'array'`,
     ),
     check(
       "messages_bcc_array_check",
-      sql`jsonb_typeof(${table.bcc}) = 'array'`,
+      sql`json_type(${table.bcc}) = 'array'`,
     ),
     check(
       "messages_headers_object_check",
-      sql`jsonb_typeof(${table.headers}) = 'object'`,
+      sql`json_type(${table.headers}) = 'object'`,
     ),
     check(
       "messages_reply_to_array_check",
-      sql`jsonb_typeof(${table.replyTo}) = 'array'`,
+      sql`json_type(${table.replyTo}) = 'array'`,
     ),
     check(
       "messages_tags_array_check",
-      sql`jsonb_typeof(${table.tags}) = 'array'`,
+      sql`json_type(${table.tags}) = 'array'`,
     ),
     check(
       "messages_body_check",
@@ -1212,11 +1234,11 @@ export const messages = pgTable(
     ),
     check(
       "messages_idempotency_state_check",
-      sql`(${table.idempotencyKey} is null and ${table.requestHash} is null) or (${table.idempotencyKey} is not null and ${table.requestHash} ~ '^[0-9a-f]{64}$')`,
+      sql`(${table.idempotencyKey} is null and ${table.requestHash} is null) or (${table.idempotencyKey} is not null and length(${table.requestHash}) = 64 and ${table.requestHash} not glob '*[^0-9a-f]*')`,
     ),
     check(
       "messages_idempotency_key_length_check",
-      sql`${table.idempotencyKey} is null or char_length(${table.idempotencyKey}) between 1 and 256`,
+      sql`${table.idempotencyKey} is null or length(${table.idempotencyKey}) between 1 and 256`,
     ),
     check(
       "messages_attempt_count_check",
@@ -1224,15 +1246,15 @@ export const messages = pgTable(
     ),
     check(
       "messages_worker_id_check",
-      sql`${table.workerId} is null or (char_length(${table.workerId}) between 1 and 128 and ${table.workerId} !~ '[[:cntrl:]]')`,
+      sql`${table.workerId} is null or (length(${table.workerId}) between 1 and 128 and not (${table.workerId} glob '*[' || char(1) || '-' || char(31) || char(127) || ']*'))`,
     ),
     check(
       "messages_last_error_code_check",
-      sql`${table.lastErrorCode} is null or ${table.lastErrorCode} ~ '^[a-z0-9][a-z0-9_:-]{0,127}$'`,
+      sql`${table.lastErrorCode} is null or length(${table.lastErrorCode}) between 1 and 128 and ${table.lastErrorCode} glob '[a-z0-9]*' and ${table.lastErrorCode} not glob '*[^a-z0-9_:-]*'`,
     ),
     check(
       "messages_failure_reason_check",
-      sql`${table.failureReason} is null or char_length(${table.failureReason}) between 1 and 1000`,
+      sql`${table.failureReason} is null or length(${table.failureReason}) between 1 and 1000`,
     ),
     check(
       "messages_worker_lease_state_check",
@@ -1253,10 +1275,10 @@ export const messages = pgTable(
   ],
 );
 
-export const broadcastRecipients = pgTable(
+export const broadcastRecipients = sqliteTable(
   "broadcast_recipients",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     broadcastId: uuid("broadcast_id")
       .notNull()
       .references(() => broadcasts.id, { onDelete: "cascade" }),
@@ -1268,9 +1290,9 @@ export const broadcastRecipients = pgTable(
     }),
     position: integer("position").notNull(),
     email: text("email").notNull(),
-    data: bunJsonb("data")
+    data: json("data")
       .$type<Record<string, unknown>>()
-      .default(sql`'{}'::jsonb`)
+      .default(sql`'{}'`)
       .notNull(),
     status: text("status")
       .$type<BroadcastRecipientStatus>()
@@ -1279,10 +1301,10 @@ export const broadcastRecipients = pgTable(
     failureCode: text("failure_code"),
     processedAt: timestamp("processed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .$onUpdate(() => new Date())
       .notNull(),
   },
@@ -1308,11 +1330,11 @@ export const broadcastRecipients = pgTable(
     ),
     check(
       "broadcast_recipients_email_check",
-      sql`char_length(${table.email}) between 3 and 254 and lower(${table.email}) = ${table.email}`,
+      sql`length(${table.email}) between 3 and 254 and lower(${table.email}) = ${table.email}`,
     ),
     check(
       "broadcast_recipients_data_object_check",
-      sql`jsonb_typeof(${table.data}) = 'object'`,
+      sql`json_type(${table.data}) = 'object'`,
     ),
     check(
       "broadcast_recipients_status_check",
@@ -1321,10 +1343,10 @@ export const broadcastRecipients = pgTable(
   ],
 );
 
-export const messageAttachments = pgTable(
+export const messageAttachments = sqliteTable(
   "message_attachments",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     messageId: uuid("message_id")
       .notNull()
       .references(() => messages.id, { onDelete: "cascade" }),
@@ -1336,7 +1358,7 @@ export const messageAttachments = pgTable(
     contentSha256: text("content_sha256").notNull(),
     storageKey: text("storage_key").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
   },
   (table) => [
@@ -1358,30 +1380,30 @@ export const messageAttachments = pgTable(
     ),
     check(
       "message_attachments_content_sha256_check",
-      sql`${table.contentSha256} ~ '^[0-9a-f]{64}$'`,
+      sql`length(${table.contentSha256}) = 64 and ${table.contentSha256} not glob '*[^0-9a-f]*'`,
     ),
     check(
       "message_attachments_filename_length_check",
-      sql`char_length(${table.filename}) between 1 and 255`,
+      sql`length(${table.filename}) between 1 and 255`,
     ),
     check(
       "message_attachments_content_type_check",
-      sql`${table.contentType} ~ '^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$'`,
+      sql`${table.contentType} glob '?*/?*' and ${table.contentType} not glob '*[^A-Za-z0-9!#$&^_.+/-]*' and ${table.contentType} not glob '*/*/*'`,
     ),
     check(
       "message_attachments_content_id_check",
       // C fixes whitespace to ASCII HT–CR and space. Keep the legacy storage
       // contract; outbound validation separately rejects JS whitespace and ';'.
-      sql`${table.contentId} is null or (char_length(${table.contentId}) between 1 and 256 and ${table.contentId} collate "C" !~ '[[:space:]<>,]')`,
+      sql`${table.contentId} is null or (length(${table.contentId}) between 1 and 256 and not (${table.contentId} glob '*[ <>,' || char(9) || char(10) || char(11) || char(12) || char(13) || ']*'))`,
     ),
   ],
 );
 
-export const events = pgTable(
+export const events = sqliteTable(
   "events",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
-    sequence: bigserial("sequence", { mode: "number" }).notNull(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
+    sequence: integer("sequence").notNull().$defaultFn(() => nextEventSequence()),
     messageId: uuid("message_id")
       .notNull()
       .references(() => messages.id, { onDelete: "cascade" }),
@@ -1398,12 +1420,12 @@ export const events = pgTable(
         | "cancelled"
       >()
       .notNull(),
-    data: bunJsonb("data")
+    data: json("data")
       .$type<Record<string, unknown>>()
-      .default(sql`'{}'::jsonb`)
+      .default(sql`'{}'`)
       .notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
   },
   (table) => [
@@ -1424,15 +1446,15 @@ export const events = pgTable(
     ),
     check(
       "events_data_object_check",
-      sql`jsonb_typeof(${table.data}) = 'object'`,
+      sql`json_type(${table.data}) = 'object'`,
     ),
   ],
 );
 
-export const feedbackIngestions = pgTable(
+export const feedbackIngestions = sqliteTable(
   "feedback_ingestions",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     orgId: uuid("org_id")
       .notNull()
       .references(() => orgs.id, { onDelete: "cascade" }),
@@ -1449,7 +1471,7 @@ export const feedbackIngestions = pgTable(
       .notNull(),
     status: text("status"),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
   },
   (table) => [
@@ -1470,11 +1492,11 @@ export const feedbackIngestions = pgTable(
     ),
     check(
       "feedback_ingestions_report_sha256_check",
-      sql`${table.reportSha256} ~ '^[0-9a-f]{64}$'`,
+      sql`length(${table.reportSha256}) = 64 and ${table.reportSha256} not glob '*[^0-9a-f]*'`,
     ),
     check(
       "feedback_ingestions_recipient_check",
-      sql`char_length(${table.recipient}) between 3 and 254 and lower(${table.recipient}) = ${table.recipient}`,
+      sql`length(${table.recipient}) between 3 and 254 and lower(${table.recipient}) = ${table.recipient}`,
     ),
     check(
       "feedback_ingestions_classification_check",
@@ -1482,15 +1504,15 @@ export const feedbackIngestions = pgTable(
     ),
     check(
       "feedback_ingestions_status_check",
-      sql`${table.status} is null or ${table.status} ~ '^[245]\\.[0-9]{1,3}\\.[0-9]{1,3}$'`,
+      sql`${table.status} is null or (${table.status} glob '[245].[0-9]*.[0-9]*' and ${table.status} not glob '*[^0-9.]*' and length(${table.status}) between 5 and 9)`,
     ),
   ],
 );
 
-export const providerEventIngestions = pgTable(
+export const providerEventIngestions = sqliteTable(
   "provider_event_ingestions",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     orgId: uuid("org_id")
       .notNull()
       .references(() => orgs.id, { onDelete: "cascade" }),
@@ -1505,7 +1527,7 @@ export const providerEventIngestions = pgTable(
     payloadSha256: text("payload_sha256").notNull(),
     suppressionCount: integer("suppression_count").default(0).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
   },
   (table) => [
@@ -1525,11 +1547,11 @@ export const providerEventIngestions = pgTable(
     ),
     check(
       "provider_event_ingestions_provider_event_id_check",
-      sql`char_length(${table.providerEventId}) between 1 and 1000 and ${table.providerEventId} !~ '[[:cntrl:]]'`,
+      sql`length(${table.providerEventId}) between 1 and 1000 and not (${table.providerEventId} glob '*[' || char(1) || '-' || char(31) || char(127) || ']*')`,
     ),
     check(
       "provider_event_ingestions_payload_sha256_check",
-      sql`${table.payloadSha256} ~ '^[0-9a-f]{64}$'`,
+      sql`length(${table.payloadSha256}) = 64 and ${table.payloadSha256} not glob '*[^0-9a-f]*'`,
     ),
     check(
       "provider_event_ingestions_suppression_count_check",
@@ -1538,10 +1560,10 @@ export const providerEventIngestions = pgTable(
   ],
 );
 
-export const webhookEndpoints = pgTable(
+export const webhookEndpoints = sqliteTable(
   "webhook_endpoints",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     orgId: uuid("org_id")
       .notNull()
       .references(() => orgs.id, { onDelete: "cascade" }),
@@ -1552,10 +1574,10 @@ export const webhookEndpoints = pgTable(
     enabled: boolean("enabled").default(true).notNull(),
     encryptedSecret: text("encrypted_secret").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .$onUpdate(() => new Date())
       .notNull(),
   },
@@ -1563,19 +1585,19 @@ export const webhookEndpoints = pgTable(
     index("webhook_endpoints_org_id_idx").on(table.orgId),
     check(
       "webhook_endpoints_url_length_check",
-      sql`char_length(${table.url}) between 1 and 2048`,
+      sql`length(${table.url}) between 1 and 2048`,
     ),
     check(
       "webhook_endpoints_encrypted_secret_length_check",
-      sql`char_length(${table.encryptedSecret}) between 32 and 1024`,
+      sql`length(${table.encryptedSecret}) between 32 and 1024`,
     ),
   ],
 );
 
-export const receivedEmails = pgTable(
+export const receivedEmails = sqliteTable(
   "received_emails",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     orgId: uuid("org_id")
       .notNull()
       .references(() => orgs.id, { onDelete: "cascade" }),
@@ -1587,19 +1609,19 @@ export const receivedEmails = pgTable(
     }),
     environment: text("environment").default("test").notNull(),
     from: text("from").notNull(),
-    to: bunJsonb("to").$type<string[]>().notNull(),
-    cc: bunJsonb("cc").$type<string[]>().default(sql`'[]'::jsonb`).notNull(),
-    bcc: bunJsonb("bcc").$type<string[]>().default(sql`'[]'::jsonb`).notNull(),
+    to: json("to").$type<string[]>().notNull(),
+    cc: json("cc").$type<string[]>().default(sql`'[]'`).notNull(),
+    bcc: json("bcc").$type<string[]>().default(sql`'[]'`).notNull(),
     subject: text("subject").notNull(),
     html: text("html"),
     textBody: text("text"),
     rfc822MessageId: text("rfc822_message_id"),
     contentSha256: text("content_sha256").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .$onUpdate(() => new Date())
       .notNull(),
   },
@@ -1623,15 +1645,15 @@ export const receivedEmails = pgTable(
     ),
     check(
       "received_emails_to_array_check",
-      sql`jsonb_typeof(${table.to}) = 'array'`,
+      sql`json_type(${table.to}) = 'array'`,
     ),
     check(
       "received_emails_cc_array_check",
-      sql`jsonb_typeof(${table.cc}) = 'array'`,
+      sql`json_type(${table.cc}) = 'array'`,
     ),
     check(
       "received_emails_bcc_array_check",
-      sql`jsonb_typeof(${table.bcc}) = 'array'`,
+      sql`json_type(${table.bcc}) = 'array'`,
     ),
     check(
       "received_emails_body_check",
@@ -1639,19 +1661,19 @@ export const receivedEmails = pgTable(
     ),
     check(
       "received_emails_content_sha256_check",
-      sql`${table.contentSha256} ~ '^[0-9a-f]{64}$'`,
+      sql`length(${table.contentSha256}) = 64 and ${table.contentSha256} not glob '*[^0-9a-f]*'`,
     ),
     check(
       "received_emails_rfc822_message_id_check",
-      sql`${table.rfc822MessageId} is null or (char_length(${table.rfc822MessageId}) between 3 and 998 and ${table.rfc822MessageId} !~ '[[:cntrl:]]')`,
+      sql`${table.rfc822MessageId} is null or (length(${table.rfc822MessageId}) between 3 and 998 and not (${table.rfc822MessageId} glob '*[' || char(1) || '-' || char(31) || char(127) || ']*'))`,
     ),
   ],
 );
 
-export const receivedEmailAttachments = pgTable(
+export const receivedEmailAttachments = sqliteTable(
   "received_email_attachments",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     receivedEmailId: uuid("received_email_id")
       .notNull()
       .references(() => receivedEmails.id, { onDelete: "cascade" }),
@@ -1663,7 +1685,7 @@ export const receivedEmailAttachments = pgTable(
     contentSha256: text("content_sha256").notNull(),
     storageKey: text("storage_key").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
   },
   (table) => [
@@ -1685,41 +1707,41 @@ export const receivedEmailAttachments = pgTable(
     ),
     check(
       "received_email_attachments_content_sha256_check",
-      sql`${table.contentSha256} ~ '^[0-9a-f]{64}$'`,
+      sql`length(${table.contentSha256}) = 64 and ${table.contentSha256} not glob '*[^0-9a-f]*'`,
     ),
     check(
       "received_email_attachments_filename_length_check",
-      sql`char_length(${table.filename}) between 1 and 255`,
+      sql`length(${table.filename}) between 1 and 255`,
     ),
     check(
       "received_email_attachments_content_type_check",
-      sql`${table.contentType} ~ '^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$'`,
+      sql`${table.contentType} glob '?*/?*' and ${table.contentType} not glob '*[^A-Za-z0-9!#$&^_.+/-]*' and ${table.contentType} not glob '*/*/*'`,
     ),
     check(
       "received_email_attachments_content_id_check",
       // Match the locale-independent legacy storage contract, not the stricter
       // outbound input policy: inbound CIDs can contain ';' and non-ASCII space.
-      sql`${table.contentId} is null or (char_length(${table.contentId}) between 1 and 256 and ${table.contentId} collate "C" !~ '[[:space:]<>,]')`,
+      sql`${table.contentId} is null or (length(${table.contentId}) between 1 and 256 and not (${table.contentId} glob '*[ <>,' || char(9) || char(10) || char(11) || char(12) || char(13) || ']*'))`,
     ),
   ],
 );
 
-export const customEvents = pgTable(
+export const customEvents = sqliteTable(
   "custom_events",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     orgId: uuid("org_id")
       .notNull()
       .references(() => orgs.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
-    schema: bunJsonb("schema")
+    schema: json("schema")
       .$type<Record<string, "string" | "number" | "boolean" | "date"> | null>()
-      .default(sql`'null'::jsonb`),
+      .default(sql`'null'`),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .$onUpdate(() => new Date())
       .notNull(),
   },
@@ -1734,15 +1756,15 @@ export const customEvents = pgTable(
     ),
     check(
       "custom_events_name_check",
-      sql`char_length(btrim(${table.name})) between 1 and 120 and ${table.name} !~ '^resend:'`,
+      sql`length(trim(${table.name})) between 1 and 120 and ${table.name} not like 'resend:%'`,
     ),
   ],
 );
 
-export const customEventOccurrences = pgTable(
+export const customEventOccurrences = sqliteTable(
   "custom_event_occurrences",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     orgId: uuid("org_id")
       .notNull()
       .references(() => orgs.id, { onDelete: "cascade" }),
@@ -1751,12 +1773,12 @@ export const customEventOccurrences = pgTable(
     }),
     name: text("name").notNull(),
     contactEmail: text("contact_email"),
-    payload: bunJsonb("payload")
+    payload: json("payload")
       .$type<Record<string, unknown>>()
-      .default(sql`'{}'::jsonb`)
+      .default(sql`'{}'`)
       .notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
   },
   (table) => [
@@ -1767,28 +1789,28 @@ export const customEventOccurrences = pgTable(
     ),
     check(
       "custom_event_occurrences_payload_object_check",
-      sql`jsonb_typeof(${table.payload}) = 'object'`,
+      sql`json_type(${table.payload}) = 'object'`,
     ),
   ],
 );
 
-export const automations = pgTable(
+export const automations = sqliteTable(
   "automations",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     orgId: uuid("org_id")
       .notNull()
       .references(() => orgs.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     status: text("status").default("disabled").notNull(),
     triggerEvent: text("trigger_event").notNull(),
-    steps: bunJsonb("steps").$type<unknown[]>().default(sql`'[]'::jsonb`).notNull(),
-    connections: bunJsonb("connections").$type<unknown[]>().default(sql`'[]'::jsonb`).notNull(),
+    steps: json("steps").$type<unknown[]>().default(sql`'[]'`).notNull(),
+    connections: json("connections").$type<unknown[]>().default(sql`'[]'`).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .$onUpdate(() => new Date())
       .notNull(),
   },
@@ -1800,7 +1822,7 @@ export const automations = pgTable(
     ),
     check(
       "automations_name_length_check",
-      sql`char_length(btrim(${table.name})) between 1 and 120`,
+      sql`length(trim(${table.name})) between 1 and 120`,
     ),
     check(
       "automations_status_check",
@@ -1808,15 +1830,15 @@ export const automations = pgTable(
     ),
     check(
       "automations_steps_array_check",
-      sql`jsonb_typeof(${table.steps}) = 'array'`,
+      sql`json_type(${table.steps}) = 'array'`,
     ),
   ],
 );
 
-export const automationRuns = pgTable(
+export const automationRuns = sqliteTable(
   "automation_runs",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     orgId: uuid("org_id")
       .notNull()
       .references(() => orgs.id, { onDelete: "cascade" }),
@@ -1829,10 +1851,10 @@ export const automationRuns = pgTable(
     ),
     status: text("status").default("completed").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .$onUpdate(() => new Date())
       .notNull(),
   },
@@ -1848,10 +1870,10 @@ export const automationRuns = pgTable(
   ],
 );
 
-export const requestLogs = pgTable(
+export const requestLogs = sqliteTable(
   "request_logs",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     orgId: uuid("org_id").references(() => orgs.id, { onDelete: "cascade" }),
     apiKeyId: uuid("api_key_id").references(() => apiKeys.id, {
       onDelete: "set null",
@@ -1863,7 +1885,7 @@ export const requestLogs = pgTable(
     durationMs: integer("duration_ms").notNull(),
     userAgent: text("user_agent"),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
   },
   (table) => [
@@ -1874,14 +1896,14 @@ export const requestLogs = pgTable(
     ),
     check(
       "request_logs_path_length_check",
-      sql`char_length(${table.path}) between 1 and 2048`,
+      sql`length(${table.path}) between 1 and 2048`,
     ),
   ],
 );
 
-export const webhookDeliveries = pgTable(  "webhook_deliveries",
+export const webhookDeliveries = sqliteTable(  "webhook_deliveries",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
+    id: uuid("id").$defaultFn(() => crypto.randomUUID()).primaryKey(),
     orgId: uuid("org_id")
       .notNull()
       .references(() => orgs.id, { onDelete: "cascade" }),
@@ -1902,7 +1924,7 @@ export const webhookDeliveries = pgTable(  "webhook_deliveries",
       .notNull(),
     attemptCount: integer("attempt_count").default(0).notNull(),
     nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     lastAttemptAt: timestamp("last_attempt_at", { withTimezone: true }),
     workerId: text("worker_id"),
@@ -1913,10 +1935,10 @@ export const webhookDeliveries = pgTable(  "webhook_deliveries",
     lastErrorCode: text("last_error_code"),
     failureReason: text("failure_reason"),
     createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
-      .defaultNow()
+      .default(nowMs)
       .$onUpdate(() => new Date())
       .notNull(),
   },
@@ -1950,11 +1972,11 @@ export const webhookDeliveries = pgTable(  "webhook_deliveries",
     ),
     check(
       "webhook_deliveries_url_length_check",
-      sql`char_length(${table.url}) between 1 and 2048`,
+      sql`length(${table.url}) between 1 and 2048`,
     ),
     check(
       "webhook_deliveries_body_length_check",
-      sql`char_length(${table.body}) between 2 and 65536`,
+      sql`length(${table.body}) between 2 and 65536`,
     ),
     check(
       "webhook_deliveries_worker_state_check",
@@ -1973,4 +1995,22 @@ export const webhookDeliveries = pgTable(  "webhook_deliveries",
       sql`${table.responseStatus} is null or ${table.responseStatus} between 100 and 599`,
     ),
   ],
+);
+
+/** Jobs liveness heartbeat (written by the per-minute cron). */
+export const jobHeartbeats = sqliteTable("job_heartbeats", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  expiresAt: integer("expires_at").notNull(),
+});
+
+/** Auth request counts per client and path; see src/lib/auth-rate-limits.ts. */
+export const authRateLimits = sqliteTable(
+  "auth_rate_limits",
+  {
+    key: text("key").primaryKey(),
+    count: integer("count").notNull(),
+    expiresAt: integer("expires_at").notNull(),
+  },
+  (table) => [index("auth_rate_limits_expires_at_idx").on(table.expiresAt)],
 );

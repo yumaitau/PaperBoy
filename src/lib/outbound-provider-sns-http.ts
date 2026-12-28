@@ -22,39 +22,54 @@ type Dependencies = {
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-function json(data: unknown, status: number): Response {
+function json(
+  data: unknown,
+  status: number,
+  headers?: Record<string, string>,
+): Response {
   return Response.json(data, {
-    headers: { "Cache-Control": "no-store" },
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
     status,
   });
 }
 
 async function payload(request: Request): Promise<unknown> {
-  const length = request.headers.get("content-length");
-  if (length && /^\d+$/.test(length) && Number(length) > AWS_SES_MAX_EVENT_BYTES) {
-    await request.body?.cancel().catch(() => undefined);
-    throw new OutboundProviderEventError("INVALID_EVENT");
+  const length = request.headers.get("content-length")?.trim();
+  if (length && /^\d+$/.test(length)) {
+    const declared = Number(length);
+    if (!Number.isFinite(declared) || declared > AWS_SES_MAX_EVENT_BYTES) {
+      await request.body?.cancel().catch(() => undefined);
+      throw new OutboundProviderEventError("INVALID_EVENT");
+    }
   }
   if (!request.body) {
     throw new OutboundProviderEventError("INVALID_EVENT");
   }
   const reader = request.body.getReader();
-  // A fixed buffer bounds both bytes and allocation overhead for tiny chunks.
-  const bytes = Buffer.alloc(AWS_SES_MAX_EVENT_BYTES);
+  const chunks: Buffer[] = [];
   let size = 0;
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      if (!value) continue;
       if (value.byteLength > AWS_SES_MAX_EVENT_BYTES - size) {
         await reader.cancel().catch(() => undefined);
         throw new OutboundProviderEventError("INVALID_EVENT");
       }
-      bytes.set(value, size);
+      chunks.push(Buffer.from(value));
       size += value.byteLength;
     }
-    return JSON.parse(bytes.subarray(0, size).toString("utf8"));
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(
+      Buffer.concat(chunks, size),
+    );
+    return JSON.parse(text);
   } catch {
+    await reader.cancel().catch(() => undefined);
     throw new OutboundProviderEventError("INVALID_EVENT");
   } finally {
     reader.releaseLock();
@@ -67,6 +82,7 @@ export async function handleAwsSesSnsRequest(
   dependencies: Dependencies = {},
 ): Promise<Response> {
   if (!UUID_PATTERN.test(orgId)) {
+    await request.body?.cancel().catch(() => undefined);
     return json({ accepted: false }, 404);
   }
   let configuration;
@@ -79,6 +95,7 @@ export async function handleAwsSesSnsRequest(
     configuration = null;
   }
   if (!configuration?.snsTopicArn) {
+    await request.body?.cancel().catch(() => undefined);
     return json({ accepted: false }, 404);
   }
   try {
@@ -89,10 +106,22 @@ export async function handleAwsSesSnsRequest(
     });
     if (envelope.Type === "SubscriptionConfirmation") {
       await (dependencies.confirm ?? confirmAwsSnsSubscription)({ envelope });
-      return new Response(null, { status: 204 });
+      return new Response(null, {
+        headers: {
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+        },
+        status: 204,
+      });
     }
     if (envelope.Type !== "Notification") {
-      return new Response(null, { status: 204 });
+      return new Response(null, {
+        headers: {
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+        },
+        status: 204,
+      });
     }
     const ingest =
       dependencies.ingest ??
@@ -109,6 +138,9 @@ export async function handleAwsSesSnsRequest(
       return json({ accepted: false }, 403);
     }
     if (error instanceof OutboundProviderEventError) {
+      if (error.code === "MESSAGE_DELIVERY_PENDING") {
+        return json({ accepted: false }, 503, { "Retry-After": "5" });
+      }
       return json({ accepted: false }, 422);
     }
     console.error("PaperBoy Amazon SNS event handling failed.");

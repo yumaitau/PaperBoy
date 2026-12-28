@@ -1,3 +1,5 @@
+import { withinJsonByteLimit } from "@/lib/json-bounds";
+
 export type AutomationValidationIssue = {
   field: string;
   message: string;
@@ -51,15 +53,22 @@ function invalid(field: string, message: string) {
 }
 
 function automationName(value: unknown): string | null {
-  if (typeof value !== "string") return null;
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
+    return null;
+  }
   const name = value.trim();
-  return name.length > 0 && name.length <= 120 && !/[\u0000-\u001f\u007f]/.test(name)
-    ? name
-    : null;
+  return name.length > 0 && name.length <= 120 ? name : null;
 }
 
 function automationStatus(value: unknown): "enabled" | "disabled" | null {
   return value === "enabled" || value === "disabled" ? value : null;
+}
+
+const MAX_AUTOMATION_CONNECTIONS = 500;
+export const MAX_AUTOMATION_GRAPH_BYTES = 256 * 1024;
+
+function withinGraphByteLimit(value: unknown): boolean {
+  return withinJsonByteLimit(value, MAX_AUTOMATION_GRAPH_BYTES);
 }
 
 function triggerEventFromSteps(steps: unknown[]): string | null {
@@ -67,23 +76,30 @@ function triggerEventFromSteps(steps: unknown[]): string | null {
     if (!isRecord(step)) continue;
     if (step["type"] !== "trigger") continue;
 
-    const event =
-      typeof step["event"] === "string" ? step["event"].trim() : "";
-    if (event) return event;
+    const rawEvent = step["event"];
+    if (typeof rawEvent !== "string" || /[\u0000-\u001f\u007f]/.test(rawEvent)) {
+      continue;
+    }
+    const event = rawEvent.trim();
+    if (event && event.length <= 120) {
+      return event;
+    }
   }
 
   return null;
 }
 
-function parseSteps(value: unknown): { steps: unknown[]; triggerEvent: string } | null {
+/** The steps, or what is wrong with them. */
+function parseSteps(value: unknown): { steps: unknown[]; triggerEvent: string } | string {
   if (!Array.isArray(value) || value.length < 1 || value.length > 150) {
-    return null;
+    return "Provide a list of 1-150 steps.";
   }
+  if (!withinGraphByteLimit(value)) return "The steps must not exceed 256 KiB together.";
 
   const triggerEvent = triggerEventFromSteps(value);
-  if (!triggerEvent) return null;
-
-  return { steps: value, triggerEvent };
+  return triggerEvent
+    ? { steps: value, triggerEvent }
+    : 'Include a trigger step that names an event of at most 120 characters, such as {"type": "trigger", "event": "order.paid"}.';
 }
 
 export function parseCreateAutomationInput(value: unknown): {
@@ -103,6 +119,7 @@ export function parseCreateAutomationInput(value: unknown): {
   for (const field of Object.keys(value)) {
     if (!["connections", "name", "status", "steps"].includes(field)) {
       issues.push(invalid(field, "This field is not supported."));
+      if (issues.length >= 100) break;
     }
   }
 
@@ -120,19 +137,21 @@ export function parseCreateAutomationInput(value: unknown): {
   if (!status) {
     issues.push(invalid("status", "Must be enabled or disabled."));
   }
-  if (!Array.isArray(connections)) {
-    issues.push(invalid("connections", "Use an array of step connections."));
-  }
-  if (!parsed) {
+  if (
+    !Array.isArray(connections) ||
+    connections.length > MAX_AUTOMATION_CONNECTIONS ||
+    !withinGraphByteLimit(connections)
+  ) {
     issues.push(
       invalid(
-        "steps",
-        "Provide 1-150 steps including at least one trigger step with an event name.",
+        "connections",
+        `Use an array of at most ${MAX_AUTOMATION_CONNECTIONS} step connections (max 256 KiB).`,
       ),
     );
   }
-  if (issues.length > 0 || !name || !status || !parsed) {
-    throw new AutomationError("VALIDATION_ERROR", issues);
+  if (typeof parsed === "string") issues.push(invalid("steps", parsed));
+  if (issues.length > 0 || !name || !status || typeof parsed === "string") {
+    throw new AutomationError("VALIDATION_ERROR", issues.slice(0, 100));
   }
 
   return {
@@ -158,6 +177,12 @@ export function parseUpdateAutomationInput(value: unknown): {
   }
 
   const issues: AutomationValidationIssue[] = [];
+  for (const field of Object.keys(value)) {
+    if (!["connections", "name", "status", "steps"].includes(field)) {
+      issues.push(invalid(field, "This field is not supported."));
+      if (issues.length >= 100) break;
+    }
+  }
   const result: {
     connections?: unknown[];
     name?: string;
@@ -183,28 +208,37 @@ export function parseUpdateAutomationInput(value: unknown): {
   }
 
   if (Object.hasOwn(value, "connections")) {
-    if (Array.isArray(value.connections)) result.connections = value.connections;
-    else issues.push(invalid("connections", "Use an array of step connections."));
-  }
-
-  if (Object.hasOwn(value, "steps")) {
-    const parsed = parseSteps(value.steps);
-    if (parsed) {
-      result.steps = parsed.steps;
-      result.triggerEvent = parsed.triggerEvent;
+    if (
+      Array.isArray(value.connections) &&
+      value.connections.length <= MAX_AUTOMATION_CONNECTIONS &&
+      withinGraphByteLimit(value.connections)
+    ) {
+      result.connections = value.connections;
     } else {
       issues.push(
         invalid(
-          "steps",
-          "Provide 1-150 steps including at least one trigger step with an event name.",
+          "connections",
+          `Use an array of at most ${MAX_AUTOMATION_CONNECTIONS} step connections (max 256 KiB).`,
         ),
       );
     }
   }
 
-  if (Object.keys(result).length === 0) {
+  if (Object.hasOwn(value, "steps")) {
+    const parsed = parseSteps(value.steps);
+    if (typeof parsed === "string") {
+      issues.push(invalid("steps", parsed));
+    } else {
+      result.steps = parsed.steps;
+      result.triggerEvent = parsed.triggerEvent;
+    }
+  }
+
+  if (issues.length === 0 && Object.keys(result).length === 0) {
     issues.push(invalid("body", "Provide name, status, steps, or connections to update."));
   }
-  if (issues.length > 0) throw new AutomationError("VALIDATION_ERROR", issues);
+  if (issues.length > 0) {
+    throw new AutomationError("VALIDATION_ERROR", issues.slice(0, 100));
+  }
   return result;
 }

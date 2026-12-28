@@ -21,7 +21,6 @@ import {
 import { createSmtpAdapter } from "../src/lib/smtp-adapter.ts";
 import { processNextMessage } from "../src/lib/worker-core.ts";
 
-const databaseUrl = process.env.PAPERBOY_TEST_DATABASE_URL;
 const messageId = "11111111-1111-4111-8111-111111111111";
 const orgId = "22222222-2222-4222-8222-222222222222";
 const now = new Date("2026-10-27T01:00:00.000Z");
@@ -353,16 +352,10 @@ test("Azure remains explicitly unavailable and never falls back to a configured 
 
 test(
   "queue, detail, log search, and worker attachment delivery preserve the combined fields and metadata",
-  {
-    skip: databaseUrl ? false : "PAPERBOY_TEST_DATABASE_URL is not configured",
-  },
   async (t) => {
-    const previousDatabaseUrl = process.env.DATABASE_URL;
-    t.after(() => {
-      if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
-      else process.env.DATABASE_URL = previousDatabaseUrl;
-    });
-    process.env.DATABASE_URL = databaseUrl;
+    const { installTestDatabase } = await import("../src/db/local.ts");
+    const local = installTestDatabase();
+    t.after(() => local.close());
     const [
       { eq },
       { db },

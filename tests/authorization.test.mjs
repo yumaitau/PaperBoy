@@ -132,25 +132,6 @@ const matrix = {
     "templates.read",
     "topics.read",
   ]),
-  member: new Set([
-    "audiences.read",
-    "automations.read",
-    "broadcasts.read",
-    "contactProperties.read",
-    "domains.read",
-    "emails.metrics",
-    "events.read",
-    "logs.read",
-    "members.read",
-    "messages.read",
-    "openTracking.read",
-    "outboundProviders.read",
-    "rateLimits.read",
-    "segments.read",
-    "suppressions.read",
-    "templates.read",
-    "topics.read",
-  ]),
 };
 
 for (const [role, allowed] of Object.entries(matrix)) {
@@ -233,6 +214,13 @@ test("only declared roles are accepted", () => {
   assert.equal(isOrgRole("super-admin"), false);
   assert.equal(isInviteableOrgRole("agency"), true);
   assert.equal(isInviteableOrgRole("owner"), false);
+  assert.equal(can(undefined, "templates.read"), false);
+  assert.equal(can("super-admin", "templates.read"), false);
+  assert.equal(can("toString", "templates.read"), false);
+  assert.throws(
+    () => requirePermission("toString", "templates.read"),
+    AuthorizationError,
+  );
 });
 
 test("key scopes are role-capped and null means full role access", () => {

@@ -25,6 +25,7 @@ import type {
     WebhookDeliveryAttemptListEnvelope,
     WebhookDeliveryListEnvelope,
     WebhookListEnvelope,
+    WebhookUpdateEnvelope,
     WebhookUpdateInput,
 } from '../models/index';
 
@@ -56,6 +57,9 @@ export interface ListWebhookEventAttemptsRequest {
 
 export interface ListWebhookEventsRequest {
     webhookId: string;
+    status?: ListWebhookEventsStatusEnum;
+    limit?: number;
+    after?: string;
 }
 
 export interface ReplayWebhookEventRequest {
@@ -111,7 +115,7 @@ export class WebhooksApi extends runtime.BaseAPI {
     }
 
     /**
-     * Creates or replaces the organization endpoint. A signing secret is returned only on first creation; later configuration returns null.
+     * For an organization with one webhook: creates it, or changes its address. A signing secret is returned only on first creation; later configuration returns null. With several webhooks it answers `several_webhooks`; change one of those by its ID.
      * Configure webhook delivery
      */
     async configureWebhookRaw(requestParameters: ConfigureWebhookRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<WebhookConfigurationEnvelope>> {
@@ -122,7 +126,7 @@ export class WebhooksApi extends runtime.BaseAPI {
     }
 
     /**
-     * Creates or replaces the organization endpoint. A signing secret is returned only on first creation; later configuration returns null.
+     * For an organization with one webhook: creates it, or changes its address. A signing secret is returned only on first creation; later configuration returns null. With several webhooks it answers `several_webhooks`; change one of those by its ID.
      * Configure webhook delivery
      */
     async configureWebhook(requestParameters: ConfigureWebhookRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<WebhookConfigurationEnvelope> {
@@ -430,6 +434,18 @@ export class WebhooksApi extends runtime.BaseAPI {
 
         const queryParameters: any = {};
 
+        if (requestParameters['status'] != null) {
+            queryParameters['status'] = requestParameters['status'];
+        }
+
+        if (requestParameters['limit'] != null) {
+            queryParameters['limit'] = requestParameters['limit'];
+        }
+
+        if (requestParameters['after'] != null) {
+            queryParameters['after'] = requestParameters['after'];
+        }
+
         const headerParameters: runtime.HTTPHeaders = {};
 
         if (this.configuration && this.configuration.accessToken) {
@@ -626,9 +642,10 @@ export class WebhooksApi extends runtime.BaseAPI {
     }
 
     /**
+     * Events still waiting to be delivered go to a changed URL.
      * Update one webhook
      */
-    async updateWebhookRaw(requestParameters: UpdateWebhookRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Webhook>> {
+    async updateWebhookRaw(requestParameters: UpdateWebhookRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<WebhookUpdateEnvelope>> {
         const requestOptions = await this.updateWebhookRequestOpts(requestParameters);
         const response = await this.request(requestOptions, initOverrides);
 
@@ -636,11 +653,23 @@ export class WebhooksApi extends runtime.BaseAPI {
     }
 
     /**
+     * Events still waiting to be delivered go to a changed URL.
      * Update one webhook
      */
-    async updateWebhook(requestParameters: UpdateWebhookRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Webhook> {
+    async updateWebhook(requestParameters: UpdateWebhookRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<WebhookUpdateEnvelope> {
         const response = await this.updateWebhookRaw(requestParameters, initOverrides);
         return await response.value();
     }
 
 }
+
+/**
+ * @export
+ */
+export const ListWebhookEventsStatusEnum = {
+    queued: 'queued',
+    sending: 'sending',
+    delivered: 'delivered',
+    failed: 'failed'
+} as const;
+export type ListWebhookEventsStatusEnum = typeof ListWebhookEventsStatusEnum[keyof typeof ListWebhookEventsStatusEnum];

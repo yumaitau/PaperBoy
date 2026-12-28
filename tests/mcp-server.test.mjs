@@ -3,12 +3,20 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
+import { ApiKeyError } from "../src/lib/api-keys.ts";
+import { AudienceError } from "../src/lib/audience-core.ts";
+import { AuthorizationError } from "../src/lib/authorization.ts";
+import { DomainError } from "../src/lib/domain-core.ts";
 import {
   DNS_OPERATOR_GUIDE,
 } from "../src/lib/dns-operator-guide.ts";
 import { EmailError } from "../src/lib/email-core.ts";
+import { MessageStatusError } from "../src/lib/message-status-core.ts";
 import { OpenTrackingConfigurationError } from "../src/lib/open-tracking-core.ts";
+import { OutboundProviderEventError } from "../src/lib/outbound-provider-event-core.ts";
 import { RateLimitError } from "../src/lib/rate-limit-core.ts";
+import { SegmentError } from "../src/lib/segment-core.ts";
+import { ShareConfigurationError } from "../src/lib/share-links.ts";
 import { TemplateError } from "../src/lib/template-core.ts";
 import {
   PAPERBOY_MCP_RESOURCE_URIS,
@@ -240,6 +248,7 @@ const firstBroadcast = {
   id: "99999999-9999-4999-8999-999999999999",
   name: "Morning edition",
   pausedAt: null,
+  holdReason: null,
   progress: {
     cancelled: 0,
     failed: 1,
@@ -631,7 +640,7 @@ function segmentServices(overrides = {}) {
     createContactProperty: async () => property,
     createSegment: async () => segment,
     createTopic: async () => topic,
-    deleteContact: async () => undefined,
+    deleteContact: async (_principal, contactId) => contactId,
     deleteContactProperty: async () => undefined,
     deleteSegment: async () => undefined,
     deleteTopic: async () => undefined,
@@ -663,6 +672,7 @@ function invitationServices(overrides = {}) {
       queuedId: firstMessage.id,
     }),
     list: async () => [firstInvitation],
+    revoke: async () => undefined,
     ...overrides,
   };
 }
@@ -1320,6 +1330,13 @@ test("initializes and publishes versioned tool schemas", async () => {
         "invitation",
         "messageId",
       ],
+      paperboy_revoke_invitation: [
+        "observedAt",
+        "protocolTimeZone",
+        "schemaVersion",
+        "invitationId",
+        "revoked",
+      ],
       paperboy_list_invitations: [
         "observedAt",
         "protocolTimeZone",
@@ -1467,13 +1484,14 @@ test("initializes and publishes versioned tool schemas", async () => {
       paperboy_get_contact: ["audienceId", "contactId"],
       paperboy_import_contacts: ["audienceId", "csv"],
       paperboy_list_audiences: [],
-      paperboy_list_contacts: ["audienceId"],
+      paperboy_list_contacts: ["after", "audienceId", "limit"],
       paperboy_update_audience: ["audienceId", "name"],
       paperboy_update_contact: ["audienceId", "contactId", "email", "name"],
       paperboy_cancel_broadcast: ["broadcastId", "confirm"],
       paperboy_delete_broadcast: ["broadcastId", "confirm"],
       paperboy_send_broadcast: ["broadcastId", "scheduledAt"],
       paperboy_list_broadcast_recipients: [
+        "after",
         "bounceType",
         "broadcastId",
         "email",
@@ -1484,6 +1502,7 @@ test("initializes and publishes versioned tool schemas", async () => {
       paperboy_create_broadcast: [
         "audienceId",
         "from",
+        "idempotencyKey",
         "name",
         "scheduledFor",
         "templateId",
@@ -1526,17 +1545,18 @@ test("initializes and publishes versioned tool schemas", async () => {
       ],
       paperboy_list_message_events: ["messageId"],
       paperboy_list_templates: [],
-      paperboy_list_suppressions: ["limit", "query", "reason"],
+      paperboy_list_suppressions: ["after", "limit", "query", "reason"],
       paperboy_configure_webhook: ["url"],
       paperboy_list_webhooks: [],
       paperboy_create_webhook: ["enabled", "url"],
       paperboy_update_webhook: ["enabled", "url", "webhookId"],
       paperboy_delete_webhook: ["confirm", "webhookId"],
-      paperboy_list_webhook_events: ["webhookId"],
+      paperboy_list_webhook_events: ["after", "limit", "status", "webhookId"],
       paperboy_get_webhook_event: ["eventId", "webhookId"],
       paperboy_replay_webhook_event: ["eventId", "webhookId"],
       paperboy_list_webhook_event_attempts: ["eventId", "webhookId"],
       paperboy_invite_member: ["email", "role"],
+      paperboy_revoke_invitation: ["confirm", "invitationId"],
       paperboy_list_invitations: [],
       paperboy_preview_template: ["data", "templateId"],
       paperboy_pause_broadcast: ["broadcastId"],
@@ -1569,7 +1589,7 @@ test("initializes and publishes versioned tool schemas", async () => {
         "text",
         "to",
       ],
-      paperboy_send_email_batch: ["emails"],
+      paperboy_send_email_batch: ["emails", "idempotencyKey"],
       paperboy_share_email: ["expiresIn", "messageId"],
       paperboy_list_email_attachments: ["messageId"],
       paperboy_get_email_attachment: ["attachmentId", "messageId"],
@@ -1605,7 +1625,7 @@ test("initializes and publishes versioned tool schemas", async () => {
       paperboy_create_segment: ["name"],
       paperboy_get_segment: ["segmentId"],
       paperboy_update_segment: ["name", "segmentId"],
-      paperboy_delete_segment: ["segmentId"],
+      paperboy_delete_segment: ["segmentId", "confirm"],
       paperboy_list_topics: [],
       paperboy_create_topic: [
         "defaultSubscription",
@@ -1615,13 +1635,13 @@ test("initializes and publishes versioned tool schemas", async () => {
       ],
       paperboy_get_topic: ["topicId"],
       paperboy_update_topic: ["description", "name", "topicId", "visibility"],
-      paperboy_delete_topic: ["topicId"],
+      paperboy_delete_topic: ["topicId", "confirm"],
       paperboy_list_contact_properties: [],
       paperboy_create_contact_property: ["fallbackValue", "key", "type"],
       paperboy_get_contact_property: ["propertyId"],
       paperboy_update_contact_property: ["fallbackValue", "propertyId"],
-      paperboy_delete_contact_property: ["propertyId"],
-      paperboy_list_org_contacts: ["limit", "segmentId"],
+      paperboy_delete_contact_property: ["propertyId", "confirm"],
+      paperboy_list_org_contacts: ["after", "limit", "segmentId"],
       paperboy_create_org_contact: [
         "email",
         "firstName",
@@ -1640,7 +1660,7 @@ test("initializes and publishes versioned tool schemas", async () => {
         "properties",
         "unsubscribed",
       ],
-      paperboy_delete_org_contact: ["contactId"],
+      paperboy_delete_org_contact: ["contactId", "confirm"],
       paperboy_list_contact_segments: ["contactId"],
       paperboy_add_contact_to_segment: ["contactId", "segmentId"],
       paperboy_remove_contact_from_segment: ["contactId", "segmentId"],
@@ -1660,7 +1680,7 @@ test("initializes and publishes versioned tool schemas", async () => {
       paperboy_create_event: ["name", "schema"],
       paperboy_get_event: ["identifier"],
       paperboy_update_event: ["identifier", "name", "schema"],
-      paperboy_delete_event: ["identifier"],
+      paperboy_delete_event: ["identifier", "confirm"],
       paperboy_send_event: ["contactId", "email", "event", "payload"],
       paperboy_list_automations: ["status"],
       paperboy_create_automation: ["connections", "name", "status", "steps"],
@@ -1672,10 +1692,10 @@ test("initializes and publishes versioned tool schemas", async () => {
         "status",
         "steps",
       ],
-      paperboy_delete_automation: ["automationId"],
+      paperboy_delete_automation: ["automationId", "confirm"],
       paperboy_duplicate_automation: ["automationId"],
       paperboy_stop_automation: ["automationId"],
-      paperboy_list_automation_runs: ["automationId"],
+      paperboy_list_automation_runs: ["after", "automationId", "limit"],
       paperboy_get_automation_run: ["automationId", "runId"],
       paperboy_list_logs: ["after", "before", "limit"],
       paperboy_get_log: ["logId"],
@@ -1694,6 +1714,8 @@ test("initializes and publishes versioned tool schemas", async () => {
       paperboy_verify_domain: ["domainId"],
     };
     const requiredInputSchemaSnapshots = {
+      paperboy_send_email_batch: ["emails"],
+      paperboy_list_automation_runs: ["automationId"],
       paperboy_list_automations: [],
       paperboy_list_org_contacts: [],
       paperboy_list_logs: [],
@@ -1701,6 +1723,8 @@ test("initializes and publishes versioned tool schemas", async () => {
       paperboy_update_broadcast: ["broadcastId"],
       paperboy_send_broadcast: ["broadcastId"],
       paperboy_list_broadcast_recipients: ["broadcastId"],
+      paperboy_list_contacts: ["audienceId"],
+      paperboy_list_webhook_events: ["webhookId"],
       paperboy_create_contact: ["audienceId", "email"],
       paperboy_create_template: ["name", "subject"],
       paperboy_create_suppression: ["email"],
@@ -1733,6 +1757,7 @@ test("initializes and publishes versioned tool schemas", async () => {
       paperboy_update_open_tracking: ["enabled"],
       paperboy_update_outbound_providers: [],
       paperboy_invite_member: ["email"],
+      paperboy_revoke_invitation: ["confirm", "invitationId"],
     };
     const annotationSnapshots = {
       paperboy_create_audience: { destructive: false, readOnly: false },
@@ -1844,6 +1869,7 @@ test("initializes and publishes versioned tool schemas", async () => {
       paperboy_replay_webhook_event: { destructive: false, readOnly: false },
       paperboy_list_webhook_event_attempts: { destructive: false, readOnly: true },
       paperboy_invite_member: { destructive: false, readOnly: false },
+      paperboy_revoke_invitation: { destructive: true, readOnly: false },
       paperboy_list_invitations: { destructive: false, readOnly: true },
       paperboy_preview_template: { destructive: false, readOnly: true },
       paperboy_pause_broadcast: { destructive: false, readOnly: false },
@@ -2308,7 +2334,7 @@ test("outbound providers are first-class tenant-bound MCP settings, tests, and e
               accountMode: "production",
               region: "ap-southeast-2",
               sendingEnabled: true,
-              verifiedDomains: ["rangeros.com.au", "yumait.au"],
+              verifiedDomains: ["mail.example.com", "news.example.com"],
             },
             provider: payload.provider,
             testedAt: fixedNow,
@@ -2358,7 +2384,7 @@ test("outbound providers are first-class tenant-bound MCP settings, tests, and e
         accountMode: "production",
         region: "ap-southeast-2",
         sendingEnabled: true,
-        verifiedDomains: ["rangeros.com.au", "yumait.au"],
+        verifiedDomains: ["mail.example.com", "news.example.com"],
       });
       assert.equal(ingested.structuredContent.data[0].suppressionCount, 1);
       assert.equal(ingested.structuredContent.protocolTimeZone, "UTC");
@@ -3251,4 +3277,575 @@ test("DKIM rotation is a first-class tenant-bound MCP operation", async () => {
       assert.equal(JSON.stringify(result).includes("encryptedPrivateKey"), false);
     },
   );
+});
+
+test("email attachment listing, metrics snake_case mapping, cancelled status, and batch errors work", async () => {
+  let capturedMetricsQuery = null;
+
+  await withClient(
+    dependencies({
+      deliveries: deliveryServices({
+        get: async () => ({ ...firstDelivery, status: "cancelled" }),
+        list: async () => [{ ...firstDelivery, status: "cancelled" }],
+      }),
+      emails: emailServices({
+        listAttachments: async () => [firstAttachment],
+        metrics: async (_principal, query) => {
+          capturedMetricsQuery = query;
+          return {
+            data: [],
+            endDate: fixedNow,
+            granularity: "daily",
+            startDate: fixedNow,
+            timezone: "UTC",
+            totals: { sent: 1 },
+          };
+        },
+        queueBatch: async () => {
+          throw new TemplateError("TEMPLATE_NOT_PUBLISHED");
+        },
+      }),
+    }),
+    async (client) => {
+      const listedAttachments = await client.callTool({
+        arguments: { messageId: firstMessage.id },
+        name: "paperboy_list_email_attachments",
+      });
+      assert.equal(listedAttachments.isError, undefined);
+      assert.deepEqual(listedAttachments.structuredContent.attachments, [
+        {
+          contentId: null,
+          contentType: "application/pdf",
+          downloadUrl: "http://paperboy.test/api/v1/attachments/download?token=x",
+          filename: "invoice.pdf",
+          id: firstAttachment.id,
+        },
+      ]);
+
+      const fetchedAttachment = await client.callTool({
+        arguments: {
+          attachmentId: firstAttachment.id,
+          messageId: firstMessage.id,
+        },
+        name: "paperboy_get_email_attachment",
+      });
+      assert.equal(fetchedAttachment.isError, undefined);
+      assert.deepEqual(fetchedAttachment.structuredContent.attachment, {
+        contentId: null,
+        contentType: "application/pdf",
+        downloadUrl: "http://paperboy.test/api/v1/attachments/download?token=x",
+        filename: "invoice.pdf",
+        id: firstAttachment.id,
+      });
+
+      const metricsResult = await client.callTool({
+        arguments: {
+          broadcastId: firstBroadcast.id,
+          domainId: firstDomain.id,
+          emailId: firstMessage.id,
+          endDate: "2026-08-24T00:00:00Z",
+          granularity: "daily",
+          startDate: "2026-08-20T00:00:00Z",
+          timezone: "UTC",
+        },
+        name: "paperboy_get_email_metrics",
+      });
+      assert.equal(metricsResult.isError, undefined);
+      assert.deepEqual(capturedMetricsQuery, {
+        broadcast_id: firstBroadcast.id,
+        domain_id: firstDomain.id,
+        email_id: firstMessage.id,
+        end_date: "2026-08-24T00:00:00Z",
+        granularity: "daily",
+        start_date: "2026-08-20T00:00:00Z",
+        timezone: "UTC",
+      });
+
+      const cancelledList = await client.callTool({
+        arguments: { status: "cancelled" },
+        name: "paperboy_list_delivery_statuses",
+      });
+      assert.equal(cancelledList.isError, undefined);
+      assert.equal(cancelledList.structuredContent.deliveries[0].status, "cancelled");
+
+      const failedBatch = await client.callTool({
+        arguments: {
+          emails: [
+            {
+              from: "sender@example.com",
+              subject: "Hello",
+              text: "Body",
+              to: "reader@example.net",
+            },
+          ],
+        },
+        name: "paperboy_send_email_batch",
+      });
+      assert.equal(failedBatch.isError, true);
+      assert.match(failedBatch.content[0].text, /Publish the template/);
+    },
+  );
+});
+
+test("MCP tools surface domain-specific errors and accept multi-broadcast metrics filters", async () => {
+  let capturedMetricsQuery = null;
+  const secondBroadcastId = "99999999-9999-4999-8999-999999999999";
+
+  await withClient(
+    dependencies({
+      apiKeys: apiKeyServices({
+        create: async () => {
+          throw new ApiKeyError("INVALID_EXPIRY");
+        },
+      }),
+      broadcasts: broadcastServices({
+        create: async () => {
+          throw new TemplateError("TEMPLATE_NOT_PUBLISHED");
+        },
+      }),
+      emails: emailServices({
+        getAttachment: async () => {
+          throw new AuthorizationError("messages:read");
+        },
+        listAttachments: async () => {
+          throw new MessageStatusError("MESSAGE_NOT_FOUND");
+        },
+        metrics: async (_principal, query) => {
+          capturedMetricsQuery = query;
+          if (query.timezone === "Mars/Olympus") {
+            const err = new Error("VALIDATION_ERROR");
+            err.name = "EmailMetricsError";
+            err.code = "VALIDATION_ERROR";
+            err.issues = [{ field: "timezone", message: "Use an IANA timezone name." }];
+            throw err;
+          }
+          return {
+            data: [],
+            endDate: fixedNow,
+            granularity: "daily",
+            startDate: fixedNow,
+            timezone: "UTC",
+            totals: { sent: 2 },
+          };
+        },
+        share: async () => {
+          throw new ShareConfigurationError();
+        },
+      }),
+      outboundProviders: outboundProviderServices({
+        ingest: async () => {
+          throw new OutboundProviderEventError("MESSAGE_DELIVERY_PENDING");
+        },
+      }),
+      segments: segmentServices({
+        createContactImport: async () => {
+          throw new SegmentError("CSV_TOO_LARGE");
+        },
+      }),
+    }),
+    async (client) => {
+      const multiBroadcast = await client.callTool({
+        arguments: {
+          broadcastId: `${firstBroadcast.id},${secondBroadcastId}`,
+        },
+        name: "paperboy_get_email_metrics",
+      });
+      assert.equal(multiBroadcast.isError, undefined);
+      assert.equal(
+        capturedMetricsQuery.broadcast_id,
+        `${firstBroadcast.id},${secondBroadcastId}`,
+      );
+
+      const badMetrics = await client.callTool({
+        arguments: { timezone: "Mars/Olympus" },
+        name: "paperboy_get_email_metrics",
+      });
+      assert.equal(badMetrics.isError, true);
+      assert.match(badMetrics.content[0].text, /IANA timezone/);
+
+      const shareUnavailable = await client.callTool({
+        arguments: { messageId: firstMessage.id },
+        name: "paperboy_share_email",
+      });
+      assert.equal(shareUnavailable.isError, true);
+      assert.match(shareUnavailable.content[0].text, /PAPERBOY_SHARE_SIGNING_KEY/);
+
+      const missingAttachments = await client.callTool({
+        arguments: { messageId: firstMessage.id },
+        name: "paperboy_list_email_attachments",
+      });
+      assert.equal(missingAttachments.isError, true);
+      assert.match(missingAttachments.content[0].text, /No email or attachment/);
+
+      const deniedAttachment = await client.callTool({
+        arguments: {
+          attachmentId: firstAttachment.id,
+          messageId: firstMessage.id,
+        },
+        name: "paperboy_get_email_attachment",
+      });
+      assert.equal(deniedAttachment.isError, true);
+      assert.match(deniedAttachment.content[0].text, /messages:read/);
+
+      const invalidKeyExpiry = await client.callTool({
+        arguments: {
+          environment: "live",
+          name: "Short lived",
+        },
+        name: "paperboy_create_api_key",
+      });
+      assert.equal(invalidKeyExpiry.isError, true);
+      assert.match(invalidKeyExpiry.content[0].text, /expir/i);
+
+      const draftBroadcast = await client.callTool({
+        arguments: {
+          audienceId: firstAudience.id,
+          from: "sender@example.com",
+          name: "Draft issue",
+          templateId: firstTemplate.id,
+        },
+        name: "paperboy_create_broadcast",
+      });
+      assert.equal(draftBroadcast.isError, true);
+      assert.match(draftBroadcast.content[0].text, /Publish the template/);
+
+      const pendingEvent = await client.callTool({
+        arguments: { payload: { eventType: "Delivery" }, provider: "aws-ses" },
+        name: "paperboy_ingest_outbound_provider_event",
+      });
+      assert.equal(pendingEvent.isError, true);
+      assert.match(pendingEvent.content[0].text, /still being delivered/);
+
+      const hugeImport = await client.callTool({
+        arguments: {
+          columnMap: { email: "email" },
+          csv: "email\na@example.net\n",
+        },
+        name: "paperboy_create_contact_import",
+      });
+      assert.equal(hugeImport.isError, true);
+      assert.match(hugeImport.content[0].text, /1 MiB/);
+
+      const bothCursors = await client.callTool({
+        arguments: {
+          after: firstMessage.id,
+          before: secondBroadcastId,
+        },
+        name: "paperboy_list_logs",
+      });
+      assert.equal(bothCursors.isError, true);
+
+      // Metrics honors the deterministic clock for observedAt.
+      assert.equal(multiBroadcast.structuredContent.observedAt, fixedNow.toISOString());
+
+      // Empty updates and invalid XOR event sends fail schema validation cleanly.
+      const emptyTopicUpdate = await client.callTool({
+        arguments: { topicId: firstMessage.id },
+        name: "paperboy_update_topic",
+      });
+      assert.equal(emptyTopicUpdate.isError, true);
+
+      const emptyWebhookUpdate = await client.callTool({
+        arguments: { webhookId: firstMessage.id },
+        name: "paperboy_update_webhook",
+      });
+      assert.equal(emptyWebhookUpdate.isError, true);
+
+      const emptyAutomationUpdate = await client.callTool({
+        arguments: { automationId: firstMessage.id },
+        name: "paperboy_update_automation",
+      });
+      assert.equal(emptyAutomationUpdate.isError, true);
+
+      const ambiguousSendEvent = await client.callTool({
+        arguments: {
+          contactId: firstMessage.id,
+          email: "reader@example.net",
+          event: "signup",
+        },
+        name: "paperboy_send_event",
+      });
+      assert.equal(ambiguousSendEvent.isError, true);
+
+      const missingTargetSendEvent = await client.callTool({
+        arguments: { event: "signup" },
+        name: "paperboy_send_event",
+      });
+      assert.equal(missingTargetSendEvent.isError, true);
+
+      const reactOnlyTemplateUpdate = await client.callTool({
+        arguments: { react: "export default () => null;", templateId: firstTemplate.id },
+        name: "paperboy_update_template",
+      });
+      assert.equal(reactOnlyTemplateUpdate.isError, undefined);
+    },
+  );
+});
+
+test("MCP tools enforce scope before base64 decode and map domain/audience errors accurately", async () => {
+  await withClient(
+    dependencies({
+      authorize: async () => ({
+        ...firstPrincipal,
+        scopes: ["messages.read"],
+      }),
+      broadcasts: broadcastServices({
+        create: async () => {
+          throw new AudienceError("VALIDATION_ERROR", [
+            { field: "audience_id", message: "Audience ID must be a valid UUID." },
+          ]);
+        },
+      }),
+      emails: emailServices({
+        queue: async () => {
+          throw new DomainError("MEMBERSHIP_REQUIRED");
+        },
+        queueBatch: async () => {
+          throw new TemplateError("MEMBERSHIP_REQUIRED");
+        },
+      }),
+    }),
+    async (client) => {
+      // Under-scoped key gets role/scope denial instead of base64 validation error.
+      const feedbackDenied = await client.callTool({
+        arguments: { rawReportBase64: "!!!not-base64!!!" },
+        name: "paperboy_ingest_feedback",
+      });
+      assert.equal(feedbackDenied.isError, true);
+      assert.match(feedbackDenied.content[0].text, /does not allow feedback ingestion/i);
+
+      // DomainError MEMBERSHIP_REQUIRED does not report domain_not_verified.
+      const sendMembershipError = await client.callTool({
+        arguments: {
+          from: "sender@example.com",
+          subject: "Hello",
+          text: "Hi",
+          to: "reader@example.net",
+        },
+        name: "paperboy_send_email",
+      });
+      assert.equal(sendMembershipError.isError, true);
+      assert.match(
+        sendMembershipError.content[0].text,
+        /current organization member/i,
+      );
+
+      // TemplateError MEMBERSHIP_REQUIRED does not fall through to validation_error.
+      const batchTemplateMembershipError = await client.callTool({
+        arguments: {
+          emails: [
+            {
+              from: "sender@example.com",
+              subject: "Hello",
+              text: "Hi",
+              to: "reader@example.net",
+            },
+          ],
+        },
+        name: "paperboy_send_email_batch",
+      });
+      assert.equal(batchTemplateMembershipError.isError, true);
+      assert.match(
+        batchTemplateMembershipError.content[0].text,
+        /current organization member/i,
+      );
+
+      // AudienceError VALIDATION_ERROR surfaces its issue instead of AUDIENCE_EMPTY copy.
+      const broadcastAudienceValidation = await client.callTool({
+        arguments: {
+          audienceId: firstAudience.id,
+          from: "sender@example.com",
+          name: "Edition",
+          templateId: firstTemplate.id,
+        },
+        name: "paperboy_create_broadcast",
+      });
+      assert.equal(broadcastAudienceValidation.isError, true);
+      assert.match(
+        broadcastAudienceValidation.content[0].text,
+        /Audience ID must be a valid UUID/i,
+      );
+    },
+  );
+});
+
+test("MCP server catches resolveAccount errors, rejects CRLF subjects, bounds maps, and fails closed on production share origin", async () => {
+  const originalConsoleError = console.error;
+  const loggedErrors = [];
+  console.error = (...args) => {
+    loggedErrors.push(args.join(" "));
+  };
+
+  try {
+    await withClient(
+      dependencies({
+        findOrganization: async () => {
+          throw new Error("transient d1 outage");
+        },
+      }),
+      async (client) => {
+        const capabilities = await client.callTool({
+          arguments: {},
+          name: "paperboy_list_capabilities",
+        });
+        assert.equal(capabilities.isError, true);
+        assert.doesNotMatch(capabilities.content[0].text, /transient d1 outage/i);
+
+        const account = await client.callTool({
+          arguments: {},
+          name: "paperboy_get_account_context",
+        });
+        assert.equal(account.isError, true);
+        assert.doesNotMatch(account.content[0].text, /transient d1 outage/i);
+      },
+    );
+
+    const savedNodeEnv = process.env.NODE_ENV;
+    const savedPublicUrl = process.env.PAPERBOY_PUBLIC_URL;
+    const savedAuthUrl = process.env.BETTER_AUTH_URL;
+    try {
+      await withClient(dependencies(), async (client) => {
+        // Trailing CRLF must be rejected before .trim() strips it.
+        const crlfSubject = await client.callTool({
+          arguments: {
+            broadcastId: firstBroadcast.id,
+            subject: "Edition update\r\n",
+          },
+          name: "paperboy_update_broadcast",
+        });
+        assert.equal(crlfSubject.isError, true);
+
+        // Over-limit record maps (>100 entries) are rejected by MCP input schemas.
+        const oversizedProperties = Object.fromEntries(
+          Array.from({ length: 101 }, (_, i) => [`key_${i}`, "value"]),
+        );
+        const tooManyProps = await client.callTool({
+          arguments: {
+            email: "reader@example.net",
+            properties: oversizedProperties,
+          },
+          name: "paperboy_create_contact",
+        });
+        assert.equal(tooManyProps.isError, true);
+
+        const tooManyColumns = await client.callTool({
+          arguments: {
+            columnMap: oversizedProperties,
+            csv: "email\nreader@example.net\n",
+          },
+          name: "paperboy_create_contact_import",
+        });
+        assert.equal(tooManyColumns.isError, true);
+
+        const tooManyPayloadKeys = await client.callTool({
+          arguments: {
+            email: "reader@example.net",
+            event: "signup",
+            payload: oversizedProperties,
+          },
+          name: "paperboy_send_event",
+        });
+        assert.equal(tooManyPayloadKeys.isError, true);
+
+        // In production without a valid HTTPS origin, share signing fails closed instead of signing http://localhost.
+        process.env.NODE_ENV = "production";
+        delete process.env.PAPERBOY_PUBLIC_URL;
+        delete process.env.BETTER_AUTH_URL;
+        const prodShare = await client.callTool({
+          arguments: { messageId: firstMessage.id },
+          name: "paperboy_share_email",
+        });
+        assert.equal(prodShare.isError, true);
+        assert.match(prodShare.content[0].text, /PAPERBOY_SHARE_SIGNING_KEY/);
+
+        // An explicitly configured invalid PAPERBOY_PUBLIC_URL fails closed rather than silently falling back.
+        process.env.NODE_ENV = "test";
+        process.env.PAPERBOY_PUBLIC_URL = "http://evil.example";
+        process.env.BETTER_AUTH_URL = "https://paperboy.example";
+        const invalidOriginShare = await client.callTool({
+          arguments: { messageId: firstMessage.id },
+          name: "paperboy_share_email",
+        });
+        assert.equal(invalidOriginShare.isError, true);
+        assert.match(invalidOriginShare.content[0].text, /PAPERBOY_SHARE_SIGNING_KEY/);
+      });
+    } finally {
+      if (savedNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = savedNodeEnv;
+      if (savedPublicUrl === undefined) delete process.env.PAPERBOY_PUBLIC_URL;
+      else process.env.PAPERBOY_PUBLIC_URL = savedPublicUrl;
+      if (savedAuthUrl === undefined) delete process.env.BETTER_AUTH_URL;
+      else process.env.BETTER_AUTH_URL = savedAuthUrl;
+    }
+
+    assert.ok(
+      loggedErrors.some((line) => line.includes("PaperBoy MCP server operation failed.")),
+    );
+  } finally {
+    console.error = originalConsoleError;
+  }
+});
+
+test("MCP resources and tools sanitize unexpected errors thrown by authorize()", async () => {
+  const secretLeak = "SQLITE_BUSY: /private/internal/paperboy.sqlite";
+  const originalConsoleError = console.error;
+  console.error = () => {};
+  try {
+    await withClient(
+      dependencies({
+        authorize: async () => {
+          throw new Error(secretLeak);
+        },
+      }),
+      async (client) => {
+        await assert.rejects(
+          () => client.readResource({ uri: PAPERBOY_MCP_RESOURCE_URIS[0] }),
+          (error) => {
+            const text = String(error);
+            assert.match(text, /PaperBoy could not load this resource\./);
+            assert.equal(text.includes(secretLeak), false);
+            return true;
+          },
+        );
+
+        const toolCalls = [
+          { arguments: {}, name: "paperboy_list_audiences" },
+          { arguments: {}, name: "paperboy_list_domains" },
+          { arguments: {}, name: "paperboy_get_rate_limits" },
+          { arguments: { liveLimitPerMinute: 10 }, name: "paperboy_update_rate_limits" },
+          { arguments: {}, name: "paperboy_list_segments" },
+          { arguments: {}, name: "paperboy_list_suppressions" },
+          { arguments: {}, name: "paperboy_list_templates" },
+          { arguments: {}, name: "paperboy_list_webhooks" },
+          { arguments: {}, name: "paperboy_list_api_keys" },
+          { arguments: {}, name: "paperboy_list_broadcasts" },
+          { arguments: {}, name: "paperboy_list_logs" },
+          { arguments: {}, name: "paperboy_list_events" },
+          { arguments: {}, name: "paperboy_list_automations" },
+          { arguments: {}, name: "paperboy_list_invitations" },
+          { arguments: {}, name: "paperboy_get_open_tracking" },
+          { arguments: {}, name: "paperboy_get_outbound_providers" },
+          { arguments: {}, name: "paperboy_list_delivery_statuses" },
+          { arguments: { rawReportBase64: "QQ==" }, name: "paperboy_ingest_feedback" },
+          {
+            arguments: { messageId: firstMessage.id },
+            name: "paperboy_list_email_attachments",
+          },
+        ];
+
+        for (const call of toolCalls) {
+          const result = await client.callTool(call);
+          assert.equal(result.isError, true, `${call.name} should return isError: true`);
+          const serialized = JSON.stringify(result);
+          assert.equal(
+            serialized.includes(secretLeak),
+            false,
+            `${call.name} must not leak raw authorize() error`,
+          );
+        }
+      },
+    );
+  } finally {
+    console.error = originalConsoleError;
+  }
 });

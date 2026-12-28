@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { ProviderAwsSesConfiguration } from "@/lib/outbound-provider-configuration";
 import type { OutboundDeliveryMessage } from "@/lib/outbound-provider-core";
 
+export const AWS_SES_MAX_INLINE_DELAY_MS = 5_000;
 export const AWS_SES_QUOTA_REFRESH_MS = 60_000;
 export const AWS_SES_RATE_UTILIZATION = 0.8;
 export const AWS_SES_DAILY_UTILIZATION = 0.9;
@@ -18,6 +19,11 @@ export type AwsSesQuotaReservation = {
   scheduledAt: Date;
 };
 
+export type AwsSesQuotaDeferral = {
+  reason?: "daily" | "rate";
+  retryAt: Date;
+};
+
 export type AwsSesQuotaGuard = {
   reserve: (input: {
     now: Date;
@@ -25,7 +31,7 @@ export type AwsSesQuotaGuard = {
     reservationKey: string;
     scopeHash: string;
     snapshot: AwsSesQuotaSnapshot;
-  }) => Promise<AwsSesQuotaReservation | { retryAt: Date }>;
+  }) => Promise<AwsSesQuotaReservation | AwsSesQuotaDeferral>;
 };
 
 function finiteQuota(value: unknown, allowUnlimited = false): number | null {
@@ -60,18 +66,19 @@ export function safeAwsSesRecipientsPerSecond(
   snapshot: AwsSesQuotaSnapshot,
 ): number {
   const safeRate = snapshot.maxSendRate * AWS_SES_RATE_UTILIZATION;
-  return safeRate >= 1 ? Math.floor(safeRate) : safeRate;
+  if (!Number.isFinite(safeRate) || safeRate <= 0) return 1e-6;
+  if (safeRate >= 1) return Math.floor(safeRate);
+  return Math.max(safeRate, 1e-6);
 }
 
 export function safeAwsSesDailyRecipients(
   snapshot: AwsSesQuotaSnapshot,
 ): number | null {
-  return snapshot.max24HourSend === -1
-    ? null
-    : Math.max(
-        0,
-        Math.floor(snapshot.max24HourSend * AWS_SES_DAILY_UTILIZATION),
-      );
+  if (snapshot.max24HourSend === -1) return null;
+  if (!Number.isFinite(snapshot.max24HourSend) || snapshot.max24HourSend <= 0) {
+    return 0;
+  }
+  return Math.floor(snapshot.max24HourSend * AWS_SES_DAILY_UTILIZATION);
 }
 
 export function awsSesQuotaScopeHash(
@@ -90,12 +97,18 @@ export function awsSesQuotaScopeHash(
 
 export function awsSesReservationKey(
   messages: readonly OutboundDeliveryMessage[],
+  nonce?: string,
 ): string {
   const hash = createHash("sha256");
   for (const message of messages) {
     hash.update(message.id);
     hash.update(":");
     hash.update(String(message.attemptCount));
+    hash.update("\0");
+  }
+  if (nonce) {
+    hash.update("nonce:");
+    hash.update(nonce);
     hash.update("\0");
   }
   return hash.digest("hex");

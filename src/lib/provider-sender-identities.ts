@@ -3,9 +3,11 @@ import type {
   LiveOutboundProvider,
   OutboundProviderConnectionDetails,
 } from "@/lib/outbound-provider-core";
+import { providerManagesSenderIdentity } from "@/lib/outbound-provider-configuration";
 import { testConfiguredOutboundProvider } from "@/lib/outbound-provider-runtime";
 
 const CACHE_TTL_MS = 60_000;
+const MAX_CACHE_ENTRIES = 500;
 
 type ConnectionTest = (input: {
   environment?: Readonly<Record<string, string | undefined>>;
@@ -13,12 +15,30 @@ type ConnectionTest = (input: {
   provider: LiveOutboundProvider;
 }) => Promise<OutboundProviderConnectionDetails | null>;
 
+/**
+ * Results only, never the lookup in progress. On Workers a promise belongs to
+ * the request that started it: if that request is cancelled it never settles,
+ * and every other request sharing it would hang.
+ */
 type CachedIdentities = {
   expiresAt: number;
-  value: Promise<string[]>;
+  value: string[];
 };
 
 const cache = new Map<string, CachedIdentities>();
+
+function pruneCache(now: number): void {
+  for (const [entryKey, entry] of cache) {
+    if (entry.expiresAt <= now) {
+      cache.delete(entryKey);
+    }
+  }
+  while (cache.size >= MAX_CACHE_ENTRIES) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
 
 function normalizedVerifiedDomains(
   details: OutboundProviderConnectionDetails | null,
@@ -43,7 +63,10 @@ export async function providerVerifiedSenderDomains(input: {
 }): Promise<string[]> {
   const testConnection = input.testConnection ?? testConfiguredOutboundProvider;
 
-  if (input.testConnection) {
+  if (
+    input.testConnection ||
+    (input.environment !== undefined && input.environment !== process.env)
+  ) {
     return normalizedVerifiedDomains(await testConnection(input));
   }
 
@@ -52,15 +75,10 @@ export async function providerVerifiedSenderDomains(input: {
   const cached = cache.get(key);
   if (cached && cached.expiresAt > now) return cached.value;
 
-  const value = testConnection(input).then(normalizedVerifiedDomains);
+  const value = normalizedVerifiedDomains(await testConnection(input));
+  pruneCache(now);
   cache.set(key, { expiresAt: now + CACHE_TTL_MS, value });
-
-  try {
-    return await value;
-  } catch (error) {
-    if (cache.get(key)?.value === value) cache.delete(key);
-    throw error;
-  }
+  return value;
 }
 
 export async function readySenderDomains(input: {
@@ -85,33 +103,60 @@ export async function readySenderDomains(input: {
       domain.effectiveProvider,
     ]),
   );
-  const usesAwsSes =
-    input.defaultProvider === "aws-ses" ||
-    input.providerDomains.some(
-      (domain) => domain.effectiveProvider === "aws-ses",
-    );
-  const sesDomains = usesAwsSes
-    ? await providerVerifiedSenderDomains({
-        environment: input.environment,
-        orgId: input.orgId,
-        provider: "aws-ses",
-        testConnection: input.testConnection,
-      })
-    : [];
+  // Providers that own sender identity (Amazon SES identities; Cloudflare
+  // Email Sending onboarded domains) decide which domains are ready for them.
+  const managed = (provider: LiveOutboundProvider) =>
+    providerManagesSenderIdentity({ provider });
+  const managedProviders = [
+    ...new Set(
+      [
+        input.defaultProvider,
+        ...input.providerDomains.map((domain) => domain.effectiveProvider),
+      ].filter(managed),
+    ),
+  ];
+  const providerReady = new Map<LiveOutboundProvider, Set<string>>(
+    await Promise.all(
+      managedProviders.map(
+        async (provider): Promise<[LiveOutboundProvider, Set<string>]> => {
+          try {
+            return [
+              provider,
+              new Set(
+                await providerVerifiedSenderDomains({
+                  environment: input.environment,
+                  orgId: input.orgId,
+                  provider,
+                  testConnection: input.testConnection,
+                }),
+              ),
+            ];
+          } catch {
+            return [provider, new Set<string>()];
+          }
+        },
+      ),
+    ),
+  );
   const localDomains = input.domains
-    .filter(
-      (domain) =>
+    .filter((domain) => {
+      const provider = effectiveProviders.get(domain.id);
+      return (
         domain.status === "verified" &&
         domain.dkimKeys.some((key) => key.status === "active") &&
-        (effectiveProviders.get(domain.id) !== "aws-ses" ||
-          sesDomains.includes(domain.name)),
-    )
+        (!provider ||
+          !managed(provider) ||
+          Boolean(providerReady.get(provider)?.has(domain.name)))
+      );
+    })
     .map((domain) => domain.name);
 
   return [
     ...new Set([
       ...localDomains,
-      ...(input.defaultProvider === "aws-ses" ? sesDomains : []),
+      ...(managed(input.defaultProvider)
+        ? [...(providerReady.get(input.defaultProvider) ?? [])]
+        : []),
     ]),
   ].sort();
 }

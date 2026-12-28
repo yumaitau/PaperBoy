@@ -1,44 +1,80 @@
 "use client";
 
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import { SubmitButton, useHydrated } from "@/components/ui/submit-button";
 import { authClient } from "@/lib/auth-client";
+import { authErrorMessage } from "@/lib/auth-errors";
+import { safeAuthCallbackPath } from "@/lib/organization-invite-access";
 
 type VerificationMethod = "backup" | "totp";
 
-export function TwoFactorForm() {
+export function TwoFactorForm({
+  callbackURL: rawCallbackURL = "/app",
+}: {
+  callbackURL?: string;
+}) {
+  const callbackURL = safeAuthCallbackPath(rawCallbackURL);
+  // Until the scripts run a click would be lost, and the code go in the wrong box.
+  const hydrated = useHydrated();
   const [error, setError] = useState<string | null>(null);
   const [isPending, setIsPending] = useState(false);
   const [method, setMethod] = useState<VerificationMethod>("totp");
+  const mountedRef = useRef(true);
+  const pendingRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pendingRef.current) return;
+    pendingRef.current = true;
     setError(null);
     setIsPending(true);
     const form = new FormData(event.currentTarget);
-    const code = String(form.get("code")).trim();
+    const rawCode = form.get("code");
+    const code = typeof rawCode === "string" ? rawCode.trim() : "";
     const trustDevice = form.get("trustDevice") === "on";
-    const result =
-      method === "totp"
-        ? await authClient.twoFactor.verifyTotp({ code, trustDevice })
-        : await authClient.twoFactor.verifyBackupCode({
-            code,
-            disableSession: false,
-            trustDevice,
-          });
+    try {
+      const result =
+        method === "totp"
+          ? await authClient.twoFactor.verifyTotp({ code, trustDevice })
+          : await authClient.twoFactor.verifyBackupCode({
+              code,
+              disableSession: false,
+              trustDevice,
+            });
 
-    if (result.error) {
-      setError(
-        result.error.code === "ACCOUNT_TEMPORARILY_LOCKED"
-          ? "Too many failed attempts. This account is temporarily locked for 15 minutes."
-          : method === "totp"
-            ? "That authenticator code is invalid or expired."
-            : "That backup code is invalid or has already been used.",
-      );
-      setIsPending(false);
-      return;
+      if (!mountedRef.current) return;
+
+      if (result.error) {
+        setError(
+          authErrorMessage(
+            result.error,
+            method === "totp"
+              ? "That authenticator code is invalid or expired."
+              : "That backup code is invalid or has already been used.",
+          ),
+        );
+        pendingRef.current = false;
+        setIsPending(false);
+        return;
+      }
+
+      window.location.replace(callbackURL);
+    } catch {
+      pendingRef.current = false;
+      if (mountedRef.current) {
+        setError(
+          "Verification could not be completed. Check your connection and try again.",
+        );
+        setIsPending(false);
+      }
     }
-
-    window.location.replace("/app");
   }
 
   return (
@@ -53,6 +89,8 @@ export function TwoFactorForm() {
         <button
           aria-pressed={method === "totp"}
           className="btn"
+          data-starting={hydrated ? undefined : ""}
+          disabled={isPending || !hydrated}
           onClick={() => {
             setError(null);
             setMethod("totp");
@@ -64,6 +102,8 @@ export function TwoFactorForm() {
         <button
           aria-pressed={method === "backup"}
           className="btn"
+          data-starting={hydrated ? undefined : ""}
+          disabled={isPending || !hydrated}
           onClick={() => {
             setError(null);
             setMethod("backup");
@@ -74,7 +114,7 @@ export function TwoFactorForm() {
         </button>
       </div>
 
-      <form onSubmit={handleSubmit}>
+      <form method="post" onSubmit={handleSubmit}>
         <div className="field">
           <label htmlFor="two-factor-code">
             {method === "totp" ? "Six-digit code" : "Recovery code"}
@@ -84,6 +124,7 @@ export function TwoFactorForm() {
             autoFocus
             id="two-factor-code"
             inputMode={method === "totp" ? "numeric" : "text"}
+            key={method}
             maxLength={method === "totp" ? 6 : 64}
             minLength={method === "totp" ? 6 : 4}
             name="code"
@@ -104,13 +145,12 @@ export function TwoFactorForm() {
           </p>
         ) : null}
 
-        <button
+        <SubmitButton
           className="btn btn-primary auth-submit"
           disabled={isPending}
-          type="submit"
         >
           {isPending ? "Verifying…" : "Verify and continue"}
-        </button>
+        </SubmitButton>
       </form>
     </section>
   );

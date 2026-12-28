@@ -1,11 +1,14 @@
+import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import { asciiLower } from "@/lib/ascii";
+
 /**
- * Builds a case-insensitive "contains" pattern for a PostgreSQL `ilike`
- * comparison, escaping the LIKE metacharacters so an operator searching for
- * `a_b` or `%` matches those characters literally instead of every row.
+ * Case-insensitive "contains" for D1.
  *
- * Callers must pair the pattern with `escape '\\'`:
- *   sql`${column} ilike ${containsPattern(term)} escape '\\'`
+ * Uses `instr` because D1 rejects LIKE patterns over 50 bytes, which is shorter
+ * than many email addresses. It also needs no wildcard escaping. SQLite's
+ * `lower()` folds ASCII only, so the term is folded the same way; a full
+ * Unicode fold would stop "Élan" from matching itself.
  */
-export function containsPattern(term: string): string {
-  return `%${term.replace(/[\\%_]/g, "\\$&")}%`;
+export function containsInsensitive(column: SQLWrapper | SQL, term: string): SQL {
+  return sql`instr(lower(${column}), ${asciiLower(term)}) > 0`;
 }

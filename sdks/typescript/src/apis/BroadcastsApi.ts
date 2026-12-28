@@ -21,7 +21,7 @@ import type {
     BroadcastRecipientListEnvelope,
     BroadcastSendInput,
     BroadcastUpdateInput,
-    DeletedResource,
+    DeletedBroadcastEnvelope,
     ErrorEnvelope,
 } from '../models/index';
 
@@ -31,6 +31,7 @@ export interface CancelBroadcastRequest {
 
 export interface CreateBroadcastRequest {
     broadcastCreateInput: BroadcastCreateInput;
+    idempotencyKey?: string;
 }
 
 export interface DeleteBroadcastRequest {
@@ -51,6 +52,7 @@ export interface ListBroadcastRecipientsRequest {
     email?: string;
     bounceType?: ListBroadcastRecipientsBounceTypeEnum;
     limit?: number;
+    after?: number;
 }
 
 export interface PauseBroadcastRequest {
@@ -112,7 +114,7 @@ export class BroadcastsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Pending recipients are marked cancelled and cannot be claimed.
+     * Pending recipients are marked cancelled and cannot be claimed. Emails of this broadcast that are queued but not sent yet, for example because of the provider\'s daily limit, are cancelled when they are due. That is also why a completed broadcast can be cancelled while some of its emails wait.
      * Cancel a broadcast
      */
     async cancelBroadcastRaw(requestParameters: CancelBroadcastRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<BroadcastEnvelope>> {
@@ -123,7 +125,7 @@ export class BroadcastsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Pending recipients are marked cancelled and cannot be claimed.
+     * Pending recipients are marked cancelled and cannot be claimed. Emails of this broadcast that are queued but not sent yet, for example because of the provider\'s daily limit, are cancelled when they are due. That is also why a completed broadcast can be cancelled while some of its emails wait.
      * Cancel a broadcast
      */
     async cancelBroadcast(requestParameters: CancelBroadcastRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<BroadcastEnvelope> {
@@ -148,6 +150,10 @@ export class BroadcastsApi extends runtime.BaseAPI {
 
         headerParameters['Content-Type'] = 'application/json';
 
+        if (requestParameters['idempotencyKey'] != null) {
+            headerParameters['Idempotency-Key'] = String(requestParameters['idempotencyKey']);
+        }
+
         if (this.configuration && this.configuration.accessToken) {
             const token = this.configuration.accessToken;
             const tokenString = await token("bearerAuth", []);
@@ -169,7 +175,7 @@ export class BroadcastsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Snapshots one stored template and the audience\'s active contacts, then queues immediately or at scheduled_for. Responses never include contact addresses or rendered bodies.
+     * Snapshots one stored template and the audience\'s active contacts, then queues immediately or at scheduled_for. Responses never include contact addresses or rendered bodies. Send an Idempotency-Key, so that a retry after a lost connection cannot send the broadcast twice. The template can use `name`, `email`, `contact.name`, `contact.email`, and `unsubscribe_url`. Any other variable is blank, or refused if the template requires it.
      * Create one broadcast
      */
     async createBroadcastRaw(requestParameters: CreateBroadcastRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<BroadcastEnvelope>> {
@@ -180,7 +186,7 @@ export class BroadcastsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Snapshots one stored template and the audience\'s active contacts, then queues immediately or at scheduled_for. Responses never include contact addresses or rendered bodies.
+     * Snapshots one stored template and the audience\'s active contacts, then queues immediately or at scheduled_for. Responses never include contact addresses or rendered bodies. Send an Idempotency-Key, so that a retry after a lost connection cannot send the broadcast twice. The template can use `name`, `email`, `contact.name`, `contact.email`, and `unsubscribe_url`. Any other variable is blank, or refused if the template requires it.
      * Create one broadcast
      */
     async createBroadcast(requestParameters: CreateBroadcastRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<BroadcastEnvelope> {
@@ -224,10 +230,10 @@ export class BroadcastsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Deletes a scheduled, completed, or cancelled broadcast and its recipient rows. Cancel a running or paused broadcast first. Delivered messages stay in delivery logs. Requires the broadcasts.delete permission.
+     * Deletes a scheduled, completed, or cancelled broadcast and its recipient rows. Cancel a running or paused broadcast first. Delivered messages stay in delivery logs, and emails that still wait to be sent are cancelled. Requires the broadcasts.delete permission.
      * Delete a broadcast
      */
-    async deleteBroadcastRaw(requestParameters: DeleteBroadcastRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<DeletedResource>> {
+    async deleteBroadcastRaw(requestParameters: DeleteBroadcastRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<DeletedBroadcastEnvelope>> {
         const requestOptions = await this.deleteBroadcastRequestOpts(requestParameters);
         const response = await this.request(requestOptions, initOverrides);
 
@@ -235,10 +241,10 @@ export class BroadcastsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Deletes a scheduled, completed, or cancelled broadcast and its recipient rows. Cancel a running or paused broadcast first. Delivered messages stay in delivery logs. Requires the broadcasts.delete permission.
+     * Deletes a scheduled, completed, or cancelled broadcast and its recipient rows. Cancel a running or paused broadcast first. Delivered messages stay in delivery logs, and emails that still wait to be sent are cancelled. Requires the broadcasts.delete permission.
      * Delete a broadcast
      */
-    async deleteBroadcast(requestParameters: DeleteBroadcastRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<DeletedResource> {
+    async deleteBroadcast(requestParameters: DeleteBroadcastRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<DeletedBroadcastEnvelope> {
         const response = await this.deleteBroadcastRaw(requestParameters, initOverrides);
         return await response.value();
     }
@@ -376,6 +382,10 @@ export class BroadcastsApi extends runtime.BaseAPI {
 
         if (requestParameters['limit'] != null) {
             queryParameters['limit'] = requestParameters['limit'];
+        }
+
+        if (requestParameters['after'] != null) {
+            queryParameters['after'] = requestParameters['after'];
         }
 
         const headerParameters: runtime.HTTPHeaders = {};
@@ -673,7 +683,7 @@ export class BroadcastsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Only a still-scheduled broadcast can change audience, template, subject, HTML, sender, or schedule. Changing audience or template replaces the frozen snapshot.
+     * Only a still-scheduled broadcast can change audience, template, subject, HTML, sender, or schedule, and only until it reaches its first recipient; after that it answers 409, even while it waits for a rate limit. Changing audience or template replaces the frozen snapshot. Changing the HTML drops the text part that was written with it, and PaperBoy makes one from the HTML when it sends.
      * Update a scheduled broadcast
      */
     async updateBroadcastRaw(requestParameters: UpdateBroadcastRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<BroadcastEnvelope>> {
@@ -684,7 +694,7 @@ export class BroadcastsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Only a still-scheduled broadcast can change audience, template, subject, HTML, sender, or schedule. Changing audience or template replaces the frozen snapshot.
+     * Only a still-scheduled broadcast can change audience, template, subject, HTML, sender, or schedule, and only until it reaches its first recipient; after that it answers 409, even while it waits for a rate limit. Changing audience or template replaces the frozen snapshot. Changing the HTML drops the text part that was written with it, and PaperBoy makes one from the HTML when it sends.
      * Update a scheduled broadcast
      */
     async updateBroadcast(requestParameters: UpdateBroadcastRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<BroadcastEnvelope> {

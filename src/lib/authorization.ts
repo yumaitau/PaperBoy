@@ -193,10 +193,12 @@ const rolePermissions: Record<OrgRole, ReadonlySet<OrgPermission>> = {
 
 export class AuthorizationError extends Error {
   readonly code = "FORBIDDEN";
+  readonly permission: OrgPermission;
 
   constructor(permission: OrgPermission) {
     super(`Role does not grant ${permission}`);
     this.name = "AuthorizationError";
+    this.permission = permission;
   }
 }
 
@@ -214,7 +216,15 @@ export function isInviteableOrgRole(
 }
 
 export function can(role: OrgRole, permission: OrgPermission): boolean {
-  return rolePermissions[role].has(permission);
+  return (
+    typeof role === "string" &&
+    Object.hasOwn(rolePermissions, role) &&
+    rolePermissions[role].has(permission)
+  );
+}
+
+export function rolesWithPermission(permission: OrgPermission): OrgRole[] {
+  return ORG_ROLES.filter((role) => rolePermissions[role].has(permission));
 }
 
 export function requirePermission(

@@ -10,7 +10,23 @@ import { dkimSign } from "mailauth/lib/dkim/sign.js";
 const ENCRYPTION_VERSION = "v1";
 const ENCRYPTION_ALGORITHM = "aes-256-gcm";
 const ENCRYPTION_AAD_PREFIX = "paperboy:dkim-private-key:v1";
+/** Every message must carry exactly one of each. */
 const PAPERBOY_SIGNED_HEADERS = ["from", "subject", "date"] as const;
+/**
+ * Signed when present. Unsigned, a relay could redirect replies or change how
+ * the body is read without breaking the signature. RFC 8058 also requires the
+ * unsubscribe headers to be signed before a mailbox provider offers the button.
+ */
+const PAPERBOY_OPTIONAL_SIGNED_HEADERS = [
+  "to",
+  "cc",
+  "reply-to",
+  "message-id",
+  "mime-version",
+  "content-type",
+  "list-unsubscribe",
+  "list-unsubscribe-post",
+] as const;
 
 export const DKIM_KEY_STATUSES = [
   "pending",
@@ -51,7 +67,7 @@ type EncryptionContext = {
 
 function encryptionAad(context: EncryptionContext): Buffer {
   return Buffer.from(
-    `${ENCRYPTION_AAD_PREFIX}:${context.domainId}:${context.keyId}`,
+    `${ENCRYPTION_AAD_PREFIX}:${context.domainId.toLowerCase()}:${context.keyId}`,
     "utf8",
   );
 }
@@ -62,18 +78,31 @@ export function parseDkimEncryptionKey(value: unknown): Buffer {
   }
 
   const encoded = value.trim();
-
-  if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(encoded)) {
+  if (encoded.length === 0 || encoded.length > 64) {
     throw new DkimError("CONFIGURATION_INVALID");
   }
 
-  const key = Buffer.from(encoded, "base64");
-
-  if (key.length !== 32) {
+  if (/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+    const key = Buffer.from(encoded, "base64");
+    const canonical = key.toString("base64");
+    if (
+      key.length === 32 &&
+      (encoded === canonical || encoded === canonical.replace(/=+$/, ""))
+    ) {
+      return key;
+    }
     throw new DkimError("CONFIGURATION_INVALID");
   }
 
-  return key;
+  if (/^[A-Za-z0-9_-]+={0,2}$/.test(encoded)) {
+    const unpadded = encoded.replace(/=+$/, "");
+    const key = Buffer.from(unpadded, "base64url");
+    if (key.length === 32 && key.toString("base64url") === unpadded) {
+      return key;
+    }
+  }
+
+  throw new DkimError("CONFIGURATION_INVALID");
 }
 
 export function configuredDkimEncryptionKey(): Buffer {
@@ -127,7 +156,10 @@ export function decryptDkimPrivateKey(input: {
     version !== ENCRYPTION_VERSION ||
     !encodedIv ||
     !encodedTag ||
-    !encodedCiphertext
+    !encodedCiphertext ||
+    !/^[A-Za-z0-9_-]+$/.test(encodedIv) ||
+    !/^[A-Za-z0-9_-]+$/.test(encodedTag) ||
+    !/^[A-Za-z0-9_-]+$/.test(encodedCiphertext)
   ) {
     throw new DkimError("PRIVATE_KEY_UNAVAILABLE");
   }
@@ -162,6 +194,9 @@ export function createDkimSelector(
   now: Date = new Date(),
   suffix: string = randomBytes(4).toString("hex"),
 ): string {
+  if (!Number.isFinite(now.getTime())) {
+    throw new DkimError("CONFIGURATION_INVALID");
+  }
   const date = now.toISOString().slice(0, 10).replaceAll("-", "");
   const normalizedSuffix = suffix.toLowerCase().replace(/[^a-z0-9]/g, "");
 
@@ -264,6 +299,9 @@ function rawHeaderNames(rawMessage: Buffer): string[] {
 
   for (const line of rawHeaderBlock(rawMessage).split(/\r?\n/)) {
     if (/^[ \t]/.test(line)) {
+      if (names.length === 0) {
+        throw new DkimError("RAW_MESSAGE_INVALID");
+      }
       continue;
     }
 
@@ -273,7 +311,12 @@ function rawHeaderNames(rawMessage: Buffer): string[] {
       throw new DkimError("RAW_MESSAGE_INVALID");
     }
 
-    names.push(line.slice(0, separator).trim().toLowerCase());
+    const rawName = line.slice(0, separator);
+    if (!/^[!-9;-~]+$/.test(rawName)) {
+      throw new DkimError("RAW_MESSAGE_INVALID");
+    }
+
+    names.push(rawName.toLowerCase());
   }
 
   return names;
@@ -335,7 +378,10 @@ export async function signRawEmail(input: {
     result = await dkimSign(rawMessage, {
       ...signatureData,
       // mailauth 5 accepts a colon-separated runtime value despite its array type.
-      headerList: PAPERBOY_SIGNED_HEADERS.join(":") as unknown as string[],
+      headerList: [
+        ...PAPERBOY_SIGNED_HEADERS,
+        ...PAPERBOY_OPTIONAL_SIGNED_HEADERS,
+      ].join(":") as unknown as string[],
       signTime: input.now ?? new Date(),
       signatureData: [signatureData],
     });

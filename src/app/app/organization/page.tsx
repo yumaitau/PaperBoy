@@ -1,8 +1,13 @@
+import { TableScroll } from "@/components/ui/table-scroll";
+import { TableTime } from "@/components/ui/table-time";
+import { ConfirmForm } from "@/components/ui/confirm-form";
+import { KeepFormInput } from "@/components/ui/keep-form-input";
 import {
   acceptInvitationAction,
   inviteMemberAction,
   renameOrganizationAction,
   removeMemberAction,
+  revokeInvitationAction,
   switchOrganizationAction,
   testOutboundProviderAction,
   updateDefaultOutboundProviderAction,
@@ -10,7 +15,9 @@ import {
   updateRateLimitsAction,
 } from "./actions";
 import Link from "next/link";
+import { ActionButton } from "@/components/ui/submit-button";
 import { can, isOrgRole } from "@/lib/authorization";
+import { firstSearchParam, lookupFlashMessage } from "@/lib/console-flash";
 import {
   listOrganizationInvitations,
   listOrganizationMembers,
@@ -30,26 +37,29 @@ import { getOutboundProviderSettings } from "@/lib/outbound-providers";
 import { getRateLimitSettings } from "@/lib/rate-limits";
 import { formatDateTime } from "@/lib/time";
 
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 type OrganizationPageProps = {
   searchParams: Promise<{
-    error?: string;
-    providerDomainCount?: string;
-    providerDomains?: string;
-    providerMode?: string;
-    providerRegion?: string;
-    providerSending?: string;
-    queued?: string;
-    saved?: string;
+    error?: string | string[];
+    providerDomainCount?: string | string[];
+    providerDomains?: string | string[];
+    providerMode?: string | string[];
+    providerRegion?: string | string[];
+    providerSending?: string | string[];
+    queued?: string | string[];
+    saved?: string | string[];
   }>;
 };
 
 const errorMessages: Record<string, string> = {
   already_member: "That person is already a member.",
-  cannot_remove_owner: "The organization owner cannot be removed.",
+  cannot_remove_owner: "The organisation owner cannot be removed.",
   cannot_remove_self: "You cannot remove your own membership.",
   forbidden: "Your role does not allow that action.",
   invalid_email: "Enter a valid email address.",
-  invalid_name: "Enter an organization name of at most 120 characters.",
+  invalid_name: "Enter an organisation name of at most 120 characters.",
   invalid_role: "Choose the admin, agency, or member role.",
   invitation_requires_link:
     "Open the invitation link from your email to confirm your address before joining.",
@@ -66,7 +76,7 @@ const errorMessages: Record<string, string> = {
     "The invitation was saved, but the invite email could not be queued. Check Delivery.",
   sender_unavailable:
     "The invitation was saved, but no verified sending domain is ready for the invite email.",
-  membership_required: "That organization membership is no longer available.",
+  membership_required: "That organisation membership is no longer available.",
   open_tracking_configuration:
     "The operator must configure the public URL and dedicated open-tracking signing key before tracking can be enabled.",
   provider_adapter_unavailable:
@@ -81,15 +91,17 @@ const errorMessages: Record<string, string> = {
     "That sending domain is no longer available in this organisation.",
   rate_limit_configuration:
     "The operator must correct the configured live and test rate-limit defaults.",
+  unexpected: "That organisation change could not be completed. Try again.",
 };
 
 const successMessages: Record<string, string> = {
-  accepted: "Invitation accepted. The new organization is active.",
+  accepted: "Invitation accepted. The new organisation is active.",
   invitation: "Invitation emailed. It appears on Delivery and Overview.",
+  "invitation-withdrawn": "Invitation withdrawn. Its link no longer works.",
   removed: "Member removed.",
-  renamed: "Organization renamed.",
-  "rate-limits": "Organization rate limits saved.",
-  "open-tracking": "Organization open-tracking setting saved.",
+  renamed: "Organisation renamed.",
+  "rate-limits": "Organisation rate limits saved.",
+  "open-tracking": "Organisation open-tracking setting saved.",
   "click-tracking": "Domain click-tracking setting saved.",
   "outbound-provider": "Organisation default outbound provider saved.",
   "domain-provider": "Domain outbound-provider override saved.",
@@ -149,28 +161,39 @@ export default async function OrganizationPage({
     organization.role,
     "outboundProviders.manage",
   );
-  const errorMessage = status.error
-    ? (errorMessages[status.error] ??
-      "We could not complete that organization action. Try again.")
+  const errorKey = firstSearchParam(status.error);
+  const savedKey = firstSearchParam(status.saved);
+  const providerMode = firstSearchParam(status.providerMode);
+  const providerRegion = firstSearchParam(status.providerRegion);
+  const providerSending = firstSearchParam(status.providerSending);
+  const providerDomainCount = firstSearchParam(status.providerDomainCount);
+  const providerDomains = firstSearchParam(status.providerDomains);
+  const queued = firstSearchParam(status.queued);
+  const errorMessage = errorKey
+    ? (lookupFlashMessage(errorMessages, errorKey) ??
+      "We could not complete that organisation action. Try again.")
     : null;
   const testedSesMode =
-    status.saved === "provider-tested" &&
-    (status.providerMode === "sandbox" || status.providerMode === "production") &&
-    typeof status.providerRegion === "string" &&
-    /^[a-z]{2}(?:-[a-z0-9]+)+-[0-9]$/.test(status.providerRegion)
-      ? status.providerMode
+    savedKey === "provider-tested" &&
+    (providerMode === "sandbox" || providerMode === "production") &&
+    (providerSending === "true" || providerSending === "false") &&
+    typeof providerRegion === "string" &&
+    providerRegion.length <= 32 &&
+    /^[a-z]{2}(?:-[a-z0-9]+)+-[0-9]$/.test(providerRegion)
+      ? providerMode
       : null;
   const testedSesDomainCount =
     testedSesMode &&
-    typeof status.providerDomainCount === "string" &&
-    /^\d{1,6}$/.test(status.providerDomainCount)
-      ? Number(status.providerDomainCount)
+    typeof providerDomainCount === "string" &&
+    /^\d{1,6}$/.test(providerDomainCount)
+      ? Number(providerDomainCount)
       : null;
   const testedSesDomains =
-    testedSesDomainCount !== null && typeof status.providerDomains === "string"
-      ? status.providerDomains
-          .split(",")
-          .slice(0, 20)
+    testedSesDomainCount !== null &&
+    typeof providerDomains === "string" &&
+    providerDomains.length <= 6_000
+      ? providerDomains
+          .split(",", 20)
           .map(normalizeSendingDomain)
           .filter((domain): domain is string => Boolean(domain))
       : [];
@@ -179,16 +202,16 @@ export default async function OrganizationPage({
       ? ""
       : testedSesDomainCount === 0
         ? " No verified sending domains were found."
-        : ` Verified domains (${testedSesDomainCount}): ${testedSesDomains.join(", ")}${
-            testedSesDomainCount > testedSesDomains.length ? ", …" : ""
-          }.`;
+        : testedSesDomains.length === 0
+          ? ` Verified domains (${testedSesDomainCount}).`
+          : ` Verified domains (${testedSesDomainCount}): ${testedSesDomains.join(", ")}${
+              testedSesDomainCount > testedSesDomains.length ? ", …" : ""
+            }.`;
   const successMessage = testedSesMode
-    ? `Amazon SES connection passed in ${status.providerRegion}: ${testedSesMode} access, sending ${
-        status.providerSending === "true" ? "enabled" : "disabled"
+    ? `Amazon SES connection passed in ${providerRegion}: ${testedSesMode} access, sending ${
+        providerSending === "true" ? "enabled" : "disabled"
       }.${testedSesDomainSummary}`
-    : status.saved
-      ? successMessages[status.saved]
-      : null;
+    : lookupFlashMessage(successMessages, savedKey);
   let openTrackingOrigin: string | null = null;
   try {
     parseOpenTrackingSigningKey();
@@ -196,10 +219,12 @@ export default async function OrganizationPage({
   } catch {
     openTrackingOrigin = null;
   }
+  const queuedInviteId =
+    typeof queued === "string" && UUID_PATTERN.test(queued) ? queued : null;
 
   return (
     <section className="dashboard-wide">
-      <h1 className="page-title">Organization</h1>
+      <h1 className="page-title">Organisation</h1>
       <p className="page-sub">
         Membership and permissions for {organization.name}.
       </p>
@@ -232,9 +257,9 @@ export default async function OrganizationPage({
                     type="hidden"
                     value={invitation.id}
                   />
-                  <button className="btn btn-primary" type="submit">
+                  <ActionButton className="btn btn-primary">
                     Accept invitation
-                  </button>
+                  </ActionButton>
                 </form>
               ) : (
                 <p className="field-help">
@@ -248,7 +273,7 @@ export default async function OrganizationPage({
       ) : null}
 
       <div className="card organization-summary">
-        <h2>Active organization</h2>
+        <h2>Active organisation</h2>
         <div className="organization-heading">
           <div>
             <p className="organization-name">{organization.name}</p>
@@ -256,7 +281,7 @@ export default async function OrganizationPage({
           </div>
           {organizations.length > 1 ? (
             <form action={switchOrganizationAction} className="organization-switcher">
-              <label htmlFor="orgId">Switch organization</label>
+              <label htmlFor="orgId">Switch organisation</label>
               <div className="inline-form">
                 <select defaultValue={organization.id} id="orgId" name="orgId">
                   {organizations.map((item) => (
@@ -265,9 +290,9 @@ export default async function OrganizationPage({
                     </option>
                   ))}
                 </select>
-                <button className="btn" type="submit">
+                <ActionButton className="btn">
                   Switch
-                </button>
+                </ActionButton>
               </div>
             </form>
           ) : null}
@@ -275,7 +300,7 @@ export default async function OrganizationPage({
         {canRename ? (
           <form action={renameOrganizationAction} className="rate-limit-form">
             <div className="field">
-              <label htmlFor="organization-name">Organization name</label>
+              <label htmlFor="organization-name">Organisation name</label>
               <input
                 defaultValue={organization.name}
                 id="organization-name"
@@ -284,9 +309,9 @@ export default async function OrganizationPage({
                 required
               />
             </div>
-            <button className="btn btn-primary" type="submit">
-              Save organization name
-            </button>
+            <ActionButton className="btn btn-primary">
+              Save organisation name
+            </ActionButton>
           </form>
         ) : null}
       </div>
@@ -294,7 +319,7 @@ export default async function OrganizationPage({
       <div className="card">
         <h2>Send rate limits</h2>
         <p>
-          All API keys in this organization share one fixed UTC-minute window
+          All API keys in this organisation share one fixed UTC-minute window
           per environment. Test keys use the higher test cap. Updated {formatDateTime(
             rateLimits.updatedAt,
             session.user.timezone,
@@ -340,16 +365,16 @@ export default async function OrganizationPage({
               />
               <p className="field-help">Must remain higher than the effective live cap.</p>
             </div>
-            <button className="btn btn-primary" type="submit">
+            <ActionButton className="btn btn-primary">
               Save rate limits
-            </button>
+            </ActionButton>
           </form>
         ) : (
           <p>Owners and admins manage rate limits.</p>
         )}
       </div>
 
-      <div className="card">
+      <div className="card" id="outbound-providers">
         <h2>Outbound providers</h2>
         <p>
           Every live message snapshots one provider before entering the queue.
@@ -364,7 +389,8 @@ export default async function OrganizationPage({
         <p>
           Credentials stay in the operator secret store. PaperBoy never accepts
           or returns them through the console, REST API, or MCP. Cloudflare Email
-          Service is selectable directly and uses its authenticated SMTP endpoint.
+          Service sends through its Workers binding, or its authenticated SMTP
+          endpoint outside Workers.
           Amazon SES supports per-organisation IAM roles or access keys and reports
           its regional sandbox or production mode when tested.
         </p>
@@ -390,22 +416,22 @@ export default async function OrganizationPage({
                 ))}
               </select>
             </div>
-            <button className="btn btn-primary" type="submit">
+            <ActionButton className="btn btn-primary">
               Save default provider
-            </button>
+            </ActionButton>
           </form>
         ) : (
           <p>Owners and admins manage outbound providers.</p>
         )}
 
-        <div className="table-scroll">
+        <TableScroll label="Outbound providers">
           <table className="table">
             <thead>
               <tr>
-                <th>Provider</th>
-                <th>Readiness</th>
-                <th>Capabilities</th>
-                {canManageOutboundProviders ? <th>Connection</th> : null}
+                <th scope="col">Provider</th>
+                <th scope="col">Readiness</th>
+                <th scope="col">Capabilities</th>
+                {canManageOutboundProviders ? <th scope="col">Connection</th> : null}
               </tr>
             </thead>
             <tbody>
@@ -442,9 +468,9 @@ export default async function OrganizationPage({
                     <td>
                       <form action={testOutboundProviderAction}>
                         <input name="provider" type="hidden" value={provider.id} />
-                        <button className="btn btn-compact" type="submit">
+                        <ActionButton className="btn btn-compact">
                           Test provider
-                        </button>
+                        </ActionButton>
                       </form>
                     </td>
                   ) : null}
@@ -452,7 +478,7 @@ export default async function OrganizationPage({
               ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
 
         <p className="field-help">
           Sender-domain onboarding, DNS, SPF, and DKIM stay in the selected
@@ -484,7 +510,7 @@ export default async function OrganizationPage({
             <label className="confirmation-control" htmlFor="openTrackingEnabled">
               <input
                 defaultChecked={openTracking.enabled}
-                disabled={!openTrackingOrigin}
+                disabled={!openTrackingOrigin && !openTracking.enabled}
                 id="openTrackingEnabled"
                 name="enabled"
                 type="checkbox"
@@ -497,14 +523,14 @@ export default async function OrganizationPage({
             </p>
             <button
               className="btn btn-primary"
-              disabled={!openTrackingOrigin}
+              disabled={!openTrackingOrigin && !openTracking.enabled}
               type="submit"
             >
               Save open tracking
             </button>
             {!openTrackingOrigin ? (
               <p className="field-help">
-                Public URL and signing key are deployment secrets managed in Coolify.
+                Public URL and signing key are managed as deployment secrets.
               </p>
             ) : null}
           </form>
@@ -522,16 +548,19 @@ export default async function OrganizationPage({
           per message. Plain-text messages are never rewritten.
         </p>
         {sendingDomains.length === 0 ? (
-          <p>No sending domains yet. Add one before enabling click tracking.</p>
+          <p>
+            Click tracking needs a domain whose DNS PaperBoy checks. Add one with
+            the MCP tool <code>paperboy_create_domain</code>.
+          </p>
         ) : (
-          <div className="table-scroll">
+          <TableScroll label="Click tracking by domain">
             <table className="table">
               <thead>
                 <tr>
-                  <th>Domain</th>
-                  <th>Status</th>
-                  <th>Click tracking</th>
-                  {canVerifyDomains ? <th>Action</th> : null}
+                  <th scope="col">Domain</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Click tracking</th>
+                  {canVerifyDomains ? <th scope="col">Action</th> : null}
                 </tr>
               </thead>
               <tbody>
@@ -563,7 +592,7 @@ export default async function OrganizationPage({
                           >
                             <input
                               defaultChecked={domain.clickTrackingEnabled}
-                              disabled={!openTrackingOrigin}
+                              disabled={!openTrackingOrigin && !domain.clickTrackingEnabled}
                               id={`click-${domain.id}`}
                               name="enabled"
                               type="checkbox"
@@ -580,7 +609,7 @@ export default async function OrganizationPage({
                           />
                           <button
                             className="btn btn-compact"
-                            disabled={!openTrackingOrigin}
+                            disabled={!openTrackingOrigin && !domain.clickTrackingEnabled}
                             type="submit"
                           >
                             Save
@@ -592,11 +621,11 @@ export default async function OrganizationPage({
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         )}
         {!openTrackingOrigin ? (
           <p className="field-help">
-            Public URL and signing key are deployment secrets managed in Coolify.
+            Public URL and signing key are managed as deployment secrets.
           </p>
         ) : null}
         {!canVerifyDomains ? (
@@ -608,15 +637,15 @@ export default async function OrganizationPage({
         <>
           <div className="card">
             <h2>Members</h2>
-            <div className="table-scroll">
+            <TableScroll label="Members">
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Name</th>
-                    <th>Email</th>
-                    <th>Role</th>
-                    <th>Joined</th>
-                    {canRemove ? <th>Action</th> : null}
+                    <th scope="col">Name</th>
+                    <th scope="col">Email</th>
+                    <th scope="col">Role</th>
+                    <th scope="col">Joined</th>
+                    {canRemove ? <th scope="col">Action</th> : null}
                   </tr>
                 </thead>
                 <tbody>
@@ -635,21 +664,27 @@ export default async function OrganizationPage({
                           <span className="pill pill-muted">{role}</span>
                         </td>
                         <td>
-                          {formatDateTime(member.createdAt, session.user.timezone)}
+                          <TableTime timeZone={session.user.timezone} value={member.createdAt} />
                         </td>
                         {canRemove ? (
                           <td>
                             {removable ? (
-                              <form action={removeMemberAction}>
+                              <ConfirmForm
+                                action={removeMemberAction}
+                                message={`Remove ${member.name} from ${organization.name}? They lose access, the API keys they created are revoked, and invitations they sent that are still open are withdrawn.`}
+                              >
                                 <input
                                   name="membershipId"
                                   type="hidden"
                                   value={member.id}
                                 />
-                                <button className="btn btn-compact" type="submit">
+                                <ActionButton
+                                  aria-label={`Remove ${member.name}`}
+                                  className="btn btn-danger btn-compact"
+                                >
                                   Remove
-                                </button>
-                              </form>
+                                </ActionButton>
+                              </ConfirmForm>
                             ) : (
                               "—"
                             )}
@@ -660,7 +695,7 @@ export default async function OrganizationPage({
                   })}
                 </tbody>
               </table>
-            </div>
+            </TableScroll>
           </div>
 
           <div className="card">
@@ -673,18 +708,20 @@ export default async function OrganizationPage({
                   <Link href="/app/logs">Delivery</Link> like any other send. The
                   recipient signs in with this address and accepts it here.
                 </p>
-                {status.queued ? (
+                {queuedInviteId ? (
                   <p className="form-success" role="status">
-                    Invite email {status.queued} is on{" "}
+                    Invite email {queuedInviteId} is on{" "}
                     <Link href="/app/logs">Delivery</Link>.
                   </p>
                 ) : null}
                 <form action={inviteMemberAction} className="invite-form">
+                  <KeepFormInput id="invite" />
                   <div className="field">
                     <label htmlFor="invite-email">Email</label>
                     <input
                       autoComplete="email"
                       id="invite-email"
+                      maxLength={320}
                       name="email"
                       required
                       type="email"
@@ -698,9 +735,9 @@ export default async function OrganizationPage({
                       <option value="admin">Admin</option>
                     </select>
                   </div>
-                  <button className="btn btn-primary" type="submit">
+                  <ActionButton waitForScripts className="btn btn-primary">
                     Send invitation
-                  </button>
+                  </ActionButton>
                 </form>
               </>
             ) : (
@@ -720,6 +757,24 @@ export default async function OrganizationPage({
                           session.user.timezone,
                         )}
                       </span>
+                      {canInvite ? (
+                        <ConfirmForm
+                          action={revokeInvitationAction}
+                          message={`Withdraw the invitation to ${invitation.email}? The link they were sent stops working.`}
+                        >
+                          <input
+                            name="invitationId"
+                            type="hidden"
+                            value={invitation.id}
+                          />
+                          <ActionButton
+                            aria-label={`Withdraw the invitation to ${invitation.email}`}
+                            className="btn btn-danger btn-compact"
+                          >
+                            Withdraw
+                          </ActionButton>
+                        </ConfirmForm>
+                      ) : null}
                     </li>
                   ))}
                 </ul>

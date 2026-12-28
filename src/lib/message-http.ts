@@ -1,6 +1,14 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
-import { AuthorizationError } from "@/lib/authorization";
-import { EmailError } from "@/lib/email-core";
+import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
+import {
+  MAX_CONTROL_JSON_BYTES,
+  readBoundedJsonOrResponse,
+} from "@/lib/request-json";
+import {
+  EmailError,
+  MESSAGE_STATUSES,
+  type MessageStatus,
+} from "@/lib/email-core";
 import {
   EmailMetricsError,
   type EmailMetricsResult,
@@ -9,6 +17,7 @@ import type { MessageEventRecord } from "@/lib/message-event-core";
 import type { MessageDetailRecord } from "@/lib/message-events";
 import type { MessageDeliveryOverviewRecord } from "@/lib/message-status-core";
 import { MessageStatusError } from "@/lib/message-status-core";
+import { describeEmailFailure } from "@/lib/email-http";
 import { MessageLifecycleError } from "@/lib/message-lifecycle";
 import {
   ShareConfigurationError,
@@ -27,7 +36,7 @@ export type MessageHttpServices = {
   ) => Promise<MessageDetailRecord>;
   list: (
     principal: ApiKeyPrincipal,
-    query: { limit?: unknown; page?: unknown },
+    query: { limit?: unknown; page?: unknown; status?: MessageStatus },
   ) => Promise<{
     limit: number;
     messages: MessageDeliveryOverviewRecord[];
@@ -53,6 +62,11 @@ export type MessageHttpServices = {
     attachmentId: string,
     origin: string,
   ) => Promise<{ expiresAt: Date; url: string }>;
+  signAttachmentDownloadUrl?: (
+    messageId: string,
+    attachmentId: string,
+    origin: string,
+  ) => { expiresAt: Date; url: string };
   share: (
     principal: ApiKeyPrincipal,
     messageId: string,
@@ -67,6 +81,10 @@ export type MessageHttpServices = {
     messageId: string,
     payload: unknown,
   ) => Promise<MessageDetailRecord>;
+  retry: (
+    principal: ApiKeyPrincipal,
+    messageId: string,
+  ) => Promise<MessageDetailRecord>;
 };
 
 type MessageHttpDependencies = {
@@ -76,7 +94,11 @@ type MessageHttpDependencies = {
 
 function json(body: unknown, status: number, headers?: HeadersInit): Response {
   return Response.json(body, {
-    headers: { "Cache-Control": "no-store", ...headers },
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
     status,
   });
 }
@@ -215,6 +237,18 @@ function failure(error: unknown): Response {
             code: "email_not_cancellable",
             message:
               "Only a queued email can be cancelled. Sent, failed, and cancelled emails are final.",
+          },
+        },
+        422,
+      );
+    }
+
+    if (error.code === "NOT_RETRYABLE") {
+      return json(
+        {
+          error: {
+            code: "email_not_retryable",
+            message: "Only an email that failed can be sent again.",
           },
         },
         422,
@@ -360,6 +394,7 @@ export async function handleGetMessageRequest(
   }
 
   try {
+    requireKeyScope(authenticated.scopes, "messages.read");
     return json(
       serializeMessage(await dependencies.services.get(authenticated, messageId)),
       200,
@@ -380,10 +415,28 @@ export async function handleListMessagesRequest(
   }
 
   try {
-    const url = new URL(request.url);
+    requireKeyScope(authenticated.scopes, "messages.read");
+    const query = new URL(request.url).searchParams;
+    const asked = query.get("status");
+    const status = MESSAGE_STATUSES.find((value) => value === asked);
+    if (asked !== null && !status) {
+      return json(
+        {
+          error: {
+            code: "validation_error",
+            fields: [
+              { field: "status", message: `Must be one of ${MESSAGE_STATUSES.join(", ")}.` },
+            ],
+            message: "Correct the status and try again.",
+          },
+        },
+        422,
+      );
+    }
     const result = await dependencies.services.list(authenticated, {
-      limit: url.searchParams.get("limit"),
-      page: url.searchParams.get("page"),
+      limit: query.get("limit"),
+      page: query.get("page"),
+      ...(status ? { status } : {}),
     });
     return json(
       {
@@ -400,19 +453,10 @@ export async function handleListMessagesRequest(
 }
 
 async function readJsonBody(request: Request): Promise<unknown | Response> {
-  try {
-    return await request.json();
-  } catch {
-    return json(
-      {
-        error: {
-          code: "invalid_json",
-          message: "Provide a valid JSON request body.",
-        },
-      },
-      400,
-    );
-  }
+  const parsed = await readBoundedJsonOrResponse(request, {
+    maxBytes: MAX_CONTROL_JSON_BYTES,
+  });
+  return parsed.ok ? parsed.value : parsed.response;
 }
 
 export async function handleRescheduleMessageRequest(
@@ -423,7 +467,15 @@ export async function handleRescheduleMessageRequest(
   const authenticated = await principal(request, dependencies);
 
   if (authenticated instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
     return authenticated;
+  }
+
+  try {
+    requireKeyScope(authenticated.scopes, "messages.send");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
   }
 
   const payload = await readJsonBody(request);
@@ -457,6 +509,7 @@ export async function handleCancelMessageRequest(
   }
 
   try {
+    requireKeyScope(authenticated.scopes, "messages.send");
     return json(
       serializeMessage(
         await dependencies.services.cancel(authenticated, messageId),
@@ -467,6 +520,34 @@ export async function handleCancelMessageRequest(
     return failure(error);
   }
 }
+
+export async function handleRetryMessageRequest(
+  request: Request,
+  messageId: string,
+  dependencies: MessageHttpDependencies,
+): Promise<Response> {
+  const authenticated = await principal(request, dependencies);
+
+  if (authenticated instanceof Response) {
+    return authenticated;
+  }
+
+  try {
+    requireKeyScope(authenticated.scopes, "messages.send");
+    return json(
+      serializeMessage(await dependencies.services.retry(authenticated, messageId)),
+      200,
+    );
+  } catch (error) {
+    if (error instanceof MessageLifecycleError || error instanceof AuthorizationError) {
+      return failure(error);
+    }
+    // A retry can be refused for every reason that a new send can.
+    const refused = describeEmailFailure(error);
+    return json(refused.body, refused.status, refused.headers);
+  }
+}
+
 export async function handleListMessageEventsRequest(
   request: Request,
   messageId: string,
@@ -479,6 +560,7 @@ export async function handleListMessageEventsRequest(
   }
 
   try {
+    requireKeyScope(authenticated.scopes, "messages.read");
     const events = await dependencies.services.listEvents(
       authenticated,
       messageId,
@@ -510,32 +592,54 @@ export async function handleShareEmailRequest(
   const authenticated = await principal(request, dependencies);
 
   if (authenticated instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
     return authenticated;
   }
 
-  let payload: unknown = {};
-
   try {
-    const text = await request.text();
-    payload = text ? JSON.parse(text) : {};
-  } catch {
-    return json(
-      {
-        error: {
-          code: "invalid_json",
-          message: "Request body must be valid JSON.",
-        },
-      },
-      400,
-    );
+    requireKeyScope(authenticated.scopes, "emails.share");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
   }
 
+  const parsed = await readBoundedJsonOrResponse(request, {
+    allowEmpty: true,
+    invalidMessage: "Request body must be valid JSON.",
+    maxBytes: MAX_CONTROL_JSON_BYTES,
+  });
+  if (!parsed.ok) return parsed.response;
+  const payload = parsed.value;
+
   try {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      throw new EmailError("VALIDATION_ERROR", [
+        { field: "body", message: "Must be a JSON object." },
+      ]);
+    }
+    const prototype = Object.getPrototypeOf(payload);
+    if (prototype !== Object.prototype && prototype !== null) {
+      throw new EmailError("VALIDATION_ERROR", [
+        { field: "body", message: "Must be a JSON object." },
+      ]);
+    }
+    const input = payload as Record<string, unknown>;
+    const unsupported = Object.keys(input).filter(
+      (field) => field !== "expires_in",
+    );
+    if (unsupported.length > 0) {
+      throw new EmailError(
+        "VALIDATION_ERROR",
+        unsupported.slice(0, 100).map((field) => ({
+          field,
+          message: "This field is not supported.",
+        })),
+      );
+    }
     const origin = new URL(request.url).origin;
-    const expiresIn =
-      payload && typeof payload === "object" && !Array.isArray(payload)
-        ? (payload as Record<string, unknown>)["expires_in"]
-        : undefined;
+    const expiresIn = Object.hasOwn(input, "expires_in")
+      ? input["expires_in"]
+      : undefined;
     const shared = await dependencies.services.share(authenticated, messageId, {
       expiresIn,
       origin,
@@ -565,6 +669,7 @@ export async function handleListMessageAttachmentsRequest(
   }
 
   try {
+    requireKeyScope(authenticated.scopes, "messages.read");
     const origin = new URL(request.url).origin;
     const attachments = await dependencies.services.listAttachments(
       authenticated,
@@ -572,12 +677,18 @@ export async function handleListMessageAttachmentsRequest(
     );
     const data = await Promise.all(
       attachments.map(async (attachment) => {
-        const download = await dependencies.services.attachmentDownloadUrl(
-          authenticated,
-          messageId,
-          attachment.id,
-          origin,
-        );
+        const download = dependencies.services.signAttachmentDownloadUrl
+          ? dependencies.services.signAttachmentDownloadUrl(
+              attachment.messageId,
+              attachment.id,
+              origin,
+            )
+          : await dependencies.services.attachmentDownloadUrl(
+              authenticated,
+              messageId,
+              attachment.id,
+              origin,
+            );
         return serializeAttachment(attachment, download.url);
       }),
     );
@@ -600,22 +711,62 @@ export async function handleGetMessageAttachmentRequest(
   }
 
   try {
+    requireKeyScope(authenticated.scopes, "messages.read");
     const origin = new URL(request.url).origin;
     const attachment = await dependencies.services.getAttachment(
       authenticated,
       messageId,
       attachmentId,
     );
-    const download = await dependencies.services.attachmentDownloadUrl(
-      authenticated,
-      messageId,
-      attachmentId,
-      origin,
-    );
+    const download = dependencies.services.signAttachmentDownloadUrl
+      ? dependencies.services.signAttachmentDownloadUrl(
+          attachment.messageId,
+          attachment.id,
+          origin,
+        )
+      : await dependencies.services.attachmentDownloadUrl(
+          authenticated,
+          messageId,
+          attachmentId,
+          origin,
+        );
     return json(serializeAttachment(attachment, download.url), 200);
   } catch (error) {
     return failure(error);
   }
+}
+
+const METRICS_LIST_PARAMS = new Set([
+  "broadcast_id",
+  "dimensions",
+  "domain_id",
+  "email_id",
+  "metrics",
+]);
+
+function metricsQueryParams(url: string): Record<string, string> {
+  const searchParams = new URL(url).searchParams;
+  const query: Record<string, string> = {};
+  for (const key of new Set(searchParams.keys())) {
+    if (key === "__proto__" || key === "constructor" || key === "prototype") {
+      continue;
+    }
+    if (METRICS_LIST_PARAMS.has(key)) {
+      const rawValues = searchParams.getAll(key);
+      if (rawValues.some((entry) => /[\u0000-\u001f\u007f]/.test(entry))) {
+        query[key] = rawValues.join(",");
+      } else {
+        const values = rawValues.filter((entry) => entry.length > 0);
+        query[key] = values.join(",");
+      }
+    } else {
+      const value = searchParams.get(key);
+      if (value !== null) {
+        query[key] = value;
+      }
+    }
+  }
+  return query;
 }
 
 export async function handleGetEmailMetricsRequest(
@@ -629,7 +780,8 @@ export async function handleGetEmailMetricsRequest(
   }
 
   try {
-    const query = Object.fromEntries(new URL(request.url).searchParams.entries());
+    requireKeyScope(authenticated.scopes, "emails.metrics");
+    const query = metricsQueryParams(request.url);
     const result = await dependencies.services.metrics(authenticated, query);
     return json(
       {
@@ -646,6 +798,10 @@ export async function handleGetEmailMetricsRequest(
     return failure(error);
   }
 }
+
+const SHARED_EMAIL_HEADERS = {
+  "Referrer-Policy": "no-referrer",
+} as const;
 
 export async function handleGetSharedEmailRequest(
   token: string,
@@ -664,16 +820,46 @@ export async function handleGetSharedEmailRequest(
         to: shared.to,
       },
       200,
+      SHARED_EMAIL_HEADERS,
     );
-  } catch {
+  } catch (error) {
+    if (error instanceof ShareConfigurationError) {
+      return json(
+        {
+          error: {
+            code: "share_unavailable",
+            message:
+              "The operator must configure PAPERBOY_SHARE_SIGNING_KEY to enable share links.",
+          },
+        },
+        503,
+        SHARED_EMAIL_HEADERS,
+      );
+    }
+
+    if (error instanceof MessageStatusError) {
+      return json(
+        {
+          error: {
+            code: "not_found",
+            message: "This share link is invalid or expired.",
+          },
+        },
+        404,
+        SHARED_EMAIL_HEADERS,
+      );
+    }
+
+    console.error("PaperBoy shared email read failed.");
     return json(
       {
         error: {
-          code: "not_found",
-          message: "This share link is invalid or expired.",
+          code: "internal_error",
+          message: "The shared email could not be loaded.",
         },
       },
-      404,
+      500,
+      SHARED_EMAIL_HEADERS,
     );
   }
 }

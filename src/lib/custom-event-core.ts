@@ -1,3 +1,8 @@
+import { normalizeEmailAddress } from "@/lib/email-core";
+import { withinJsonByteLimit } from "@/lib/json-bounds";
+
+export const MAX_CUSTOM_EVENT_PAYLOAD_BYTES = 256 * 1024;
+
 export type CustomEventValidationIssue = {
   field: string;
   message: string;
@@ -47,17 +52,19 @@ function invalid(field: string, message: string) {
 }
 
 function eventName(value: unknown): string | null {
-  if (typeof value !== "string") return null;
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
+    return null;
+  }
   const name = value.trim();
   return name.length > 0 &&
     name.length <= 120 &&
-    !/[\u0000-\u001f\u007f]/.test(name) &&
     !name.toLowerCase().startsWith("resend:")
     ? name
     : null;
 }
 
 const SCHEMA_TYPES = ["string", "number", "boolean", "date"] as const;
+const RESERVED_SCHEMA_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 function eventSchema(
   value: unknown,
@@ -72,6 +79,7 @@ function eventSchema(
   for (const [key, type] of entries) {
     if (
       !/^[A-Za-z0-9_]{1,50}$/.test(key) ||
+      RESERVED_SCHEMA_KEYS.has(key) ||
       typeof type !== "string" ||
       !(SCHEMA_TYPES as readonly string[]).includes(type)
     ) {
@@ -96,6 +104,7 @@ export function parseCreateEventInput(value: unknown): {
   for (const field of Object.keys(value)) {
     if (field !== "name" && field !== "schema") {
       issues.push(invalid(field, "This field is not supported."));
+      if (issues.length >= 100) break;
     }
   }
 
@@ -119,7 +128,7 @@ export function parseCreateEventInput(value: unknown): {
     );
   }
   if (issues.length > 0 || !name || schema === undefined) {
-    throw new CustomEventError("VALIDATION_ERROR", issues);
+    throw new CustomEventError("VALIDATION_ERROR", issues.slice(0, 100));
   }
   return { name, schema };
 }
@@ -135,6 +144,12 @@ export function parseUpdateEventInput(value: unknown): {
   }
 
   const issues: CustomEventValidationIssue[] = [];
+  for (const field of Object.keys(value)) {
+    if (field !== "name" && field !== "schema") {
+      issues.push(invalid(field, "This field is not supported."));
+      if (issues.length >= 100) break;
+    }
+  }
   const result: {
     name?: string;
     schema?: Record<string, "string" | "number" | "boolean" | "date"> | null;
@@ -166,10 +181,12 @@ export function parseUpdateEventInput(value: unknown): {
     }
   }
 
-  if (result.name === undefined && result.schema === undefined) {
+  if (issues.length === 0 && result.name === undefined && result.schema === undefined) {
     issues.push(invalid("body", "Provide name or schema to update."));
   }
-  if (issues.length > 0) throw new CustomEventError("VALIDATION_ERROR", issues);
+  if (issues.length > 0) {
+    throw new CustomEventError("VALIDATION_ERROR", issues.slice(0, 100));
+  }
   return result;
 }
 
@@ -189,12 +206,23 @@ export function parseSendEventInput(value: unknown): {
   for (const field of Object.keys(value)) {
     if (!["contact_id", "email", "event", "payload"].includes(field)) {
       issues.push(invalid(field, "This field is not supported."));
+      if (issues.length >= 100) break;
     }
   }
 
-  const event = typeof value.event === "string" ? value.event.trim() : "";
-  if (!event) {
-    issues.push(invalid("event", "Provide the event name to send."));
+  const rawEvent = typeof value.event === "string" ? value.event : "";
+  const event = rawEvent.trim();
+  if (
+    !event ||
+    event.length > 120 ||
+    /[\u0000-\u001f\u007f]/.test(rawEvent)
+  ) {
+    issues.push(
+      invalid(
+        "event",
+        "Provide an event name of 1-120 characters without control characters.",
+      ),
+    );
   }
 
   const hasContactId = value.contact_id !== undefined && value.contact_id !== null;
@@ -226,15 +254,16 @@ export function parseSendEventInput(value: unknown): {
   }
 
   if (hasEmail) {
-    if (
-      typeof value.email !== "string" ||
-      value.email.length < 3 ||
-      value.email.length > 254 ||
-      !/^[^<>\s@]+@[^<>\s@]+\.[^<>\s@]+$/.test(value.email.trim())
-    ) {
+    const rawEmail = typeof value.email === "string" ? value.email : "";
+    const normalized =
+      typeof value.email === "string" &&
+      !/[<>\u0000-\u001f\u007f]/.test(rawEmail)
+        ? normalizeEmailAddress(rawEmail.trim())
+        : null;
+    if (!normalized) {
       issues.push(invalid("email", "Provide a valid email address."));
     } else {
-      email = value.email.trim().toLowerCase();
+      email = normalized;
     }
   }
 
@@ -242,13 +271,51 @@ export function parseSendEventInput(value: unknown): {
   if (value.payload !== undefined && value.payload !== null) {
     if (!isRecord(value.payload)) {
       issues.push(invalid("payload", "Use an object of key/value pairs."));
+    } else if (
+      !withinJsonByteLimit(value.payload, MAX_CUSTOM_EVENT_PAYLOAD_BYTES)
+    ) {
+      issues.push(
+        invalid("payload", "Must be valid JSON of at most 256 KiB."),
+      );
     } else {
       payload = value.payload;
     }
   }
 
-  if (issues.length > 0) throw new CustomEventError("VALIDATION_ERROR", issues);
+  if (issues.length > 0) {
+    throw new CustomEventError("VALIDATION_ERROR", issues.slice(0, 100));
+  }
   return { ...(contactId ? { contactId } : {}), ...(email ? { email } : {}), event, payload };
+}
+
+const EVENT_DATE_PATTERN =
+  /^(\d{4})-(\d{2})-(\d{2})(?:[Tt](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:[Zz]|([+-])(\d{2}):?(\d{2})))?$/;
+
+function isValidEventDate(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const match = EVENT_DATE_PATTERN.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  if (match[4] !== undefined) {
+    const hour = Number(match[4]);
+    const minute = Number(match[5]);
+    const second = match[6] === undefined ? 0 : Number(match[6]);
+    if (hour > 23 || minute > 59 || second > 59) return false;
+    if (match[7] !== undefined) {
+      const offsetHour = Number(match[8]);
+      const offsetMinute = Number(match[9]);
+      if (offsetHour > 23 || offsetMinute > 59) return false;
+    }
+  }
+  const calendar = new Date(Date.UTC(year, month - 1, day));
+  return (
+    calendar.getUTCFullYear() === year &&
+    calendar.getUTCMonth() === month - 1 &&
+    calendar.getUTCDate() === day
+  );
 }
 
 export function validateEventPayload(
@@ -259,6 +326,7 @@ export function validateEventPayload(
 
   const issues: CustomEventValidationIssue[] = [];
   for (const [key, type] of Object.entries(schema)) {
+    if (!Object.hasOwn(payload, key)) continue;
     const entry = payload[key];
     if (entry === undefined) continue;
 
@@ -266,10 +334,10 @@ export function validateEventPayload(
       type === "string"
         ? typeof entry === "string"
         : type === "number"
-          ? typeof entry === "number"
+          ? typeof entry === "number" && Number.isFinite(entry)
           : type === "boolean"
             ? typeof entry === "boolean"
-            : typeof entry === "string" && !Number.isNaN(Date.parse(entry));
+            : isValidEventDate(entry);
 
     if (!ok) {
       issues.push(invalid(`payload.${key}`, `Must be a ${type}.`));

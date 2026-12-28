@@ -21,6 +21,7 @@ import type {
     TemplateListEnvelope,
     TemplatePreview,
     TemplatePreviewInput,
+    TemplateUpdateInput,
 } from '../models/index';
 
 export interface CreateTemplateRequest {
@@ -50,7 +51,7 @@ export interface PublishTemplateRequest {
 
 export interface UpdateTemplateRequest {
     templateId: string;
-    templateInput: TemplateInput;
+    templateUpdateInput: TemplateUpdateInput;
 }
 
 /**
@@ -444,10 +445,10 @@ export class TemplatesApi extends runtime.BaseAPI {
             );
         }
 
-        if (requestParameters['templateInput'] == null) {
+        if (requestParameters['templateUpdateInput'] == null) {
             throw new runtime.RequiredError(
-                'templateInput',
-                'Required parameter "templateInput" was null or undefined when calling updateTemplate().'
+                'templateUpdateInput',
+                'Required parameter "templateUpdateInput" was null or undefined when calling updateTemplate().'
             );
         }
 
@@ -474,7 +475,7 @@ export class TemplatesApi extends runtime.BaseAPI {
             method: 'PATCH',
             headers: headerParameters,
             query: queryParameters,
-            body: requestParameters['templateInput'],
+            body: requestParameters['templateUpdateInput'],
         };
     }
 
