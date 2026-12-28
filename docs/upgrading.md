@@ -98,6 +98,8 @@ Beyond that:
   last. Its mail used to bounce.
 - **Invitations** work for 30 days after they were last sent. Older ones that nobody
   has accepted stop working when you upgrade; invite the person again.
+- **The overview and its export** count live mail only. Mail sent with test keys used
+  to be in the numbers.
 - **`limit` above 100** for contacts or a broadcast's recipients gets `422`. It used
   to give 100, so a client that asked for 200 took the first page for the last.
 - **Changing the address of an opted-out contact** keeps the old address opted out in

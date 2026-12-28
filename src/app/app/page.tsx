@@ -67,6 +67,9 @@ export default async function Overview({ searchParams }: OverviewProps) {
       </div>
 
       <MetricsGrid metrics={dashboard.metrics} />
+      <p className="field-help">
+        These count live mail. Mail sent with a test key reaches nobody; it is under Emails.
+      </p>
 
       <div className="dashboard-analytics-grid">
         <EmailActivityPanel bucket={dashboard.bucket} data={dashboard.activity} />

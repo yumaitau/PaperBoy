@@ -60,9 +60,9 @@ async function seed() {
   await local.seed.insert(orgMembers).values({ orgId, userId: actorUserId, role: "owner" });
   await local.seed.insert(domains).values({ id: domainId, orgId, name: `${domainId}.example.com` });
   await local.seed.insert(messages).values([
-    { id: messageId, orgId, domainId, from: "sender@example.com", to: ["reader@example.com"], subject: "Performance", textBody: "Hello", createdAt: now },
-    { id: earlierMessageId, orgId, domainId, from: "sender@example.com", to: ["reader@example.com"], subject: "Earlier click", textBody: "Hello", createdAt: new Date("2026-09-25T12:00:00Z") },
-    ...repeats.map((id) => ({ id, orgId, domainId, from: "sender@example.com", to: ["reader@example.com"], subject: "Repeat", textBody: "Hello", createdAt: new Date("2025-01-01T00:00:00Z") })),
+    { id: messageId, orgId, domainId, environment: "live" as const, from: "sender@example.com", to: ["reader@example.com"], subject: "Performance", textBody: "Hello", createdAt: now },
+    { id: earlierMessageId, orgId, domainId, environment: "live" as const, from: "sender@example.com", to: ["reader@example.com"], subject: "Earlier click", textBody: "Hello", createdAt: new Date("2026-09-25T12:00:00Z") },
+    ...repeats.map((id) => ({ id, orgId, domainId, environment: "live" as const, from: "sender@example.com", to: ["reader@example.com"], subject: "Repeat", textBody: "Hello", createdAt: new Date("2025-01-01T00:00:00Z") })),
   ]);
   await local.seed.insert(events).values(eventRows);
   return { actorUserId, eventRows, now, orgId, otherOrgId };

@@ -6,7 +6,7 @@ import { recordMessageEvent } from "../src/lib/message-events";
 import { seedMember, seedOrg } from "./helpers/d1-seed";
 
 // After the "server-only" stand-in above is in place.
-const { getPaperBoyDashboard } = await import("../src/lib/dashboard");
+const { getPaperBoyDashboard, getPaperBoyDashboardExport } = await import("../src/lib/dashboard");
 
 const DAY = 24 * 60 * 60 * 1000;
 const TYPES = ["delivered", "opened", "clicked", "bounced", "complained"] as const;
@@ -21,9 +21,10 @@ beforeEach(async () => {
 });
 afterEach(() => local.close());
 
-function sentAt(createdAt: Date, owner = orgId) {
+function sentAt(createdAt: Date, owner = orgId, environment: "live" | "test" = "live") {
   return {
     createdAt,
+    environment,
     from: "news@example.com",
     id: crypto.randomUUID(),
     orgId: owner,
@@ -67,7 +68,7 @@ test("the dashboard matches a plain count, also across clock changes", async () 
   const now = new Date("2026-10-06T03:20:00Z");
   const mail = Array.from({ length: 400 }, () => {
     const owner = random() < 0.1 ? otherOrg : orgId;
-    return sentAt(new Date(now.getTime() - random() * (random() < 0.2 ? 200 : 62) * DAY), owner);
+    return sentAt(new Date(now.getTime() - random() * (random() < 0.2 ? 200 : 62) * DAY), owner, random() < 0.2 ? "test" : "live");
   });
   const recorded = mail.flatMap((message) =>
     TYPES.flatMap((type, sequence) =>
@@ -86,7 +87,8 @@ test("the dashboard matches a plain count, also across clock changes", async () 
     const shift = (key: string, days: number) =>
       new Date(Date.parse(`${key}T00:00:00Z`) + days * DAY).toISOString().slice(0, 10);
     const today = day(now);
-    const own = recorded.filter(({ message }) => message.orgId === orgId);
+    // What a test key sends reaches nobody, and does not count.
+    const own = recorded.filter(({ message }) => message.orgId === orgId && message.environment === "live");
     const between = (type: string, from: string, to: string) =>
       own.filter(
         (event) => event.type === type && day(event.createdAt) >= from && day(event.createdAt) <= to,
@@ -105,4 +107,22 @@ test("the dashboard matches a plain count, also across clock changes", async () 
       }
     }
   }
+});
+
+test("the export has live mail only, and the recent list has all of it", async () => {
+  const now = new Date("2026-12-26T03:00:00Z");
+  const [live, trial] = (["live", "test"] as const).map((environment) => ({
+    ...sentAt(new Date(now.getTime() - DAY), orgId, environment),
+    subject: environment,
+  }));
+  await local.seed.insert(messages).values([live!, trial!]);
+  const { dashboard, messages: exported } = await getPaperBoyDashboardExport({
+    actorUserId,
+    now,
+    orgId,
+    range: 7,
+    timeZone: "UTC",
+  });
+  expect(exported.map(({ subject }) => subject)).toEqual(["live"]);
+  expect(dashboard.recentEmails.map(({ subject }) => subject).toSorted()).toEqual(["live", "test"]);
 });

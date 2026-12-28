@@ -199,6 +199,8 @@ async function loadPaperBoyDashboard(input: {
     .where(
       and(
         eq(messages.orgId, input.orgId),
+        // Mail sent with a test key reaches nobody, so it is no result.
+        eq(messages.environment, "live"),
         inArray(events.type, EVENT_TYPES),
         previousStart ? gte(events.createdAt, previousStart) : undefined,
         lt(events.createdAt, end),
@@ -264,6 +266,7 @@ async function loadPaperBoyDashboard(input: {
           .where(
             and(
               eq(messages.orgId, input.orgId),
+              eq(messages.environment, "live"),
               currentStart ? gte(messages.createdAt, currentStart) : undefined,
               lt(messages.createdAt, end),
             ),

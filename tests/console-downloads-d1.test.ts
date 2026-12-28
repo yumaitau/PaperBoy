@@ -41,6 +41,7 @@ beforeAll(async () => {
   const [message] = await db
     .insert(messages)
     .values({
+      environment: "live",
       from: "shop@example.org",
       orgId,
       sentAt: new Date(),
