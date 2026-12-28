@@ -8,8 +8,13 @@ import { mock } from "bun:test";
 Object.assign(process.env, {
   BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET ?? "x".repeat(40),
   BETTER_AUTH_URL: process.env.BETTER_AUTH_URL ?? "https://paperboy.test",
-  PAPERBOY_PUBLIC_SIGNUP_ENABLED: "true",
 });
+
+/** Let anybody sign up. Not only once, as other test files in the process close it. */
+export function openSignUp(): void {
+  process.env.PAPERBOY_PUBLIC_SIGNUP_ENABLED = "true";
+}
+openSignUp();
 
 let cookie = "";
 mock.module("next/cache", () => ({ revalidatePath() {} }));
@@ -31,6 +36,7 @@ export function signInAs(user: ConsoleUser | null): void {
 
 /** Create an account the way the sign-up page does, with its own organisation. */
 export async function signUp(name: string): Promise<ConsoleUser> {
+  openSignUp();
   const email = `${name.toLowerCase()}-${crypto.randomUUID()}@example.com`;
   const response = await auth.api.signUpEmail({
     asResponse: true,

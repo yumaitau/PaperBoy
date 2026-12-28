@@ -1,4 +1,4 @@
-import "./support/console";
+import { openSignUp } from "./support/console";
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { LocalDatabase } from "../src/db/local";
@@ -11,6 +11,7 @@ setDefaultTimeout(60_000);
 let local: LocalDatabase;
 let client = 0;
 beforeAll(() => {
+  openSignUp();
   local = installD1TestDatabase();
 });
 afterAll(() => local.close());

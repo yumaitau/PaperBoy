@@ -12,12 +12,14 @@ const organizations = await import("../src/lib/organizations");
 // security-audit-fixes-postgres test belong to modules ported elsewhere.
 
 let local: LocalDatabase;
+const signUpBefore = process.env.PAPERBOY_PUBLIC_SIGNUP_ENABLED;
 beforeEach(() => {
   local = installTestDatabase();
 });
 afterEach(() => {
   local.close();
-  delete process.env.PAPERBOY_PUBLIC_SIGNUP_ENABLED;
+  if (signUpBefore === undefined) delete process.env.PAPERBOY_PUBLIC_SIGNUP_ENABLED;
+  else process.env.PAPERBOY_PUBLIC_SIGNUP_ENABLED = signUpBefore;
 });
 
 test("audit fixes: key minting, creator checks, member removal, invites", async () => {
