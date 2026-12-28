@@ -104,3 +104,17 @@ test("mail that arrives again after its record has gone is not announced again",
   expect(await receiveInboundEmail(mail)).toMatchObject({ replayed: true });
   expect(await records()).toEqual([]);
 });
+
+test("an event that was only tried long after it was due is kept as long as any other", async () => {
+  await event("failed", 31);
+  await event("delivered", 31);
+  // Its webhook was off in between, and `next_attempt_at` stays as it was.
+  local.sqlite
+    .query(
+      `update webhook_deliveries set failed_at = iif(status = 'failed', ?1, null),
+         delivered_at = iif(status = 'delivered', ?1, null)`,
+    )
+    .run(daysAgo(1).getTime());
+  await run("30");
+  expect(await records()).toHaveLength(2);
+});

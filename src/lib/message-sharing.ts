@@ -228,6 +228,14 @@ export async function shareEmail(input: {
   };
 }
 
+/**
+ * The unsubscribe link of a broadcast is its recipient's own. Whoever is shown the
+ * email could opt them out with it, also long after the share link has expired.
+ */
+function withoutUnsubscribeTokens<Text extends string | null>(text: Text): Text {
+  return (text?.replace(/pbunsub_[\w.-]+/g, "hidden-by-paperboy") ?? text) as Text;
+}
+
 export async function getSharedEmail(input: {
   now?: Date;
   token: string;
@@ -256,10 +264,12 @@ export async function getSharedEmail(input: {
     throw new MessageStatusError("MESSAGE_NOT_FOUND");
   }
 
+  const content = publicMessageContent({ html: row.html, text: row.textBody, tags: row.tags });
   return {
     expiresAt: verified.expiresAt,
     from: row.from,
-    ...publicMessageContent({ html: row.html, text: row.textBody, tags: row.tags }),
+    html: withoutUnsubscribeTokens(content.html),
+    text: withoutUnsubscribeTokens(content.text),
     id: row.id,
     subject: row.subject,
     to: Array.isArray(row.to) ? row.to.map(String) : [],

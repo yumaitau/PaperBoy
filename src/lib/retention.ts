@@ -32,6 +32,9 @@ export function retentionDays(
 /** Emails cleared per cron run, so catching up never holds up sending. */
 const CONTENT_BATCH = 500;
 const CONTENT_POSITION_KEY = "paperboy:email-content-retention";
+/** Present until it is time to begin again from the oldest email. */
+const CONTENT_LAP_KEY = "paperboy:email-content-retention-lap";
+const LAP_SECONDS = 7 * 24 * 60 * 60;
 const TEN_YEARS_SECONDS = 10 * 365 * 24 * 60 * 60;
 
 /**
@@ -41,7 +44,8 @@ const TEN_YEARS_SECONDS = 10 * 365 * 24 * 60 * 60;
  * failed, which can still be sent again.
  *
  * Each run continues from where the last one stopped, so the history is not read
- * over and over. An email still waiting when its turn comes keeps its body.
+ * over and over. An email still waiting when its turn comes, or not yet long
+ * enough finished, keeps its body until the next round, a week later.
  */
 export async function clearExpiredEmailContent(input: {
   environment?: Readonly<Record<string, string | undefined>>;
@@ -71,7 +75,14 @@ export async function clearExpiredEmailContent(input: {
     .orderBy(asc(messages.createdAt), asc(messages.id))
     .limit(CONTENT_BATCH);
   const last = expired.at(-1);
-  if (!last) return 0;
+  if (!position) await d1JobHeartbeatStore.set(CONTENT_LAP_KEY, "1", LAP_SECONDS);
+  if (!last) {
+    if (position && !(await d1JobHeartbeatStore.get(CONTENT_LAP_KEY))) {
+      await d1JobHeartbeatStore.set(CONTENT_LAP_KEY, "1", LAP_SECONDS);
+      await d1JobHeartbeatStore.set(CONTENT_POSITION_KEY, "0 0", TEN_YEARS_SECONDS);
+    }
+    return 0;
+  }
 
   // The table requires a body, and no email is accepted with only an empty text,
   // so that marks a cleared one. Raw SQL leaves `updated_at` as it was.
@@ -79,6 +90,7 @@ export async function clearExpiredEmailContent(input: {
     update ${messages} set html = null, text = ''
     where id in ${jsonValues(expired.map(({ id }) => id))}
       and status in ('sent', 'cancelled')
+      and coalesce(sent_at, cancelled_at, created_at) < ${cutoff.getTime()}
       and (html is not null or text <> '')
     returning id
   `);
@@ -110,11 +122,13 @@ export async function deleteExpiredWebhookRecords(input: {
   );
   if (days === null) return;
   const cutoff = (input.now ?? new Date()).getTime() - days * DAY_MS;
-  // `next_attempt_at` is when the last attempt was due, and it is indexed.
+  // `next_attempt_at` is when the last attempt was due, and it is indexed. One can
+  // have been made much later, if the webhook was off in between.
   await db.run(sql`
     delete from ${webhookDeliveries} where id in (
       select id from ${webhookDeliveries}
       where status in ('delivered', 'failed') and next_attempt_at < ${cutoff}
+        and coalesce(delivered_at, failed_at, next_attempt_at) < ${cutoff}
       limit ${WEBHOOK_RECORD_BATCH}
     )
   `);

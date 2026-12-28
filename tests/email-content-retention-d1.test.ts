@@ -1,5 +1,5 @@
 import "./support/d1-test-env";
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { installTestDatabase, type LocalDatabase } from "../src/db/local";
 import { messages } from "../src/db/schema";
@@ -19,7 +19,10 @@ beforeEach(async () => {
   orgId = await seedOrg(local.db);
   actorUserId = await seedMember(local.db, [orgId], undefined, "owner");
 });
-afterEach(() => local.close());
+afterEach(() => {
+  setSystemTime();
+  local.close();
+});
 
 type Status = "cancelled" | "failed" | "queued" | "sent";
 
@@ -122,4 +125,25 @@ test("it catches up in batches, continues where it stopped, and rereads nothing"
   expect(await run("30", new Date(now.getTime() + 11 * 86_400_000))).toBe(1);
   await local.db.insert(messages).values(email("sent", 10));
   expect(await run("9")).toBe(1);
+});
+
+test("an email that finished long after it was written loses its body as well, in time", async () => {
+  await local.db.insert(messages).values([email("sent", 100), email("queued", 90), email("failed", 80)]);
+  // The per-minute cron, but hourly.
+  const pass = async (days: number) => {
+    for (let hour = 0; hour < days * 24; hour += 1) {
+      const at = new Date(Date.now() + 3_600_000);
+      setSystemTime(at);
+      await run("30", at);
+    }
+  };
+  setSystemTime(now);
+  await pass(1);
+  expect(await withBodies()).toEqual(["failed 80", "queued 90"]);
+  // One is sent when it was due, the other once more by hand.
+  await local.db.update(messages).set({ failedAt: null, sentAt: new Date(), status: "sent" });
+  await pass(29);
+  expect(await withBodies()).toEqual(["failed 80", "queued 90"]);
+  await pass(9);
+  expect(await withBodies()).toEqual([]);
 });

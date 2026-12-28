@@ -623,6 +623,13 @@ export default async function OrganizationPage({
             </table>
           </TableScroll>
         )}
+        {canVerifyDomains && sendingDomains.length > 0 ? (
+          <p className="field-help">
+            A tracking subdomain carries every tracked link from the next email
+            on. Make sure that it reaches PaperBoy before you save it: links in
+            mail already sent cannot be repaired.
+          </p>
+        ) : null}
         {!openTrackingOrigin ? (
           <p className="field-help">
             Public URL and signing key are managed as deployment secrets.

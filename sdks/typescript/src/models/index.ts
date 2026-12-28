@@ -2165,7 +2165,7 @@ export interface EmailMetricsDataInner {
      */
     data: Array<EmailMetricsDataInnerDataInner>;
     /**
-     * 
+     * `period` is the local date and time at which a period starts in `timezone`, as in `Sun Apr 05 2026 00:00:00 GMT+0000 (Coordinated Universal Time)`. Ignore the zone that it names. When clocks go back, both hours with the same name are one row.
      * @type {{ [key: string]: string | null; }}
      * @memberof EmailMetricsDataInner
      */
