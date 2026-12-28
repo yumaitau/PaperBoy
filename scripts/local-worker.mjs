@@ -108,6 +108,7 @@ export async function startLocalWorker({ port } = {}) {
 
   const modules = readBundle();
   const config = JSON.parse(readFileSync(join(BUILD, "worker.config.json"), "utf8"));
+  const { maxBatchSize, maxBatchTimeout } = config.triggers.find(({ type }) => type === "queue");
   const secret = () => randomBytes(32).toString("base64");
   const mf = new Miniflare(
     convertV4MiniflareOptions({
@@ -147,7 +148,7 @@ export async function startLocalWorker({ port } = {}) {
       modules,
       outboundService: outbound,
       port: port ?? 0,
-      queueConsumers: { "paperboy-check-jobs": { maxBatchSize: 10, maxBatchTimeout: 1 } },
+      queueConsumers: { "paperboy-check-jobs": { maxBatchSize, maxBatchTimeout } },
       queueProducers: { JOBS: "paperboy-check-jobs" },
       r2Buckets: { ATTACHMENTS: "paperboy-check" },
       unsafeTriggerHandlers: true,

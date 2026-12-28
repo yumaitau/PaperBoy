@@ -15,6 +15,7 @@ test("settings describe one deployment", () => {
     d1Id: D1_ID,
     domains: ["paperboy.example.com"],
     name: "paperboy",
+    placementRegion: null,
     publicUrl: "https://paperboy.example.com",
     senderDomains: "mail.example.com,news.example.com",
   });
@@ -56,12 +57,42 @@ test("incomplete or malformed settings stop the build", () => {
   ).toThrow("PAPERBOY_PRODUCTION_D1_ID");
 });
 
-test("a bounce or complaint is tried again for hours, not three times in a row", async () => {
+test("the Worker runs next to its database where that is known", async () => {
+  const placed = async (region?: string) => {
+    const settings = { ...production, ...(region ? { PAPERBOY_PRODUCTION_PLACEMENT: region } : {}) };
+    const before = Object.keys(settings).map((name) => [name, process.env[name]] as const);
+    Object.assign(process.env, settings);
+    try {
+      const { worker } = await (config as unknown as (input: { mode: string }) => Promise<{
+        worker: { placement: unknown };
+      }>)({ mode: "production" });
+      return worker.placement;
+    } finally {
+      for (const [name, value] of before) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+  };
+  expect(await placed("aws:ap-southeast-2")).toEqual({ region: "aws:ap-southeast-2" });
+  expect(await placed()).toEqual({ mode: "smart" });
+  await expect(placed("Sydney")).rejects.toThrow("PAPERBOY_PRODUCTION_PLACEMENT");
+});
+
+async function queueTrigger() {
   const { worker } = await (config as unknown as (input: { mode: string }) => Promise<{
-    worker: { triggers: { maxRetries?: number; type: string }[] };
+    worker: { triggers: { maxBatchTimeout?: number; maxRetries?: number; type: string }[] };
   }>)({ mode: "production" });
+  return worker.triggers.find(({ type }) => type === "queue");
+}
+
+test("a bounce or complaint is tried again for hours, not three times in a row", async () => {
   // The consumer waits up to five minutes between tries. See worker/index.ts.
-  expect(worker.triggers.find(({ type }) => type === "queue")?.maxRetries).toBeGreaterThanOrEqual(50);
+  expect((await queueTrigger())?.maxRetries).toBeGreaterThanOrEqual(50);
+});
+
+test("an email does not wait for others to fill a batch", async () => {
+  expect((await queueTrigger())?.maxBatchTimeout).toBe(0);
 });
 
 test("a sender domain that the Worker would skip stops the build", () => {

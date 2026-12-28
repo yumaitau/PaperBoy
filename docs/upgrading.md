@@ -130,6 +130,9 @@ Beyond that:
 - **Deleting a contact by its address** returns the contact's ID, not the address.
 - **Failures.** When a provider refuses your account rather than the email, such
   as after a password change, the email is retried instead of failing at once.
+- **Speed.** Email used to wait up to five seconds in the queue, and most webhook events
+  until the next minute. Both now leave at once. If apps on another continent send through
+  PaperBoy, set `PAPERBOY_PRODUCTION_PLACEMENT` as well (see [Deployment](../README.md#deployment)).
 - **Webhooks.** Events still waiting follow the endpoint to a new address. PaperBoy goes on
   trying for more than a day while a receiver is down. It used to give up after two and a
   half hours.
@@ -147,7 +150,11 @@ Beyond that:
 
 ### What people using the console will notice
 
+- `GET /api/health` tells an uptime monitor when mail has stopped going out. The sign-in page,
+  which many watch, loads all the same.
 - New pages for received mail and webhooks, and "Send again" for a failed email.
+- A planned broadcast says when people have joined or left its audience since, and can take
+  the audience as it is now. It goes to those who were in it when it was planned, as before.
 - After three sign-in attempts in ten seconds, a person is asked to wait.
 - Removing a member also withdraws the invitations they sent that are still open.
 - Pages run only the scripts that came with them, so one that a proxy adds, such

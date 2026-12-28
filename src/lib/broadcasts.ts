@@ -41,6 +41,7 @@ import {
 } from "@/lib/authorization";
 import {
   BROADCAST_RECIPIENT_STATUSES,
+  UNREACHED_RECIPIENT_STATUSES,
   BroadcastError,
   parseCreateBroadcastInput,
   parseStrictRfc3339,
@@ -1204,13 +1205,13 @@ async function createBroadcastOnce(
 }
 
 /**
- * True until a broadcast has dealt with its first recipient. While it waits for
- * a rate limit it is "scheduled" again, but some people already have it.
+ * True until a broadcast has mailed its first recipient. While it waits for a
+ * rate limit it is "scheduled" again, but some people already have it.
  */
 const nobodyReached = (broadcastId: string) =>
   sql`not exists (select 1 from ${broadcastRecipients} where ${eq(broadcastRecipients.broadcastId, broadcastId)} and ${inArray(
     broadcastRecipients.status,
-    BROADCAST_RECIPIENT_STATUSES.filter((status) => status !== "pending"),
+    BROADCAST_RECIPIENT_STATUSES.filter((status) => !UNREACHED_RECIPIENT_STATUSES.includes(status)),
   )})`;
 
 type UpdateBroadcastRequest = {
@@ -1666,6 +1667,51 @@ export async function countWaitingBroadcastEmails(input: {
   return new Map(rows.map(({ broadcastId, waiting }) => [broadcastId, waiting]));
 }
 
+export type AudienceChanges = { joined: number; removed: number };
+
+/**
+ * How the audience of each planned broadcast differs from the people it was planned
+ * for: who has joined and will not get it, and who has been removed and still will.
+ * Opting out is no difference, as it is respected whenever the broadcast goes out.
+ */
+export async function plannedAudienceChanges(input: {
+  orgId: string;
+}): Promise<Map<string, AudienceChanges>> {
+  const blocked = (email: SQL) => sql`(
+    exists (select 1 from ${emailSuppressions} where org_id = ${input.orgId} and email = ${email})
+    or exists (select 1 from ${contacts} where org_id = ${input.orgId} and email = ${email}
+      and audience_id is null and unsubscribed_at is not null)
+  )`;
+  const rows = await db.all<AudienceChanges & { broadcastId: string }>(sql`
+    select planned.id as "broadcastId",
+      (select count(*) from ${contacts} as contact
+        where contact.audience_id = planned.source_audience_id
+          and contact.created_at > (
+            select created_at from ${broadcastRecipients} where broadcast_id = planned.id limit 1
+          )
+          and contact.unsubscribed_at is null
+          and not ${blocked(sql`contact.email`)}
+          and not exists (select 1 from ${broadcastRecipients} as recipient
+            where recipient.broadcast_id = planned.id and recipient.email = contact.email)
+      ) as joined,
+      (select count(*) from ${broadcastRecipients} as recipient
+        where recipient.broadcast_id = planned.id
+          and recipient.status = 'pending' and recipient.contact_id is null
+          and not ${blocked(sql`recipient.email`)}
+          and not exists (select 1 from ${contacts} as contact
+            where contact.audience_id = planned.source_audience_id and contact.email = recipient.email)
+      ) as removed
+    from ${broadcasts} as planned
+    where planned.org_id = ${input.orgId} and planned.status = 'scheduled'
+      and planned.source_audience_id is not null
+  `);
+  return new Map(
+    rows
+      .filter(({ joined, removed }) => joined + removed > 0)
+      .map(({ broadcastId, joined, removed }) => [broadcastId, { joined, removed }]),
+  );
+}
+
 async function setBroadcastStatus(input: {
   actorUserId: string | null;
   broadcastId: string;
@@ -1724,7 +1770,9 @@ async function setBroadcastStatus(input: {
 
     // One that has begun is "scheduled" while it waits for the send limit, which
     // is most of the time for a long list, and must still stop when asked.
-    const begun = currentProgressRows.some((entry) => entry.status !== "pending");
+    const begun = currentProgressRows.some(
+      ({ status }) => !UNREACHED_RECIPIENT_STATUSES.includes(status),
+    );
     const allowed =
       (input.target === "paused" &&
         (current.status === "running" || (current.status === "scheduled" && begun))) ||

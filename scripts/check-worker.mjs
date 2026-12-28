@@ -77,11 +77,14 @@ try {
     return result.structuredContent;
   }
 
-  /** Let queued work finish, nudging it the way the per-minute cron does. */
-  async function settle(done, what) {
+  /**
+   * Let queued work finish, nudging it the way the per-minute cron does. Without
+   * the cron it has to start by itself, and not up to a minute later.
+   */
+  async function settle(done, what, { cron = true } = {}) {
     for (let attempt = 0; attempt < 120; attempt += 1) {
       if (await done()) return;
-      if (attempt % 10 === 9) await worker.scheduled({ cron: "* * * * *" });
+      if (cron && attempt % 10 === 9) await worker.scheduled({ cron: "* * * * *" });
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
     assert.fail(`${what} did not finish: ${output().slice(-600)}`);
@@ -167,6 +170,7 @@ try {
     await settle(
       async () => (await row("select status from messages where id = ?", id)).status === "sent",
       "Delivery",
+      { cron: false },
     );
     const sent = await row("select domain_id from messages where id = ?", id);
     assert.equal(sent.domain_id, domainId, "The message lost its sending domain");
@@ -175,6 +179,7 @@ try {
         (await row("select count(*) as n from webhook_deliveries where status <> 'delivered'"))
           .n === 0 && webhooks.length > 0,
       "Webhook delivery",
+      { cron: false },
     );
     const [{ body, headers }] = webhooks;
     const signed = `${headers.get("webhook-id")}.${headers.get("webhook-timestamp")}.${body}`;
@@ -184,6 +189,8 @@ try {
     assert.equal(headers.get("webhook-signature"), `v1,${expected}`);
     assert.ok(lookups.includes("A hooks.example.com"), "The destination was not resolved");
 
+    // The local mail binding answers before it has logged what it was given.
+    await settle(() => mail.length > 0, "The local mail log", { cron: false });
     const handedOver = [...mail.join("\n").matchAll(/Attachment \((\w+)\): (\S+) -> (.+)/g)];
     assert.deepEqual(
       handedOver.map(([, disposition, filename]) => [disposition, filename]),
@@ -442,6 +449,17 @@ try {
   assert.deepEqual([...new Set(blocked)], [], "The Worker called an unexpected host");
   const errors = output().split("\n").filter((line) => /PaperBoy .*(?:failed|could not)/i.test(line));
   assert.deepEqual(errors, [], "The Worker logged errors");
+
+  await check("the health address follows what is happening", async () => {
+    const health = async () => {
+      const response = await request("/api/health");
+      return [response.status, await response.json()];
+    };
+    await worker.scheduled({ cron: "* * * * *" });
+    assert.deepEqual(await health(), [200, { status: "ok" }]);
+    await db.prepare("update job_heartbeats set expires_at = 1").run();
+    assert.deepEqual(await health(), [503, { problems: ["jobs"], status: "unavailable" }]);
+  });
 
   // Last, as it breaks the database on purpose.
   await check("a database fault keeps private data out of the logs", async () => {

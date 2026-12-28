@@ -318,6 +318,10 @@ beforeAll(async () => {
       fields: { broadcastId: running },
       works: /success=pause/,
     },
+    "app/broadcasts/actions.ts refreshBroadcastAudienceAction": {
+      fields: { audienceId: audience.id, broadcastId: broadcast },
+      works: /success=audience/,
+    },
     "app/broadcasts/actions.ts resumeBroadcastAction": {
       fields: { broadcastId: paused },
       works: /success=resume/,

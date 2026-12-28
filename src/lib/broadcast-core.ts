@@ -47,14 +47,24 @@ export type BroadcastRecipientStatus =
   (typeof BROADCAST_RECIPIENT_STATUSES)[number];
 
 /**
+ * What a recipient is before the broadcast has mailed anybody. Deleting somebody who
+ * opted out makes them `suppressed` in every planned broadcast, months ahead of it.
+ */
+export const UNREACHED_RECIPIENT_STATUSES: readonly BroadcastRecipientStatus[] = [
+  "pending",
+  "suppressed",
+];
+
+/**
  * The status to show people. A broadcast that has begun is "scheduled" again
  * whenever it waits, most often for the next minute of the send limit.
  */
 export function shownBroadcastStatus(broadcast: {
-  progress: { pending: number; total: number };
+  progress: { pending: number; suppressed: number; total: number };
   status: BroadcastStatus;
 }): BroadcastStatus {
-  const begun = broadcast.progress.pending < broadcast.progress.total;
+  const { pending, suppressed, total } = broadcast.progress;
+  const begun = pending + suppressed < total;
   return begun && broadcast.status === "scheduled" ? "running" : broadcast.status;
 }
 

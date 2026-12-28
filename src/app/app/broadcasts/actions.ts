@@ -209,6 +209,29 @@ export async function deleteBroadcastAction(formData: FormData) {
   });
 }
 
+/** Plan a broadcast again for everybody who is in its audience now. */
+export async function refreshBroadcastAudienceAction(formData: FormData) {
+  const { organization, session } = await requireOrganization();
+  if (!can(organization.role, "broadcasts.control")) {
+    redirect("/app/broadcasts?error=forbidden");
+  }
+  const version = Number(formData.get("version"));
+  try {
+    await updateScheduledBroadcast({
+      actorUserId: session.user.id,
+      broadcastId: formString(formData, "broadcastId"),
+      ...(version > 0 ? { expectedUpdatedAt: version } : {}),
+      orgId: organization.id,
+      payload: { audience_id: formString(formData, "audienceId") },
+    });
+  } catch (error) {
+    redirect(`/app/broadcasts?error=${errorCode(error)}`);
+  }
+
+  revalidatePath("/app/broadcasts");
+  redirect("/app/broadcasts?success=audience");
+}
+
 export async function updateBroadcastAction(formData: FormData) {
   const { organization, session } = await requireOrganization();
   if (!can(organization.role, "broadcasts.control")) {

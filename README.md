@@ -61,6 +61,8 @@ PAPERBOY_PRODUCTION_D1_ID=<database id>
 PAPERBOY_PRODUCTION_SENDER_DOMAINS=mail.example.com   # onboarded in Cloudflare Email Sending, comma-separated
 ```
 
+Set `PAPERBOY_PRODUCTION_PLACEMENT` to the cloud region nearest your D1 database, such as `aws:ap-southeast-2` for one in Sydney, if apps far from it send through PaperBoy. Requests then cross the ocean once instead of once for every query. Unset, Cloudflare decides by itself, for which it needs a fair amount of traffic. `cf d1 query <database id> --sql "select 1"` shows where the database is, as `served_by_colo`.
+
 `PAPERBOY_PREVIEW_URL`, `PAPERBOY_PREVIEW_D1_ID`, and `PAPERBOY_PREVIEW_SENDER_DOMAINS` do the same for a separate `paperboy-preview` Worker. The settings are fixed at build time:
 
 ```sh
@@ -229,6 +231,8 @@ SDK, CLI, and MCP timestamps remain UTC, with explicit IANA timezones applied on
 ## Jobs
 
 The same Worker runs jobs. Sends, broadcasts and webhooks are dispatched to the Cloudflare Queue `paperboy-jobs` (dead-letter `paperboy-jobs-dlq`); delays over the Queues 24-hour limit are picked up by a per-minute Cron reconcile, which also re-dispatches anything due and writes the jobs heartbeat that `/app/logs` checks. D1 remains the authoritative message, broadcast, webhook, lease, retry, and delivery state.
+
+Point an uptime monitor at `GET /api/health`, which needs no key. It answers `200` with `{"status":"ok"}`, or `503` with what is wrong: `database` when D1 does not answer, `jobs` when the per-minute cron has stopped, and `overdue_email` when an email has been due for more than half an hour and nothing has taken it from the queue. The sign-in page goes on loading through all three.
 
 SMTP does not work on Cloudflare Workers, where these jobs run: a live send whose provider is SMTP is refused there with a 422. Choose Cloudflare Email Service or Amazon SES for a deployment. The SMTP settings below apply to a runtime with raw TCP sockets.
 

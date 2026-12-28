@@ -405,6 +405,46 @@ try {
   await page.getByText("Scheduled broadcast updated.").waitFor();
   assert.equal(await subject.inputValue(), "Typed, not saved");
 
+  // Whoever joins the audience later is only in it if somebody asks for that.
+  const join = (email) =>
+    db
+      .prepare("insert into contacts (id, org_id, audience_id, email, created_at) values (?, ?, ?, ?, ?)")
+      .bind(randomUUID(), orgId, audienceId, email, Date.now() + 60_000)
+      .run();
+  await join("late@example.net");
+  await page.goto(`${baseURL}/app/broadcasts`, { waitUntil: "networkidle" });
+  await page.getByText("1 person joined the audience after this was planned and will not get it.").waitFor();
+  await page.getByRole("button", { name: "Use the audience as it is now: Spring edition" }).click();
+  await page.getByText("The broadcast now goes to everybody who is in its audience.").waitFor();
+  assert.equal(await page.locator(".broadcast-audience-changes").count(), 0, "The change is dealt with");
+  const { n: recipients } = await db
+    .prepare("select count(*) as n from broadcast_recipients where broadcast_id = ?")
+    .bind(planned)
+    .first();
+  assert.equal(recipients, 2, "Both contacts must be in it");
+  // Both sentences stay on the page for the layout checks below.
+  await db.batch([
+    db
+      .prepare("insert into broadcast_recipients (id, broadcast_id, position, email) values (?, ?, 99, 'gone@example.net')")
+      .bind(randomUUID(), planned),
+    db.prepare("update broadcast_recipients set created_at = 1 where broadcast_id = ?").bind(planned),
+  ]);
+  await join("later@example.net");
+  const orphan = randomUUID();
+  await db.batch([
+    db
+      .prepare(
+        `insert into broadcasts (id, org_id, name, "from", template_name, template_subject, template_text, environment, status, scheduled_for)
+         values (?, ?, 'Summer edition', 'news@sender.example.com', 'Edition', 'Hello', 'Hello', 'live', 'scheduled', ?)`,
+      )
+      .bind(orphan, orgId, Date.UTC(2090, 5, 1)),
+    db
+      .prepare("insert into broadcast_recipients (id, broadcast_id, position, email) values (?, ?, 0, 'gone@example.net')")
+      .bind(randomUUID(), orphan),
+  ]);
+  await page.goto(`${baseURL}/app/broadcasts`);
+  await page.getByText("It still goes to the 1 person who was in it, unless you cancel it.").waitFor();
+
   // A list shows what was saved, so that saving again does not put the old choice back.
   const blocked = `blocked-${randomUUID()}@example.net`;
   await page.goto(`${baseURL}/app/suppressions?query=blocked-`, { waitUntil: "networkidle" });

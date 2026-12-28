@@ -35,6 +35,9 @@ export default defineConfig(({ mode }) => {
         runWorkerFirst: ["/*", "!/_next/static/*", "!/*/_next/static/*"],
       },
       observability: { enabled: true },
+      // Every request asks the database several times. Next to a caller on another
+      // continent, the Worker would wait for an ocean crossing each time.
+      placement: target.placementRegion ? { region: target.placementRegion } : { mode: "smart" },
       domains: target.domains,
       env: {
         ASSETS: bindings.assets(),
@@ -63,6 +66,9 @@ export default defineConfig(({ mode }) => {
         triggers.queue({
           name: queue,
           maxBatchSize: 10,
+          // Hand over at once. By default a queue holds each email for up to five
+          // seconds to fill a batch, and somebody may be waiting for a sign-in code.
+          maxBatchTimeout: 0,
           // The cron makes up for a lost job, but nothing does for a bounce or a
           // complaint, so go on for hours. The default is three tries in a row.
           maxRetries: 100,

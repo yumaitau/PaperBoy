@@ -1435,6 +1435,19 @@ select:focus-visible {
   margin-top: 16px;
 }
 
+.broadcast-audience-changes {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-top: 16px;
+}
+
+.broadcast-audience-changes p {
+  flex: 1 1 280px;
+  margin: 0;
+}
+
 .broadcast-preview-heading {
   align-items: start;
   display: flex;

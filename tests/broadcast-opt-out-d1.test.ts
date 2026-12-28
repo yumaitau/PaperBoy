@@ -1,7 +1,15 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { LocalDatabase } from "../src/db/local";
-import { createAudience, createContact } from "../src/lib/audiences";
-import { createBroadcast, processBroadcast, sendBroadcast } from "../src/lib/broadcasts";
+import { createAudience, createContact, deleteUnsubscribedContacts } from "../src/lib/audiences";
+import { shownBroadcastStatus } from "../src/lib/broadcast-core";
+import {
+  createBroadcast,
+  getBroadcast,
+  pauseBroadcast,
+  processBroadcast,
+  sendBroadcast,
+  updateScheduledBroadcast,
+} from "../src/lib/broadcasts";
 import { createTopLevelContact, updateTopLevelContact } from "../src/lib/segments";
 import { createTemplate, publishTemplate } from "../src/lib/templates";
 import { installD1TestDatabase, leaseHonouringQueue, seedOrgUsers } from "./d1-test-helpers";
@@ -169,4 +177,46 @@ test("checking opt-outs looks contacts up by index", async () => {
   expect(plans).toHaveLength(2);
   for (const step of plans.flat()) expect(step).toMatch(/^SEARCH .*\((id|audience_id|org_id)=\?/);
   expect(plans.flat().filter((step) => step.includes("AND email=?)"))).toHaveLength(2);
+});
+
+test("deleting somebody who opted out leaves planned broadcasts as they were", async () => {
+  const { audienceId, ids, templateId } = await seedBroadcastSources(["stays@example.net", "leaves@example.net"]);
+  const { id: broadcastId } = await createBroadcast(
+    {
+      payload: {
+        audience_id: audienceId,
+        from: "news@example.com",
+        name: "Issue",
+        scheduled_for: "2026-12-11T10:00:00.000Z",
+        template_id: templateId,
+      },
+      principal,
+    },
+    dependencies,
+  );
+  await updateTopLevelContact({
+    actorUserId,
+    contactId: ids.get("leaves@example.net")!,
+    orgId,
+    payload: { unsubscribed: true },
+  });
+  expect(await deleteUnsubscribedContacts({ actorUserId, audienceId, orgId })).toEqual({ deleted: 1 });
+
+  const planned = await getBroadcast({ actorUserId, broadcastId, orgId });
+  expect(planned.progress).toMatchObject({ pending: 1, suppressed: 1 });
+  expect(shownBroadcastStatus(planned)).toBe("scheduled");
+  // Paused, it would go out at once when resumed.
+  await expect(pauseBroadcast({ actorUserId, broadcastId, orgId })).rejects.toMatchObject({
+    code: "INVALID_TRANSITION",
+  });
+  const edited = await updateScheduledBroadcast(
+    { actorUserId, broadcastId, orgId, payload: { subject: "Corrected" } },
+    dependencies,
+  );
+  expect(edited.templateSubject).toBe("Corrected");
+
+  await sendBroadcast({ actorUserId, broadcastId, orgId, payload: {} }, dependencies);
+  const queue = leaseHonouringQueue(local);
+  await processBroadcast({ broadcastId, orgId }, { now: () => now, queue });
+  expect(queue.calls.map((call) => (call.payload as { to: string[] }).to)).toEqual([["stays@example.net"]]);
 });

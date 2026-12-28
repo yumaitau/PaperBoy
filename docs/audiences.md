@@ -30,6 +30,8 @@ Quoted fields, commas inside quoted names, CRLF, LF, and a UTF-8 BOM are accepte
 
 Broadcast creation accepts `audience_id`, not caller-supplied recipient records. PaperBoy checks that the audience belongs to the API key's organization, snapshots only contacts whose `unsubscribed_at` is null, whose address is not unsubscribed on an [organization-level contact](segments.md), and whose address is not on the organization suppression list, and preserves contact IDs privately on the snapshot. A missing, empty, or cross-tenant audience fails before any message is queued. Importing a contact that already has an `unsubscribed` suppression stores `unsubscribed_at` so the console matches the send gate.
 
+Somebody who joins the audience after a broadcast was planned does not get it, and somebody removed from the audience, rather than opted out, still does. The console's **Broadcasts** page says so under each planned broadcast, with a button to use the audience as it is now. Over the API, send `PATCH /api/v1/broadcasts/:broadcastId` with the same `audience_id`. Deleting an audience does not cancel what was planned for it either, and the page says that too.
+
 Each recipient receives these template variables:
 
 - `name` and `email`

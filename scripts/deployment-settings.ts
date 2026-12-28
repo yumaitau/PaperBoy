@@ -15,6 +15,8 @@ export type DeploymentSettings = {
   domains: string[];
   /** The Worker's name, which its bucket and queues also start with. */
   name: string;
+  /** The cloud region nearest the database, such as aws:ap-southeast-2, if it is known. */
+  placementRegion: string | null;
   publicUrl: string;
   senderDomains: string;
 };
@@ -50,6 +52,7 @@ export function deploymentSettings(
       d1Id: "00000000-0000-0000-0000-000000000000",
       domains: [],
       name: `${NAMES[mode]}-unconfigured`,
+      placementRegion: null,
       publicUrl: "https://paperboy.example.com",
       senderDomains: "mail.example.com",
     };
@@ -74,10 +77,15 @@ export function deploymentSettings(
       `${senderDomains.key} must be domains with commas between them, such as mail.example.com,news.example.com. This is not one: "${unreadable[0]!.trim()}".`,
     );
   }
+  const placement = setting("PLACEMENT");
+  if (placement.value && !/^(?:aws|azure|gcp):[a-z0-9-]+$/.test(placement.value)) {
+    throw new Error(`${placement.key} must be a cloud region near the database, such as aws:ap-southeast-2.`);
+  }
   return {
     d1Id: d1Id.value,
     domains: address.hostname.endsWith(".workers.dev") ? [] : [address.hostname],
     name: NAMES[mode],
+    placementRegion: placement.value || null,
     publicUrl: address.origin,
     senderDomains: senderDomains.value,
   };

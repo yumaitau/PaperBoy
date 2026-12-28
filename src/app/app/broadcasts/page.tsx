@@ -4,6 +4,7 @@ import {
   createBroadcastAction,
   deleteBroadcastAction,
   pauseBroadcastAction,
+  refreshBroadcastAudienceAction,
   resumeBroadcastAction,
 } from "./actions";
 import Link from "next/link";
@@ -14,7 +15,12 @@ import { ActionButton } from "@/components/ui/submit-button";
 import { can } from "@/lib/authorization";
 import { firstSearchParam, lookupFlashMessage } from "@/lib/console-flash";
 import { listSendableAudiences } from "@/lib/audiences";
-import { countWaitingBroadcastEmails, listBroadcasts } from "@/lib/broadcasts";
+import {
+  countWaitingBroadcastEmails,
+  listBroadcasts,
+  plannedAudienceChanges,
+  type AudienceChanges,
+} from "@/lib/broadcasts";
 import { listDomains } from "@/lib/domains";
 import { getOutboundProviderSettings } from "@/lib/outbound-providers";
 import { readySenderDomains } from "@/lib/provider-sender-identities";
@@ -39,6 +45,7 @@ type BroadcastsPageProps = {
 const errorMessages: Record<string, string> = {
   "audience-empty": "Choose an audience with at least one active subscribed contact.",
   "audience-not-found": "That audience is no longer available.",
+  "changed-elsewhere": "Somebody else has changed that broadcast. Look at it as it is now, then try again.",
   "confirm-delete": "Tick the confirmation box to delete a broadcast.",
   "consent-required": "Confirm recipient consent and sender identification before sending.",
   forbidden: "Your role does not allow that broadcast operation.",
@@ -56,6 +63,7 @@ const errorMessages: Record<string, string> = {
 };
 
 const successMessages: Record<string, string> = {
+  audience: "The broadcast now goes to everybody who is in its audience.",
   cancel: "Broadcast cancelled. Nobody else will get it.",
   created: "Broadcast created and queued.",
   delete: "Broadcast deleted. What was delivered stays under Emails.",
@@ -64,6 +72,19 @@ const successMessages: Record<string, string> = {
   scheduled: "Broadcast scheduled.",
   updated: "Scheduled broadcast updated.",
 };
+
+const people = (count: number) => `${count} ${count === 1 ? "person" : "people"}`;
+
+function audienceChangeText({ joined, removed }: AudienceChanges): string {
+  return [
+    ...(joined > 0
+      ? [`${people(joined)} joined the audience after this was planned and will not get it.`]
+      : []),
+    ...(removed > 0
+      ? [`${people(removed)} ${removed === 1 ? "was" : "were"} removed from the audience since and will still get it.`]
+      : []),
+  ].join(" ");
+}
 
 const emails = (count: number) => `${count} ${count === 1 ? "email" : "emails"}`;
 
@@ -78,7 +99,7 @@ export default async function BroadcastsPage({
   const canCreate = can(organization.role, "broadcasts.create");
   const canControl = can(organization.role, "broadcasts.control");
   const canDelete = can(organization.role, "broadcasts.delete");
-  const [records, unsentEmails, audiences, templates, domains, outboundProviders] = await Promise.all([
+  const [records, unsentEmails, audienceChanges, audiences, templates, domains, outboundProviders] = await Promise.all([
     canRead
       ? listBroadcasts({
           actorUserId: session.user.id,
@@ -86,6 +107,9 @@ export default async function BroadcastsPage({
         })
       : [],
     canRead ? countWaitingBroadcastEmails({ orgId: organization.id }) : new Map<string, number>(),
+    canRead
+      ? plannedAudienceChanges({ orgId: organization.id })
+      : new Map<string, AudienceChanges>(),
     canCreate
       ? listSendableAudiences({
           actorUserId: session.user.id,
@@ -146,7 +170,8 @@ export default async function BroadcastsPage({
     <section className="dashboard-wide">
       <h1 className="page-title">Broadcasts</h1>
       <p className="page-sub">
-        Send now or schedule stored audience snapshots from console, REST, or MCP.
+        Send now or schedule from console, REST, or MCP. A broadcast goes to the people who
+        are in its audience when you create it.
         Progress times use <code>{session.user.timezone}</code>.
       </p>
 
@@ -292,6 +317,7 @@ export default async function BroadcastsPage({
             const shown = shownBroadcastStatus(record);
             const waiting = shown !== record.status;
             const unsent = unsentEmails.get(record.id) ?? 0;
+            const changes = shown === "scheduled" ? audienceChanges.get(record.id) : undefined;
 
             return (
               <article className="card broadcast-card" key={record.id}>
@@ -355,6 +381,32 @@ export default async function BroadcastsPage({
                     Everything is queued, and {emails(unsent)} still {unsent === 1 ? "waits" : "wait"} for
                     the provider, for example because of its daily limit.
                   </p>
+                ) : null}
+
+                {shown === "scheduled" && !record.sourceAudienceId ? (
+                  <p>
+                    Its audience has been deleted. It still goes to the {people(record.progress.pending)} who{" "}
+                    {record.progress.pending === 1 ? "was" : "were"} in it, unless you cancel it.
+                  </p>
+                ) : null}
+
+                {changes ? (
+                  <div className="broadcast-audience-changes">
+                    <p>{audienceChangeText(changes)}</p>
+                    {canControl ? (
+                      <form action={refreshBroadcastAudienceAction}>
+                        <input name="broadcastId" type="hidden" value={record.id} />
+                        <input name="audienceId" type="hidden" value={record.sourceAudienceId ?? ""} />
+                        <input name="version" type="hidden" value={record.updatedAt.getTime()} />
+                        <ActionButton
+                          aria-label={`Use the audience as it is now: ${record.name}`}
+                          className="btn btn-compact"
+                        >
+                          Use the audience as it is now
+                        </ActionButton>
+                      </form>
+                    ) : null}
+                  </div>
                 ) : null}
 
                 <div className="broadcast-actions">
