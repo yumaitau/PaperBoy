@@ -281,6 +281,12 @@ export function AuthForm({
         </>
       ) : null}
 
+      {mode === "sign-in" ? (
+        <p className="field-help">
+          Forgotten your password? A passkey still works. Otherwise ask whoever runs this PaperBoy.
+        </p>
+      ) : null}
+
       {mode === "sign-up" || allowSignUp ? (
         <p className="auth-switch">
           {labels.prompt}{" "}

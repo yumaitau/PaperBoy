@@ -248,7 +248,7 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
                                 </ActionButton>
                               </ConfirmForm>
                             ) : (
-                              <div className="table-manage-actions">
+                              <div className="api-key-actions">
                               {waiting.has(key.id) ? (
                                 <ConfirmForm
                                   action={cancelKeyEmailsAction}

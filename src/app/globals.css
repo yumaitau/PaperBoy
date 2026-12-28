@@ -912,6 +912,13 @@ select:focus-visible {
   flex: none;
 }
 
+.api-key-actions {
+  align-items: flex-start;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
 /* ---- Sending domains ------------------------------------------------- */
 
 .domain-form {
