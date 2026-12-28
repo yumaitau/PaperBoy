@@ -6,6 +6,7 @@ import {
   pauseBroadcastAction,
   refreshBroadcastAudienceAction,
   resumeBroadcastAction,
+  resendBroadcastEmailsAction,
   takeOverBroadcastAction,
 } from "./actions";
 import Link from "next/link";
@@ -35,6 +36,7 @@ import {
   shownBroadcastStatus,
   type BroadcastStatus,
 } from "@/lib/broadcast-core";
+import { failedBroadcastEmails, type FailedBroadcastEmails } from "@/lib/broadcast-resend";
 
 type BroadcastsPageProps = {
   searchParams: Promise<{
@@ -55,6 +57,8 @@ const errorMessages: Record<string, string> = {
   "invalid-transition": "That broadcast can no longer make this state change.",
   "now-or-later": "You gave a time but chose Send now. Choose Schedule, or clear the time.",
   "not-found": "That broadcast is no longer available.",
+  "sender-not-ready":
+    "The sender's domain or the email provider is not ready to send. Check both under Settings.",
   "template-not-found": "That template is no longer available.",
   "template-variables":
     "That template has a variable that broadcasts cannot fill in, so it would be blank for everybody. They have name, email, contact.name, contact.email, and unsubscribe_url.",
@@ -72,6 +76,8 @@ const successMessages: Record<string, string> = {
   pause: "Broadcast paused after its current recipient.",
   resume: "Broadcast resumed.",
   scheduled: "Broadcast scheduled.",
+  "none-to-send-again": "No failed emails were left to send again.",
+  "sent-again": "The failed emails are back in the queue and go out over the next minutes.",
   "taken-over": "The broadcast is under your account now and will go out.",
   updated: "Scheduled broadcast updated.",
 };
@@ -102,7 +108,7 @@ export default async function BroadcastsPage({
   const canCreate = can(organization.role, "broadcasts.create");
   const canControl = can(organization.role, "broadcasts.control");
   const canDelete = can(organization.role, "broadcasts.delete");
-  const [records, unsentEmails, audienceChanges, withoutSender, audiences, templates, domains, outboundProviders] = await Promise.all([
+  const [records, unsentEmails, audienceChanges, withoutSender, failedEmails, audiences, templates, domains, outboundProviders] = await Promise.all([
     canRead
       ? listBroadcasts({
           actorUserId: session.user.id,
@@ -114,6 +120,9 @@ export default async function BroadcastsPage({
       ? plannedAudienceChanges({ orgId: organization.id })
       : new Map<string, AudienceChanges>(),
     canRead ? broadcastsWithoutSender({ orgId: organization.id }) : new Set<string>(),
+    canRead
+      ? failedBroadcastEmails({ orgId: organization.id })
+      : new Map<string, FailedBroadcastEmails>(),
     canCreate
       ? listSendableAudiences({
           actorUserId: session.user.id,
@@ -321,6 +330,7 @@ export default async function BroadcastsPage({
             const shown = shownBroadcastStatus(record);
             const waiting = shown !== record.status;
             const unsent = unsentEmails.get(record.id) ?? 0;
+            const failures = failedEmails.get(record.id);
             const changes = shown === "scheduled" ? audienceChanges.get(record.id) : undefined;
 
             return (
@@ -385,6 +395,32 @@ export default async function BroadcastsPage({
                     Everything is queued, and {emails(unsent)} still {unsent === 1 ? "waits" : "wait"} for
                     the provider, for example because of its daily limit.
                   </p>
+                ) : null}
+
+                {failures ? (
+                  <div className="broadcast-audience-changes">
+                    <p>
+                      {emails(failures.failed)} failed after being passed to delivery.{" "}
+                      {failures.again > 0
+                        ? `${failures.again === failures.failed ? "The" : `For ${failures.again} of them, the`} provider could not be reached, or refused the account or the sender's domain. `
+                        : null}
+                      <Link href="/app/logs?status=failed">See why under Emails</Link>
+                    </p>
+                    {canCreate && failures.again > 0 && record.status === "completed" ? (
+                      <ConfirmForm
+                        action={resendBroadcastEmailsAction}
+                        message={`Send ${emails(failures.again)} of "${record.name}" again? Nobody who has opted out since gets it.`}
+                      >
+                        <input name="broadcastId" type="hidden" value={record.id} />
+                        <ActionButton
+                          aria-label={`Send ${emails(failures.again)} again: ${record.name}`}
+                          className="btn btn-compact"
+                        >
+                          Send {emails(failures.again)} again
+                        </ActionButton>
+                      </ConfirmForm>
+                    ) : null}
+                  </div>
                 ) : null}
 
                 {shown === "scheduled" && !record.sourceAudienceId ? (

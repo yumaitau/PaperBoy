@@ -551,6 +551,50 @@ try {
   assert.equal(await page.getByRole("button", { name: "Take over: Summer edition" }).count(), 0);
   await page.getByRole("button", { name: "Take over: Spring edition" }).waitFor();
 
+  // An outage of the provider fails emails that the broadcast has long passed on.
+  const failedIssue = randomUUID();
+  await db.batch([
+    db
+      .prepare(
+        `insert into broadcasts (id, org_id, name, "from", template_name, template_subject, template_text, environment, status, completed_at)
+         values (?, ?, 'Winter edition', 'news@sender.example.com', 'Edition', 'Hello', 'Hello', 'test', 'completed', ?)`,
+      )
+      .bind(failedIssue, orgId, Date.now()),
+    ...["cloudflare_e_recipient_not_allowed", "cloudflare_email_unavailable"].flatMap((code, at) => {
+      const id = randomUUID();
+      return [
+        db
+          .prepare(
+            `insert into messages (id, org_id, "from", "to", subject, text, environment, delivery_mode, outbound_provider,
+               status, attempt_count, failed_at, last_error_code, failure_reason)
+             values (?, ?, 'news@sender.example.com', ?, 'Winter', 'News', 'test', 'test-sink', 'test-sink', 'failed', 5, ?, ?, 'No.')`,
+          )
+          .bind(id, orgId, `["r${at}@example.net"]`, Date.now(), code),
+        db
+          .prepare(
+            `insert into broadcast_recipients (id, broadcast_id, position, email, status, message_id, processed_at)
+             values (?, ?, ?, ?, 'queued', ?, ?)`,
+          )
+          .bind(randomUUID(), failedIssue, at, `r${at}@example.net`, id, Date.now()),
+      ];
+    }),
+  ]);
+  await page.goto(`${baseURL}/app/broadcasts`, { waitUntil: "networkidle" });
+  await page.getByText("2 emails failed after being passed to delivery. For 1 of them").waitFor();
+  await accessible(page, "A broadcast with failed emails");
+  if (process.env.PAPERBOY_SCREENSHOT_DIR) {
+    await mkdir(process.env.PAPERBOY_SCREENSHOT_DIR, { recursive: true });
+    await page
+      .locator(".broadcast-card", { hasText: "Winter edition" })
+      .screenshot({ path: `${process.env.PAPERBOY_SCREENSHOT_DIR}/broadcast-failed.png` });
+  }
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Send 1 email again: Winter edition" }).click();
+  await page.getByText("The failed emails are back in the queue").waitFor();
+  assert.equal(await page.getByRole("button", { name: /again: Winter edition/ }).count(), 0);
+  // What follows counts the failed emails.
+  await db.prepare("delete from messages where subject = 'Winter'").run();
+
   // Somebody who opted out and asks to come back can be subscribed again.
   await db.prepare("update contacts set unsubscribed_at = 1 where email = 'late@example.net'").run();
   await page.goto(`${baseURL}/app/audiences?audience=${audienceId}`, { waitUntil: "networkidle" });

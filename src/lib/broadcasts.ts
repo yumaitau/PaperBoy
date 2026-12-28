@@ -270,7 +270,7 @@ function broadcastMembershipQuery(input: { actorUserId: string; orgId: string })
     .limit(1);
 }
 
-async function requireOrganizationPermission(input: {
+export async function requireOrganizationPermission(input: {
   actorUserId: string | null;
   orgId: string;
   permission: OrgPermission;

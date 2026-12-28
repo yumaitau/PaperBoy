@@ -139,8 +139,8 @@ export function messageEventStatements(input: {
 
 /**
  * The same for many messages at once: one event for each of `messageIds` that the
- * predicate holds for and that has none of this type yet. `createdAt` must be the
- * time of this very change, as it is what tells these events from older ones.
+ * predicate holds for. `createdAt` must be the time of this very change, as it is
+ * what tells these events from older ones of the same type.
  */
 export function manyMessageEventStatements(input: {
   createdAt: Date;
@@ -157,7 +157,8 @@ export function manyMessageEventStatements(input: {
       from ${messages}
       where ${messages.id} in ${ids} and ${input.onlyIf}
         and not exists (select 1 from ${events}
-          where ${events.messageId} = ${messages.id} and ${events.type} = ${input.type})
+          where ${events.messageId} = ${messages.id} and ${events.type} = ${input.type}
+            and ${events.createdAt} = ${createdAt})
     `),
     webhooksForEvents(
       input.createdAt,

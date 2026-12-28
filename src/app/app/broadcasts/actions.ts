@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { AuthorizationError, can } from "@/lib/authorization";
 import { AudienceError } from "@/lib/audience-core";
 import { BroadcastError } from "@/lib/broadcast-core";
+import { resendFailedBroadcastEmails } from "@/lib/broadcast-resend";
 import {
   queueBroadcastTestEmail,
   type BroadcastTestSendState,
@@ -64,6 +65,10 @@ function errorCode(error: unknown): string {
       return "template-not-published";
     }
     return "validation";
+  }
+
+  if (error instanceof DomainError || error instanceof OutboundProviderConfigurationError) {
+    return "sender-not-ready";
   }
 
   if (error instanceof UnsubscribeConfigurationError) {
@@ -225,6 +230,25 @@ export async function takeOverBroadcastAction(formData: FormData) {
 
   revalidatePath("/app/broadcasts");
   redirect("/app/broadcasts?success=taken-over");
+}
+
+/** Send again what failed because of the provider, not because of the email. */
+export async function resendBroadcastEmailsAction(formData: FormData) {
+  const { organization, session } = await requireOrganization();
+  let sent: number;
+  try {
+    sent = await resendFailedBroadcastEmails({
+      actorUserId: session.user.id,
+      broadcastId: formString(formData, "broadcastId"),
+      orgId: organization.id,
+    });
+  } catch (error) {
+    redirect(`/app/broadcasts?error=${errorCode(error)}`);
+  }
+
+  revalidatePath("/app/broadcasts");
+  revalidatePath("/app/logs");
+  redirect(`/app/broadcasts?success=${sent > 0 ? "sent-again" : "none-to-send-again"}`);
 }
 
 /** Plan a broadcast again for everybody who is in its audience now. */

@@ -136,6 +136,8 @@ beforeAll(async () => {
   local.sqlite.query("update broadcasts set status = 'running' where id = ?").run(running);
   const orphaned = await broadcastAt("2090-04-01T00:00:00.000Z");
   local.sqlite.query("update broadcasts set created_by_user_id = null where id = ?").run(orphaned);
+  const ended = await broadcastAt("2090-05-01T00:00:00.000Z");
+  local.sqlite.query("update broadcasts set status = 'completed', environment = 'test' where id = ?").run(ended);
 
   const [first, second, bare] = await db
     .insert(domains)
@@ -342,6 +344,10 @@ beforeAll(async () => {
       before: [{ error: null, queuedId: null }],
       fields: { ...broadcastEdit, broadcastId: broadcast, text: "", to: "me@example.net" },
       works: /"error":null/,
+    },
+    "app/broadcasts/actions.ts resendBroadcastEmailsAction": {
+      fields: { broadcastId: ended },
+      works: /success=none-to-send-again/,
     },
     "app/broadcasts/actions.ts takeOverBroadcastAction": {
       fields: { broadcastId: orphaned },

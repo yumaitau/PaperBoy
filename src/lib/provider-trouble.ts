@@ -7,7 +7,7 @@ import { messages } from "@/db/schema";
  * What an email carries when the provider cannot be reached, or refuses the account or
  * the sender's domain. The next email would fare no better, whoever it is for.
  */
-const PROVIDER_CODES = [
+export const PROVIDER_CODES = [
   "aws_ses_account_rejected",
   "aws_ses_connection_error",
   "aws_ses_temporary_error",
