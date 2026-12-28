@@ -37,7 +37,8 @@ function brokenWords() {
 async function accessible(page, where) {
   await page.evaluate(axe.source);
   const problems = await page.evaluate(async () => {
-    const { violations } = await window.axe.run(document, {
+    // The edges of a broadcast's windows are thin, but the corner does the same and is not.
+    const { violations } = await window.axe.run({ exclude: [".broadcast-window-resize-e", ".broadcast-window-resize-s"] }, {
       resultTypes: ["violations"],
       runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"],
     });
@@ -93,7 +94,7 @@ try {
   assert.equal(response.status(), 200, "Test account signup failed");
   page = await context.newPage();
   const errors = [];
-  page.on("pageerror", (error) => errors.push(error.message));
+  context.on("weberror", (event) => errors.push(event.error().message));
   // Our own scripts must all be allowed. A library tries out eval, and copes without.
   await context.exposeFunction("noteRefusal", (refused) => errors.push(refused));
   await context.addInitScript(() =>
@@ -343,11 +344,27 @@ try {
   await page.unroute("**/app/broadcasts*", slowly);
   const made = await db.prepare("select count(*) as n from broadcasts where name = 'Once only'").first();
   assert.equal(made.n, 1, "Three clicks must make one broadcast");
+  const planned = randomUUID();
+  await db
+    .prepare(
+      `insert into broadcasts (id, org_id, name, "from", source_audience_id, source_template_id, template_name, template_subject,
+         template_html, template_required_variables, environment, status, scheduled_for)
+       values (?, ?, 'Spring edition', 'news@sender.example.com', ?, ?, 'Edition', 'Hello', ?, '[]', 'live', 'scheduled', ?)`,
+    )
+    .bind(planned, orgId, audienceId, templateId, `<p>News <a href="${long}">${long}</a></p>`, Date.UTC(2090, 2, 1))
+    .run();
+  const details = [
+    `/app/audiences?audience=${audienceId}`,
+    `/app/broadcasts/${planned}/preview`,
+    "/app/received/5f0e2b0c-6f0e-4c1c-8a51-0d6a4e0f1a11",
+    `/app/templates/${templateId}/preview`,
+  ];
 
-  const routes = ["/app", "/app/api-keys", "/app/audiences", "/app/broadcasts", "/app/logs", "/app/organization", "/app/received", "/app/send", "/app/settings", "/app/suppressions", "/app/templates", "/app/webhooks", "/app/docs"];
+  const routes = ["/app", "/app/api-keys", "/app/audiences", "/app/broadcasts", "/app/logs", "/app/organization", "/app/received", "/app/send", "/app/settings", "/app/suppressions", "/app/templates", "/app/webhooks", "/app/docs", ...details];
   let checks = 0;
   if (process.env.PAPERBOY_SCREENSHOT_DIR) await mkdir(process.env.PAPERBOY_SCREENSHOT_DIR, { recursive: true });
-  for (const width of [320, 390, 768, 1024, 1440]) {
+  const sweep = async (width) => {
+    const page = await context.newPage();
     await page.setViewportSize({ width, height: 900 });
     for (const route of routes) {
       const result = await page.goto(`${baseURL}${route}`);
@@ -362,11 +379,13 @@ try {
       assert.deepEqual(await page.evaluate(brokenWords), [], `${route} at ${width}px breaks words`);
       if ([390, 1440].includes(width)) await accessible(page, `${route} at ${width}px`);
       if (process.env.PAPERBOY_SCREENSHOT_DIR && [390, 1440].includes(width)) {
-        await page.screenshot({ path: `${process.env.PAPERBOY_SCREENSHOT_DIR}/${route.split("/").at(-1)}-${width}.png`, fullPage: true });
+        await page.screenshot({ path: `${process.env.PAPERBOY_SCREENSHOT_DIR}/${route.split(/[/?]/).slice(2).join("-") || "app"}-${width}.png`, fullPage: true });
       }
       checks++;
     }
-  }
+    await page.close();
+  };
+  await Promise.all([320, 390, 768, 1024, 1440].map(sweep));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${baseURL}/app/logs?status=failed`);
   await page.getByRole("row", { name: "Open Your order" }).click();
