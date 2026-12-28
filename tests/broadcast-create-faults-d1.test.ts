@@ -19,6 +19,7 @@ beforeEach(() => {
   Object.assign(process.env, environment);
 });
 afterEach(() => {
+  setJobQueueProducer(null);
   sqlite?.close();
   sqlite = undefined;
   for (const [name, value] of original) {

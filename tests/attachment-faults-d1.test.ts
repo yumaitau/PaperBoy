@@ -42,7 +42,10 @@ const mime = [
 ].join("\r\n");
 
 let sqlite: SqliteDatabase | undefined;
-afterEach(() => sqlite?.close());
+afterEach(() => {
+  setJobQueueProducer(null);
+  sqlite?.close();
+});
 
 type Work = "receive" | "send";
 type Faults = { bucket?: Fault; database?: Fault[] };
