@@ -96,6 +96,10 @@ Beyond that:
   `pending`, which stopped its mail. Only an answer that a record is missing does.
 - **A domain that two organisations have verified** receives for the one that did so
   last. Its mail used to bounce.
+- **`limit` above 100** for contacts or a broadcast's recipients gets `422`. It used
+  to give 100, so a client that asked for 200 took the first page for the last.
+- **Changing the address of an opted-out contact** keeps the old address opted out in
+  the audiences that have it. They used to mail it again.
 - **Test keys** can no longer change live broadcasts (`404`) or report bounces of
   live mail.
 - **Received mail** that repeats a `Message-ID` with different content is stored,

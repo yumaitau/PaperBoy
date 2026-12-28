@@ -425,7 +425,7 @@ class OrgContactUpdateInput implements ModelInterface, ArrayAccess, \JsonSeriali
     /**
      * Sets properties
      *
-     * @param array<string,mixed>|null $properties properties
+     * @param array<string,mixed>|null $properties Replaces all of the contact's properties. Send the ones to keep as well.
      *
      * @return self
      */

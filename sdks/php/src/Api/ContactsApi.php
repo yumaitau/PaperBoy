@@ -3920,7 +3920,7 @@ class ContactsApi
     /**
      * Operation updateContactTopics
      *
-     * Replace one contact&#39;s topic subscriptions
+     * Set one contact&#39;s topic subscriptions
      *
      * @param  string $contact_id Contact UUID or email address. (required)
      * @param  \PaperBoy\OpenApi\Model\ContactTopicsUpdateInput $contact_topics_update_input contact_topics_update_input (required)
@@ -3939,7 +3939,7 @@ class ContactsApi
     /**
      * Operation updateContactTopicsWithHttpInfo
      *
-     * Replace one contact&#39;s topic subscriptions
+     * Set one contact&#39;s topic subscriptions
      *
      * @param  string $contact_id Contact UUID or email address. (required)
      * @param  \PaperBoy\OpenApi\Model\ContactTopicsUpdateInput $contact_topics_update_input (required)
@@ -4123,7 +4123,7 @@ class ContactsApi
     /**
      * Operation updateContactTopicsAsync
      *
-     * Replace one contact&#39;s topic subscriptions
+     * Set one contact&#39;s topic subscriptions
      *
      * @param  string $contact_id Contact UUID or email address. (required)
      * @param  \PaperBoy\OpenApi\Model\ContactTopicsUpdateInput $contact_topics_update_input (required)
@@ -4145,7 +4145,7 @@ class ContactsApi
     /**
      * Operation updateContactTopicsAsyncWithHttpInfo
      *
-     * Replace one contact&#39;s topic subscriptions
+     * Set one contact&#39;s topic subscriptions
      *
      * @param  string $contact_id Contact UUID or email address. (required)
      * @param  \PaperBoy\OpenApi\Model\ContactTopicsUpdateInput $contact_topics_update_input (required)

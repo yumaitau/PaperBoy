@@ -2897,9 +2897,9 @@ paths:
     patch:
       operationId: updateContactTopics
       tags: [Contacts]
-      summary: Replace one contact's topic subscriptions
+      summary: Set one contact's topic subscriptions
       description: >-
-        Opting out of a topic does not stop broadcasts, which do not look at
+        Topics that you leave out stay as they are. Opting out of a topic does not stop broadcasts, which do not look at
         topics. To stop those, set `unsubscribed` on the contact.
       requestBody:
         required: true
@@ -6535,6 +6535,7 @@ components:
         last_name:
           type: [string, 'null']
         properties:
+          description: Replaces all of the contact's properties. Send the ones to keep as well.
           type: object
           additionalProperties: true
         unsubscribed:

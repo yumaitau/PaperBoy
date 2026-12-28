@@ -335,6 +335,12 @@ func TestParseAndBodyHardening(t *testing.T) {
 		t.Fatalf("negative-prefix value dropped: %+v", inv.Sets)
 	}
 
+	// A second value would replace the first, and its recipient would get nothing.
+	_, _, err := ParseArgs([]string{"emails", "send", "--set", "to=ann@example.net", "--set", "to=bob@example.net"})
+	if err == nil || !strings.Contains(err.Error(), "--set to was given twice") {
+		t.Fatalf("repeated --set: got %v", err)
+	}
+
 	// Missing value at end of args produces an explicit usage error.
 	if _, _, err := ParseArgs([]string{"templates", "list", "--endpoint"}); err == nil {
 		t.Fatal("expected error for trailing --endpoint without value")
@@ -583,5 +589,29 @@ func TestCheckRedirectAndFileBounds(t *testing.T) {
 	_, invForm := mustParse(t, []string{"contacts", "import", "--file", "list.csv", "--set", "audience_id=aud-1"})
 	if len(invForm.Sets) != 1 {
 		t.Fatalf("expected contacts import to accept --set, got inv=%+v", invForm)
+	}
+}
+
+func TestIdempotencyKey(t *testing.T) {
+	t.Setenv("PAPERBOY_API_KEY", "test-key")
+	got := ""
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("Idempotency-Key")
+		_, _ = w.Write([]byte("{}"))
+	}))
+	defer server.Close()
+	cfg, inv := mustParse(t, []string{"-e", server.URL, "broadcasts", "create", "--set", "name=News", "--idempotency-key", "news-42"})
+	if _, _, err := inv.Do(cfg); err != nil || got != "news-42" {
+		t.Fatalf("sent %q, %v", got, err)
+	}
+	for _, args := range [][]string{
+		{"templates", "create", "--idempotency-key", "news-42"},
+		{"broadcasts", "create", "--idempotency-key", ""},
+		{"broadcasts", "create", "--idempotency-key", "two words"},
+		{"broadcasts", "create", "--idempotency-key", strings.Repeat("k", 257)},
+	} {
+		if _, _, err := ParseArgs(args); err == nil {
+			t.Fatalf("accepted %v", args)
+		}
 	}
 }

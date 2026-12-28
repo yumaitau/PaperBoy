@@ -35,6 +35,8 @@ type Invocation struct {
 	JSONBody    string
 	BodyFile    string
 	File        string
+	RetryKey    string
+	hasRetryKey bool
 	hasJSON     bool
 	hasBodyFile bool
 	hasFile     bool
@@ -204,6 +206,9 @@ func ParseArgs(args []string) (Config, *Invocation, error) {
 			if !ok || k == "" {
 				return cfg, nil, &usageError{msg: "--set needs key=value"}
 			}
+			if _, given := inv.Sets[k]; given {
+				return cfg, nil, &usageError{msg: fmt.Sprintf(`--set %s was given twice. For several values, use one --set %s='["first","second"]'`, k, k)}
+			}
 			inv.Sets[k] = v
 		case "query":
 			k, v, ok := strings.Cut(value, "=")
@@ -212,6 +217,9 @@ func ParseArgs(args []string) (Config, *Invocation, error) {
 			}
 			inv.Queries[k] = v
 			inv.queryValues.Add(k, v)
+		case "idempotency-key":
+			inv.RetryKey = value
+			inv.hasRetryKey = true
 		case "json":
 			inv.JSONBody = value
 			inv.hasJSON = true
@@ -334,6 +342,12 @@ func (inv *Invocation) validate() error {
 	}
 	if len(inv.Queries) > 0 && !inv.Action.HasQuery {
 		return &usageError{msg: "action does not accept --query"}
+	}
+	if inv.hasRetryKey && !inv.Action.Retryable {
+		return &usageError{msg: "action does not accept --idempotency-key"}
+	}
+	if inv.hasRetryKey && (len(inv.RetryKey) > 256 || !isVisibleASCII(inv.RetryKey)) {
+		return &usageError{msg: "--idempotency-key needs 1 to 256 visible ASCII characters without spaces"}
 	}
 	if (inv.hasJSON || inv.JSONBody != "") && (inv.hasBodyFile || inv.BodyFile != "") {
 		return &usageError{msg: "use either --json or --body-file, not both"}
@@ -577,6 +591,9 @@ func (inv *Invocation) Do(cfg Config) ([]byte, int, error) {
 	request.Header.Set("Accept", "application/json")
 	if contentType != "" {
 		request.Header.Set("Content-Type", contentType)
+	}
+	if inv.RetryKey != "" {
+		request.Header.Set("Idempotency-Key", inv.RetryKey)
 	}
 	client := &http.Client{
 		Timeout:       cfg.Timeout,

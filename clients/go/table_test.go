@@ -105,3 +105,33 @@ func TestTableMatchesOpenAPI(t *testing.T) {
 		t.Errorf("spec operations without CLI coverage: %v", missing)
 	}
 }
+
+// TestRetryKeysMatchOpenAPI: a key that the server ignores would promise a safe
+// retry and then send twice, and one that is missing here cannot be used.
+func TestRetryKeysMatchOpenAPI(t *testing.T) {
+	raw, err := os.ReadFile("../../openapi.yaml")
+	if err != nil {
+		t.Skipf("openapi.yaml not available: %v", err)
+	}
+	accepts := map[string]bool{}
+	path, method := "", ""
+	for _, line := range strings.Split(string(raw), "\n") {
+		if m := regexp.MustCompile(`^  (/\S+):$`).FindStringSubmatch(line); m != nil {
+			path = m[1]
+		} else if m := regexp.MustCompile(`^    (get|post|put|patch|delete):$`).FindStringSubmatch(line); m != nil {
+			method = strings.ToUpper(m[1])
+		} else if regexp.MustCompile(`parameters/\w*IdempotencyKey'`).MatchString(line) {
+			accepts[method+" "+path] = true
+		}
+	}
+	if len(accepts) == 0 {
+		t.Fatal("found no idempotency keys in openapi.yaml")
+	}
+	for _, r := range Resources() {
+		for _, a := range r.Actions {
+			if a.Retryable != accepts[a.Method+" "+a.Path] {
+				t.Errorf("%s %s: Retryable is %v, but openapi.yaml says otherwise", r.Name, a.Name, a.Retryable)
+			}
+		}
+	}
+}

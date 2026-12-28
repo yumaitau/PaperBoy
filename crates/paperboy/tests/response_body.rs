@@ -5,6 +5,11 @@ use std::thread;
 use std::time::Duration;
 
 fn request(response: &'static [u8]) -> std::process::Output {
+    request_with(response, &["api", "GET", "/test"]).0
+}
+
+/// What the command printed, and the head of the request it made.
+fn request_with(response: &'static [u8], command: &[&str]) -> (std::process::Output, String) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let server = thread::spawn(move || {
@@ -19,6 +24,7 @@ fn request(response: &'static [u8]) -> std::process::Output {
             request.push(byte[0]);
         }
         stream.write_all(response).unwrap();
+        String::from_utf8(request).unwrap()
     });
     let output = Command::new(env!("CARGO_BIN_EXE_paperboy"))
         .args([
@@ -26,14 +32,11 @@ fn request(response: &'static [u8]) -> std::process::Output {
             "test-key",
             "--base-url",
             &format!("http://{address}"),
-            "api",
-            "GET",
-            "/test",
         ])
+        .args(command)
         .output()
         .unwrap();
-    server.join().unwrap();
-    output
+    (output, server.join().unwrap())
 }
 
 #[test]
@@ -114,4 +117,36 @@ fn oversized_declared_content_length_fails_fast_without_reading_body() {
     assert!(!output.status.success(), "unexpected success: {output:?}");
     assert!(output.stdout.is_empty());
     assert!(String::from_utf8_lossy(&output.stderr).contains("exceeded"));
+}
+
+#[test]
+fn help_does_not_show_the_api_key() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_paperboy"))
+        .arg("--help")
+        .env("PAPERBOY_API_KEY", "not-a-real-key")
+        .output()
+        .unwrap();
+    let help = String::from_utf8(output.stdout).unwrap();
+    assert!(help.contains("PAPERBOY_API_KEY"), "{help}");
+    assert!(!help.contains("not-a-real-key"), "{help}");
+}
+
+#[test]
+fn a_retry_key_reaches_the_server() {
+    let batch = std::env::temp_dir().join(format!("paperboy-batch-{}.json", std::process::id()));
+    std::fs::write(&batch, "[]").unwrap();
+    let file = batch.to_str().unwrap();
+    let create = [
+        "broadcast", "create", "--audience-id", "a", "--from", "news@example.com", "--name", "News",
+        "--template-id", "t", "--idempotency-key", "news-42",
+    ];
+    for command in [&create[..], &["email", "batch", file, "--idempotency-key", "news-42"]] {
+        let (output, head) = request_with(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+            command,
+        );
+        assert!(output.status.success(), "{output:?}");
+        assert!(head.to_lowercase().contains("idempotency-key: news-42\r\n"), "{head}");
+    }
+    std::fs::remove_file(&batch).unwrap();
 }

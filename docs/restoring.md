@@ -13,7 +13,9 @@ These steps stop the sending first, and carry over what must not be lost. They
 need the [`cf` CLI](https://developers.cloudflare.com/cf/), signed in to the
 account that PaperBoy runs in. `cf d1 list` and `cf queues list` show the IDs.
 
-1. **Stop sending.** Mail that PaperBoy accepts from now on waits in the queue.
+1. **Stop sending.** PaperBoy still accepts mail, but what it accepts between the
+   moment you go back to and the restore is lost if it has not been sent. Step 5
+   lists it. Pause the apps that send, if you can.
 
    ```sh
    cf queues edit <queue id> --settings-delivery-paused
@@ -65,7 +67,9 @@ of people who opted out.
 | Printed | What it means |
 |---|---|
 | `emails not sent again` | They were waiting at that moment and have been dealt with since. They are under **Emails** as failed, with a note. Send one again only if you know that it never arrived. |
-| `cancelled broadcast` | It was going out, or was sent or changed later. To reach people it had missed, create another one. |
+| `email lost` | PaperBoy accepted this email after that moment and had not sent it, so nobody gets it. Have the app send it again. |
+| `broadcast lost` | It was created after that moment and had not finished. Create it again; if it had started, some people already have it. |
+| `cancelled broadcast` | It was going out, or was sent, changed, or deleted later. To reach people it had missed, create another one. |
 | `revoked API key` | It was revoked or deleted after that moment, so it stays revoked. The keys of an organisation that was gone altogether work again. |
 | `member again` | This person had been removed since. Remove them again under **Organization** if they should not have access. |
 | `webhook again` | This endpoint had been removed or switched off since. |
@@ -77,7 +81,8 @@ again.
 ## What is lost
 
 Everything PaperBoy did after that moment that the steps above do not name: the
-record of emails sent, contacts added, templates changed, mail received. The
-emails themselves have gone out. An app that repeats a request from after that
+record of emails sent, contacts added, templates changed, mail received. Emails
+that had been sent have gone out all the same; the others are listed as `email
+lost`. An app that repeats a request from after that
 moment sends a second email, because its `Idempotency-Key` is forgotten.
 Attachments are in a separate bucket, which a restore does not touch.

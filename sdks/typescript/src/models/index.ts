@@ -2916,7 +2916,7 @@ export interface OrgContactUpdateInput {
      */
     last_name?: string | null;
     /**
-     * 
+     * Replaces all of the contact's properties. Send the ones to keep as well.
      * @type {{ [key: string]: any; }}
      * @memberof OrgContactUpdateInput
      */

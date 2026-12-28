@@ -685,15 +685,12 @@ function contactFilter(url: string): {
   segmentId?: string;
 } {
   const query = new URL(url).searchParams;
-  const rawLimit = query.get("limit")?.trim() ?? "";
-  const limit = /^\d+$/.test(rawLimit) ? Number(rawLimit) : Number.NaN;
+  const limit = query.get("limit");
   const segmentId = query.get("segment_id") ?? undefined;
 
   return {
     ...(query.get("after") ? { after: query.get("after") as string } : {}),
-    ...(Number.isSafeInteger(limit) && limit >= 1
-      ? { limit: Math.min(limit, 100) }
-      : {}),
+    ...(limit ? { limit: /^\d+$/.test(limit) ? Number(limit) : Number.NaN } : {}),
     ...(segmentId ? { segmentId } : {}),
   };
 }

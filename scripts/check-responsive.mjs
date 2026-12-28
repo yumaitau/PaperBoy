@@ -142,8 +142,18 @@ try {
     await form.locator("[name=text]").fill("Hello there");
     await form.locator("button[type=submit]").click();
   };
+  const startsEmpty = async () => {
+    await page.waitForFunction(() => !document.querySelector("form.template-form [name=subject]")?.value);
+    await page.waitForTimeout(300);
+    assert.equal(await form.locator("[name=html]").inputValue(), "", "The next template starts with the last one's HTML");
+  };
   await submitTemplate("Welcome");
   await page.waitForURL(/saved=/);
+  await startsEmpty();
+  // The address stays the same this time.
+  await submitTemplate("Second");
+  await page.getByRole("link", { exact: true, name: "Second" }).waitFor();
+  await startsEmpty();
   await submitTemplate("Welcome");
   await page.waitForURL(/error=/);
   await page.waitForFunction(() => document.querySelector("#template-html")?.value);
@@ -157,7 +167,7 @@ try {
   await form.locator("[name=name]").fill("Welcome again");
   await form.locator("button[type=submit]").click();
   await page.waitForURL(/saved=/);
-  await page.waitForFunction(() => !document.querySelector("form.template-form [name=subject]")?.value);
+  await startsEmpty();
 
   // One editor serves every template, so nothing may carry over between them.
   const openTemplate = async (name) => {
@@ -168,6 +178,20 @@ try {
   await page.locator("[id^=template-html-]").fill("<p>Unsaved</p>");
   await openTemplate("Welcome");
   assert.equal(await page.locator(".template-card [name=html]").inputValue(), "<p>Hello</p>");
+  await page.locator("[id^=template-html-]").fill("<p>Hello {{name}}</p>");
+  await page.locator(".template-card").getByRole("button", { name: "Save changes" }).click();
+  await page.waitForURL(/saved=updated/);
+  await page.waitForTimeout(500);
+  assert.equal(await page.locator(".template-card [name=html]").inputValue(), "<p>Hello {{name}}</p>", "Saving brought the old HTML back");
+
+  // Sample data stays, so that a preview can be corrected and tried again.
+  await page.locator(".template-card a[href$='/preview']").click();
+  await page.waitForURL(/\/preview$/);
+  await page.waitForLoadState("networkidle");
+  await page.locator("#template-preview-data").fill('{"name":"Ada"}');
+  await page.getByRole("button", { name: "Render preview" }).click();
+  await page.locator(".template-preview-output details pre", { hasText: "Hello Ada" }).waitFor({ state: "attached" });
+  assert.equal(await page.locator("#template-preview-data").inputValue(), '{"name":"Ada"}', "The sample data was lost");
 
   // A key and a failed email give those pages the rows and buttons they are for.
   await page.goto(`${baseURL}/app/api-keys`);

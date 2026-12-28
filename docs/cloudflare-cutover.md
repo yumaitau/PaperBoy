@@ -71,8 +71,8 @@ not exist, so deploying it by mistake cannot replace your deployment.
 9. **Import:** `bun scripts/d1-import.ts <database id> out.sql`, then compare the
    counts with `_counts.txt`.
 10. **Attachments:** download the current objects, then run
-    `bun scripts/r2-upload-dir.ts paperboy-attachments <dir>`. Every line must
-    report OK.
+    `bun scripts/r2-upload-dir.ts paperboy-attachments <dir>`. It prints
+    each file that failed, then the totals, which must say `failed 0`.
 11. **Switch the address:** note the old DNS record for rollback and delete it.
     Set `PAPERBOY_PRODUCTION_URL` to the real address, build, and deploy; the
     Worker attaches the custom domain.

@@ -63,3 +63,26 @@ test("contact imports preserve unmapped names and apply explicitly mapped values
   });
   expect(await readNames()).toEqual({ first: "Augusta", last: null });
 });
+
+test("a second, shorter row for the same person keeps the names of the first", async () => {
+  const csv = [
+    "email,first_name,last_name",
+    "ada@example.net,Ada,Lovelace",
+    "ada@example.net",
+    "bob@example.net,Bob,Smith",
+    "bob@example.net,Robert",
+    "cat@example.net,Cat,Jones",
+    "cat@example.net,,",
+  ].join("\n");
+  await createContactImport({ actorUserId, orgId, payload: { csv } });
+  const rows = await local.db
+    .select({ first: contacts.firstName, last: contacts.lastName })
+    .from(contacts)
+    .orderBy(contacts.email);
+  expect(rows).toEqual([
+    { first: "Ada", last: "Lovelace" },
+    { first: "Robert", last: "Smith" },
+    // Blank cells clear a name.
+    { first: null, last: null },
+  ]);
+});

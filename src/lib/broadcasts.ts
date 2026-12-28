@@ -2236,7 +2236,13 @@ export async function listBroadcastRecipients(input: {
     ]);
   }
 
-  const limit = boundedLimit(input.limit);
+  const limit = input.limit ?? 100;
+  // Giving fewer than asked for would look like the last page.
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+    throw new BroadcastError("VALIDATION_ERROR", [
+      { field: "limit", message: "Must be a whole number from 1 to 100." },
+    ]);
+  }
   const rows = await db
     .select({
       contactId: broadcastRecipients.contactId,

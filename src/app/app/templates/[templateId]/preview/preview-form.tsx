@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useMemo } from "react";
+import { useActionState, useMemo, useState } from "react";
 import { templateBrowserPreviewDocument } from "@/lib/template-browser-preview";
 import type { TemplatePreviewState } from "@/lib/template-preview-state";
 
@@ -19,6 +19,8 @@ export function TemplatePreviewForm({
   initialState,
 }: TemplatePreviewFormProps) {
   const [state, formAction, pending] = useActionState(action, initialState);
+  // Kept here, because React empties the form after each preview.
+  const [data, setData] = useState(initialData);
   const previewDocument = useMemo(
     () => (state.html !== null ? templateBrowserPreviewDocument(state.html) : null),
     [state.html],
@@ -31,12 +33,13 @@ export function TemplatePreviewForm({
         <div className="field">
           <label htmlFor="template-preview-data">Template data</label>
           <textarea
-            defaultValue={initialData}
             id="template-preview-data"
             maxLength={256 * 1024}
             name="data"
+            onChange={(event) => setData(event.currentTarget.value)}
             rows={12}
             spellCheck={false}
+            value={data}
           />
           <p className="field-help">
             Preview validates and renders only. It never queues or sends mail.

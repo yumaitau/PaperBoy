@@ -127,7 +127,7 @@ Class | Method | HTTP request | Description
 *ContactsApi* | [**listContactTopics**](docs/Api/ContactsApi.md#listcontacttopics) | **GET** /api/v1/contacts/{contactId}/topics | List one contact&#39;s topics
 *ContactsApi* | [**listOrgContacts**](docs/Api/ContactsApi.md#listorgcontacts) | **GET** /api/v1/contacts | List contacts
 *ContactsApi* | [**removeContactFromSegment**](docs/Api/ContactsApi.md#removecontactfromsegment) | **DELETE** /api/v1/contacts/{contactId}/segments/{segmentId} | Remove one contact from one segment
-*ContactsApi* | [**updateContactTopics**](docs/Api/ContactsApi.md#updatecontacttopics) | **PATCH** /api/v1/contacts/{contactId}/topics | Replace one contact&#39;s topic subscriptions
+*ContactsApi* | [**updateContactTopics**](docs/Api/ContactsApi.md#updatecontacttopics) | **PATCH** /api/v1/contacts/{contactId}/topics | Set one contact&#39;s topic subscriptions
 *ContactsApi* | [**updateOrgContact**](docs/Api/ContactsApi.md#updateorgcontact) | **PATCH** /api/v1/contacts/{contactId} | Update one contact by ID or email
 *CustomEventsApi* | [**createEvent**](docs/Api/CustomEventsApi.md#createevent) | **POST** /api/v1/events | Define one custom event
 *CustomEventsApi* | [**deleteEvent**](docs/Api/CustomEventsApi.md#deleteevent) | **DELETE** /api/v1/events/{identifier} | Delete one custom event
