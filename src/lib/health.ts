@@ -1,6 +1,7 @@
 import { and, asc, eq, gt, lt } from "drizzle-orm";
 import { db } from "@/db";
 import { jobHeartbeats, messages } from "@/db/schema";
+import { stuckBroadcastQuery } from "@/lib/broadcast-trouble";
 import { heldByDailyLimit } from "@/lib/daily-limit";
 import { jobHeartbeatKey } from "@/lib/job-heartbeat";
 import { stuckAtProviderQuery } from "@/lib/provider-trouble";
@@ -13,13 +14,14 @@ const OVERDUE_MS = 30 * 60_000;
  * per-minute cron that has stopped, and `overdue_email` is mail that should have
  * left half an hour ago, as when the queue stands still while the cron goes on.
  * With `daily_limit` the provider takes no more today, also no sign-in codes, and with
- * `provider` it cannot be reached or refuses the account.
+ * `provider` it cannot be reached or refuses the account. `broadcast` is one that
+ * should be going out and is not.
  */
-export type HealthProblem = "daily_limit" | "database" | "jobs" | "overdue_email" | "provider";
+export type HealthProblem = "broadcast" | "daily_limit" | "database" | "jobs" | "overdue_email" | "provider";
 
 export async function healthProblems(now = Date.now()): Promise<HealthProblem[]> {
   try {
-    const [[heartbeat], [overdue], [held], [stuck]] = await db.batch([
+    const [[heartbeat], [overdue], [held], [stuck], [broadcast]] = await db.batch([
       db
         .select({ key: jobHeartbeats.key })
         .from(jobHeartbeats)
@@ -33,12 +35,14 @@ export async function healthProblems(now = Date.now()): Promise<HealthProblem[]>
         .limit(1),
       db.select({ id: messages.id }).from(messages).where(heldByDailyLimit(now)).limit(1),
       stuckAtProviderQuery(now),
+      stuckBroadcastQuery(now, OVERDUE_MS),
     ]);
     return [
       ...(heartbeat ? [] : ["jobs" as const]),
       ...(overdue ? ["overdue_email" as const] : []),
       ...(held ? ["daily_limit" as const] : []),
       ...(stuck ? ["provider" as const] : []),
+      ...(broadcast ? ["broadcast" as const] : []),
     ];
   } catch {
     return ["database"];

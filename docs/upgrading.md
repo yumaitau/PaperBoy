@@ -156,7 +156,8 @@ Beyond that:
 
 - `GET /api/health` tells an uptime monitor when the database, the cron or the queue has
   stopped, the provider takes no more mail today, or it cannot be reached or refuses the
-  account. The sign-in page, which many watch, loads all the same.
+  account, or a broadcast that is due does not go out. The sign-in page, which many watch,
+  loads all the same.
 - The Emails page says how many emails wait because of the provider's daily limit.
 - New pages for received mail and webhooks, and "Send again" for a failed email.
 - A planned broadcast says when people have joined or left its audience since, and can take
