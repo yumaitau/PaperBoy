@@ -473,3 +473,67 @@ test("the API and webhook give the bare address of any stored mailbox", () => {
     expect(mailboxAddress(stored)).toBe(address);
   }
 });
+
+test("mail that repeats a Message-ID is kept if only its file is another", async () => {
+  await withAttachmentStorage(async () => {
+    const orgId = await seedOrg(local.db);
+    const name = "scans.example.net";
+    await seedVerifiedDomain(local.db, orgId, name);
+    const to = `scans@${name}`;
+    const scan = async (file: string, received = "") => {
+      const { message, rejections } = fakeMessage(
+        [
+          ...(received ? [`Received: from ${received}`] : []),
+          "From: scanner@example.org",
+          `To: ${to}`,
+          "Subject: Scan",
+          "Message-ID: <always-the-same@scanner.example.org>",
+          'Content-Type: multipart/mixed; boundary="b"',
+          "",
+          "--b",
+          "Content-Type: text/plain",
+          "",
+          "Your scan is attached.",
+          "--b",
+          `Content-Type: application/pdf; name="${file}.pdf"`,
+          "Content-Disposition: attachment",
+          "",
+          file,
+          "--b--",
+        ].join("\r\n"),
+        to,
+      );
+      await handleInboundEmail(message);
+      expect(rejections).toEqual([]);
+    };
+    await scan("one");
+    await scan("two");
+    // The same email over another route is still the same email.
+    await scan("one", "relay.example.org");
+    await scan("two", "relay.example.org");
+    const files = await local.db.select({ filename: receivedEmailAttachments.filename }).from(receivedEmailAttachments);
+    expect(files.map(({ filename }) => filename).sort()).toEqual(["one.pdf", "two.pdf"]);
+    expect(await local.db.select().from(receivedEmails)).toHaveLength(2);
+  });
+});
+
+test("people in an address group are recipients like any other", async () => {
+  const orgId = await seedOrg(local.db);
+  const name = "team.example.net";
+  await seedVerifiedDomain(local.db, orgId, name);
+  const to = `ann@${name}`;
+  const { message } = fakeMessage(
+    [
+      "From: sender@example.org",
+      `To: Team: ${to}, Bo <bo@${name}>;`,
+      `Cc: Board: cy@${name};, di@${name}, Nobody:;`,
+      "Subject: Hello",
+      "",
+      "Hello",
+    ].join("\r\n"),
+    to,
+  );
+  await handleInboundEmail(message);
+  const [stored] = await local.db.select().from(receivedEmails);
+  expect(stored).toMatchObject({ cc: [`cy@${name}`, `di@${name}`], to: [to, `Bo <bo@${name}>`] });
+});

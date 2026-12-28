@@ -56,10 +56,14 @@ Input flags:
 
 - `--set key=value` merges into the JSON body. Values that parse as JSON
   stay typed (`--set tags='[{"name":"a","value":"b"}]'`); anything else is
-  sent as a string.
+  sent as a string. Give each key once; several values go in one JSON array,
+  such as `--set to='["ann@example.net","bob@example.net"]'`.
 - `--json '{"raw": 1}'` merges a raw JSON object underneath `--set`.
 - `--body-file data.json` sends a file as the JSON body (objects merge
   with `--set`; top-level arrays are sent as-is for batch send).
+- `--idempotency-key KEY`, for `emails send`, `emails send-batch`, and
+  `broadcasts create`, makes it safe to run the command again after a lost
+  connection: the same key does not send twice.
 - `--query key=value` appends URL query parameters (repeatable).
 - `--file data.csv` uploads a file. CSV import actions post raw bytes as
   `text/csv`; the contact import posts multipart with `--set` entries as

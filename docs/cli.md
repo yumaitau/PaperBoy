@@ -43,11 +43,16 @@ paperboy broadcast create \
   --name 'Morning edition' \
   --from 'Newsroom <news@example.com>' \
   --template-id "$TEMPLATE_ID" \
-  --audience-id "$AUDIENCE_ID"
+  --audience-id "$AUDIENCE_ID" \
+  --idempotency-key morning-edition-2026-12-28
 
 paperboy broadcast update "$BROADCAST_ID" --html-file letter.html
 paperboy suppression list --reason bounced
 ```
+
+`email send`, `email batch`, and `broadcast create` take an `--idempotency-key` of
+your own. With one, running the same command again after a lost connection does
+not send twice.
 
 Any documented route can be called directly:
 

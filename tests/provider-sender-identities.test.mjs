@@ -117,3 +117,26 @@ test("failing override provider does not hide healthy domains from other provide
 
   assert.deepEqual(domains, ["healthy.example.com"]);
 });
+
+test("a domain that its own provider has verified is ready without PaperBoy DNS records", async () => {
+  const domain = (id, name) => ({ dkimKeys: [], id, name, status: "pending" });
+  const ready = await readySenderDomains({
+    defaultProvider: "smtp",
+    domains: [domain("a", "news.example.com"), domain("b", "other.example.com"), domain("c", "mail.example.com")],
+    orgId,
+    providerDomains: [
+      { effectiveProvider: "aws-ses", id: "a" },
+      { effectiveProvider: "aws-ses", id: "b" },
+      { effectiveProvider: "smtp", id: "c" },
+    ],
+    async testConnection() {
+      return {
+        accountMode: "production",
+        region: "ap-southeast-2",
+        sendingEnabled: true,
+        verifiedDomains: ["mail.example.com", "news.example.com"],
+      };
+    },
+  });
+  assert.deepEqual(ready, ["news.example.com"]);
+});

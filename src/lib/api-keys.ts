@@ -771,6 +771,15 @@ async function tryUpdateApiKey(input: Parameters<typeof updateApiKey>[0]) {
     throw new ApiKeyError("KEY_NOT_FOUND");
   }
 
+  if (
+    input.scopes === undefined &&
+    key.createdByUserId !== input.actorUserId &&
+    isOrgRole(key.creatorRole) &&
+    !canManageKeysOf(actorRole, key.creatorRole)
+  ) {
+    throw new AuthorizationError("apiKeys.update");
+  }
+
   if (input.scopes !== undefined) {
     const scopes = boundByCallingKey(
       normalizeScopes(input.scopes, actorRole),

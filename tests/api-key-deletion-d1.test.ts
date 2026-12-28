@@ -164,6 +164,10 @@ test("legacy soft-deleted API keys are rejected everywhere and admins cannot del
     name: "Owner key",
     orgId,
   });
+  // Nor may they rename it, and they are told so, as the key is there for them to see.
+  await expect(
+    updateApiKey({ actorUserId: adminId, apiKeyId: ownerKey.id, name: "Mine", orgId }),
+  ).rejects.toMatchObject({ name: "AuthorizationError" });
   await revokeApiKey({ actorUserId: ownerId, apiKeyId: ownerKey.id, orgId });
   await expect(
     deleteApiKey({ actorUserId: adminId, apiKeyId: ownerKey.id, orgId }),

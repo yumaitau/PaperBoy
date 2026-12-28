@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import {
   attachmentStorageKey,
@@ -158,6 +158,51 @@ async function findExistingReceivedEmail(input: {
   );
 }
 
+/** A scanner may send each scan with the same words, and only the file differs. */
+/** Mail servers give up on an email after about five days. */
+const REDELIVERY_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * The latest from this sender that were stored without their Message-ID, because
+ * another email had it already. One of them may be the one that comes again.
+ */
+function receivedWithoutMessageId(input: {
+  email: { from: string; subject: string };
+  environment: "live" | "test";
+  orgId: string;
+}) {
+  return db
+    .select()
+    .from(receivedEmails)
+    .where(
+      and(
+        eq(receivedEmails.orgId, input.orgId),
+        eq(receivedEmails.environment, input.environment),
+        gt(receivedEmails.createdAt, new Date(Date.now() - REDELIVERY_MS)),
+        isNull(receivedEmails.rfc822MessageId),
+        eq(receivedEmails.from, input.email.from),
+        eq(receivedEmails.subject, input.email.subject),
+      ),
+    )
+    .orderBy(desc(receivedEmails.createdAt))
+    .limit(10);
+}
+
+async function hasSameAttachments(
+  receivedEmailId: string,
+  attachments: readonly { contentSha256: string }[],
+): Promise<boolean> {
+  const stored = await db
+    .select({ contentSha256: receivedEmailAttachments.contentSha256 })
+    .from(receivedEmailAttachments)
+    .where(eq(receivedEmailAttachments.receivedEmailId, receivedEmailId))
+    .orderBy(asc(receivedEmailAttachments.position));
+  return (
+    stored.length === attachments.length &&
+    stored.every(({ contentSha256 }, index) => contentSha256 === attachments[index]!.contentSha256)
+  );
+}
+
 async function authorizeInboundRecipient(input: {
   environment: ApiKeyPrincipal["environment"];
   orgId: string;
@@ -282,7 +327,12 @@ export async function findLiveOrgForInboundRecipients(
   }
 
   const domainOwners = await db
-    .selectDistinct({ orgId: domains.orgId, status: domains.status })
+    .select({
+      name: domains.name,
+      orgId: domains.orgId,
+      status: domains.status,
+      verifiedAt: domains.verifiedAt,
+    })
     .from(domains)
     .where(sql`${domains.name} in ${jsonValues(recipientDomains)}`);
 
@@ -310,10 +360,23 @@ export async function findLiveOrgForInboundRecipients(
 
   // Anybody can add the name of a domain. Whoever has proven in its DNS that it
   // is theirs gets its mail, whatever others have added.
-  for (const { orgId } of domainOwners.filter(({ status }) => status === "verified")) {
-    if (!(await checkOrganization(orgId))) return null;
-  }
+  const proven = domainOwners.filter(({ status }) => status === "verified");
+  for (const { orgId } of proven) await checkOrganization(orgId);
   if (matches.length === 1) return matches[0];
+  if (matches.length > 1) {
+    // A domain may have changed hands since. Its records can only be put there by
+    // whoever has it, so the last to prove it gets the mail.
+    const latest = new Set(
+      recipientDomains.map((name) => {
+        const [first, second] = proven
+          .filter((owner) => owner.name === name && matches.includes(owner.orgId))
+          .map(({ orgId, verifiedAt }) => ({ orgId, at: verifiedAt?.getTime() ?? 0 }))
+          .sort((a, b) => b.at - a.at);
+        return first && first.at !== second?.at ? first.orgId : null;
+      }),
+    );
+    return latest.size === 1 ? [...latest][0]! : null;
+  }
 
   for (const owner of domainOwners) {
     if (!(await checkOrganization(owner.orgId))) {
@@ -635,17 +698,29 @@ export async function receiveInboundEmail(input: {
         orgId: input.principal.orgId,
         rfc822MessageId: email.rfc822MessageId,
       });
+      if (existing?.contentSha256 === email.contentSha256) return recordFromRow(existing, true);
       // A Message-ID ought to be unique, but some senders repeat one, and anybody
       // can use somebody else's. Only the same email counts as a repeat.
-      const same =
-        existing &&
-        (existing.contentSha256 === email.contentSha256 ||
-          (existing.from === email.from &&
-            existing.subject === email.subject &&
-            existing.html === email.html &&
-            existing.textBody === email.text));
-      if (same) return recordFromRow(existing, true);
       if (existing && email.rfc822MessageId) {
+        const stored = [
+          existing,
+          ...(await receivedWithoutMessageId({
+            email,
+            environment: input.principal.environment,
+            orgId: input.principal.orgId,
+          })),
+        ];
+        for (const row of stored) {
+          if (
+            row.from === email.from &&
+            row.subject === email.subject &&
+            row.html === email.html &&
+            row.textBody === email.text &&
+            (await hasSameAttachments(row.id, email.attachments))
+          ) {
+            return recordFromRow(row, true);
+          }
+        }
         return receiveInboundEmail({ ...input, withoutMessageId: true });
       }
     }

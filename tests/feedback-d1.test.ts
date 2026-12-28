@@ -296,3 +296,42 @@ test("ingestFeedbackReport fails closed on concurrent actor demotion before writ
   expect(await db.select().from(feedbackIngestions)).toHaveLength(0);
   expect(await db.select().from(webhookDeliveries)).toHaveLength(0);
 });
+
+test("a bounce counts however its report is written", async () => {
+  const report = String(await fixture("hard-bounce"));
+  const mailed = "hard-bounce@example.net";
+  const final = `Final-Recipient: rfc822; ${mailed}`;
+  for (const [what, raw] of Object.entries({
+    "a comment after the status": report.replace("Status: 5.1.1", "Status: 5.1.1 (user unknown)"),
+    "forwarded to another mailbox": report.replace(final, `Final-Recipient: rfc822; box7@internal.example\nOriginal-Recipient: rfc822;${mailed}`),
+    "original address rewritten": report.replace(final, `${final}\nOriginal-Recipient: rfc822; someone@else.example`),
+  })) {
+    expect(raw, what).not.toBe(report);
+    const { orgId, userId } = await seedFeedbackTenant(local.db);
+    const [outcome] = await ingestFeedbackReport({ actorUserId: userId, orgId, raw: Buffer.from(raw) });
+    expect(outcome, what).toMatchObject({ classification: "hard_bounce", suppressed: true });
+    const suppressed = await local.db
+      .select({ email: emailSuppressions.email })
+      .from(emailSuppressions)
+      .where(eq(emailSuppressions.orgId, orgId));
+    expect(suppressed, what).toEqual([{ email: mailed }]);
+    await local.db.delete(messages);
+  }
+});
+
+test("two people whose mail ends in one mailbox both bounced", async () => {
+  const report = String(await fixture("hard-bounce"));
+  const [ann, bob] = ["hard-bounce@example.net", "bob@example.net"];
+  const block = `Final-Recipient: rfc822; ${ann}`;
+  const start = report.indexOf(block);
+  const end = report.indexOf("\n\n", start);
+  const failure = report.slice(start, end);
+  const to = (original: string) =>
+    failure.replace(block, `Final-Recipient: rfc822; ${bob}\nOriginal-Recipient: rfc822; ${original}`);
+  const raw = `${report.slice(0, start)}${to(ann)}\n\n${to(bob)}${report.slice(end)}`;
+  const { orgId, userId } = await seedFeedbackTenant(local.db);
+  await local.db.update(messages).set({ to: [ann, bob] });
+  await ingestFeedbackReport({ actorUserId: userId, orgId, raw: Buffer.from(raw) });
+  const suppressed = await local.db.select({ email: emailSuppressions.email }).from(emailSuppressions);
+  expect(suppressed.map(({ email }) => email).toSorted()).toEqual([bob, ann]);
+});

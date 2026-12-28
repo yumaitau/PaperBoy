@@ -511,6 +511,7 @@ export async function inviteOrganizationMember(input: {
           tokenHash,
           acceptedAt: null,
           acceptedByUserId: null,
+          createdAt: now,
           invitedByUserId: input.actorUserId,
           revokedAt: null,
           role,

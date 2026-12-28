@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, notExists, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, ne, notExists, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { db } from "@/db";
 import {
@@ -1241,10 +1241,13 @@ export async function listTopLevelContacts(input: {
   orgId: string;
   segmentId?: string | null;
 }): Promise<SegmentContactRecord[]> {
-  const limit =
-    typeof input.limit === "number" && Number.isFinite(input.limit)
-      ? Math.max(1, Math.min(Math.trunc(input.limit), 100))
-      : 100;
+  const limit = input.limit ?? 100;
+  // Giving fewer than asked for would look like the last page.
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+    throw new SegmentError("VALIDATION_ERROR", [
+      { field: "limit", message: "Must be a whole number from 1 to 100." },
+    ]);
+  }
 
   if (input.segmentId && !UUID_PATTERN.test(input.segmentId)) {
     await requireOrganizationPermission({
@@ -1460,6 +1463,50 @@ function setCopiesUnsubscribed(input: {
     );
 }
 
+/**
+ * An opted-out contact of the organisation's own speaks for its address in every
+ * audience. Once it has another address, the copies with the old one are on their
+ * own, so they are marked first.
+ */
+function keepOldAddressUnsubscribed(input: {
+  actorCanManage: SQL;
+  contactId: string;
+  /** The new address, if it gets one. */
+  email: string | undefined;
+  now: Date;
+  orgId: string;
+  unsubscribed: boolean | undefined;
+}) {
+  const own = alias(contacts, "own_contact");
+  return db
+    .update(contacts)
+    .set({ unsubscribedAt: input.now, updatedAt: input.now })
+    .where(
+      and(
+        eq(contacts.orgId, input.orgId),
+        isNull(contacts.unsubscribedAt),
+        input.actorCanManage,
+        input.email === undefined || input.unsubscribed === false
+          ? sql`0`
+          : ne(contacts.email, input.email),
+        inArray(
+          contacts.email,
+          db
+            .select({ email: own.email })
+            .from(own)
+            .where(
+              and(
+                eq(own.id, input.contactId),
+                eq(own.orgId, input.orgId),
+                isNull(own.audienceId),
+                input.unsubscribed ? undefined : isNotNull(own.unsubscribedAt),
+              ),
+            ),
+        ),
+      ),
+    );
+}
+
 export async function updateTopLevelContact(input: {
   actorUserId: string;
   contactId: string;
@@ -1528,10 +1575,18 @@ export async function updateTopLevelContact(input: {
     });
 
     if (definition.email !== undefined || definition.unsubscribed === false) {
-      const [[writeMembership], , updatedRows, suppressedRows, segmentRows, topicRows] =
+      const [[writeMembership], , , updatedRows, suppressedRows, segmentRows, topicRows] =
         await db.batch([
           segmentMembershipQuery(input),
           copies,
+          keepOldAddressUnsubscribed({
+            actorCanManage,
+            contactId: id,
+            email: definition.email,
+            now,
+            orgId: input.orgId,
+            unsubscribed: definition.unsubscribed,
+          }),
           db
             .update(contacts)
             .set(updateValues)
@@ -2251,6 +2306,9 @@ function parseImportRows(
     const previous = deduplicated.get(row.email);
     deduplicated.set(row.email, {
       ...row,
+      // A row that ends early says nothing about the name.
+      firstName: row.firstName === undefined ? previous?.firstName : row.firstName,
+      lastName: row.lastName === undefined ? previous?.lastName : row.lastName,
       // Never let a later duplicate row erase an explicit opt-out in the same file.
       unsubscribed: (previous?.unsubscribed ?? false) || row.unsubscribed,
     });

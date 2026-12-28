@@ -60,6 +60,41 @@ test("many pictures share one limit", async () => {
   expect(shown.split("data:image/png")).toHaveLength(3);
 });
 
+test("of two pictures with one ID, the one that fits is shown", async () => {
+  const shown = await withInlinePictures({
+    attachments: [
+      picture("logo"),
+      picture("banner", { byteSize: MAX_INLINE_PICTURE_BYTES / 2 }),
+      picture("logo", { byteSize: MAX_INLINE_PICTURE_BYTES * 0.75, id: "large" }),
+    ],
+    html: '<img src="cid:logo@mail"><img src="cid:banner@mail">',
+    read: async () => PNG,
+  });
+  expect(shown).toBe(`<img src="${data}"><img src="${data}">`);
+
+  // If both fit, only the first is read, and the other takes no room.
+  const read: string[] = [];
+  await withInlinePictures({
+    attachments: [
+      picture("logo", { byteSize: MAX_INLINE_PICTURE_BYTES / 2 }),
+      picture("logo", { byteSize: MAX_INLINE_PICTURE_BYTES / 2, id: "again" }),
+      picture("banner"),
+    ],
+    html: '<img src="cid:logo@mail"><img src="cid:banner@mail">',
+    read: async (id) => (read.push(id), PNG),
+  });
+  expect(read.toSorted()).toEqual(["banner", "logo"]);
+});
+
+test("a picture that is only attached takes no room from one in the text", async () => {
+  const shown = await withInlinePictures({
+    attachments: [picture("photo", { byteSize: MAX_INLINE_PICTURE_BYTES }), picture("logo")],
+    html: '<img src="cid:logo@mail">',
+    read: async () => PNG,
+  });
+  expect(shown).toBe(`<img src="${data}">`);
+});
+
 test("moving between the list and a message keeps the search and page", () => {
   expect(receivedHref({})).toBe("/app/received");
   expect(receivedHref({ page: 1, search: null })).toBe("/app/received");

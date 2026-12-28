@@ -56,6 +56,7 @@ func printRootHelp(out io.Writer) {
 	fmt.Fprintln(out, "Usage:")
 	fmt.Fprintln(out, "  paperboy <resource> <action> [id...] [--set key=value] [--query k=v]")
 	fmt.Fprintln(out, "      [--json '{\"raw\": 1}'] [--body-file data.json] [--file data.csv]")
+	fmt.Fprintln(out, "      [--idempotency-key KEY]")
 	fmt.Fprintln(out, "")
 	fmt.Fprintln(out, "Global flags (PAPERBOY_API_KEY and PAPERBOY_URL are read from the environment):")
 	fmt.Fprintln(out, "  -e, --endpoint URL   API base URL (default http://localhost:3000)")
@@ -128,6 +129,9 @@ func printResourceHelp(out io.Writer, resource *Resource) {
 		var hints []string
 		if action.HasBody {
 			hints = append(hints, "--set/--json/--body-file")
+		}
+		if action.Retryable {
+			hints = append(hints, "--idempotency-key")
 		}
 		if action.HasQuery {
 			hints = append(hints, "--query")

@@ -489,8 +489,7 @@ export async function handleListBroadcastRecipientsRequest(
   try {
     requireKeyScope(principal.scopes, "broadcasts.read");
     const query = new URL(request.url).searchParams;
-    const rawLimit = query.get("limit")?.trim() ?? "";
-    const limit = /^\d+$/.test(rawLimit) ? Number(rawLimit) : Number.NaN;
+    const limit = query.get("limit");
     const recipients = await dependencies.services.listRecipients(
       principal,
       broadcastId,
@@ -502,9 +501,7 @@ export async function handleListBroadcastRecipientsRequest(
           : {}),
         ...(query.get("bounce_type") ? { bounceType: query.get("bounce_type") as string } : {}),
         ...(query.get("email") ? { email: query.get("email") as string } : {}),
-        ...(Number.isSafeInteger(limit) && limit >= 1
-          ? { limit: Math.min(limit, 100) }
-          : {}),
+        ...(limit ? { limit: /^\d+$/.test(limit) ? Number(limit) : Number.NaN } : {}),
         ...(query.get("type") ? { type: query.get("type") as string } : {}),
       },
     );

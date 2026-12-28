@@ -732,8 +732,8 @@ export class ContactsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Opting out of a topic does not stop broadcasts, which do not look at topics. To stop those, set `unsubscribed` on the contact.
-     * Replace one contact\'s topic subscriptions
+     * Topics that you leave out stay as they are. Opting out of a topic does not stop broadcasts, which do not look at topics. To stop those, set `unsubscribed` on the contact.
+     * Set one contact\'s topic subscriptions
      */
     async updateContactTopicsRaw(requestParameters: UpdateContactTopicsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<OrgContact>> {
         const requestOptions = await this.updateContactTopicsRequestOpts(requestParameters);
@@ -743,8 +743,8 @@ export class ContactsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Opting out of a topic does not stop broadcasts, which do not look at topics. To stop those, set `unsubscribed` on the contact.
-     * Replace one contact\'s topic subscriptions
+     * Topics that you leave out stay as they are. Opting out of a topic does not stop broadcasts, which do not look at topics. To stop those, set `unsubscribed` on the contact.
+     * Set one contact\'s topic subscriptions
      */
     async updateContactTopics(requestParameters: UpdateContactTopicsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<OrgContact> {
         const response = await this.updateContactTopicsRaw(requestParameters, initOverrides);

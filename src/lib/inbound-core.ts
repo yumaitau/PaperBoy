@@ -67,7 +67,8 @@ function formattedAddresses(
   const groups = value === undefined ? [] : Array.isArray(value) ? value : [value];
   const formatted: string[] = [];
   for (const group of groups) {
-    for (const entry of group.value ?? []) {
+    // "Board: ann@example.com, bo@example.com;" is one entry with people in it.
+    for (const entry of (group.value ?? []).flatMap((listed) => listed.group ?? [listed])) {
       if (formatted.length >= maxCount) return formatted;
       const mailbox = receivedMailbox(entry);
       if (mailbox) formatted.push(mailbox);

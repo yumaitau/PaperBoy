@@ -23,7 +23,7 @@ import {
 } from "../src/db/schema";
 import { createSqliteD1Binding } from "../src/db/sqlite-d1";
 import { createAudience, importContacts } from "../src/lib/audiences";
-import { createBroadcast, pauseBroadcast, resumeBroadcast, sendBroadcast } from "../src/lib/broadcasts";
+import { createBroadcast, deleteBroadcast, pauseBroadcast, resumeBroadcast, sendBroadcast } from "../src/lib/broadcasts";
 import { setJobQueueProducer, type JobMessage } from "../src/lib/job-queue";
 import { cancelEmail } from "../src/lib/message-lifecycle";
 import { queueEmail } from "../src/lib/messages";
@@ -158,6 +158,7 @@ async function scenario(options: { careful: boolean }) {
   const [resumed, paused] = [await broadcast("Resumed"), await broadcast("Still paused")];
   await pauseBroadcast({ ...actor, broadcastId: resumed.id });
   await pauseBroadcast({ ...actor, broadcastId: paused.id });
+  const removed = await broadcast("Deleted later", later);
   await email("Later", later);
   const withdrawn = await email("Withdrawn", later);
   const [revokedKey, deletedKey] = [await key("revoked"), await key("deleted")];
@@ -194,6 +195,7 @@ async function scenario(options: { careful: boolean }) {
   await sendBroadcast({ ...actor, broadcastId: sentEarly.id, payload: undefined });
   await resumeBroadcast({ ...actor, broadcastId: resumed.id });
   await cancelEmail({ messageId: withdrawn.id, principal: { ...principal, apiKeyId: "" } });
+  await deleteBroadcast({ ...actor, broadcastId: removed.id });
   await run(10);
   const [ann] = await db.select().from(contacts).where(eq(contacts.email, "ann@example.net"));
   await unsubscribe({ token: createUnsubscribeToken({ contactId: ann.id, email: ann.email, orgId }) });
@@ -209,6 +211,9 @@ async function scenario(options: { careful: boolean }) {
   await db.delete(messages).where(eq(messages.subject, "Order 2"));
   await createSuppression({ ...actor, payload: { email: "fay@example.net", reason: "bounced" } });
   const sentBefore = [...mailed];
+  // Accepted while the queue is paused, or for later: nothing has sent these.
+  await email("Too late");
+  await broadcast("Planned too late", later);
 
   // The queue is paused here, and the four steps of the guide follow.
   const output = await d1.batch(
@@ -247,6 +252,7 @@ test("following the guide sends nothing twice and forgets no opt-out", async () 
   ]);
   const statuses = await db().select({ name: broadcasts.name, status: broadcasts.status }).from(broadcasts);
   expect(Object.fromEntries(statuses.map(({ name, status }) => [name, status]))).toEqual({
+    "Deleted later": "cancelled",
     "Going out": "cancelled",
     Resumed: "cancelled",
     "Sent early": "cancelled",
@@ -275,10 +281,12 @@ test("following the guide sends nothing twice and forgets no opt-out", async () 
   expect(keys.map(({ name }) => name).toSorted()).toEqual(["live", "of the deleted organisation"]);
   expect(await db().select().from(orgInvites).where(isNull(orgInvites.revokedAt))).toEqual([]);
   expect(await db().select().from(sessions)).toEqual([]);
-  expect(report).toHaveLength(8);
+  expect(report).toHaveLength(11);
   expect(report).toEqual(expect.arrayContaining([
     { look_at: "emails not sent again", what: 3 },
-    ...["Sent early", "Resumed", "Going out"].map((what) => ({ look_at: "cancelled broadcast", what })),
+    { look_at: "email lost", what: "dan@example.net: Too late" },
+    { look_at: "broadcast lost", what: "Planned too late" },
+    ...["Sent early", "Resumed", "Going out", "Deleted later"].map((what) => ({ look_at: "cancelled broadcast", what })),
     { look_at: "revoked API key", what: "revoked" },
     { look_at: "revoked API key", what: "deleted" },
     { look_at: "member again", what: expect.stringMatching(/@example.com in Test org$/) },

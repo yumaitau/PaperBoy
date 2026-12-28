@@ -455,6 +455,14 @@ export async function verifyDomain(input: {
   });
   const checkedAt = new Date();
   const status: DomainStatus = verified ? "verified" : "pending";
+  // A lookup that failed says nothing about the domain. Only an answer that a record
+  // is missing takes away what has been proven, and with it the domain's mail.
+  const undecided =
+    !verified &&
+    domain.status === "verified" &&
+    [result.checks.ownership, result.checks.spf, dkimCheck].every(
+      (check) => check === "matched" || check === "error",
+    );
   const actorCanVerify = sql`exists (select 1 from ${orgMembers}
     where ${orgMembers.orgId} = ${input.orgId}
       and ${orgMembers.userId} = ${input.actorUserId}
@@ -586,11 +594,15 @@ export async function verifyDomain(input: {
       .set({
         dnsChecks: { ...result.checks, dkim: dkimCheck },
         lastCheckedAt: checkedAt,
-        status,
         updatedAt: checkedAt,
-        verifiedAt: verified
-          ? sql`coalesce(${domains.verifiedAt}, ${checkedAt.getTime()})`
-          : null,
+        ...(undecided
+          ? {}
+          : {
+              status,
+              verifiedAt: verified
+                ? sql`coalesce(${domains.verifiedAt}, ${checkedAt.getTime()})`
+                : null,
+            }),
       })
       .where(
         and(

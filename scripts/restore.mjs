@@ -28,6 +28,11 @@ function saved(moment) {
     `select 'waiting' as kind, id from messages where created_at <= ${moment} and status in ${UNFINISHED_EMAIL}`,
     `select 'settled' as kind, id from messages where created_at <= ${moment} and updated_at >= ${since} and status not in ${UNFINISHED_EMAIL}`,
     `select 'broadcast' as kind, id, updated_at as at from broadcasts where updated_at >= ${since}`,
+    `select 'known_broadcast' as kind, id from broadcasts where created_at <= ${moment}`,
+    // Accepted, not sent yet, and gone once restored. Not the emails of a
+    // broadcast, since the broadcast itself is listed.
+    `select 'lost' as kind, id, 'email lost' as look_at, "to" ->> 0 || ': ' || subject as what from messages where created_at >= ${since} and status in ${UNFINISHED_EMAIL} and id not in (select message_id from broadcast_recipients where message_id is not null)`,
+    `select 'lost' as kind, id, 'broadcast lost' as look_at, name as what from broadcasts where created_at >= ${since} and status in ('scheduled', 'running', 'paused')`,
     `select 'org' as kind, id from orgs`,
     `select 'key' as kind, id from api_keys where revoked_at is null and deleted_at is null`,
     `select 'invite' as kind, id from org_invites where accepted_at is null and revoked_at is null`,
@@ -119,7 +124,14 @@ export function afterBatch(output, now = Date.now()) {
     );
   }
 
-  // Broadcasts that went out, or were changed, in the meantime. First, so that
+  // Whoever or whatever was shut out in the meantime stays shut out, unless the
+  // whole organisation was gone.
+  const shutOut = (id, kind) => ({
+    params: [JSON.stringify(ids(kind)), JSON.stringify(ids("org"))],
+    where: `${id} not in ${LISTED} and org_id in ${LISTED}`,
+  });
+
+  // Broadcasts that went out, or were changed or deleted, in the meantime. First, so that
   // their recipients are never pending in one that runs.
   const cancelled = `(select id from broadcasts where status = 'cancelled' and cancelled_at = ${now})`;
   const cancel = (where, params) =>
@@ -135,6 +147,8 @@ export function afterBatch(output, now = Date.now()) {
       [chunk],
     );
   }
+  const deleted = shutOut("id", "known_broadcast");
+  cancel(`status in ('scheduled', 'paused') and ${deleted.where}`, deleted.params);
   run(
     `update broadcast_recipients set status = 'cancelled', processed_at = ${now}, updated_at = ${now}
      where status in ('pending', 'processing') and broadcast_id in ${cancelled}`,
@@ -160,12 +174,6 @@ export function afterBatch(output, now = Date.now()) {
     );
   }
 
-  // Whoever or whatever was shut out in the meantime stays shut out, unless the
-  // whole organisation was gone.
-  const shutOut = (id, kind) => ({
-    params: [JSON.stringify(ids(kind)), JSON.stringify(ids("org"))],
-    where: `${id} not in ${LISTED} and org_id in ${LISTED}`,
-  });
   const keys = shutOut("id", "key");
   run(`update api_keys set revoked_at = ${now} where revoked_at is null and ${keys.where}`, keys.params);
   const invites = shutOut("id", "invite");
@@ -179,6 +187,13 @@ export function afterBatch(output, now = Date.now()) {
 
   // Printed for whoever restores: what they need to look at themselves.
   run(`select 'emails not sent again' as look_at, count(*) as what from messages where last_error_code = 'database_restored' and failed_at = ${now}`);
+  for (const chunk of parameters(kept("lost"))) {
+    run(
+      `select value ->> 'look_at' as look_at, value ->> 'what' as what from json_each(?)
+       where value ->> 'id' not in (select id from messages) and value ->> 'id' not in (select id from broadcasts)`,
+      [chunk],
+    );
+  }
   run(`select 'cancelled broadcast' as look_at, name as what from broadcasts where id in ${cancelled}`);
   run(`select 'revoked API key' as look_at, name as what from api_keys where revoked_at = ${now}`);
   const members = shutOut("org_members.org_id || ' ' || org_members.user_id", "member");

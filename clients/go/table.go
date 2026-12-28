@@ -12,6 +12,8 @@ type Action struct {
 	HasBody bool
 	// HasQuery allows --query parameters.
 	HasQuery bool
+	// Retryable accepts --idempotency-key, so that a retry does not act twice.
+	Retryable bool
 	// Upload, when non-empty, sends a file: "raw:<mime>" posts raw bytes,
 	// "form:<field>" posts multipart with --set entries as form fields.
 	Upload string
@@ -35,6 +37,9 @@ func (a Action) Body() Action { a.HasBody = true; return a }
 // Query marks the action as accepting --query.
 func (a Action) Query() Action { a.HasQuery = true; return a }
 
+// Retry marks the action as accepting --idempotency-key.
+func (a Action) Retry() Action { a.Retryable = true; return a }
+
 // File marks the action as a multipart upload with the file under field.
 func (a Action) File(field string) Action { a.Upload = field; return a }
 
@@ -46,7 +51,7 @@ func Resources() []Resource {
 			Name: "emails", Desc: "Queue and inspect transactional email",
 			Actions: []Action{
 				A("list", "List emails", "GET", "/api/v1/emails").Query(),
-				A("send", "Queue one email", "POST", "/api/v1/emails").Body(),
+				A("send", "Queue one email", "POST", "/api/v1/emails").Body().Retry(),
 				A("get", "Get one email", "GET", "/api/v1/emails/{emailId}", "email-id"),
 				A("reschedule", "Reschedule a queued email", "PATCH", "/api/v1/emails/{emailId}", "email-id").Body(),
 				A("cancel", "Cancel a queued email", "POST", "/api/v1/emails/{emailId}/cancel", "email-id"),
@@ -56,7 +61,7 @@ func Resources() []Resource {
 				A("attachments", "List one email's attachments", "GET", "/api/v1/emails/{emailId}/attachments", "email-id"),
 				A("attachment", "Get one email attachment", "GET", "/api/v1/emails/{emailId}/attachments/{attachmentId}", "email-id", "attachment-id"),
 				A("metrics", "Aggregate email metrics", "GET", "/api/v1/emails/metrics").Query(),
-				A("send-batch", "Queue up to 100 emails from a JSON array (--body-file)", "POST", "/api/v1/emails/batch").Body(),
+				A("send-batch", "Queue up to 100 emails from a JSON array (--body-file)", "POST", "/api/v1/emails/batch").Body().Retry(),
 			},
 		},
 		{
@@ -145,7 +150,7 @@ func Resources() []Resource {
 			Name: "broadcasts", Desc: "Manage broadcasts",
 			Actions: []Action{
 				A("list", "List broadcasts", "GET", "/api/v1/broadcasts"),
-				A("create", "Create one broadcast", "POST", "/api/v1/broadcasts").Body(),
+				A("create", "Create one broadcast", "POST", "/api/v1/broadcasts").Body().Retry(),
 				A("get", "Get one broadcast", "GET", "/api/v1/broadcasts/{broadcastId}", "broadcast-id"),
 				A("update", "Update a scheduled broadcast", "PATCH", "/api/v1/broadcasts/{broadcastId}", "broadcast-id").Body(),
 				A("delete", "Delete a scheduled broadcast", "DELETE", "/api/v1/broadcasts/{broadcastId}", "broadcast-id"),

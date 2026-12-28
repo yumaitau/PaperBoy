@@ -106,7 +106,7 @@ All URIs are relative to *http://localhost*
 *ContactsApi* | [**listContactTopics**](docs/ContactsApi.md#listcontacttopics) | **GET** /api/v1/contacts/{contactId}/topics | List one contact\&#39;s topics
 *ContactsApi* | [**listOrgContacts**](docs/ContactsApi.md#listorgcontacts) | **GET** /api/v1/contacts | List contacts
 *ContactsApi* | [**removeContactFromSegment**](docs/ContactsApi.md#removecontactfromsegment) | **DELETE** /api/v1/contacts/{contactId}/segments/{segmentId} | Remove one contact from one segment
-*ContactsApi* | [**updateContactTopics**](docs/ContactsApi.md#updatecontacttopics) | **PATCH** /api/v1/contacts/{contactId}/topics | Replace one contact\&#39;s topic subscriptions
+*ContactsApi* | [**updateContactTopics**](docs/ContactsApi.md#updatecontacttopics) | **PATCH** /api/v1/contacts/{contactId}/topics | Set one contact\&#39;s topic subscriptions
 *ContactsApi* | [**updateOrgContact**](docs/ContactsApi.md#updateorgcontact) | **PATCH** /api/v1/contacts/{contactId} | Update one contact by ID or email
 *CustomEventsApi* | [**createEvent**](docs/CustomEventsApi.md#createevent) | **POST** /api/v1/events | Define one custom event
 *CustomEventsApi* | [**deleteEvent**](docs/CustomEventsApi.md#deleteevent) | **DELETE** /api/v1/events/{identifier} | Delete one custom event

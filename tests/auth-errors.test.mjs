@@ -13,3 +13,8 @@ test("a locked account is told how long to wait", () => {
   const error = { code: "ACCOUNT_TEMPORARILY_LOCKED", status: 429 };
   assert.match(authErrorMessage(error, "That code is invalid."), /locked for 15 minutes/);
 });
+
+test("somebody signed in for longer is told to sign in again, not that it went wrong", () => {
+  const error = { code: "SESSION_NOT_FRESH", status: 403 };
+  assert.match(authErrorMessage(error, "Passkey registration was cancelled."), /Sign out and in again/);
+});

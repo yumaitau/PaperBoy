@@ -21,7 +21,7 @@ const MAX_REQUEST_FILE_BYTES: u64 = 25 * 1024 * 1024;
     long_about = "Tenant and environment come only from PAPERBOY_API_KEY. Protocol timestamps stay UTC."
 )]
 struct Cli {
-    #[arg(long, env = "PAPERBOY_API_KEY")]
+    #[arg(long, env = "PAPERBOY_API_KEY", hide_env_values = true)]
     api_key: String,
     #[arg(long, env = "PAPERBOY_BASE_URL")]
     base_url: String,
@@ -96,7 +96,12 @@ enum EmailCommand {
     /// List what happened to one email, in order.
     Events { id: String },
     /// Queue up to 100 emails from a file with a JSON array.
-    Batch { file: PathBuf },
+    Batch {
+        file: PathBuf,
+        /// Repeating the same file with the same key does not send it twice.
+        #[arg(long)]
+        idempotency_key: Option<String>,
+    },
 }
 
 #[derive(Args)]
@@ -242,6 +247,9 @@ struct BroadcastCreateArgs {
     audience_id: String,
     #[arg(long)]
     from: String,
+    /// Repeating the command with the same key does not create a second one.
+    #[arg(long)]
+    idempotency_key: Option<String>,
     #[arg(long)]
     name: String,
     #[arg(long)]
@@ -424,7 +432,7 @@ fn email(client: &PaperBoyClient, command: EmailCommand) -> Result<Value> {
                     ("text", args.text.map(|value| json!(value))),
                 ])
             };
-            client.send_email(&body, args.idempotency_key.as_deref())
+            client.send_once("/api/v1/emails", &body, args.idempotency_key.as_deref())
         }
         EmailCommand::Get { id } => {
             client.get(&format!("/api/v1/emails/{}", require_path_segment(&id, "email ID")?))
@@ -433,10 +441,13 @@ fn email(client: &PaperBoyClient, command: EmailCommand) -> Result<Value> {
             "/api/v1/emails/{}/events",
             require_path_segment(&id, "email ID")?
         )),
-        EmailCommand::Batch { file } => client.send_json(
-            Method::POST,
+        EmailCommand::Batch {
+            file,
+            idempotency_key,
+        } => client.send_once(
             "/api/v1/emails/batch",
             &read_json_file(&file)?,
+            idempotency_key.as_deref(),
         ),
     }
 }
@@ -599,8 +610,7 @@ fn broadcast(client: &PaperBoyClient, command: BroadcastCommand) -> Result<Value
         BroadcastCommand::Get { id } => {
             client.get(&format!("/api/v1/broadcasts/{}", require_path_segment(&id, "broadcast ID")?))
         }
-        BroadcastCommand::Create(args) => client.send_json(
-            Method::POST,
+        BroadcastCommand::Create(args) => client.send_once(
             "/api/v1/broadcasts",
             &json_object(vec![
                 ("audience_id", Some(json!(args.audience_id))),
@@ -609,6 +619,7 @@ fn broadcast(client: &PaperBoyClient, command: BroadcastCommand) -> Result<Value
                 ("template_id", Some(json!(args.template_id))),
                 ("scheduled_for", args.scheduled_for.map(|value| json!(value))),
             ]),
+            args.idempotency_key.as_deref(),
         ),
         BroadcastCommand::Update { id, args } => {
             let html = optional_file_or_text(args.html, args.html_file)?;

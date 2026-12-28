@@ -20,9 +20,11 @@ contacts, and contact imports.
 - Top-level contacts are org-scoped rows with no audience. They carry
   `email`, `first_name`, `last_name`, `properties`, and an `unsubscribed`
   flag, plus segment and topic membership. Look them up by UUID or email;
-  email lookup prefers the org-level row. Setting `unsubscribed` stops
-  broadcasts to that address from every audience, also when you look up an
-  address that only audiences have. By the UUID of one audience's copy, it is
+  email lookup prefers the org-level row. Setting `unsubscribed` on that row stops
+  broadcasts to its address from every audience, now and later. For an address
+  that only audiences have, it covers the audiences it is in now. If the address
+  might join another one, create the contact with `POST /api/v1/contacts` and
+  `"unsubscribed": true` instead. By the UUID of one audience's copy, it is
   about that audience alone. It does not block
   transactional mail, which only the suppression list does. The flag goes when
   the contact is deleted, so keep the contact, or add the address to the
@@ -47,7 +49,7 @@ contacts, and contact imports.
 - `GET /api/v1/contacts/{contactId}/segments`,
   `POST`/`DELETE /api/v1/contacts/{contactId}/segments/{segmentId}`
 - `GET`/`PATCH /api/v1/contacts/{contactId}/topics` with a bulk
-  `{topics: [{id, subscription}]}` body
+  `{topics: [{id, subscription}]}` body. Topics left out stay as they are
 - `GET`/`POST /api/v1/contacts/imports`,
   `GET /api/v1/contacts/imports/{importId}`. POST accepts JSON
   `{csv, column_map, on_conflict, segments, topics, file_name}` or

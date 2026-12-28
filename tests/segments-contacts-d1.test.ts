@@ -10,6 +10,7 @@ import {
   orgMembers,
 } from "../src/db/schema";
 import { AuthorizationError } from "../src/lib/authorization";
+import { createAudience, getActiveAudienceContacts, importContacts } from "../src/lib/audiences";
 import { SegmentError } from "../src/lib/segment-core";
 import {
   addContactToSegment,
@@ -36,6 +37,7 @@ import {
 } from "../src/lib/segments";
 import {
   handleCreateContactImportRequest,
+  handleListContactsRequest,
   segmentApiServices,
 } from "../src/lib/segment-http";
 import {
@@ -778,4 +780,50 @@ test("createContactImport bulk-updates >100 existing contacts in constant statem
       payload: { csv: "email\nx@example.net\n" },
     }),
   ).rejects.toBeInstanceOf(RangeError);
+});
+
+test("an opted-out person who gets a new address is not mailed at the old one", async () => {
+  const actor = { actorUserId: adminId, orgId };
+  const audience = await createAudience({ ...actor, payload: { name: "News" } });
+  const people = ["ann", "bob", "cat", "dan"];
+  await importContacts({
+    ...actor,
+    audienceId: audience.id,
+    csv: ["email", ...people.map((name) => `${name}@example.net`)].join("\n"),
+  });
+  const active = async () =>
+    (await getActiveAudienceContacts({ audienceId: audience.id, orgId })).map(({ email }) => email).toSorted();
+  for (const [name, unsubscribed] of [["ann", true], ["bob", false], ["cat", false], ["dan", true]] as const) {
+    await createTopLevelContact({ ...actor, payload: { email: `${name}@example.net`, unsubscribed } });
+  }
+  expect(await active()).toEqual(["bob@example.net", "cat@example.net"]);
+
+  const move = (name: string, more: object) =>
+    updateTopLevelContact({
+      ...actor,
+      contactId: `${name}@example.net`,
+      payload: { email: `${name}.new@example.net`, ...more },
+    });
+  await move("ann", {});
+  await move("bob", {});
+  await move("cat", { unsubscribed: true });
+  // Said to want mail again, so nothing is kept back.
+  await move("dan", { unsubscribed: false });
+  expect(await active()).toEqual(["bob@example.net", "dan@example.net"]);
+});
+
+test("a list never gives fewer contacts than asked for without saying so", async () => {
+  const actor = { actorUserId: adminId, orgId };
+  await createTopLevelContact({ ...actor, payload: { email: "ann@example.net" } });
+  const list = (query: string) =>
+    handleListContactsRequest(new Request(`http://paperboy.test/api/v1/contacts${query}`), {
+      authenticate: async () => ({ ...actor, apiKeyId: "key", environment: "live", scopes: null }),
+      services: segmentApiServices,
+    } as never);
+  for (const query of ["", "?limit=1", "?limit=100"]) expect((await list(query)).status).toBe(200);
+  for (const query of ["?limit=101", "?limit=0", "?limit=-1", "?limit=1e2", "?limit=many"]) {
+    const response = await list(query);
+    expect(response.status).toBe(422);
+    expect(JSON.stringify(await response.json())).toContain("from 1 to 100");
+  }
 });

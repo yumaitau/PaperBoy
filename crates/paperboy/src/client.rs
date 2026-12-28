@@ -94,10 +94,16 @@ impl PaperBoyClient {
         self.exchange(method, path, Some(body), None, content_type)
     }
 
-    pub fn send_email(&self, body: &Value, idempotency_key: Option<&str>) -> Result<Value> {
+    /// Post something that a retry with the same key does not repeat.
+    pub fn send_once(
+        &self,
+        path: &str,
+        body: &Value,
+        idempotency_key: Option<&str>,
+    ) -> Result<Value> {
         self.exchange(
             Method::POST,
-            "/api/v1/emails",
+            path,
             Some(body.to_string()),
             idempotency_key,
             "application/json",
@@ -357,14 +363,14 @@ mod tests {
     fn exchange_rejects_padded_or_empty_idempotency_key() {
         let client = super::PaperBoyClient::new("https://paperboy.example", "pb_test_x").unwrap();
         assert!(client
-            .send_email(&json!({}), Some(" padded-key "))
+            .send_once("/api/v1/emails", &json!({}), Some(" padded-key "))
             .is_err());
-        assert!(client.send_email(&json!({}), Some("")).is_err());
-        assert!(client.send_email(&json!({}), Some("bad\x07key")).is_err());
-        assert!(client.send_email(&json!({}), Some("has space")).is_err());
-        assert!(client.send_email(&json!({}), Some("café")).is_err());
+        assert!(client.send_once("/api/v1/emails", &json!({}), Some("")).is_err());
+        assert!(client.send_once("/api/v1/emails", &json!({}), Some("bad\x07key")).is_err());
+        assert!(client.send_once("/api/v1/emails", &json!({}), Some("has space")).is_err());
+        assert!(client.send_once("/api/v1/emails", &json!({}), Some("café")).is_err());
         let oversized = "k".repeat(super::MAX_IDEMPOTENCY_KEY_BYTES + 1);
-        assert!(client.send_email(&json!({}), Some(&oversized)).is_err());
+        assert!(client.send_once("/api/v1/emails", &json!({}), Some(&oversized)).is_err());
         assert!(require_secret("pb_test with space", "PAPERBOY_API_KEY").is_err());
         assert!(require_secret("pb_test_café", "PAPERBOY_API_KEY").is_err());
     }
