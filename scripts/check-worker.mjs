@@ -412,6 +412,10 @@ try {
       const { data } = await api("GET", `/api/v1/suppressions?query=${encodeURIComponent(query)}`);
       assert.deepEqual(data.map(({ email }) => email), ["info@xn--mller-kva.example"], query);
     }
+    // D1 refuses a query more than 100 levels deep, and each letter to fold is one.
+    const letters = Array.from({ length: 200 }, (_, n) => String.fromCodePoint(0x400 + n)).join("");
+    const { data } = await api("GET", `/api/v1/suppressions?query=${encodeURIComponent(letters)}`);
+    assert.deepEqual(data, [], "a search of many different letters");
   });
 
   const failures = await rows(

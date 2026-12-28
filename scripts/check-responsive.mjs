@@ -369,7 +369,7 @@ try {
     for (const route of routes) {
       const result = await page.goto(`${baseURL}${route}`);
       assert.equal(result.status(), 200, `${route} at ${width}px`);
-      assert.ok(new URL(page.url()).pathname.startsWith("/app"), "Authentication was lost");
+      assert.equal(page.url(), `${baseURL}${route}`, `${route} at ${width}px led elsewhere`);
       await page.evaluate(() => document.fonts.ready);
       const size = await page.evaluate(() => ({
         viewport: document.documentElement.clientWidth,
