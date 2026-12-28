@@ -34,9 +34,13 @@ put an empty one in its place.
    survive going back: the earlier version refuses those in mail that the newer one has
    sent, until you upgrade again. Upgrade again soon, or record such requests yourself.
    If you have done step 4, remove the subscription before you go back: the earlier
-   version throws those bounces and complaints away.
+   version throws those bounces and complaints away. Webhook events that the newer
+   version has tried more than five times end as failed when you go back; **Webhooks** can
+   send them again.
 3. **Build and deploy** as usual. No new secret is needed, and API keys,
-   sessions, webhook secrets, and links in mail already sent all keep working.
+   sessions, webhook secrets, and links in mail already sent all keep working. Then open
+   `/api/health`: it says `migrations` if step 2 was left out, in which case received mail
+   is put off until you do it.
 4. **Optional: subscribe to Cloudflare's bounces and complaints.** Without it
    PaperBoy is never told that an address bounced. The
    [provider guide](outbound-providers.md) has the command.

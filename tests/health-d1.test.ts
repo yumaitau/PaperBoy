@@ -1,6 +1,7 @@
 /** What an uptime monitor is told, and when. */
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { GET } from "../src/app/api/health/route";
+import { readdirSync } from "node:fs";
 import { eq } from "drizzle-orm";
 import type { LocalDatabase } from "../src/db/local";
 import { messages } from "../src/db/schema";
@@ -152,6 +153,20 @@ test("a provider that cannot be reached or refuses the account is a problem unti
   expect(await health()).toEqual(down("provider"));
   // Nobody has sent anything since, so nobody knows any more.
   await later(21 + 6 * 60);
+  expect(await health()).toEqual(ok);
+});
+
+test("a version deployed without its migrations is a problem, although mail goes out", async () => {
+  const files = readdirSync("migrations").filter((name) => name.endsWith(".sql")).toSorted();
+  local.sqlite.exec("create table d1_migrations (id integer primary key, name text unique)");
+  const apply = local.sqlite.query("insert into d1_migrations (name) values (?)");
+  for (const file of files.slice(0, -1)) apply.run(file);
+  await runJob({ kind: "message", messageId: await queue() });
+  expect(await health()).toEqual(down("migrations"));
+  apply.run(files.at(-1)!);
+  expect(await health()).toEqual(ok);
+  // The earlier version on a database that is ahead of it, as after going back.
+  apply.run("9999_later.sql");
   expect(await health()).toEqual(ok);
 });
 
