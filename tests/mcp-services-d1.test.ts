@@ -18,6 +18,7 @@ import { paperBoyMcpInvitationServices } from "../src/mcp/invitation-services";
 import { paperBoyMcpLogServices } from "../src/mcp/log-services";
 import { paperBoyMcpOpenTrackingServices } from "../src/mcp/open-tracking-services";
 import { paperBoyMcpOutboundProviderServices } from "../src/mcp/outbound-provider-services";
+import { paperBoyMcpReceivedEmailServices } from "../src/mcp/received-email-services";
 import { paperBoyMcpRateLimitServices } from "../src/mcp/rate-limit-services";
 import { paperBoyMcpSegmentServices } from "../src/mcp/segment-services";
 import { createPaperBoyMcpServer } from "../src/mcp/server";
@@ -73,6 +74,7 @@ test("MCP segment, topic, contact, property, template, and API key tools work en
     openTracking: paperBoyMcpOpenTrackingServices,
     outboundProviders: paperBoyMcpOutboundProviderServices,
     rateLimits: paperBoyMcpRateLimitServices,
+    receivedEmails: paperBoyMcpReceivedEmailServices,
     segments: paperBoyMcpSegmentServices,
     suppressions: paperBoyMcpSuppressionServices,
     templates: paperBoyMcpTemplateServices,
@@ -329,6 +331,7 @@ test("MCP attachment listing and detail sign download URLs in constant D1 SELECT
     openTracking: paperBoyMcpOpenTrackingServices,
     outboundProviders: paperBoyMcpOutboundProviderServices,
     rateLimits: paperBoyMcpRateLimitServices,
+    receivedEmails: paperBoyMcpReceivedEmailServices,
     segments: paperBoyMcpSegmentServices,
     suppressions: paperBoyMcpSuppressionServices,
     templates: paperBoyMcpTemplateServices,
@@ -442,6 +445,7 @@ test("MCP contact import infers canonical CSV headers when columnMap is omitted 
     openTracking: paperBoyMcpOpenTrackingServices,
     outboundProviders: paperBoyMcpOutboundProviderServices,
     rateLimits: paperBoyMcpRateLimitServices,
+    receivedEmails: paperBoyMcpReceivedEmailServices,
     segments: paperBoyMcpSegmentServices,
     suppressions: paperBoyMcpSuppressionServices,
     templates: paperBoyMcpTemplateServices,

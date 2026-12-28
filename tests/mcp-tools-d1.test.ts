@@ -15,6 +15,7 @@ import {
 } from "../src/lib/job-queue";
 import type { MessageEventType } from "../src/lib/message-event-core";
 import { recordMessageEvent } from "../src/lib/message-events";
+import { handleInboundEmail } from "../worker/inbound-email";
 import { runJob } from "../worker/jobs";
 import { seedMember, seedOrg } from "./helpers/d1-seed";
 
@@ -336,6 +337,71 @@ test("mail, its events, and webhook history", async () => {
   await call("get_webhook_event", { eventId, webhookId });
   await call("list_webhook_event_attempts", { eventId, webhookId });
   await call("replay_webhook_event", { eventId, webhookId });
+});
+
+/** Mail as Cloudflare hands it to the Worker. */
+async function receive(lines: string[], to = "help@sender.example.com") {
+  const bytes = new TextEncoder().encode(lines.join("\r\n"));
+  await handleInboundEmail({
+    from: "ann@example.net",
+    headers: new Headers(),
+    raw: new Response(bytes).body,
+    rawSize: bytes.byteLength,
+    setReject: (reason: string) => {
+      throw new Error(reason);
+    },
+    to,
+  } as never);
+}
+
+test("a customer's email is read and answered in the same conversation", async () => {
+  const picture = Buffer.from("a picture").toString("base64");
+  await receive([
+    "From: Carol <carol@example.net>", "To: help@sender.example.com", "Subject: My order",
+    "Message-ID: <order-1@example.net>", 'Content-Type: multipart/mixed; boundary="b"', "",
+    "--b", "Content-Type: text/html; charset=utf-8", "", "<p>Where is it?</p><p>Thanks, <b>Carol</b></p>",
+    "--b", 'Content-Type: image/png; name="box.png"', "Content-Transfer-Encoding: base64",
+    'Content-Disposition: attachment; filename="box.png"', "", picture, "--b--", "",
+  ]);
+  await receive([
+    "From: bob@example.net", "To: help@sender.example.com", "Subject: Long",
+    "Message-ID: <long@example.net>", "Content-Type: text/plain; charset=utf-8", "", `${"x".repeat(99_999)}😀 the end`,
+  ]);
+
+  type Received = Entity & { attachmentCount: number; from: string; messageId: string; subject: string };
+  const { emails: [newest] } = await call<{ emails: Received[] }>("list_received_emails", { limit: 1 });
+  expect(newest.subject).toBe("Long");
+  const { emails: [order] } = await call<{ emails: Received[] }>("list_received_emails", { after: newest.id, limit: 1 });
+  expect(order).toMatchObject({ attachmentCount: 1, messageId: "order-1@example.net", subject: "My order" });
+  expect(JSON.stringify(order)).not.toContain("Where is it");
+
+  const read = (args: Json) => call<{ email: Json }>("get_received_email", args);
+  const { email } = await read({ receivedEmailId: order.id });
+  expect(email).toMatchObject({ text: "Where is it?\n\nThanks, Carol", textTruncated: false });
+  expect(email).not.toHaveProperty("html");
+  expect((await read({ includeHtml: true, receivedEmailId: order.id })).email.html).toContain("<b>Carol</b>");
+  const long = (await read({ receivedEmailId: newest.id })).email;
+  // Cut before the character that does not fit, not through it.
+  expect(long).toMatchObject({ text: "x".repeat(99_999), textTruncated: true });
+
+  const { attachments: [file] } = await call<{ attachments: (Entity & { downloadUrl: string })[] }>(
+    "list_received_email_attachments",
+    { receivedEmailId: order.id },
+  );
+  const { GET } = await import("../src/app/api/v1/attachments/download/route");
+  expect(await (await GET(new Request(file.downloadUrl))).text()).toBe("a picture");
+
+  const inReplyTo = `<${order.messageId}>`;
+  const reply = await call<Entity>("send_email", {
+    from: FROM,
+    headers: { "In-Reply-To": inReplyTo, References: inReplyTo },
+    subject: `Re: ${order.subject}`,
+    text: "It is on its way.",
+    to: order.from,
+  });
+  await runJobs();
+  const [sent] = await local.db.select().from(messages).where(eq(messages.id, reply.id));
+  expect(sent).toMatchObject({ headers: { "In-Reply-To": inReplyTo }, status: "sent", to: ["Carol <carol@example.net>"] });
 });
 
 test("an agent can attach as much as the tool says", async () => {

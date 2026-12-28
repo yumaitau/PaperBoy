@@ -13,6 +13,7 @@ import { paperBoyMcpBroadcastServices } from "@/mcp/broadcast-services";
 import { paperBoyMcpDomainServices } from "@/mcp/domain-services";
 import { paperBoyMcpDeliveryServices } from "@/mcp/delivery-services";
 import { paperBoyMcpEmailServices } from "@/mcp/email-services";
+import { paperBoyMcpReceivedEmailServices } from "@/mcp/received-email-services";
 import { paperBoyMcpFeedbackServices } from "@/mcp/feedback-services";
 import { paperBoyMcpInvitationServices } from "@/mcp/invitation-services";
 import { paperBoyMcpOpenTrackingServices } from "@/mcp/open-tracking-services";
@@ -93,6 +94,7 @@ export const paperBoyMcpHttpHandler = createMcpHandler(
       openTracking: paperBoyMcpOpenTrackingServices,
       outboundProviders: paperBoyMcpOutboundProviderServices,
       rateLimits: paperBoyMcpRateLimitServices,
+      receivedEmails: paperBoyMcpReceivedEmailServices,
       suppressions: paperBoyMcpSuppressionServices,
       templates: paperBoyMcpTemplateServices,
       webhooks: paperBoyMcpWebhookServices,

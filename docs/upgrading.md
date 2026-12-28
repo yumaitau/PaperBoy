@@ -97,6 +97,8 @@ Beyond that:
 - **A key that expires** can create only keys that expire by the same time, and must
   say when: without `expires_at` it now gets `422`. A key lent for a day could make
   a permanent one.
+- **Agents can read received mail**, with a key that has `messages.read`. See
+  [what to watch for](inbound.md#agents) before you let one answer it.
 - **Agents can attach 10 MiB** in all, as REST clients can. They were refused beyond
   about 3 MiB.
 - **Checking a domain while DNS cannot be reached** no longer sets it back to

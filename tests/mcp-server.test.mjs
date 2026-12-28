@@ -713,6 +713,7 @@ function dependencies(overrides = {}) {
     openTracking: openTrackingServices(),
     outboundProviders: outboundProviderServices(),
     rateLimits: rateLimitServices(),
+    receivedEmails: {},
     templates: templateServices(),
     suppressions: suppressionServices(),
     webhooks: webhookServices(),
@@ -1390,6 +1391,9 @@ test("initializes and publishes versioned tool schemas", async () => {
         "schemaVersion",
         "url",
       ],
+      paperboy_list_received_emails: ["emails", "observedAt", "protocolTimeZone", "schemaVersion"],
+      paperboy_get_received_email: ["email", "observedAt", "protocolTimeZone", "schemaVersion"],
+      paperboy_list_received_email_attachments: ["attachments", "observedAt", "protocolTimeZone", "schemaVersion"],
       paperboy_list_email_attachments: [
         "attachments",
         "observedAt",
@@ -1592,6 +1596,9 @@ test("initializes and publishes versioned tool schemas", async () => {
       ],
       paperboy_send_email_batch: ["emails", "idempotencyKey"],
       paperboy_share_email: ["expiresIn", "messageId"],
+      paperboy_list_received_emails: ["after", "limit"],
+      paperboy_get_received_email: ["receivedEmailId", "includeHtml"],
+      paperboy_list_received_email_attachments: ["receivedEmailId"],
       paperboy_list_email_attachments: ["messageId"],
       paperboy_get_email_attachment: ["attachmentId", "messageId"],
       paperboy_get_email_metrics: [
@@ -1715,6 +1722,8 @@ test("initializes and publishes versioned tool schemas", async () => {
       paperboy_verify_domain: ["domainId"],
     };
     const requiredInputSchemaSnapshots = {
+      paperboy_list_received_emails: [],
+      paperboy_get_received_email: ["receivedEmailId"],
       paperboy_send_email_batch: ["emails"],
       paperboy_list_automation_runs: ["automationId"],
       paperboy_list_automations: [],
@@ -1879,6 +1888,9 @@ test("initializes and publishes versioned tool schemas", async () => {
       paperboy_send_email: { destructive: false, readOnly: false },
       paperboy_send_email_batch: { destructive: false, readOnly: false },
       paperboy_share_email: { destructive: false, readOnly: false },
+      paperboy_list_received_emails: { destructive: false, readOnly: true },
+      paperboy_get_received_email: { destructive: false, readOnly: true },
+      paperboy_list_received_email_attachments: { destructive: false, readOnly: true },
       paperboy_list_email_attachments: { destructive: false, readOnly: true },
       paperboy_get_email_attachment: { destructive: false, readOnly: true },
       paperboy_get_email_metrics: { destructive: false, readOnly: true },

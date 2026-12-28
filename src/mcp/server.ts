@@ -44,6 +44,12 @@ import {
   type PaperBoyMcpEmailServices,
 } from "@/mcp/email-tools";
 import {
+  PAPERBOY_RECEIVED_EMAIL_MCP_TOOL_DEFINITIONS,
+  PAPERBOY_RECEIVED_EMAIL_MCP_TOOL_NAMES,
+  registerPaperBoyReceivedEmailTools,
+  type PaperBoyMcpReceivedEmailServices,
+} from "@/mcp/received-email-tools";
+import {
   PAPERBOY_FEEDBACK_MCP_TOOL_DEFINITIONS,
   PAPERBOY_FEEDBACK_MCP_TOOL_NAMES,
   registerPaperBoyFeedbackTools,
@@ -129,6 +135,7 @@ export const PAPERBOY_MCP_TOOL_NAMES = [
   "paperboy_get_account_context",
   ...PAPERBOY_AUDIENCE_MCP_TOOL_NAMES,
   ...PAPERBOY_EMAIL_MCP_TOOL_NAMES,
+  ...PAPERBOY_RECEIVED_EMAIL_MCP_TOOL_NAMES,
   ...PAPERBOY_OPEN_TRACKING_MCP_TOOL_NAMES,
   ...PAPERBOY_OUTBOUND_PROVIDER_MCP_TOOL_NAMES,
   ...PAPERBOY_RATE_LIMIT_MCP_TOOL_NAMES,
@@ -177,6 +184,7 @@ type PaperBoyMcpDependencies = {
   openTracking: PaperBoyMcpOpenTrackingServices;
   outboundProviders: PaperBoyMcpOutboundProviderServices;
   rateLimits: PaperBoyMcpRateLimitServices;
+  receivedEmails: PaperBoyMcpReceivedEmailServices;
   suppressions: PaperBoyMcpSuppressionServices;
   templates: PaperBoyMcpTemplateServices;
   webhooks: PaperBoyMcpWebhookServices;
@@ -247,6 +255,7 @@ const toolDefinitions = [
   },
   ...PAPERBOY_AUDIENCE_MCP_TOOL_DEFINITIONS,
   ...PAPERBOY_EMAIL_MCP_TOOL_DEFINITIONS,
+  ...PAPERBOY_RECEIVED_EMAIL_MCP_TOOL_DEFINITIONS,
   ...PAPERBOY_OPEN_TRACKING_MCP_TOOL_DEFINITIONS,
   ...PAPERBOY_OUTBOUND_PROVIDER_MCP_TOOL_DEFINITIONS,
   ...PAPERBOY_RATE_LIMIT_MCP_TOOL_DEFINITIONS,
@@ -415,8 +424,8 @@ const webhookDocument = `# PaperBoy signed webhooks
 - Production endpoints must use HTTPS. Plain HTTP is accepted only for loopback development receivers outside production.
 - Each POST uses webhook-id, webhook-timestamp, and webhook-signature headers. Verify HMAC-SHA256 over the exact raw UTF-8 bytes of id.timestamp.body with the Base64-decoded part after whsec_. Reject stale timestamps before parsing JSON.
 - The webhook ID is the stable message-event ID and does not change across retries. Timestamp and signature are regenerated for each attempt.
-- Any 2xx response completes delivery. Network failures and 408, 429, and 5xx responses retry after one minute, five minutes, thirty minutes, and two hours; other responses fail without retry. Five attempts exhaust the queue.
-- Outbound event bodies contain type, created_at in RFC 3339 UTC, data.email_id, and data.environment. Inbound email.received also includes to, from, and subject so a support desk can match a plus-address; fetch the body with GET /api/v1/received-emails/:id. SMTP, Cloudflare Email Service, and Amazon SES share the outbound event path, including SES deferred delivery events.
+- Any 2xx response completes delivery. Network failures and 408, 429, and 5xx responses retry after one minute, five minutes, thirty minutes, and two hours, then every four hours, 11 attempts in all; other responses fail without retry.
+- Outbound event bodies contain type, created_at in RFC 3339 UTC, data.email_id, and data.environment. Inbound email.received also includes to, from, and subject so a support desk can match a plus-address; fetch the body with GET /api/v1/received-emails/:id or paperboy_get_received_email. SMTP, Cloudflare Email Service, and Amazon SES share the outbound event path, including SES deferred delivery events.
 - Keep stored instants and protocol timestamps in UTC. Convert only receiver presentation with an explicit IANA timezone.
 `;
 
@@ -705,6 +714,13 @@ export function createPaperBoyMcpServer(
     now,
     server,
     services: dependencies.emails,
+  });
+
+  registerPaperBoyReceivedEmailTools({
+    authorize: dependencies.authorize,
+    now,
+    server,
+    services: dependencies.receivedEmails,
   });
 
   registerPaperBoyOpenTrackingTools({
