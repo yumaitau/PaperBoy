@@ -17,15 +17,20 @@ export class ShareConfigurationError extends Error {
 export function parseShareSigningKey(
   raw = process.env.PAPERBOY_SHARE_SIGNING_KEY,
 ): Buffer {
-  if (!raw) throw new ShareConfigurationError();
-  const key = Buffer.from(raw, "base64");
-  if (
-    key.length !== 32 ||
-    (key.toString("base64") !== raw && key.toString("base64url") !== raw)
-  ) {
-    throw new ShareConfigurationError();
+  if (!raw || raw.length > 64) throw new ShareConfigurationError();
+  if (/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) {
+    const key = Buffer.from(raw, "base64");
+    if (key.length === 32 && key.toString("base64") === raw) {
+      return key;
+    }
   }
-  return key;
+  if (/^[A-Za-z0-9_-]+$/.test(raw)) {
+    const key = Buffer.from(raw, "base64url");
+    if (key.length === 32 && key.toString("base64url") === raw) {
+      return key;
+    }
+  }
+  throw new ShareConfigurationError();
 }
 
 function signature(payload: string, key: Buffer): Buffer {
@@ -46,11 +51,19 @@ export function createShareToken(input: {
   subject: ShareTokenSubject;
 }): string {
   const key = input.key ?? parseShareSigningKey();
-  const now = Math.floor((input.now ?? new Date()).getTime() / 1000);
-  const ttl = Math.max(
-    60,
-    Math.min(input.expiresInSeconds ?? MAX_SHARE_TTL_SECONDS, MAX_SHARE_TTL_SECONDS),
-  );
+  const nowMs = (input.now ?? new Date()).getTime();
+  if (Number.isNaN(nowMs)) {
+    throw new TypeError("A valid timestamp is required.");
+  }
+  const now = Math.floor(nowMs / 1000);
+  const requestedTtl =
+    input.expiresInSeconds === undefined
+      ? MAX_SHARE_TTL_SECONDS
+      : input.expiresInSeconds;
+  if (!Number.isFinite(requestedTtl)) {
+    throw new TypeError("A finite expiry duration in seconds is required.");
+  }
+  const ttl = Math.max(60, Math.min(Math.floor(requestedTtl), MAX_SHARE_TTL_SECONDS));
 
   const subject = input.subject;
 
@@ -75,6 +88,10 @@ export function createShareToken(input: {
     throw new TypeError("A valid attachment UUID is required.");
   }
 
+  if ("messageId" in subject && "receivedEmailId" in subject) {
+    throw new TypeError("Share subject must target either a sent or received message.");
+  }
+
   if (!("messageId" in subject || "receivedEmailId" in subject)) {
     throw new TypeError("A valid message UUID is required.");
   }
@@ -91,9 +108,17 @@ export function verifyShareToken(input: {
   now?: Date;
   token: string;
 }): (ShareTokenSubject & { expiresAt: Date }) | null {
-  if (input.token.length > 1024) return null;
-  const [prefix, payload, encodedSignature, extra] = input.token.split(".");
-  if (prefix !== TOKEN_PREFIX || !payload || !encodedSignature || extra) {
+  if (typeof input.token !== "string" || input.token.length > 1024) return null;
+  const parts = input.token.split(".");
+  if (parts.length !== 3) return null;
+  const [prefix, payload, encodedSignature] = parts;
+  if (
+    prefix !== TOKEN_PREFIX ||
+    !payload ||
+    !encodedSignature ||
+    !/^[A-Za-z0-9_-]+$/.test(payload) ||
+    !/^[A-Za-z0-9_-]+$/.test(encodedSignature)
+  ) {
     return null;
   }
 
@@ -118,14 +143,23 @@ export function verifyShareToken(input: {
   }
 
   try {
-    const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
-    const now = Math.floor((input.now ?? new Date()).getTime() / 1000);
+    const payloadBytes = Buffer.from(payload, "base64url");
+    if (payloadBytes.toString("base64url") !== payload) {
+      return null;
+    }
+    const decoded = JSON.parse(payloadBytes.toString("utf8"));
+    const nowMs = (input.now ?? new Date()).getTime();
+    if (Number.isNaN(nowMs)) return null;
+    const now = Math.floor(nowMs / 1000);
 
     if (
       decoded?.v !== 1 ||
       typeof decoded?.exp !== "number" ||
+      !Number.isSafeInteger(decoded.exp) ||
       decoded.exp <= now ||
-      !decoded?.sub
+      !decoded?.sub ||
+      typeof decoded.sub !== "object" ||
+      Array.isArray(decoded.sub)
     ) {
       return null;
     }
@@ -135,6 +169,10 @@ export function verifyShareToken(input: {
       messageId?: unknown;
       receivedEmailId?: unknown;
     };
+
+    if (sub.messageId !== undefined && sub.receivedEmailId !== undefined) {
+      return null;
+    }
 
     if (
       sub.attachmentId !== undefined &&
@@ -182,7 +220,13 @@ export function parseShareExpiry(value: unknown): number | null {
     return MAX_SHARE_TTL_SECONDS;
   }
 
-  if (typeof value !== "string") return null;
+  if (
+    typeof value !== "string" ||
+    value.length > 64 ||
+    /[\u0000-\u001f\u007f]/.test(value)
+  ) {
+    return null;
+  }
   const match = DURATION_PATTERN.exec(value);
   if (!match) return null;
 

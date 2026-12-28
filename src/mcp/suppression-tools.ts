@@ -11,6 +11,7 @@ import {
 import type { SuppressionImportResult } from "@/lib/suppressions";
 import { protocolTimestamp } from "@/lib/time";
 import { PAPERBOY_MCP_SCHEMA_VERSION } from "@/mcp/contract";
+import { issueText } from "@/mcp/issue-text";
 
 export const PAPERBOY_SUPPRESSION_MCP_TOOL_NAMES = [
   "paperboy_list_suppressions",
@@ -24,7 +25,7 @@ export const PAPERBOY_SUPPRESSION_MCP_TOOL_NAMES = [
 export const PAPERBOY_SUPPRESSION_MCP_TOOL_DEFINITIONS = [
   {
     description:
-      "List bounced, complained, and manual suppressions for the authenticated organization.",
+      "List bounced, complained, and manual suppressions for the authenticated organization. Returns up to 100 unless limit is given; pass the last ID as after for more.",
     mutating: false,
     name: PAPERBOY_SUPPRESSION_MCP_TOOL_NAMES[0],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
@@ -85,7 +86,7 @@ export type PaperBoyMcpSuppressionServices = {
   ) => Promise<SuppressionImportResult>;
   list: (
     principal: ApiKeyPrincipal,
-    filter: { limit?: unknown; query?: unknown; reason?: unknown },
+    filter: { after?: string; limit?: unknown; query?: unknown; reason?: unknown },
   ) => Promise<SuppressionRecord[]>;
   update: (
     principal: ApiKeyPrincipal,
@@ -177,7 +178,7 @@ function errorMessage(error: unknown): string {
       case "CSV_TOO_MANY_ROWS":
         return "Suppression CSV files must not exceed 5,000 data rows.";
       default:
-        return error.issues[0]?.message ?? "Check the suppression input.";
+        return issueText(error.issues, "Check the suppression input.");
     }
   }
 
@@ -226,6 +227,7 @@ export function registerPaperBoySuppressionTools(input: {
       description: PAPERBOY_SUPPRESSION_MCP_TOOL_DEFINITIONS[0].description,
       inputSchema: z
         .object({
+          after: suppressionIdSchema.optional(),
           limit: z.number().int().min(1).max(MAX_SUPPRESSION_LIST_LIMIT).optional(),
           query: z.string().min(1).max(254).optional(),
           reason: suppressionReasonSchema.optional(),
@@ -236,10 +238,9 @@ export function registerPaperBoySuppressionTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async (filter) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const suppressions = await input.services.list(principal, filter);
         return successResult({
           ...metadata(),
@@ -267,10 +268,9 @@ export function registerPaperBoySuppressionTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ suppressionId }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         return successResult({
           ...metadata(),
           suppression: serialize(
@@ -294,17 +294,19 @@ export function registerPaperBoySuppressionTools(input: {
       },
       description: PAPERBOY_SUPPRESSION_MCP_TOOL_DEFINITIONS[2].description,
       inputSchema: z
-        .object({ email: z.email(), reason: suppressionReasonSchema.optional() })
+        .object({
+          email: z.email().max(254),
+          reason: suppressionReasonSchema.optional(),
+        })
         .strict(),
       outputSchema: itemOutputSchema,
       title: "Create a PaperBoy suppression",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async (payload) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         return successResult({
           ...metadata(),
           suppression: serialize(await input.services.create(principal, payload)),
@@ -327,7 +329,7 @@ export function registerPaperBoySuppressionTools(input: {
       description: PAPERBOY_SUPPRESSION_MCP_TOOL_DEFINITIONS[3].description,
       inputSchema: z
         .object({
-          email: z.email().optional(),
+          email: z.email().max(254).optional(),
           reason: suppressionReasonSchema.optional(),
           suppressionId: suppressionIdSchema,
         })
@@ -341,10 +343,9 @@ export function registerPaperBoySuppressionTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ suppressionId, ...payload }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         return successResult({
           ...metadata(),
           suppression: serialize(
@@ -375,10 +376,9 @@ export function registerPaperBoySuppressionTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ suppressionId }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         await input.services.delete(principal, suppressionId);
         return successResult({
           deleted: true,
@@ -409,10 +409,9 @@ export function registerPaperBoySuppressionTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ csv }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const result = await input.services.import(principal, csv);
         return successResult({
           created: result.created,

@@ -14,10 +14,10 @@ function actorUserId(
   principal: ApiKeyPrincipal,
   permission: OrgPermission,
 ): string {
+  requireKeyScope(principal.scopes, permission);
   if (!principal.actorUserId) {
     throw new OutboundProviderSettingsError("MEMBERSHIP_REQUIRED");
   }
-  requireKeyScope(principal.scopes, permission);
   return principal.actorUserId;
 }
 

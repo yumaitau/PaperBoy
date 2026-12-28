@@ -1,6 +1,8 @@
 import {
   configuredWebhookEncryptionKey,
   decryptWebhookSigningSecret,
+  isIpAddressLiteral,
+  isLoopbackIp,
   isNonPublicAddress,
   signWebhook,
   webhookPrivateNetworksAllowed,
@@ -10,6 +12,7 @@ import {
   DELIVERY_LEASE_MS,
   MAX_DELIVERY_ATTEMPTS,
   nextRetryAt,
+  recordAccepted,
 } from "@/lib/worker-core";
 
 export const WEBHOOK_HTTP_TIMEOUT_MS = 10_000;
@@ -104,6 +107,11 @@ function deliveryFailure(error: unknown): WebhookFailure {
     };
   }
 
+  // Timeouts and refused connections land here, but so would a bug, and every
+  // delivery would then look like an unreachable endpoint. Name the error.
+  console.error(
+    `PaperBoy webhook delivery failed without a response: ${describeError(error)}.`,
+  );
   return {
     code: "webhook_network_error",
     reason: "Webhook endpoint could not be reached.",
@@ -112,15 +120,74 @@ function deliveryFailure(error: unknown): WebhookFailure {
   };
 }
 
+/** The error type and system code only; messages can contain customer URLs. */
+function describeError(error: unknown): string {
+  if (!(error instanceof Error)) return "unknown error";
+  const { code } = (error.cause ?? error) as { code?: unknown };
+  return typeof code === "string" ? `${error.name} (${code})` : error.name;
+}
+
 export type HostResolver = (hostname: string) => Promise<string[]>;
 
 export const DOH_ENDPOINT = "https://cloudflare-dns.com/dns-query";
 const DOH_TIMEOUT_MS = 5_000;
 const DNS_TYPE_A = 1;
 const DNS_TYPE_AAAA = 28;
+const MAX_DOH_RESPONSE_BYTES = 256 * 1024;
 
 type DohAnswer = { data?: unknown; type?: unknown };
 type DohResponse = { Answer?: DohAnswer[]; Status?: unknown };
+
+async function readBoundedDohJson(response: Response): Promise<unknown> {
+  const rawLength = response.headers.get("content-length")?.trim();
+  if (rawLength && /^\d+$/.test(rawLength)) {
+    const contentLength = Number(rawLength);
+    if (!Number.isFinite(contentLength) || contentLength > MAX_DOH_RESPONSE_BYTES) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new Error("DNS-over-HTTPS response exceeded size limit.");
+    }
+  }
+
+  if (!response.body) {
+    const text = await response.text();
+    if (new TextEncoder().encode(text).byteLength > MAX_DOH_RESPONSE_BYTES) {
+      throw new Error("DNS-over-HTTPS response exceeded size limit.");
+    }
+    return JSON.parse(text) as unknown;
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_DOH_RESPONSE_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error("DNS-over-HTTPS response exceeded size limit.");
+      }
+      chunks.push(value);
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => undefined);
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+
+  const combined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return JSON.parse(
+    new TextDecoder("utf-8", { fatal: true }).decode(combined),
+  ) as unknown;
+}
 
 /**
  * Resolve a host with DNS-over-HTTPS (Cloudflare dns-json, A and AAAA).
@@ -132,30 +199,42 @@ type DohResponse = { Answer?: DohAnswer[]; Status?: unknown };
 export function createDohResolver(
   options: { endpoint?: string; fetch?: typeof fetch; timeoutMs?: number } = {},
 ): HostResolver {
-  const request = options.fetch ?? fetch;
   const endpoint = options.endpoint ?? DOH_ENDPOINT;
 
   async function query(name: string, type: "A" | "AAAA"): Promise<string[]> {
     const url = new URL(endpoint);
     url.searchParams.set("name", name);
     url.searchParams.set("type", type);
-    const response = await request(url.toString(), {
+    const response = await (options.fetch ?? fetch)(url.toString(), {
       headers: { accept: "application/dns-json" },
+      // Not "error": workerd throws on it. A 3xx is refused below as non-OK.
+      redirect: "manual",
       signal: AbortSignal.timeout(options.timeoutMs ?? DOH_TIMEOUT_MS),
     });
     if (!response.ok) {
-      await response.body?.cancel();
+      await response.body?.cancel().catch(() => undefined);
       throw new Error(`DNS-over-HTTPS lookup failed with HTTP ${response.status}.`);
     }
-    const body = (await response.json()) as DohResponse;
+    const rawBody: unknown = await readBoundedDohJson(response);
+    const body =
+      rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+        ? (rawBody as DohResponse)
+        : null;
     // 0 = NOERROR, 3 = NXDOMAIN (no records); anything else is a resolver failure.
-    if (body.Status !== 0 && body.Status !== 3) {
+    if (!body || (body.Status !== 0 && body.Status !== 3)) {
       throw new Error("DNS-over-HTTPS lookup failed.");
     }
     const wanted = type === "A" ? DNS_TYPE_A : DNS_TYPE_AAAA;
-    return (body.Answer ?? [])
-      .filter((answer) => answer.type === wanted && typeof answer.data === "string")
-      .map((answer) => answer.data as string);
+    return (Array.isArray(body.Answer) ? body.Answer : [])
+      .filter(
+        (answer): answer is { data: string; type: number } =>
+          Boolean(answer) &&
+          typeof answer === "object" &&
+          !Array.isArray(answer) &&
+          answer.type === wanted &&
+          typeof answer.data === "string",
+      )
+      .map((answer) => answer.data);
   }
 
   return async (hostname) => {
@@ -170,7 +249,7 @@ export function createDohResolver(
   };
 }
 
-const resolveHost: HostResolver = (hostname) => createDohResolver()(hostname);
+const resolveHost: HostResolver = createDohResolver();
 
 /**
  * Re-check the destination right before each delivery: the stored URL may
@@ -184,12 +263,60 @@ async function assertDeliverableDestination(
   url: string,
   resolve: HostResolver,
 ): Promise<void> {
+  if (/[\u0000-\u001f\u007f]/.test(url)) {
+    throw new WebhookDeliveryError({
+      code: "webhook_destination_blocked",
+      reason: "Webhook endpoint URL is not valid.",
+      responseStatus: null,
+      retryable: false,
+    });
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new WebhookDeliveryError({
+      code: "webhook_destination_blocked",
+      reason: "Webhook endpoint URL is not valid.",
+      responseStatus: null,
+      retryable: false,
+    });
+  }
+  if (
+    (parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
+    parsed.username ||
+    parsed.password ||
+    parsed.hash ||
+    !parsed.hostname
+  ) {
+    throw new WebhookDeliveryError({
+      code: "webhook_destination_blocked",
+      reason: "Webhook endpoint must use an HTTPS URL without embedded credentials.",
+      responseStatus: null,
+      retryable: false,
+    });
+  }
   if (webhookPrivateNetworksAllowed()) return;
-  const { hostname } = new URL(url);
+  const normalizedHost = parsed.hostname.toLowerCase().replace(/\.+$/, "");
+  if (
+    normalizedHost.endsWith(".local") ||
+    normalizedHost.endsWith(".internal") ||
+    normalizedHost.endsWith(".home.arpa")
+  ) {
+    throw new WebhookDeliveryError({
+      code: "webhook_destination_blocked",
+      reason: "Webhook endpoint resolves to a private or reserved network address.",
+      responseStatus: null,
+      retryable: false,
+    });
+  }
   let addresses: string[];
   try {
-    addresses = await resolve(hostname);
-  } catch {
+    addresses = await resolve(parsed.hostname);
+  } catch (error) {
+    console.error(
+      `PaperBoy could not resolve a webhook host: ${describeError(error)}.`,
+    );
     throw new WebhookDeliveryError({
       code: "webhook_network_error",
       reason: "Webhook endpoint could not be reached.",
@@ -199,8 +326,23 @@ async function assertDeliverableDestination(
   }
   const devLoopbackOnly =
     process.env.NODE_ENV !== "production" &&
-    addresses.every((address) => address === "::1" || address.startsWith("127."));
-  if (!devLoopbackOnly && addresses.some(isNonPublicAddress)) {
+    addresses.length > 0 &&
+    addresses.every((address) => isLoopbackIp(address));
+  if (parsed.protocol === "http:" && !devLoopbackOnly) {
+    throw new WebhookDeliveryError({
+      code: "webhook_destination_blocked",
+      reason: "Webhook endpoint must use HTTPS.",
+      responseStatus: null,
+      retryable: false,
+    });
+  }
+  if (
+    addresses.length === 0 ||
+    (!devLoopbackOnly &&
+      addresses.some(
+        (address) => !isIpAddressLiteral(address) || isNonPublicAddress(address),
+      ))
+  ) {
     throw new WebhookDeliveryError({
       code: "webhook_destination_blocked",
       reason: "Webhook endpoint resolves to a private or reserved network address.",
@@ -249,7 +391,7 @@ export async function postWebhook(input: {
     redirect: "manual",
     signal: AbortSignal.timeout(input.timeoutMs ?? WEBHOOK_HTTP_TIMEOUT_MS),
   });
-  await response.body?.cancel();
+  await response.body?.cancel().catch(() => undefined);
 
   if (response.status >= 200 && response.status < 300) {
     return response.status;
@@ -264,11 +406,15 @@ export async function processNextWebhook(input: {
   fetch?: typeof fetch;
   now?: () => Date;
   resolve?: HostResolver;
+  sleep?: (delayMs: number) => Promise<void>;
   store: WebhookStore;
   workerId: string;
 }): Promise<WebhookWorkerResult> {
   const now = input.now ?? (() => new Date());
   const claimedAt = now();
+  if (!Number.isFinite(claimedAt.getTime())) {
+    throw new RangeError("Webhook worker clock must return a valid date.");
+  }
   const claim = await input.store.claim({
     ...(input.deliveryId ? { deliveryId: input.deliveryId } : {}),
     leaseExpiresAt: new Date(claimedAt.getTime() + DELIVERY_LEASE_MS),
@@ -280,25 +426,25 @@ export async function processNextWebhook(input: {
     return { state: "idle" };
   }
 
+  let responseStatus: number;
   try {
-    const responseStatus = await postWebhook({
+    // Only workers that vanished leave this many attempts, and they may have
+    // delivered it. Trying for ever would post the same event for ever.
+    if (claim.attemptCount > MAX_DELIVERY_ATTEMPTS) {
+      throw new WebhookDeliveryError({
+        code: "webhook_delivery_unconfirmed",
+        reason: `Nothing confirmed this event in ${MAX_DELIVERY_ATTEMPTS} attempts. It may have been delivered.`,
+        responseStatus: null,
+        retryable: false,
+      });
+    }
+    responseStatus = await postWebhook({
       claim,
       encryptionKey: input.encryptionKey,
       fetch: input.fetch,
       now: claimedAt,
       resolve: input.resolve,
     });
-    const updated = await input.store.markDelivered({
-      attemptCount: claim.attemptCount,
-      deliveryId: claim.id,
-      now: now(),
-      responseStatus,
-      workerId: input.workerId,
-    });
-    return {
-      deliveryId: claim.id,
-      state: updated ? "delivered" : "lease-lost",
-    };
   } catch (error) {
     const failure = deliveryFailure(error);
     const failedAt = now();
@@ -324,12 +470,16 @@ export async function processNextWebhook(input: {
       failure.retryable && claim.attemptCount >= MAX_DELIVERY_ATTEMPTS
         ? `Retry limit reached after ${claim.attemptCount} attempts. ${failure.reason}`
         : failure.reason;
+    let truncatedReason = reason.slice(0, 1000);
+    if (/[\ud800-\udbff]$/.test(truncatedReason)) {
+      truncatedReason = truncatedReason.slice(0, -1);
+    }
     const updated = await input.store.markFailed({
       attemptCount: claim.attemptCount,
       code: failure.code,
       deliveryId: claim.id,
       now: failedAt,
-      reason: reason.slice(0, 1000),
+      reason: truncatedReason,
       responseStatus: failure.responseStatus,
       workerId: input.workerId,
     });
@@ -338,4 +488,20 @@ export async function processNextWebhook(input: {
       state: updated ? "failed" : "lease-lost",
     };
   }
+  const receipt = {
+    attemptCount: claim.attemptCount,
+    deliveryId: claim.id,
+    now: now(),
+    responseStatus,
+    workerId: input.workerId,
+  };
+  const updated = await recordAccepted({
+    sleep: input.sleep,
+    what: `webhook delivery ${claim.id}`,
+    write: () => input.store.markDelivered(receipt),
+  });
+  return {
+    deliveryId: claim.id,
+    state: updated ? "delivered" : "lease-lost",
+  };
 }

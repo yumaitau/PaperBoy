@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import type { LocalDatabase } from "../src/db/local";
 import {
@@ -8,13 +8,29 @@ import {
   emailSuppressions,
   messages,
 } from "../src/db/schema";
+import { createAudience, createContact, deleteContact } from "../src/lib/audiences";
 import {
+  cancelBroadcast,
   createBroadcast,
+  getBroadcast,
+  listBroadcasts,
+  pauseBroadcast,
   processBroadcastJob,
+  resumeBroadcast,
+  updateScheduledBroadcast,
   type BroadcastQueue,
 } from "../src/lib/broadcasts";
-import { setJobQueueProducer, type JobMessage } from "../src/lib/job-queue";
-import { RateLimitError } from "../src/lib/rate-limit-core";
+import { shownBroadcastStatus } from "../src/lib/broadcast-core";
+import { DomainError } from "../src/lib/domain-core";
+import { OpenTrackingConfigurationError } from "../src/lib/open-tracking-core";
+import { OutboundProviderConfigurationError } from "../src/lib/outbound-provider-configuration";
+import {
+  flushJobDispatches,
+  setJobQueueProducer,
+  type JobMessage,
+} from "../src/lib/job-queue";
+import { RateLimitConfigurationError, RateLimitError } from "../src/lib/rate-limit-core";
+import { createTemplate, publishTemplate } from "../src/lib/templates";
 import {
   installD1TestDatabase,
   leaseHonouringQueue,
@@ -118,7 +134,7 @@ for (const api of [false, true]) {
   const kind = api ? "API-key" : "console";
 
   describe(kind, () => {
-    test("suppression lookup failure recovers after its lease expires", async () => {
+    test("a failed suppression lookup leaves the recipient free to retry at once", async () => {
       const f = await fixture(api);
       const select = local.db.select;
       let injected = false;
@@ -144,9 +160,28 @@ for (const api of [false, true]) {
       } finally {
         (local.db as { select: unknown }).select = select;
       }
+      // The claim commits with the lookup, so a failure cannot strand a lease.
+      expect((await f.read()).status).toBe("pending");
+      await Promise.all([
+        f.process({ now: () => start }),
+        f.process({ now: () => start }),
+      ]);
+      await f.assertComplete();
+    });
+
+    test("an active claim is not stolen, and is recovered once its lease expires", async () => {
+      const f = await fixture(api);
+      await expect(
+        f.process({
+          now: () => start,
+          queue: async () => {
+            throw new Error("injected queue failure");
+          },
+        }),
+      ).rejects.toThrow(/injected queue failure/);
       expect((await f.read()).status).toBe("processing");
       await f.process({ now: () => new Date(start.getTime() + 60_000) });
-      expect(await f.queued()).toHaveLength(0); // an active claim must not be stolen
+      expect(await f.queued()).toHaveLength(0);
       await Promise.all([
         f.process({ now: () => expired }),
         f.process({ now: () => expired }),
@@ -313,8 +348,10 @@ test("broadcast message creation rolls back if its durable recipient link cannot
 
 test("a rate-limited recipient reschedules the running broadcast", async () => {
   const f = await fixture(false);
+  // Work due within a day goes straight to the queue.
+  const begun = new Date();
   await f.process({
-    now: () => start,
+    now: () => begun,
     queue: async () => {
       throw new RateLimitError("test", 1, 30);
     },
@@ -322,7 +359,9 @@ test("a rate-limited recipient reschedules the running broadcast", async () => {
   expect((await f.read()).status).toBe("pending");
   expect(await f.status()).toBe("scheduled");
   const [row] = await local.db.select().from(broadcasts).where(eq(broadcasts.id, f.broadcastId));
-  expect(row!.scheduledFor?.getTime()).toBe(start.getTime() + 30_000);
+  expect(row!.scheduledFor?.getTime()).toBe(begun.getTime() + 30_000);
+  await flushJobDispatches();
+  expect(dispatched).toContainEqual(expect.objectContaining({ broadcastId: f.broadcastId }));
 });
 
 test("large broadcasts insert in D1-sized chunks and process in bounded, re-dispatched slices", async () => {
@@ -399,4 +438,308 @@ test("large broadcasts insert in D1-sized chunks and process in bounded, re-disp
   expect(queue.calls).toHaveLength(count);
   const [done] = await local.db.select().from(broadcasts).where(eq(broadcasts.id, broadcast.id));
   expect(done!.status).toBe("completed");
+});
+
+test("narrowing an API key's scopes to remove broadcasts.create pauses an in-flight broadcast", async () => {
+  const f = await fixture(true);
+  // Narrow the API key so it only holds messages.read (not broadcasts.create).
+  await local.db
+    .update(apiKeys)
+    .set({ scopes: ["messages.read"] })
+    .where(eq(apiKeys.id, f.principal.apiKeyId!));
+
+  await f.process({ now: () => start });
+  expect(await f.status()).toBe("paused");
+  expect((await f.read()).status).toBe("pending");
+  expect(await f.queued()).toHaveLength(0);
+  const { actorUserId } = f.principal;
+  const seen = { actorUserId, broadcastId: f.broadcastId, orgId: f.orgId };
+  expect((await getBroadcast(seen)).holdReason).toBe("sender_not_allowed");
+
+  // Restoring broadcasts.create scope and resuming allows completion.
+  await local.db
+    .update(apiKeys)
+    .set({ scopes: ["broadcasts.create", "messages.read"] })
+    .where(eq(apiKeys.id, f.principal.apiKeyId!));
+  await local.db
+    .update(broadcasts)
+    .set({ pausedAt: null, status: "running" })
+    .where(eq(broadcasts.id, f.broadcastId));
+
+  await f.process({ now: () => start });
+  await f.assertComplete();
+});
+
+test("a broadcast that has reached anyone cannot be edited, or they would get it twice", async () => {
+  const f = await fixture(true);
+  await local.db
+    .insert(broadcastRecipients)
+    .values({ broadcastId: f.broadcastId, email: "second@example.net", position: 1 });
+  const { actorUserId } = f.principal;
+  const audience = await createAudience({ actorUserId, orgId: f.orgId, payload: { name: "Readers" } });
+  for (const email of ["reader@example.net", "second@example.net"]) {
+    await createContact({ actorUserId, audienceId: audience.id, orgId: f.orgId, payload: { email } });
+  }
+  const edit = () =>
+    updateScheduledBroadcast(
+      {
+        actorUserId,
+        broadcastId: f.broadcastId,
+        orgId: f.orgId,
+        payload: { audience_id: audience.id, subject: "Without the typo" },
+      },
+      { now: () => start, unsubscribeUrl: () => "https://paperboy.example/unsubscribe?token=t" },
+    );
+
+  // Between two windows of the rate limit a broadcast is "scheduled" again.
+  await f.process({
+    now: () => start,
+    queue: async (input) => {
+      if ((await f.queued()).length > 0) throw new RateLimitError("test", 1, 30);
+      return f.queueEmail(input);
+    },
+  });
+  expect(await f.status()).toBe("scheduled");
+  expect(await f.queued()).toHaveLength(1);
+  await expect(edit()).rejects.toMatchObject({ code: "INVALID_TRANSITION" });
+
+  await f.process({ now: () => new Date(start.getTime() + 60_000) });
+  expect(await f.status()).toBe("completed");
+  expect((await f.queued()).map((message) => message.to[0]).sort()).toEqual([
+    "reader@example.net",
+    "second@example.net",
+  ]);
+});
+
+test("a retried create with the same key makes one broadcast, however the retry arrives", async () => {
+  const f = await fixture(true);
+  const { actorUserId } = f.principal;
+  const actor = { actorUserId, orgId: f.orgId };
+  const audience = await createAudience({ ...actor, payload: { name: "Readers" } });
+  const contact = await createContact({
+    ...actor,
+    audienceId: audience.id,
+    payload: { email: "only@example.net" },
+  });
+  const template = await createTemplate({ ...actor, payload: { name: "T", subject: "S", text: "Hi" } });
+  await publishTemplate({ ...actor, templateId: template.id });
+  const payload = {
+    audience_id: audience.id.toUpperCase(),
+    from: "news@example.org",
+    name: "Edition",
+    template_id: template.id,
+  };
+  const create = (idempotencyKey?: string, changes = {}, principal = f.principal) =>
+    createBroadcast(
+      { idempotencyKey, payload: { ...payload, ...changes }, principal },
+      { unsubscribeUrl: () => "https://paperboy.example/unsubscribe?token=t" },
+    );
+  const editions = () => local.db.select().from(broadcasts).where(eq(broadcasts.name, "Edition"));
+
+  const together = await Promise.all(Array.from({ length: 5 }, () => create("edition-1")));
+  expect(new Set(together.map(({ id }) => id)).size).toBe(1);
+  expect(await editions()).toHaveLength(1);
+  expect(await local.db.select().from(broadcastRecipients)).toHaveLength(2);
+
+  // Later on the audience may have emptied and the broadcast may be done.
+  await deleteContact({ ...actor, audienceId: audience.id, contactId: contact.id });
+  await processBroadcastJob(
+    { broadcastId: together[0]!.id, orgId: f.orgId },
+    { queue: f.queueEmail },
+  );
+  expect(await create("edition-1")).toMatchObject({ id: together[0]!.id, status: "completed" });
+
+  await expect(create("edition-1", { name: "Another" })).rejects.toMatchObject({
+    code: "IDEMPOTENCY_CONFLICT",
+  });
+  // Another key, another caller, or no key at all is another broadcast.
+  await createContact({ ...actor, audienceId: audience.id, payload: { email: "only@example.net" } });
+  const others = [
+    await create("edition-2"),
+    await create("edition-1", {}, { ...f.principal, apiKeyId: null }),
+    await create(),
+    await create(),
+  ];
+  expect(new Set([together[0]!.id, ...others.map(({ id }) => id)]).size).toBe(5);
+});
+
+test("a refused sender domain pauses the broadcast instead of failing everyone left", async () => {
+  const f = await fixture(true);
+  await local.db.insert(broadcastRecipients).values(
+    [1, 2, 3].map((position) => ({
+      broadcastId: f.broadcastId,
+      email: `later-${position}@example.net`,
+      position,
+    })),
+  );
+  const { actorUserId } = f.principal;
+  const seen = { actorUserId, broadcastId: f.broadcastId, orgId: f.orgId };
+  let refused = 0;
+  const domainRefused: BroadcastQueue = async (input) => {
+    if ((input.payload as { to: string[] }).to[0] === "later-1@example.net") {
+      refused += 1;
+      throw new DomainError("DOMAIN_NOT_VERIFIED");
+    }
+    return f.queueEmail(input);
+  };
+
+  await f.process({ now: () => start, queue: domainRefused });
+  expect(refused).toBe(1);
+  expect(await getBroadcast(seen)).toMatchObject({
+    holdReason: "domain_not_verified",
+    pausedAt: start,
+    progress: { failed: 0, pending: 3, queued: 1 },
+    status: "paused",
+  });
+  expect((await listBroadcasts(seen))[0]!.holdReason).toBe("domain_not_verified");
+  // Nothing sends it again until somebody resumes it.
+  await f.process({ now: () => expired });
+  expect(await f.queued()).toHaveLength(1);
+
+  // Resumed too early it pauses again; resumed once fixed it reaches the rest once each.
+  await resumeBroadcast(seen, { now: () => start, queue: domainRefused });
+  expect((await getBroadcast(seen)).holdReason).toBe("domain_not_verified");
+  const done = await resumeBroadcast(seen, { now: () => start, queue: f.queueEmail });
+  expect(done).toMatchObject({
+    holdReason: null,
+    progress: { failed: 0, pending: 0, queued: 4 },
+    status: "completed",
+  });
+  expect(await f.queued()).toHaveLength(4);
+});
+
+test("a broadcast that has begun can be paused while it waits for the rate limit", async () => {
+  const f = await fixture(true);
+  await local.db
+    .insert(broadcastRecipients)
+    .values({ broadcastId: f.broadcastId, email: "second@example.net", position: 1 });
+  const { actorUserId } = f.principal;
+  const seen = { actorUserId, broadcastId: f.broadcastId, orgId: f.orgId };
+  // Before it reaches anyone a scheduled broadcast can be edited or cancelled instead.
+  await local.db
+    .update(broadcasts)
+    .set({ scheduledFor: start, status: "scheduled" })
+    .where(eq(broadcasts.id, f.broadcastId));
+  await expect(pauseBroadcast(seen)).rejects.toMatchObject({ code: "INVALID_TRANSITION" });
+
+  await f.process({
+    now: () => start,
+    queue: async (input) => {
+      if ((await f.queued()).length > 0) throw new RateLimitError("test", 1, 30);
+      return f.queueEmail(input);
+    },
+  });
+  const waiting = await getBroadcast(seen);
+  expect(waiting).toMatchObject({ holdReason: null, status: "scheduled" });
+  expect(shownBroadcastStatus(waiting)).toBe("running");
+
+  expect((await pauseBroadcast(seen)).status).toBe("paused");
+  await f.process({ now: () => expired });
+  expect(await f.queued()).toHaveLength(1);
+  const done = await resumeBroadcast(seen, { now: () => expired, queue: f.queueEmail });
+  expect(done).toMatchObject({ progress: { queued: 2 }, status: "completed" });
+  expect(await f.queued()).toHaveLength(2);
+});
+
+test("a fault in PaperBoy's own setup holds the broadcast, says so, and passes by itself", async () => {
+  const log = spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    for (const fault of [
+      new RateLimitConfigurationError(),
+      new OpenTrackingConfigurationError(),
+      new OutboundProviderConfigurationError("CREDENTIALS_MISSING", "aws-ses"),
+      new OutboundProviderConfigurationError("CONNECTION_FAILED", "aws-ses"),
+    ]) {
+      const f = await fixture(true);
+      const { actorUserId } = f.principal;
+      const seen = { actorUserId, broadcastId: f.broadcastId, orgId: f.orgId };
+      await f.process({
+        now: () => start,
+        queue: async () => {
+          throw fault;
+        },
+      });
+      const until = new Date(start.getTime() + 5 * 60_000);
+      expect(await getBroadcast(seen)).toMatchObject({
+        holdReason: "sending_unavailable",
+        progress: { failed: 0, pending: 1 },
+        scheduledFor: until,
+        status: "scheduled",
+      });
+      expect(log.mock.lastCall?.[0]).toContain(fault.name);
+      await f.process({ now: () => until });
+      await f.assertComplete();
+      expect((await getBroadcast(seen)).holdReason).toBeNull();
+    }
+  } finally {
+    log.mockRestore();
+  }
+});
+
+test("a cancel while the domain is being refused stays cancelled", async () => {
+  const f = await fixture(true);
+  const { actorUserId } = f.principal;
+  await f.process({
+    now: () => start,
+    queue: async () => {
+      await cancelBroadcast({ actorUserId, broadcastId: f.broadcastId, orgId: f.orgId });
+      throw new DomainError("DOMAIN_NOT_VERIFIED");
+    },
+  });
+  expect(await f.status()).toBe("cancelled");
+  expect((await f.read()).status).toBe("cancelled");
+});
+
+test("claiming a recipient stays indexed and cheap however many were already sent", async () => {
+  const f = await fixture(true);
+  const [{ broadcastId: id }] = await local.db
+    .select({ broadcastId: broadcastRecipients.broadcastId })
+    .from(broadcastRecipients);
+  await local.seed.insert(broadcastRecipients).values(
+    Array.from({ length: 40 }, (_, index) => ({
+      broadcastId: id,
+      data: {},
+      email: `later-${index}@example.net`,
+      position: index + 1,
+    })),
+  );
+
+  const statements: string[] = [];
+  let roundTrips = 0;
+  const query = local.sqlite.query.bind(local.sqlite);
+  local.sqlite.query = ((source: string) => {
+    statements.push(source);
+    return query(source);
+  }) as typeof local.sqlite.query;
+  const batch = local.db.batch.bind(local.db);
+  local.db.batch = (async (items: Parameters<typeof batch>[0]) => {
+    roundTrips += 1;
+    const before = statements.length;
+    const results = await batch(items);
+    batched += statements.length - before;
+    return results;
+  }) as unknown as typeof local.db.batch;
+  let batched = 0;
+
+  await processBroadcastJob(
+    { broadcastId: f.broadcastId, orgId: f.orgId },
+    { maxRecipientsPerRun: 20, now: () => start },
+  );
+  expect(await f.queued()).toHaveLength(20);
+  const perRecipient = (roundTrips + statements.length - batched) / 20;
+  // Claim read, claim, pre-checks, insert, and the webhook lookup.
+  expect(perRecipient).toBeLessThanOrEqual(5.5);
+
+  // An index on (broadcast, status, position) finds the next recipient directly;
+  // the position index would walk every recipient already sent.
+  const lookups = [...new Set(statements)].filter((source) =>
+    source.includes('order by "broadcast_recipients"."position"'),
+  );
+  expect(lookups).toHaveLength(2);
+  for (const lookup of lookups) {
+    const plan = query(`explain query plan ${lookup}`).all() as { detail: string }[];
+    expect(plan.map((step) => step.detail).join("; ")).toContain(
+      "broadcast_recipients_broadcast_id_status_position_idx (broadcast_id=? AND status=?",
+    );
+  }
 });

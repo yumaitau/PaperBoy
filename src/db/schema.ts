@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   check,
+  customType,
   index,
   integer,
   sqliteTable,
@@ -29,12 +30,14 @@ import type { WebhookDeliveryStatus } from "@/lib/webhook-core";
 
 
 // Monotonic event ordering key (replaces the Postgres bigserial). Milliseconds
-// scaled by 1000 plus a per-isolate counter keeps it increasing and unique
-// enough for ordering events of one message.
-let eventSequenceCounter = 0;
-function nextEventSequence(): number {
-  eventSequenceCounter = (eventSequenceCounter + 1) % 1000;
-  return Date.now() * 1000 + eventSequenceCounter;
+// scaled by 1000, clamped strictly above the previous value in this isolate,
+// keeps events strictly ordered even within the same millisecond or slight
+// clock jitter.
+let lastEventSequence = 0;
+export function nextEventSequence(): number {
+  const next = Math.max(Date.now() * 1000, lastEventSequence + 1);
+  lastEventSequence = next;
+  return next;
 }
 
 // JSON columns are stored as TEXT and (de)serialised by Drizzle.
@@ -43,8 +46,12 @@ const json = (name: string) => text(name, { mode: "json" });
 const timestamp = (name: string, _options?: unknown) =>
   integer(name, { mode: "timestamp_ms" });
 const boolean = (name: string) => integer(name, { mode: "boolean" });
-// UUIDs are stored as canonical lowercase text.
-const uuid = (name: string) => text(name);
+// UUIDs are stored as canonical lowercase text. SQLite compares text exactly,
+// so values are lowercased on the way in: callers may send either case.
+const uuid = customType<{ data: string; driverData: string }>({
+  dataType: () => "text",
+  toDriver: (value) => value.toLowerCase(),
+});
 const nowMs = sql`(cast(unixepoch('subsec') * 1000 as integer))`;
 
 export const orgs = sqliteTable("orgs", {
@@ -686,7 +693,11 @@ export const emailSuppressions = sqliteTable(
       table.orgId,
       table.email,
     ),
-    index("email_suppressions_org_id_idx").on(table.orgId),
+    // Newest-first listing. The unique (org_id, email) index covers org_id alone.
+    index("email_suppressions_org_id_updated_at_idx").on(
+      table.orgId,
+      table.updatedAt,
+    ),
     check(
       "email_suppressions_email_check",
       sql`length(${table.email}) between 3 and 254 and lower(${table.email}) = ${table.email}`,
@@ -762,7 +773,8 @@ export const contacts = sqliteTable(
     uniqueIndex("contacts_org_id_email_unique")
       .on(table.orgId, sql`lower(${table.email})`)
       .where(sql`${table.audienceId} is null`),
-    index("contacts_org_id_idx").on(table.orgId),
+    // Serves lookups by address and the listing order; also covers org_id alone.
+    index("contacts_org_id_email_id_idx").on(table.orgId, table.email, table.id),
     index("contacts_audience_id_created_at_idx").on(
       table.audienceId,
       table.createdAt,
@@ -1161,6 +1173,10 @@ export const messages = sqliteTable(
       table.id,
     ),
     index("messages_domain_id_idx").on(table.domainId),
+    // Finds the message that a provider's bounce or complaint is about.
+    index("messages_provider_message_id_idx")
+      .on(table.providerMessageId)
+      .where(sql`${table.providerMessageId} is not null`),
     index("messages_created_at_idx").on(table.createdAt),
     index("messages_status_created_at_idx").on(table.status, table.createdAt),
     index("messages_status_next_attempt_at_created_at_idx").on(
@@ -1987,3 +2003,14 @@ export const jobHeartbeats = sqliteTable("job_heartbeats", {
   value: text("value").notNull(),
   expiresAt: integer("expires_at").notNull(),
 });
+
+/** Auth request counts per client and path; see src/lib/auth-rate-limits.ts. */
+export const authRateLimits = sqliteTable(
+  "auth_rate_limits",
+  {
+    key: text("key").primaryKey(),
+    count: integer("count").notNull(),
+    expiresAt: integer("expires_at").notNull(),
+  },
+  (table) => [index("auth_rate_limits_expires_at_idx").on(table.expiresAt)],
+);

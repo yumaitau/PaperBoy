@@ -1,23 +1,24 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { orgMembers } from "@/db/schema";
+import { messages, orgMembers } from "@/db/schema";
 import type { AttachmentStore } from "@/lib/attachment-storage";
 import {
   isOrgRole,
   requirePermission,
 } from "@/lib/authorization";
 import { buildArchiveMimeMessage } from "@/lib/email-delivery";
+import { deliveredText } from "@/lib/html-to-text";
 import { normalizeEmailAddress } from "@/lib/email-core";
-import { getMessageDetail } from "@/lib/message-events";
 import { MessageStatusError } from "@/lib/message-status-core";
-import { getMessageDeliveryStatus } from "@/lib/message-statuses";
-import { loadMessageAttachments } from "@/lib/stored-message-attachments";
+import { MESSAGE_ID_PATTERN } from "@/lib/message-statuses";
+import { publicMessageContent } from "@/lib/organization-invite-content";
+import {
+  loadVerifiedMessageAttachmentBlobs,
+  messageAttachmentRowsQuery,
+} from "@/lib/stored-message-attachments";
 
-async function requireMimeDownload(input: {
-  actorUserId: string;
-  orgId: string;
-}): Promise<void> {
-  const [membership] = await db
+function membershipQuery(input: { actorUserId: string; orgId: string }) {
+  return db
     .select({ role: orgMembers.role })
     .from(orgMembers)
     .where(
@@ -27,19 +28,30 @@ async function requireMimeDownload(input: {
       ),
     )
     .limit(1);
+}
 
+function assertMimeDownload(membership: { role: string } | undefined): void {
   if (!membership || !isOrgRole(membership.role)) {
     throw new MessageStatusError("MEMBERSHIP_REQUIRED");
   }
   requirePermission(membership.role, "messages.downloadMime");
 }
 
+async function requireMimeDownload(input: {
+  actorUserId: string;
+  orgId: string;
+}): Promise<void> {
+  const [membership] = await membershipQuery(input);
+  assertMimeDownload(membership);
+}
+
 /**
  * Require owner-only messages.downloadMime permission and tenant-scoped message
  * access before reconstructing an unsigned archive from stored content and
- * integrity-checked attachment bytes. Retain BCC for the owner's archive; never
- * use this result for delivery. Provider DKIM/ARC signatures are not reproduced.
- * Authorization, missing-message, and attachment-storage errors propagate.
+ * integrity-checked attachment bytes. Retain BCC and Reply-To for the owner's
+ * archive; never use this result for delivery. Provider DKIM/ARC signatures
+ * are not reproduced. Authorization, missing-message, and attachment-storage
+ * errors propagate.
  */
 export async function buildOwnerMessageMime(input: {
   actorUserId: string;
@@ -47,28 +59,53 @@ export async function buildOwnerMessageMime(input: {
   messageId: string;
   orgId: string;
 }): Promise<Buffer> {
-  await requireMimeDownload(input);
-  const delivery = await getMessageDeliveryStatus({
-    actorUserId: input.actorUserId,
-    messageId: input.messageId,
-    orgId: input.orgId,
-  });
-  const context = {
-    actorUserId: input.actorUserId,
-    environment: delivery.environment,
-    messageId: input.messageId,
-    orgId: input.orgId,
-  } as const;
-  const [message, attachments] = await Promise.all([
-    getMessageDetail(context),
-    loadMessageAttachments({
-      attachmentStore: input.attachmentStore,
-      messageId: input.messageId,
-    }),
+  if (!MESSAGE_ID_PATTERN.test(input.messageId)) {
+    await requireMimeDownload(input);
+    throw new MessageStatusError("MESSAGE_NOT_FOUND");
+  }
+
+  const [[membership], [row], attachmentRows] = await db.batch([
+    membershipQuery(input),
+    db
+      .select({
+        bcc: messages.bcc,
+        cc: messages.cc,
+        createdAt: messages.createdAt,
+        from: messages.from,
+        headers: messages.headers,
+        html: messages.html,
+        id: messages.id,
+        lastAttemptAt: messages.lastAttemptAt,
+        replyTo: messages.replyTo,
+        subject: messages.subject,
+        tags: messages.tags,
+        text: messages.textBody,
+        to: messages.to,
+      })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.id, input.messageId),
+          eq(messages.orgId, input.orgId),
+        ),
+      )
+      .limit(1),
+    messageAttachmentRowsQuery(input.messageId),
   ]);
-  const sender = normalizeEmailAddress(message.from);
+  assertMimeDownload(membership);
+
+  if (!row) {
+    throw new MessageStatusError("MESSAGE_NOT_FOUND");
+  }
+
+  const attachments = await loadVerifiedMessageAttachmentBlobs({
+    attachmentStore: input.attachmentStore,
+    rows: attachmentRows,
+  });
+  const sender = normalizeEmailAddress(row.from);
   const senderDomain = sender?.split("@").at(-1);
   if (!senderDomain) throw new Error("Stored message sender is invalid.");
+  const content = publicMessageContent(row);
 
   return buildArchiveMimeMessage({
     attachments: attachments.map((attachment) => ({
@@ -77,16 +114,17 @@ export async function buildOwnerMessageMime(input: {
       contentType: attachment.contentType,
       filename: attachment.filename,
     })),
-    bcc: message.bcc,
-    cc: message.cc,
-    date: message.lastAttemptAt ?? message.createdAt,
-    extraHeaders: { "X-PaperBoy-Message-ID": message.id },
-    from: message.from,
-    headers: message.headers,
-    html: message.html,
-    messageId: `<${message.id}@${senderDomain}>`,
-    subject: message.subject,
-    text: message.text,
-    to: message.to,
+    bcc: row.bcc,
+    cc: row.cc,
+    date: row.lastAttemptAt ?? row.createdAt,
+    extraHeaders: { "X-PaperBoy-Message-ID": row.id },
+    from: row.from,
+    headers: row.headers,
+    html: content.html,
+    messageId: `<${row.id}@${senderDomain}>`,
+    replyTo: row.replyTo,
+    subject: row.subject,
+    text: deliveredText(content),
+    to: row.to,
   });
 }

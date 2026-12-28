@@ -125,8 +125,10 @@ All URIs are relative to *http://localhost*
 *EmailsApi* | [**listEmailAttachments**](docs/EmailsApi.md#listemailattachments) | **GET** /api/v1/emails/{emailId}/attachments | List one email\&#39;s attachments
 *EmailsApi* | [**listEmails**](docs/EmailsApi.md#listemails) | **GET** /api/v1/emails | List emails
 *EmailsApi* | [**listReceivedEmailAttachments**](docs/EmailsApi.md#listreceivedemailattachments) | **GET** /api/v1/received-emails/{emailId}/attachments | List one inbound email\&#39;s attachments
+*EmailsApi* | [**listReceivedEmails**](docs/EmailsApi.md#listreceivedemails) | **GET** /api/v1/received-emails | List inbound emails
 *EmailsApi* | [**receiveInboundEmail**](docs/EmailsApi.md#receiveinboundemail) | **POST** /api/v1/received-emails | Store one inbound email
 *EmailsApi* | [**rescheduleEmail**](docs/EmailsApi.md#rescheduleemail) | **PATCH** /api/v1/emails/{emailId} | Reschedule a queued email
+*EmailsApi* | [**retryEmail**](docs/EmailsApi.md#retryemail) | **POST** /api/v1/emails/{emailId}/retry | Send a failed email again
 *EmailsApi* | [**sendEmail**](docs/EmailsApi.md#sendemail) | **POST** /api/v1/emails | Queue one email
 *EmailsApi* | [**sendEmailBatch**](docs/EmailsApi.md#sendemailbatch) | **POST** /api/v1/emails/batch | Queue one to 100 emails
 *EmailsApi* | [**shareEmail**](docs/EmailsApi.md#shareemail) | **POST** /api/v1/emails/{emailId}/share | Create a shareable link for one email
@@ -226,10 +228,12 @@ All URIs are relative to *http://localhost*
 - [ContactTopicListEnvelope](docs/ContactTopicListEnvelope.md)
 - [ContactTopicRef](docs/ContactTopicRef.md)
 - [ContactTopicsUpdateInput](docs/ContactTopicsUpdateInput.md)
+- [ContactUpdateInput](docs/ContactUpdateInput.md)
 - [CustomEvent](docs/CustomEvent.md)
 - [CustomEventInput](docs/CustomEventInput.md)
 - [CustomEventListEnvelope](docs/CustomEventListEnvelope.md)
 - [CustomEventUpdateInput](docs/CustomEventUpdateInput.md)
+- [DeletedBroadcastEnvelope](docs/DeletedBroadcastEnvelope.md)
 - [DeletedResource](docs/DeletedResource.md)
 - [Email](docs/Email.md)
 - [EmailAttachment](docs/EmailAttachment.md)
@@ -281,6 +285,8 @@ All URIs are relative to *http://localhost*
 - [ReceivedEmail](docs/ReceivedEmail.md)
 - [ReceivedEmailAccepted](docs/ReceivedEmailAccepted.md)
 - [ReceivedEmailDiscarded](docs/ReceivedEmailDiscarded.md)
+- [ReceivedEmailListEnvelope](docs/ReceivedEmailListEnvelope.md)
+- [ReceivedEmailSummary](docs/ReceivedEmailSummary.md)
 - [Recipients](docs/Recipients.md)
 - [RescheduleEmailInput](docs/RescheduleEmailInput.md)
 - [RetrievedEmailAttachment](docs/RetrievedEmailAttachment.md)
@@ -293,6 +299,7 @@ All URIs are relative to *http://localhost*
 - [ShareEmailInput](docs/ShareEmailInput.md)
 - [SharedEmail](docs/SharedEmail.md)
 - [SharedEmailContent](docs/SharedEmailContent.md)
+- [SnsReceipt](docs/SnsReceipt.md)
 - [StoredAttachment](docs/StoredAttachment.md)
 - [Suppression](docs/Suppression.md)
 - [SuppressionInput](docs/SuppressionInput.md)
@@ -305,6 +312,7 @@ All URIs are relative to *http://localhost*
 - [TemplateListEnvelope](docs/TemplateListEnvelope.md)
 - [TemplatePreview](docs/TemplatePreview.md)
 - [TemplatePreviewInput](docs/TemplatePreviewInput.md)
+- [TemplateUpdateInput](docs/TemplateUpdateInput.md)
 - [Topic](docs/Topic.md)
 - [TopicInput](docs/TopicInput.md)
 - [TopicListEnvelope](docs/TopicListEnvelope.md)
@@ -325,6 +333,7 @@ All URIs are relative to *http://localhost*
 - [WebhookEventData](docs/WebhookEventData.md)
 - [WebhookListEnvelope](docs/WebhookListEnvelope.md)
 - [WebhookReadEnvelope](docs/WebhookReadEnvelope.md)
+- [WebhookUpdateEnvelope](docs/WebhookUpdateEnvelope.md)
 - [WebhookUpdateInput](docs/WebhookUpdateInput.md)
 
 ### Authorization

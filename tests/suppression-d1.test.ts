@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { count, eq } from "drizzle-orm";
+import { and, count, eq } from "drizzle-orm";
 import type { LocalDatabase } from "../src/db/local";
-import { apiKeys, audiences, contacts, emailSuppressions, messages } from "../src/db/schema";
+import { audiences, contacts, emailSuppressions, messages, apiKeys, orgMembers } from "../src/db/schema";
+import { createAudience, createContact, updateContact } from "../src/lib/audiences";
 import { generateApiKey } from "../src/lib/api-key-crypto";
 import { AuthorizationError } from "../src/lib/authorization";
 import { EmailError } from "../src/lib/email-core";
@@ -16,6 +17,7 @@ import {
 } from "../src/lib/suppressions";
 import {
   installD1TestDatabase,
+  interleaveBeforeNextBatch,
   rejection,
   seedOrgUsers,
 } from "./d1-test-helpers";
@@ -272,4 +274,183 @@ test("large suppression imports stay under D1 parameter limits and unsubscribe c
   });
   const [late] = await local.db.select().from(contacts).where(eq(contacts.email, "late@bulk.example"));
   expect(late!.unsubscribedAt?.getTime()).toBe(now.getTime());
+});
+
+test("getSuppression rejects non-members before lookup and updateContact honors existing unsubscribe suppressions", async () => {
+  const orgId = crypto.randomUUID();
+  const otherOrgId = crypto.randomUUID();
+  const adminId = crypto.randomUUID();
+  const outsiderId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [
+      { orgId, role: "admin", userId: adminId },
+      { orgId: otherOrgId, role: "admin", userId: outsiderId },
+    ],
+    orgs: [orgId, otherOrgId],
+  });
+
+  const nonMemberError = await rejection(
+    getSuppression({
+      actorUserId: outsiderId,
+      orgId,
+      suppressionId: "not-even-a-uuid",
+    }),
+  );
+  expect(
+    nonMemberError instanceof SuppressionError &&
+      nonMemberError.code === "MEMBERSHIP_REQUIRED",
+  ).toBe(true);
+
+  const audience = await createAudience({
+    actorUserId: adminId,
+    orgId,
+    payload: { name: "Updates" },
+  });
+  expect(audience.contactCount).toBe(0);
+  expect(audience.activeContactCount).toBe(0);
+
+  const contact = await createContact({
+    actorUserId: adminId,
+    audienceId: audience.id,
+    orgId,
+    payload: { email: "fresh@example.net" },
+  });
+  expect(contact.unsubscribedAt).toBeNull();
+
+  await createSuppression({
+    actorUserId: adminId,
+    orgId,
+    payload: { email: "opted-out@example.net", reason: "unsubscribed" },
+  });
+
+  const movedAt = new Date("2026-09-02T00:00:00.000Z");
+  const moved = await updateContact({
+    actorUserId: adminId,
+    audienceId: audience.id,
+    contactId: contact.id,
+    now: movedAt,
+    orgId,
+    payload: { email: "opted-out@example.net" },
+  });
+  expect(moved.email).toBe("opted-out@example.net");
+  expect(moved.unsubscribedAt?.toISOString()).toBe(movedAt.toISOString());
+});
+
+test("createSuppression runs in one batch and updateSuppression blocks concurrent demotion before moving an address", async () => {
+  const orgId = crypto.randomUUID();
+  const adminId = crypto.randomUUID();
+  await seedOrgUsers(local, {
+    members: [{ orgId, role: "admin", userId: adminId }],
+    orgs: [orgId],
+  });
+
+  let batchCalls = 0;
+  let standaloneStatements = 0;
+  let insideBatch = false;
+  const originalBatch = local.db.batch.bind(local.db);
+  const originalQuery = local.sqlite.query.bind(local.sqlite);
+  (local.db as unknown as { batch: typeof local.db.batch }).batch = (async (
+    statements: Parameters<typeof local.db.batch>[0],
+  ) => {
+    batchCalls += 1;
+    insideBatch = true;
+    try {
+      return await originalBatch(statements);
+    } finally {
+      insideBatch = false;
+    }
+  }) as unknown as typeof local.db.batch;
+  local.sqlite.query = ((...args: Parameters<typeof local.sqlite.query>) => {
+    if (!insideBatch) standaloneStatements += 1;
+    return originalQuery(...args);
+  }) as typeof local.sqlite.query;
+  let created: Awaited<ReturnType<typeof createSuppression>>;
+  try {
+    created = await createSuppression({
+      actorUserId: adminId,
+      orgId,
+      payload: { email: "protected@example.net", reason: "manual" },
+    });
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+  } finally {
+    (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
+    local.sqlite.query = originalQuery;
+  }
+
+  // Demoting admin -> agency (which lacks suppressions.delete) before the write
+  // batch must prevent moving the suppression to a different email address.
+  const race = interleaveBeforeNextBatch(local, async () => {
+    await local.db
+      .update(orgMembers)
+      .set({ role: "agency" })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+  });
+  try {
+    await expect(
+      updateSuppression({
+        actorUserId: adminId,
+        orgId,
+        payload: { email: "bypassed@example.net" },
+        suppressionId: created.id,
+      }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+    expect(race.fired()).toBe(true);
+  } finally {
+    race.restore();
+  }
+  const [stillProtected] = await local.db
+    .select({ email: emailSuppressions.email })
+    .from(emailSuppressions)
+    .where(eq(emailSuppressions.id, created.id));
+  expect(stillProtected?.email).toBe("protected@example.net");
+
+  // Restore admin, create an audience contact, then demote before importSuppressions write batch.
+  await local.db
+    .update(orgMembers)
+    .set({ role: "admin" })
+    .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+  const audience = await createAudience({
+    actorUserId: adminId,
+    orgId,
+    payload: { name: "Import Race" },
+  });
+  const contact = await createContact({
+    actorUserId: adminId,
+    audienceId: audience.id,
+    orgId,
+    payload: { email: "untouched@example.net", name: "Untouched" },
+  });
+
+  const importRace = interleaveBeforeNextBatch(local, async () => {
+    await local.db
+      .update(orgMembers)
+      .set({ role: "member" })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+  });
+  try {
+    await expect(
+      importSuppressions({
+        actorUserId: adminId,
+        csv: "email,reason\nuntouched@example.net,unsubscribed\nprotected@example.net,complained\n",
+        orgId,
+      }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+    expect(importRace.fired()).toBe(true);
+  } finally {
+    importRace.restore();
+  }
+
+  const remainingSuppressions = await local.db
+    .select({ email: emailSuppressions.email, reason: emailSuppressions.reason })
+    .from(emailSuppressions)
+    .where(eq(emailSuppressions.orgId, orgId));
+  expect(remainingSuppressions).toEqual([
+    { email: "protected@example.net", reason: "manual" },
+  ]);
+  const [stillSubscribed] = await local.db
+    .select({ unsubscribedAt: contacts.unsubscribedAt })
+    .from(contacts)
+    .where(eq(contacts.id, contact.id));
+  expect(stillSubscribed?.unsubscribedAt).toBeNull();
 });

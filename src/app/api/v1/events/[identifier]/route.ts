@@ -18,15 +18,15 @@ const dependencies = {
 
 export async function GET(request: Request, context: EventRouteContext) {
   const { identifier } = await context.params;
-  return withApiLog(request, dependencies, async (scoped) => handleGetEventRequest(request, decodeURIComponent(identifier), scoped));
+  return withApiLog(request, dependencies, async (scoped) => handleGetEventRequest(request, identifier, scoped));
 }
 
 export async function PATCH(request: Request, context: EventRouteContext) {
   const { identifier } = await context.params;
-  return withApiLog(request, dependencies, async (scoped) => handleUpdateEventRequest(request, decodeURIComponent(identifier), scoped));
+  return withApiLog(request, dependencies, async (scoped) => handleUpdateEventRequest(request, identifier, scoped));
 }
 
 export async function DELETE(request: Request, context: EventRouteContext) {
   const { identifier } = await context.params;
-  return withApiLog(request, dependencies, async (scoped) => handleDeleteEventRequest(request, decodeURIComponent(identifier), scoped));
+  return withApiLog(request, dependencies, async (scoped) => handleDeleteEventRequest(request, identifier, scoped));
 }

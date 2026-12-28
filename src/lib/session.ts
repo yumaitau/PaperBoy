@@ -8,6 +8,7 @@ import {
   ensureDefaultOrganization,
   getActiveOrganizationContext,
 } from "@/lib/organizations";
+import { signInPath } from "@/lib/sign-in-path";
 import { effectiveUserTimeZone } from "@/lib/timezone-policy";
 
 export const getSession = cache(async () => {
@@ -35,7 +36,7 @@ export async function requireSession() {
   const session = await getSession();
 
   if (!session) {
-    redirect("/sign-in");
+    redirect(signInPath());
   }
 
   return session;

@@ -24,7 +24,8 @@ one `completed` run per enabled automation.
 - `GET`/`POST /api/v1/automations` with an optional `?status=` filter,
   `GET`/`PATCH`/`DELETE /api/v1/automations/{automationId}`,
   `POST .../duplicate` (always disabled), `POST .../stop`,
-  `GET .../runs` and `GET .../runs/{runId}`.
+  `GET .../runs` and `GET .../runs/{runId}`. Runs come newest first, up to 100
+  at a time; pass the last run's ID as `after` for older ones.
 - MCP: `paperboy_list/create/get/update/delete/duplicate/stop_automation`,
   `paperboy_list/get_automation_run`.
 
@@ -37,6 +38,9 @@ fails the request; rows appear once migrations have run.
 
 - `GET /api/v1/logs` with `limit`, `after`, and `before` cursors,
   `GET /api/v1/logs/{logId}`. Needs the `logs.read` scope.
+  Logs are kept forever unless the operator sets
+  `PAPERBOY_REQUEST_LOG_RETENTION_DAYS`; the per-minute cron then deletes older
+  ones in small batches. Requests without a valid key are never stored.
 - MCP: `paperboy_list_logs`, `paperboy_get_log`.
 - There is no console page yet; the `/app/logs` section still shows
   message delivery logs.

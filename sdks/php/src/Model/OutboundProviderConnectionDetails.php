@@ -325,8 +325,8 @@ class OutboundProviderConnectionDetails implements ModelInterface, ArrayAccess, 
         if ($this->container['region'] === null) {
             $invalidProperties[] = "'region' can't be null";
         }
-        if (!preg_match("/^[a-z]{2}(?:-[a-z0-9]+)+-[0-9]$/", $this->container['region'])) {
-            $invalidProperties[] = "invalid value for 'region', must be conform to the pattern /^[a-z]{2}(?:-[a-z0-9]+)+-[0-9]$/.";
+        if (!preg_match("/^(?:global|[a-z]{2}(?:-[a-z0-9]+)+-[0-9])$/", $this->container['region'])) {
+            $invalidProperties[] = "invalid value for 'region', must be conform to the pattern /^(?:global|[a-z]{2}(?:-[a-z0-9]+)+-[0-9])$/.";
         }
 
         if ($this->container['sending_enabled'] === null) {
@@ -404,7 +404,7 @@ class OutboundProviderConnectionDetails implements ModelInterface, ArrayAccess, 
     /**
      * Sets region
      *
-     * @param string $region region
+     * @param string $region AWS region, or `global` for a provider without regions.
      *
      * @return self
      */
@@ -414,8 +414,8 @@ class OutboundProviderConnectionDetails implements ModelInterface, ArrayAccess, 
             throw new \InvalidArgumentException('non-nullable region cannot be null');
         }
 
-        if ((!preg_match("/^[a-z]{2}(?:-[a-z0-9]+)+-[0-9]$/", ObjectSerializer::toString($region)))) {
-            throw new \InvalidArgumentException("invalid value for \$region when calling OutboundProviderConnectionDetails., must conform to the pattern /^[a-z]{2}(?:-[a-z0-9]+)+-[0-9]$/.");
+        if ((!preg_match("/^(?:global|[a-z]{2}(?:-[a-z0-9]+)+-[0-9])$/", ObjectSerializer::toString($region)))) {
+            throw new \InvalidArgumentException("invalid value for \$region when calling OutboundProviderConnectionDetails., must conform to the pattern /^(?:global|[a-z]{2}(?:-[a-z0-9]+)+-[0-9])$/.");
         }
 
         $this->container['region'] = $region;

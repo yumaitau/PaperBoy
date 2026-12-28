@@ -26,6 +26,7 @@ import {
   OrganizationError,
   renameOrganization,
   removeOrganizationMember,
+  revokeOrganizationInvitation,
   switchActiveOrganization,
 } from "@/lib/organizations";
 import { requireOrganization, requireSession } from "@/lib/session";
@@ -73,7 +74,8 @@ function errorLocation(error: unknown): string {
     return `/app/organization?error=provider_${error.code.toLowerCase()}`;
   }
 
-  throw error;
+  console.error("PaperBoy console organization action failed.");
+  return "/app/organization?error=unexpected";
 }
 
 export async function inviteMemberAction(formData: FormData) {
@@ -102,13 +104,35 @@ export async function inviteMemberAction(formData: FormData) {
   redirect(`/app/organization?${query.toString()}`);
 }
 
+export async function revokeInvitationAction(formData: FormData) {
+  const { organization, session } = await requireOrganization();
+
+  try {
+    await revokeOrganizationInvitation({
+      actorUserId: session.user.id,
+      invitationId: formString(formData, "invitationId"),
+      orgId: organization.id,
+    });
+  } catch (error) {
+    redirect(errorLocation(error));
+  }
+
+  revalidatePath("/app/organization");
+  redirect("/app/organization?saved=invitation-withdrawn");
+}
+
+function formString(formData: FormData, key: string): string {
+  const value = formData.get(key);
+  return typeof value === "string" ? value : "";
+}
+
 export async function acceptInvitationAction(formData: FormData) {
   const session = await requireSession();
 
   try {
     await acceptOrganizationInvitation({
       email: session.user.email,
-      invitationId: String(formData.get("invitationId")),
+      invitationId: formString(formData, "invitationId"),
       proof: "verified-session",
       userId: session.user.id,
     });
@@ -116,6 +140,7 @@ export async function acceptInvitationAction(formData: FormData) {
     redirect(errorLocation(error));
   }
 
+  revalidatePath("/app", "layout");
   redirect("/app/organization?saved=accepted");
 }
 
@@ -124,13 +149,14 @@ export async function switchOrganizationAction(formData: FormData) {
 
   try {
     await switchActiveOrganization({
-      orgId: String(formData.get("orgId")),
+      orgId: formString(formData, "orgId"),
       userId: session.user.id,
     });
   } catch (error) {
     redirect(errorLocation(error));
   }
 
+  revalidatePath("/app", "layout");
   redirect("/app/organization");
 }
 
@@ -147,6 +173,7 @@ export async function renameOrganizationAction(formData: FormData) {
     redirect(errorLocation(error));
   }
 
+  revalidatePath("/app", "layout");
   redirect("/app/organization?saved=renamed");
 }
 
@@ -156,20 +183,30 @@ export async function removeMemberAction(formData: FormData) {
   try {
     await removeOrganizationMember({
       actorUserId: session.user.id,
-      membershipId: String(formData.get("membershipId")),
+      membershipId: formString(formData, "membershipId"),
       orgId: organization.id,
     });
   } catch (error) {
     redirect(errorLocation(error));
   }
 
+  revalidatePath("/app/organization");
+  revalidatePath("/app/api-keys");
   redirect("/app/organization?saved=removed");
 }
 
+const UNSIGNED_INT_PATTERN = /^\d+$/;
+
 function formLimit(value: FormDataEntryValue | null): number | null {
-  return typeof value === "string" && value.trim() !== ""
-    ? Number(value)
-    : null;
+  if (value === null) return null;
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
+    return Number.NaN;
+  }
+  const trimmed = value.trim();
+  if (trimmed === "") return null;
+  if (!UNSIGNED_INT_PATTERN.test(trimmed)) return Number.NaN;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) ? parsed : Number.NaN;
 }
 
 export async function updateRateLimitsAction(formData: FormData) {
@@ -192,6 +229,7 @@ export async function updateRateLimitsAction(formData: FormData) {
     redirect(errorLocation(error));
   }
 
+  revalidatePath("/app/organization");
   redirect("/app/organization?saved=rate-limits");
 }
 
@@ -208,6 +246,7 @@ export async function updateOpenTrackingAction(formData: FormData) {
     redirect(errorLocation(error));
   }
 
+  revalidatePath("/app/organization");
   redirect("/app/organization?saved=open-tracking");
 }
 
@@ -224,6 +263,9 @@ export async function updateDefaultOutboundProviderAction(formData: FormData) {
     redirect(errorLocation(error));
   }
 
+  revalidatePath("/app/organization");
+  revalidatePath("/app/send");
+  revalidatePath("/app/broadcasts");
   redirect("/app/organization?saved=outbound-provider");
 }
 
@@ -248,6 +290,9 @@ export async function updateDomainOutboundProviderAction(formData: FormData) {
     redirect(errorLocation(error));
   }
 
+  revalidatePath("/app/organization");
+  revalidatePath("/app/send");
+  revalidatePath("/app/broadcasts");
   redirect("/app/organization?saved=domain-provider");
 }
 

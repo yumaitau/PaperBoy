@@ -237,7 +237,7 @@ class BroadcastsApi
                         $request,
                         $response,
                     );
-                case 422:
+                case 409:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -305,7 +305,7 @@ class BroadcastsApi
                     );
                     $e->setResponseObject($data);
                     throw $e;
-                case 422:
+                case 409:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
@@ -503,15 +503,16 @@ class BroadcastsApi
      * Create one broadcast
      *
      * @param  \PaperBoy\OpenApi\Model\BroadcastCreateInput $broadcast_create_input broadcast_create_input (required)
+     * @param  string|null $idempotency_key A value of your own for this broadcast. While the broadcast exists, repeating the request with the same key, name, sender, audience, and template returns it as it now stands instead of creating another. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['createBroadcast'] to see the possible values for this operation
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return \PaperBoy\OpenApi\Model\BroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     * @return \PaperBoy\OpenApi\Model\BroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
-    public function createBroadcast($broadcast_create_input, string $contentType = self::contentTypes['createBroadcast'][0])
+    public function createBroadcast($broadcast_create_input, $idempotency_key = null, string $contentType = self::contentTypes['createBroadcast'][0])
     {
-        list($response) = $this->createBroadcastWithHttpInfo($broadcast_create_input, $contentType);
+        list($response) = $this->createBroadcastWithHttpInfo($broadcast_create_input, $idempotency_key, $contentType);
         return $response;
     }
 
@@ -521,15 +522,16 @@ class BroadcastsApi
      * Create one broadcast
      *
      * @param  \PaperBoy\OpenApi\Model\BroadcastCreateInput $broadcast_create_input (required)
+     * @param  string|null $idempotency_key A value of your own for this broadcast. While the broadcast exists, repeating the request with the same key, name, sender, audience, and template returns it as it now stands instead of creating another. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['createBroadcast'] to see the possible values for this operation
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return array of \PaperBoy\OpenApi\Model\BroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     * @return array of \PaperBoy\OpenApi\Model\BroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
-    public function createBroadcastWithHttpInfo($broadcast_create_input, string $contentType = self::contentTypes['createBroadcast'][0])
+    public function createBroadcastWithHttpInfo($broadcast_create_input, $idempotency_key = null, string $contentType = self::contentTypes['createBroadcast'][0])
     {
-        $request = $this->createBroadcastRequest($broadcast_create_input, $contentType);
+        $request = $this->createBroadcastRequest($broadcast_create_input, $idempotency_key, $contentType);
 
         try {
             $options = $this->createHttpClientOption();
@@ -580,6 +582,18 @@ class BroadcastsApi
                         $response,
                     );
                 case 404:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 409:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 413:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -667,6 +681,22 @@ class BroadcastsApi
                     );
                     $e->setResponseObject($data);
                     throw $e;
+                case 409:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 413:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
                 case 422:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
@@ -704,14 +734,15 @@ class BroadcastsApi
      * Create one broadcast
      *
      * @param  \PaperBoy\OpenApi\Model\BroadcastCreateInput $broadcast_create_input (required)
+     * @param  string|null $idempotency_key A value of your own for this broadcast. While the broadcast exists, repeating the request with the same key, name, sender, audience, and template returns it as it now stands instead of creating another. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['createBroadcast'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Promise\PromiseInterface
      */
-    public function createBroadcastAsync($broadcast_create_input, string $contentType = self::contentTypes['createBroadcast'][0])
+    public function createBroadcastAsync($broadcast_create_input, $idempotency_key = null, string $contentType = self::contentTypes['createBroadcast'][0])
     {
-        return $this->createBroadcastAsyncWithHttpInfo($broadcast_create_input, $contentType)
+        return $this->createBroadcastAsyncWithHttpInfo($broadcast_create_input, $idempotency_key, $contentType)
             ->then(
                 function ($response) {
                     return $response[0];
@@ -725,15 +756,16 @@ class BroadcastsApi
      * Create one broadcast
      *
      * @param  \PaperBoy\OpenApi\Model\BroadcastCreateInput $broadcast_create_input (required)
+     * @param  string|null $idempotency_key A value of your own for this broadcast. While the broadcast exists, repeating the request with the same key, name, sender, audience, and template returns it as it now stands instead of creating another. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['createBroadcast'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Promise\PromiseInterface
      */
-    public function createBroadcastAsyncWithHttpInfo($broadcast_create_input, string $contentType = self::contentTypes['createBroadcast'][0])
+    public function createBroadcastAsyncWithHttpInfo($broadcast_create_input, $idempotency_key = null, string $contentType = self::contentTypes['createBroadcast'][0])
     {
         $returnType = '\PaperBoy\OpenApi\Model\BroadcastEnvelope';
-        $request = $this->createBroadcastRequest($broadcast_create_input, $contentType);
+        $request = $this->createBroadcastRequest($broadcast_create_input, $idempotency_key, $contentType);
 
         return $this->client
             ->sendAsync($request, $this->createHttpClientOption())
@@ -775,12 +807,13 @@ class BroadcastsApi
      * Create request for operation 'createBroadcast'
      *
      * @param  \PaperBoy\OpenApi\Model\BroadcastCreateInput $broadcast_create_input (required)
+     * @param  string|null $idempotency_key A value of your own for this broadcast. While the broadcast exists, repeating the request with the same key, name, sender, audience, and template returns it as it now stands instead of creating another. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['createBroadcast'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Psr7\Request
      */
-    public function createBroadcastRequest($broadcast_create_input, string $contentType = self::contentTypes['createBroadcast'][0])
+    public function createBroadcastRequest($broadcast_create_input, $idempotency_key = null, string $contentType = self::contentTypes['createBroadcast'][0])
     {
 
         // verify the required parameter 'broadcast_create_input' is set
@@ -790,6 +823,16 @@ class BroadcastsApi
             );
         }
 
+        if ($idempotency_key !== null && strlen($idempotency_key) > 256) {
+            throw new \InvalidArgumentException('invalid length for "$idempotency_key" when calling BroadcastsApi.createBroadcast, must be smaller than or equal to 256.');
+        }
+        if ($idempotency_key !== null && strlen($idempotency_key) < 1) {
+            throw new \InvalidArgumentException('invalid length for "$idempotency_key" when calling BroadcastsApi.createBroadcast, must be bigger than or equal to 1.');
+        }
+        if ($idempotency_key !== null && !preg_match("/^[!-~]+$/", $idempotency_key)) {
+            throw new \InvalidArgumentException("invalid value for \"idempotency_key\" when calling BroadcastsApi.createBroadcast, must conform to the pattern /^[!-~]+$/.");
+        }
+        
 
         $resourcePath = '/api/v1/broadcasts';
         $formParams = [];
@@ -799,6 +842,10 @@ class BroadcastsApi
         $multipart = false;
 
 
+        // header params
+        if ($idempotency_key !== null) {
+            $headerParams['Idempotency-Key'] = ObjectSerializer::toHeaderValue($idempotency_key);
+        }
 
 
 
@@ -876,7 +923,7 @@ class BroadcastsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return \PaperBoy\OpenApi\Model\DeletedResource|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     * @return \PaperBoy\OpenApi\Model\DeletedBroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
     public function deleteBroadcast($broadcast_id, string $contentType = self::contentTypes['deleteBroadcast'][0])
     {
@@ -894,7 +941,7 @@ class BroadcastsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return array of \PaperBoy\OpenApi\Model\DeletedResource|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     * @return array of \PaperBoy\OpenApi\Model\DeletedBroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
     public function deleteBroadcastWithHttpInfo($broadcast_id, string $contentType = self::contentTypes['deleteBroadcast'][0])
     {
@@ -926,7 +973,7 @@ class BroadcastsApi
             switch($statusCode) {
                 case 200:
                     return $this->handleResponseWithDataType(
-                        '\PaperBoy\OpenApi\Model\DeletedResource',
+                        '\PaperBoy\OpenApi\Model\DeletedBroadcastEnvelope',
                         $request,
                         $response,
                     );
@@ -978,7 +1025,7 @@ class BroadcastsApi
             }
 
             return $this->handleResponseWithDataType(
-                '\PaperBoy\OpenApi\Model\DeletedResource',
+                '\PaperBoy\OpenApi\Model\DeletedBroadcastEnvelope',
                 $request,
                 $response,
             );
@@ -987,7 +1034,7 @@ class BroadcastsApi
                 case 200:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
-                        '\PaperBoy\OpenApi\Model\DeletedResource',
+                        '\PaperBoy\OpenApi\Model\DeletedBroadcastEnvelope',
                         $e->getResponseHeaders()
                     );
                     $e->setResponseObject($data);
@@ -1073,7 +1120,7 @@ class BroadcastsApi
      */
     public function deleteBroadcastAsyncWithHttpInfo($broadcast_id, string $contentType = self::contentTypes['deleteBroadcast'][0])
     {
-        $returnType = '\PaperBoy\OpenApi\Model\DeletedResource';
+        $returnType = '\PaperBoy\OpenApi\Model\DeletedBroadcastEnvelope';
         $request = $this->deleteBroadcastRequest($broadcast_id, $contentType);
 
         return $this->client
@@ -1870,19 +1917,20 @@ class BroadcastsApi
      * List one broadcast&#39;s recipients
      *
      * @param  string $broadcast_id broadcast_id (required)
-     * @param  string|null $type type (optional)
+     * @param  string|null $type &#x60;sent&#x60; lists the recipients whose email the provider has accepted. One that is still queued, or failed, is not among them. (optional)
      * @param  string|null $email email (optional)
      * @param  string|null $bounce_type bounce_type (optional)
      * @param  int|null $limit limit (optional, default to 100)
+     * @param  int|null $after The &#x60;position&#x60; of the last recipient you received, to continue from there. The last page has fewer recipients than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listBroadcastRecipients'] to see the possible values for this operation
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
      * @return \PaperBoy\OpenApi\Model\BroadcastRecipientListEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
-    public function listBroadcastRecipients($broadcast_id, $type = null, $email = null, $bounce_type = null, $limit = 100, string $contentType = self::contentTypes['listBroadcastRecipients'][0])
+    public function listBroadcastRecipients($broadcast_id, $type = null, $email = null, $bounce_type = null, $limit = 100, $after = null, string $contentType = self::contentTypes['listBroadcastRecipients'][0])
     {
-        list($response) = $this->listBroadcastRecipientsWithHttpInfo($broadcast_id, $type, $email, $bounce_type, $limit, $contentType);
+        list($response) = $this->listBroadcastRecipientsWithHttpInfo($broadcast_id, $type, $email, $bounce_type, $limit, $after, $contentType);
         return $response;
     }
 
@@ -1892,19 +1940,20 @@ class BroadcastsApi
      * List one broadcast&#39;s recipients
      *
      * @param  string $broadcast_id (required)
-     * @param  string|null $type (optional)
+     * @param  string|null $type &#x60;sent&#x60; lists the recipients whose email the provider has accepted. One that is still queued, or failed, is not among them. (optional)
      * @param  string|null $email (optional)
      * @param  string|null $bounce_type (optional)
      * @param  int|null $limit (optional, default to 100)
+     * @param  int|null $after The &#x60;position&#x60; of the last recipient you received, to continue from there. The last page has fewer recipients than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listBroadcastRecipients'] to see the possible values for this operation
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
      * @return array of \PaperBoy\OpenApi\Model\BroadcastRecipientListEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
-    public function listBroadcastRecipientsWithHttpInfo($broadcast_id, $type = null, $email = null, $bounce_type = null, $limit = 100, string $contentType = self::contentTypes['listBroadcastRecipients'][0])
+    public function listBroadcastRecipientsWithHttpInfo($broadcast_id, $type = null, $email = null, $bounce_type = null, $limit = 100, $after = null, string $contentType = self::contentTypes['listBroadcastRecipients'][0])
     {
-        $request = $this->listBroadcastRecipientsRequest($broadcast_id, $type, $email, $bounce_type, $limit, $contentType);
+        $request = $this->listBroadcastRecipientsRequest($broadcast_id, $type, $email, $bounce_type, $limit, $after, $contentType);
 
         try {
             $options = $this->createHttpClientOption();
@@ -2051,18 +2100,19 @@ class BroadcastsApi
      * List one broadcast&#39;s recipients
      *
      * @param  string $broadcast_id (required)
-     * @param  string|null $type (optional)
+     * @param  string|null $type &#x60;sent&#x60; lists the recipients whose email the provider has accepted. One that is still queued, or failed, is not among them. (optional)
      * @param  string|null $email (optional)
      * @param  string|null $bounce_type (optional)
      * @param  int|null $limit (optional, default to 100)
+     * @param  int|null $after The &#x60;position&#x60; of the last recipient you received, to continue from there. The last page has fewer recipients than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listBroadcastRecipients'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Promise\PromiseInterface
      */
-    public function listBroadcastRecipientsAsync($broadcast_id, $type = null, $email = null, $bounce_type = null, $limit = 100, string $contentType = self::contentTypes['listBroadcastRecipients'][0])
+    public function listBroadcastRecipientsAsync($broadcast_id, $type = null, $email = null, $bounce_type = null, $limit = 100, $after = null, string $contentType = self::contentTypes['listBroadcastRecipients'][0])
     {
-        return $this->listBroadcastRecipientsAsyncWithHttpInfo($broadcast_id, $type, $email, $bounce_type, $limit, $contentType)
+        return $this->listBroadcastRecipientsAsyncWithHttpInfo($broadcast_id, $type, $email, $bounce_type, $limit, $after, $contentType)
             ->then(
                 function ($response) {
                     return $response[0];
@@ -2076,19 +2126,20 @@ class BroadcastsApi
      * List one broadcast&#39;s recipients
      *
      * @param  string $broadcast_id (required)
-     * @param  string|null $type (optional)
+     * @param  string|null $type &#x60;sent&#x60; lists the recipients whose email the provider has accepted. One that is still queued, or failed, is not among them. (optional)
      * @param  string|null $email (optional)
      * @param  string|null $bounce_type (optional)
      * @param  int|null $limit (optional, default to 100)
+     * @param  int|null $after The &#x60;position&#x60; of the last recipient you received, to continue from there. The last page has fewer recipients than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listBroadcastRecipients'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Promise\PromiseInterface
      */
-    public function listBroadcastRecipientsAsyncWithHttpInfo($broadcast_id, $type = null, $email = null, $bounce_type = null, $limit = 100, string $contentType = self::contentTypes['listBroadcastRecipients'][0])
+    public function listBroadcastRecipientsAsyncWithHttpInfo($broadcast_id, $type = null, $email = null, $bounce_type = null, $limit = 100, $after = null, string $contentType = self::contentTypes['listBroadcastRecipients'][0])
     {
         $returnType = '\PaperBoy\OpenApi\Model\BroadcastRecipientListEnvelope';
-        $request = $this->listBroadcastRecipientsRequest($broadcast_id, $type, $email, $bounce_type, $limit, $contentType);
+        $request = $this->listBroadcastRecipientsRequest($broadcast_id, $type, $email, $bounce_type, $limit, $after, $contentType);
 
         return $this->client
             ->sendAsync($request, $this->createHttpClientOption())
@@ -2130,16 +2181,17 @@ class BroadcastsApi
      * Create request for operation 'listBroadcastRecipients'
      *
      * @param  string $broadcast_id (required)
-     * @param  string|null $type (optional)
+     * @param  string|null $type &#x60;sent&#x60; lists the recipients whose email the provider has accepted. One that is still queued, or failed, is not among them. (optional)
      * @param  string|null $email (optional)
      * @param  string|null $bounce_type (optional)
      * @param  int|null $limit (optional, default to 100)
+     * @param  int|null $after The &#x60;position&#x60; of the last recipient you received, to continue from there. The last page has fewer recipients than &#x60;limit&#x60;. (optional)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['listBroadcastRecipients'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Psr7\Request
      */
-    public function listBroadcastRecipientsRequest($broadcast_id, $type = null, $email = null, $bounce_type = null, $limit = 100, string $contentType = self::contentTypes['listBroadcastRecipients'][0])
+    public function listBroadcastRecipientsRequest($broadcast_id, $type = null, $email = null, $bounce_type = null, $limit = 100, $after = null, string $contentType = self::contentTypes['listBroadcastRecipients'][0])
     {
 
         // verify the required parameter 'broadcast_id' is set
@@ -2157,6 +2209,10 @@ class BroadcastsApi
         }
         if ($limit !== null && $limit < 1) {
             throw new \InvalidArgumentException('invalid value for "$limit" when calling BroadcastsApi.listBroadcastRecipients, must be bigger than or equal to 1.');
+        }
+        
+        if ($after !== null && $after < 0) {
+            throw new \InvalidArgumentException('invalid value for "$after" when calling BroadcastsApi.listBroadcastRecipients, must be bigger than or equal to 0.');
         }
         
 
@@ -2198,6 +2254,15 @@ class BroadcastsApi
         $queryParams = array_merge($queryParams, ObjectSerializer::toQueryValue(
             $limit,
             'limit', // param base name
+            'integer', // openApiType
+            'form', // style
+            true, // explode
+            false // required
+        ) ?? []);
+        // query params
+        $queryParams = array_merge($queryParams, ObjectSerializer::toQueryValue(
+            $after,
+            'after', // param base name
             'integer', // openApiType
             'form', // style
             true, // explode
@@ -2648,7 +2713,7 @@ class BroadcastsApi
                         $request,
                         $response,
                     );
-                case 422:
+                case 409:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -2716,7 +2781,7 @@ class BroadcastsApi
                     );
                     $e->setResponseObject($data);
                     throw $e;
-                case 422:
+                case 409:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
@@ -2990,7 +3055,7 @@ class BroadcastsApi
                         $request,
                         $response,
                     );
-                case 422:
+                case 409:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -3058,7 +3123,7 @@ class BroadcastsApi
                     );
                     $e->setResponseObject($data);
                     throw $e;
-                case 422:
+                case 409:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
@@ -3261,7 +3326,7 @@ class BroadcastsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return \PaperBoy\OpenApi\Model\BroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     * @return \PaperBoy\OpenApi\Model\BroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
     public function sendBroadcast($broadcast_id, $broadcast_send_input = null, string $contentType = self::contentTypes['sendBroadcast'][0])
     {
@@ -3280,7 +3345,7 @@ class BroadcastsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return array of \PaperBoy\OpenApi\Model\BroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     * @return array of \PaperBoy\OpenApi\Model\BroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
     public function sendBroadcastWithHttpInfo($broadcast_id, $broadcast_send_input = null, string $contentType = self::contentTypes['sendBroadcast'][0])
     {
@@ -3341,6 +3406,12 @@ class BroadcastsApi
                         $response,
                     );
                 case 409:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 413:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -3423,6 +3494,14 @@ class BroadcastsApi
                     $e->setResponseObject($data);
                     throw $e;
                 case 409:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 413:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
@@ -3644,7 +3723,7 @@ class BroadcastsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return \PaperBoy\OpenApi\Model\BroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     * @return \PaperBoy\OpenApi\Model\BroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
     public function updateBroadcast($broadcast_id, $broadcast_update_input, string $contentType = self::contentTypes['updateBroadcast'][0])
     {
@@ -3663,7 +3742,7 @@ class BroadcastsApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return array of \PaperBoy\OpenApi\Model\BroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     * @return array of \PaperBoy\OpenApi\Model\BroadcastEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
     public function updateBroadcastWithHttpInfo($broadcast_id, $broadcast_update_input, string $contentType = self::contentTypes['updateBroadcast'][0])
     {
@@ -3718,6 +3797,18 @@ class BroadcastsApi
                         $response,
                     );
                 case 404:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 409:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 413:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -3792,6 +3883,22 @@ class BroadcastsApi
                     $e->setResponseObject($data);
                     throw $e;
                 case 404:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 409:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 413:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',

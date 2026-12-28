@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { isAbsolute, parse, resolve, sep } from "node:path";
 
 export type AttachmentStore = {
@@ -22,7 +22,7 @@ export class AttachmentStorageError extends Error {
 }
 
 const UUID_SOURCE =
-  "[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
+  "[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
 const UUID_PATTERN = new RegExp(`^${UUID_SOURCE}$`, "i");
 const STORAGE_KEY_PATTERN = new RegExp(
   `^${UUID_SOURCE}/${UUID_SOURCE}/${UUID_SOURCE}\\.blob$`,
@@ -58,10 +58,15 @@ type R2AttachmentStoreOptions = {
   prefix?: string;
 };
 
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
 function storageRoot(configuredRoot?: string): string {
   const configured =
     configuredRoot ?? process.env.PAPERBOY_ATTACHMENT_STORAGE_PATH;
-  const root = configured?.trim();
+  if (typeof configured !== "string" || CONTROL_CHARS.test(configured)) {
+    throw new AttachmentStorageError("CONFIGURATION_INVALID");
+  }
+  const root = configured.trim();
 
   if (
     !root ||
@@ -89,9 +94,16 @@ function storedPath(root: string, storageKey: string): string {
 }
 
 function objectPrefix(value: string | undefined): string {
+  if (value !== undefined && CONTROL_CHARS.test(value)) {
+    throw new AttachmentStorageError("CONFIGURATION_INVALID");
+  }
   const configured = (value ?? "attachments").trim().replace(/\/+$/, "");
 
-  if (!configured || !OBJECT_PREFIX_PATTERN.test(configured)) {
+  if (
+    !configured ||
+    configured.includes("//") ||
+    !OBJECT_PREFIX_PATTERN.test(configured)
+  ) {
     throw new AttachmentStorageError("CONFIGURATION_INVALID");
   }
 
@@ -103,11 +115,12 @@ function objectPrefix(value: string | undefined): string {
  * The layout matches the former S3 driver, so S3 objects copy to R2 one-to-one.
  */
 export function attachmentObjectKey(prefix: string, storageKey: string): string {
+  const normalizedPrefix = objectPrefix(prefix);
   if (!STORAGE_KEY_PATTERN.test(storageKey)) {
     throw new AttachmentStorageError("INTEGRITY_FAILED");
   }
 
-  return `${prefix.replace(/\/+$/, "")}/${storageKey}`;
+  return `${normalizedPrefix}/${storageKey}`;
 }
 
 export function attachmentStorageKey(input: {
@@ -159,6 +172,9 @@ export function createLocalAttachmentStore(
     async put({ content, storageKey }) {
       const root = storageRoot(configuredRoot);
       const path = storedPath(root, storageKey);
+      if (content.length > MAX_STORED_ATTACHMENT_BYTES) {
+        throw new AttachmentStorageError("INTEGRITY_FAILED");
+      }
       const parent = path.slice(0, path.lastIndexOf(sep));
       const { chmod, mkdir, open, unlink } = await fs();
       let handle: Awaited<ReturnType<typeof open>> | null = null;
@@ -192,11 +208,57 @@ export function createLocalAttachmentStore(
       const root = storageRoot(configuredRoot);
       const path = storedPath(root, storageKey);
 
-      const { readFile } = await fs();
+      const { constants, open } = await fs();
+      const flags =
+        (constants?.O_RDONLY ?? 0) |
+        (constants?.O_NOFOLLOW ?? 0) |
+        (constants?.O_NONBLOCK ?? 0);
+      let handle: Awaited<ReturnType<typeof open>>;
       try {
-        return await readFile(path);
+        handle = await open(path, flags);
       } catch {
         throw new AttachmentStorageError("READ_FAILED");
+      }
+
+      try {
+        let info: Awaited<ReturnType<typeof handle.stat>>;
+        try {
+          info = await handle.stat();
+        } catch {
+          throw new AttachmentStorageError("READ_FAILED");
+        }
+        if (!info.isFile()) {
+          throw new AttachmentStorageError("READ_FAILED");
+        }
+        if (info.size > MAX_STORED_ATTACHMENT_BYTES) {
+          throw new AttachmentStorageError("INTEGRITY_FAILED");
+        }
+
+        const chunks: Buffer[] = [];
+        let totalBytes = 0;
+        const scratch = Buffer.allocUnsafe(64 * 1024);
+        while (true) {
+          let bytesRead: number;
+          try {
+            ({ bytesRead } = await handle.read(
+              scratch,
+              0,
+              scratch.length,
+              null,
+            ));
+          } catch {
+            throw new AttachmentStorageError("READ_FAILED");
+          }
+          if (bytesRead === 0) break;
+          if (bytesRead > MAX_STORED_ATTACHMENT_BYTES - totalBytes) {
+            throw new AttachmentStorageError("INTEGRITY_FAILED");
+          }
+          chunks.push(Buffer.from(scratch.subarray(0, bytesRead)));
+          totalBytes += bytesRead;
+        }
+        return Buffer.concat(chunks, totalBytes);
+      } finally {
+        await handle.close().catch(() => undefined);
       }
     },
   };
@@ -217,7 +279,9 @@ export function createR2AttachmentStore(
   options: R2AttachmentStoreOptions = {},
 ): AttachmentStore {
   const prefix = objectPrefix(
-    options.prefix ?? process.env.PAPERBOY_ATTACHMENT_R2_PREFIX,
+    options.prefix ??
+      process.env.PAPERBOY_ATTACHMENT_R2_PREFIX ??
+      process.env.PAPERBOY_ATTACHMENT_S3_PREFIX,
   );
   const bucket = () => {
     const resolved = options.bucket ?? workerAttachmentBucket();
@@ -271,16 +335,52 @@ export function createR2AttachmentStore(
       }
 
       if (!object) throw new AttachmentStorageError("READ_FAILED");
-      if (object.size > MAX_STORED_ATTACHMENT_BYTES) {
+      if (
+        typeof object.size !== "number" ||
+        !Number.isFinite(object.size) ||
+        object.size < 0 ||
+        object.size > MAX_STORED_ATTACHMENT_BYTES
+      ) {
         await object.body?.cancel().catch(() => undefined);
         throw new AttachmentStorageError("INTEGRITY_FAILED");
       }
 
+      if (object.body && typeof object.body.getReader === "function") {
+        const reader = object.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let totalBytes = 0;
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value) continue;
+            if (value.byteLength > MAX_STORED_ATTACHMENT_BYTES - totalBytes) {
+              await reader.cancel().catch(() => undefined);
+              throw new AttachmentStorageError("INTEGRITY_FAILED");
+            }
+            chunks.push(value);
+            totalBytes += value.byteLength;
+          }
+        } catch (error) {
+          await reader.cancel().catch(() => undefined);
+          if (error instanceof AttachmentStorageError) throw error;
+          throw new AttachmentStorageError("READ_FAILED");
+        } finally {
+          reader.releaseLock();
+        }
+        return Buffer.concat(chunks, totalBytes);
+      }
+
+      let bytes: Buffer;
       try {
-        return Buffer.from(await object.arrayBuffer());
+        bytes = Buffer.from(await object.arrayBuffer());
       } catch {
         throw new AttachmentStorageError("READ_FAILED");
       }
+      if (bytes.length > MAX_STORED_ATTACHMENT_BYTES) {
+        throw new AttachmentStorageError("INTEGRITY_FAILED");
+      }
+      return bytes;
     },
   };
 }
@@ -294,13 +394,18 @@ export function createR2AttachmentStore(
 export function createConfiguredAttachmentStore(
   environment: Readonly<Record<string, string | undefined>> = process.env,
 ): AttachmentStore {
+  const rawDriver = environment.PAPERBOY_ATTACHMENT_STORAGE_DRIVER;
+  if (rawDriver !== undefined && CONTROL_CHARS.test(rawDriver)) {
+    throw new AttachmentStorageError("CONFIGURATION_INVALID");
+  }
   const driver =
-    environment.PAPERBOY_ATTACHMENT_STORAGE_DRIVER?.trim() ||
-    (workerAttachmentBucket() ? "r2" : "local");
+    rawDriver?.trim() || (workerAttachmentBucket() ? "r2" : "local");
 
   if (driver === "r2") {
     return createR2AttachmentStore({
-      prefix: environment.PAPERBOY_ATTACHMENT_R2_PREFIX,
+      prefix:
+        environment.PAPERBOY_ATTACHMENT_R2_PREFIX ??
+        environment.PAPERBOY_ATTACHMENT_S3_PREFIX,
     });
   }
 
@@ -329,9 +434,17 @@ export function verifyStoredAttachment(input: {
   contentSha256: string;
   size: number;
 }) {
-  const digest = createHash("sha256").update(input.content).digest("hex");
+  if (
+    input.content.length !== input.size ||
+    !/^[0-9a-f]{64}$/i.test(input.contentSha256)
+  ) {
+    throw new AttachmentStorageError("INTEGRITY_FAILED");
+  }
 
-  if (input.content.length !== input.size || digest !== input.contentSha256) {
+  const digest = createHash("sha256").update(input.content).digest();
+  const expected = Buffer.from(input.contentSha256, "hex");
+
+  if (!timingSafeEqual(digest, expected)) {
     throw new AttachmentStorageError("INTEGRITY_FAILED");
   }
 }

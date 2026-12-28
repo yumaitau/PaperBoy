@@ -1,4 +1,6 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac } from "node:crypto";
+import { escapeHtmlAttribute, forEachTag } from "./html-tags";
+import { parseSigningKeys, sameSignature } from "./signing-keys";
 
 const SIGNATURE_CONTEXT = "paperboy:open-tracking:v1";
 const UUID_PATTERN =
@@ -46,35 +48,42 @@ export function parseUpdateOpenTrackingInput(value: unknown): {
     ]);
   }
 
-  const issues = Object.keys(value)
-    .filter((field) => field !== "enabled")
-    .map((field) => ({ field, message: "This field is not supported." }));
+  const issues: OpenTrackingValidationIssue[] = [];
+  for (const field of Object.keys(value)) {
+    if (field !== "enabled" && issues.length < 100) {
+      issues.push({ field, message: "This field is not supported." });
+    }
+  }
   if (!Object.hasOwn(value, "enabled")) {
     issues.push({ field: "enabled", message: "Choose true or false." });
   } else if (typeof value.enabled !== "boolean") {
     issues.push({ field: "enabled", message: "Must be true or false." });
   }
   if (issues.length > 0) {
-    throw new OpenTrackingSettingsError("VALIDATION_ERROR", issues);
+    throw new OpenTrackingSettingsError("VALIDATION_ERROR", issues.slice(0, 100));
   }
   return { enabled: value.enabled as boolean };
 }
 
-export function parseOpenTrackingSigningKey(
+/** The key that signs new links and pixels, then those that are still accepted. */
+export function openTrackingSigningKeys(
   raw = process.env.PAPERBOY_OPEN_TRACKING_SIGNING_KEY,
-): Buffer {
-  if (!raw) throw new OpenTrackingConfigurationError();
-  const key = Buffer.from(raw, "base64");
-  if (key.length !== 32 || key.toString("base64") !== raw) {
-    throw new OpenTrackingConfigurationError();
-  }
-  return key;
+): [Buffer, ...Buffer[]] {
+  const keys = parseSigningKeys(raw);
+  if (!keys) throw new OpenTrackingConfigurationError();
+  return keys;
+}
+
+export function parseOpenTrackingSigningKey(raw?: string): Buffer {
+  return openTrackingSigningKeys(raw)[0];
 }
 
 export function openTrackingPublicUrl(
   raw = process.env.PAPERBOY_PUBLIC_URL ?? process.env.BETTER_AUTH_URL,
 ): URL {
-  if (!raw) throw new OpenTrackingConfigurationError();
+  if (!raw || raw !== raw.trim() || /[\u0000-\u001f\u007f]/.test(raw)) {
+    throw new OpenTrackingConfigurationError();
+  }
   let url: URL;
   try {
     url = new URL(raw);
@@ -92,6 +101,7 @@ export function openTrackingPublicUrl(
     (url.protocol !== "https:" && !insecureLoopback) ||
     url.username ||
     url.password ||
+    url.search ||
     url.hash
   ) {
     throw new OpenTrackingConfigurationError();
@@ -127,7 +137,12 @@ export function verifyOpenTrackingSignature(input: {
   messageId: string;
   signature: string;
 }): boolean {
-  if (!UUID_PATTERN.test(input.messageId) || input.signature.length > 128) {
+  if (
+    typeof input.messageId !== "string" ||
+    typeof input.signature !== "string" ||
+    !UUID_PATTERN.test(input.messageId) ||
+    input.signature.length > 128
+  ) {
     return false;
   }
   let actual: Buffer;
@@ -137,11 +152,13 @@ export function verifyOpenTrackingSignature(input: {
     return false;
   }
   if (actual.toString("base64url") !== input.signature) return false;
-  const expected = signature(
-    input.messageId,
-    input.key ?? parseOpenTrackingSigningKey(),
-  );
-  return actual.length === expected.length && timingSafeEqual(actual, expected);
+  let keys: Buffer[];
+  try {
+    keys = input.key ? [input.key] : openTrackingSigningKeys();
+  } catch {
+    return false;
+  }
+  return keys.some((key) => sameSignature(actual, signature(input.messageId, key)));
 }
 
 export function createOpenTrackingUrl(input: {
@@ -157,22 +174,19 @@ export function createOpenTrackingUrl(input: {
   return pixel.toString();
 }
 
-function escapeHtmlAttribute(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
-}
-
 export function appendOpenTrackingPixel(input: {
   html: string;
   url: string;
 }): string {
   const pixel = `<img src="${escapeHtmlAttribute(input.url)}" alt="" width="1" height="1" aria-hidden="true" style="display:none!important;width:1px;height:1px;border:0" />`;
-  const bodyClose = /<\/body\s*>/i.exec(input.html);
-  if (!bodyClose || bodyClose.index === undefined) {
+  let bodyCloseIndex = -1;
+  forEachTag(input.html, {
+    end: ({ location, tagName }) => {
+      if (tagName === "body") bodyCloseIndex = location.startOffset;
+    },
+  });
+  if (bodyCloseIndex < 0) {
     return `${input.html}\n${pixel}`;
   }
-  return `${input.html.slice(0, bodyClose.index)}${pixel}\n${input.html.slice(bodyClose.index)}`;
+  return `${input.html.slice(0, bodyCloseIndex)}${pixel}\n${input.html.slice(bodyCloseIndex)}`;
 }

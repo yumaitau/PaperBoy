@@ -1,4 +1,6 @@
 import MailComposer from "nodemailer/lib/mail-composer";
+import { encodeWord } from "nodemailer/lib/mime-funcs";
+import { parseMailbox } from "@/lib/email-core";
 import { mimeContentIds, rewriteMimeCidReferences } from "@/lib/mime-content-ids";
 
 /** Cloudflare Email Service total message limit (body + attachments). */
@@ -41,6 +43,28 @@ type MimeMessage = DeliveryMessage & {
   messageId?: string;
 };
 
+/** The structured form, so that nodemailer does not re-parse the name. */
+function mimeAddress(value: string): string | { address: string; name: string } {
+  const mailbox = parseMailbox(value);
+  return mailbox ? { address: mailbox.address, name: mailbox.name ?? "" } : value;
+}
+
+/**
+ * An address as ASCII header text, for provider APIs that take one string.
+ * Amazon SES requires a name with other characters as a MIME encoded word.
+ */
+export function asciiMailbox(value: string): string {
+  const mailbox = parseMailbox(value);
+  if (!mailbox) return value;
+  const { address, name } = mailbox;
+  if (name === null) return address;
+  if (/^[\w ]+$/.test(name)) return `${name} <${address}>`;
+  if (/^[\x20-\x7e]+$/.test(name)) {
+    return `"${name.replace(/["\\]/g, "\\$&")}" <${address}>`;
+  }
+  return `${encodeWord(name, "B", 52)} <${address}>`;
+}
+
 /**
  * Build unsigned delivery MIME from validated semantic fields and attachment
  * bytes, preserving CC, reply-to, custom headers, and inline CIDs. BCC stays out
@@ -73,6 +97,29 @@ async function buildMimeMessage(
   const cc = message.cc ?? [];
   const bcc = message.bcc ?? [];
   const customHeaders = message.headers ?? {};
+  const extraHeaders = message.extraHeaders ?? {};
+  const extraHeaderNames = new Set(
+    Object.keys(extraHeaders).map((name) => name.toLowerCase()),
+  );
+  const mergedHeaders: Record<string, string> = {};
+  for (const [name, value] of Object.entries(customHeaders)) {
+    if (!extraHeaderNames.has(name.toLowerCase())) {
+      Object.defineProperty(mergedHeaders, name, {
+        configurable: true,
+        enumerable: true,
+        value,
+        writable: true,
+      });
+    }
+  }
+  for (const [name, value] of Object.entries(extraHeaders)) {
+    Object.defineProperty(mergedHeaders, name, {
+      configurable: true,
+      enumerable: true,
+      value,
+      writable: true,
+    });
+  }
   const contentIds = mimeContentIds(
     message.attachments.map((attachment) => attachment.contentId),
   );
@@ -88,13 +135,13 @@ async function buildMimeMessage(
       contentType: attachment.contentType,
       filename: attachment.filename,
     })),
-    bcc: bcc.length > 0 ? bcc : undefined,
-    cc: cc.length > 0 ? cc : undefined,
+    bcc: bcc.length > 0 ? bcc.map(mimeAddress) : undefined,
+    cc: cc.length > 0 ? cc.map(mimeAddress) : undefined,
     date: message.date,
     disableFileAccess: true,
     disableUrlAccess: true,
-    from: message.from,
-    headers: { ...customHeaders, ...message.extraHeaders },
+    from: mimeAddress(message.from),
+    headers: mergedHeaders,
     html:
       message.html === null
         ? undefined
@@ -102,15 +149,17 @@ async function buildMimeMessage(
     messageId: message.messageId,
     replyTo:
       message.replyTo && message.replyTo.length > 0
-        ? message.replyTo
+        ? message.replyTo.map(mimeAddress)
         : undefined,
     subject: message.subject,
     text: message.text ?? undefined,
-    to: message.to,
+    to: message.to.map(mimeAddress),
   });
 
   const mime = composer.compile();
   mime.keepBcc = keepBcc;
+  // RFC 5322 lines end in CRLF; bodies otherwise keep the caller's bare LFs.
+  mime.newline = "windows";
   return mime.build();
 }
 

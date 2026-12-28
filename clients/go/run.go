@@ -16,12 +16,6 @@ func run(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintln(stdout, "paperboy "+Version)
 		return nil
 	}
-	for _, arg := range args {
-		if arg == "help" || arg == "--help" || arg == "-h" {
-			printHelp(stdout, args)
-			return nil
-		}
-	}
 
 	cfg, inv, err := ParseArgs(args)
 	if err != nil {
@@ -85,25 +79,38 @@ func printRootHelp(out io.Writer) {
 }
 
 func printHelp(out io.Writer, args []string) {
-	// `paperboy <resource> help` prints that resource's actions.
-	for _, arg := range args {
-		if arg == "help" || arg == "--help" || arg == "-h" {
-			for _, a := range args {
-				if a == "help" || a == "--help" || a == "-h" {
-					continue
-				}
-				if strings.HasPrefix(a, "-") {
-					continue
-				}
-				for i := range resources {
-					if resources[i].Name == a {
-						printResourceHelp(out, &resources[i])
-						return
-					}
-				}
+	// `paperboy <resource> help` or `paperboy help <resource>` prints that resource's actions.
+	endOfFlags := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if !endOfFlags && arg == "--" {
+			endOfFlags = true
+			continue
+		}
+		if !endOfFlags {
+			if arg == "-e" || arg == "-k" {
+				i++
+				continue
 			}
-			printRootHelp(out)
-			return
+			if strings.HasPrefix(arg, "--") {
+				key := arg[2:]
+				if !strings.ContainsRune(key, '=') && key != "compact" && key != "help" && key != "version" {
+					i++
+				}
+				continue
+			}
+			if arg == "-h" || arg == "-V" || strings.HasPrefix(arg, "-") {
+				continue
+			}
+		}
+		if arg == "help" {
+			continue
+		}
+		for j := range resources {
+			if resources[j].Name == arg {
+				printResourceHelp(out, &resources[j])
+				return
+			}
 		}
 	}
 	printRootHelp(out)

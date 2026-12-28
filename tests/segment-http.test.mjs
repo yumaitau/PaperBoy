@@ -69,7 +69,7 @@ function services(overrides = {}) {
     createContactProperty: async () => ({}),
     createSegment: async () => segment,
     createTopic: async () => topic,
-    deleteContact: async () => undefined,
+    deleteContact: async (_principal, contactId) => contactId,
     deleteContactProperty: async () => undefined,
     deleteSegment: async () => undefined,
     deleteTopic: async () => undefined,
@@ -299,9 +299,103 @@ test("contact imports accept JSON and multipart CSV uploads", async () => {
   assert.equal((await multipartResponse.json()).file_name, "contacts.csv");
   assert.equal(calls.length, 2);
   assert.equal(calls[1].file_name, "contacts.csv");
+
+  // Chunked oversized multipart upload fails with 413 without reading past cap.
+  let chunksPulled = 0;
+  const oversizedStream = new ReadableStream({
+    pull(controller) {
+      chunksPulled += 1;
+      controller.enqueue(new Uint8Array(256 * 1024));
+    },
+  });
+  const oversizedResponse = await handleCreateContactImportRequest(
+    new Request(contactsUrl + "/imports", {
+      body: oversizedStream,
+      duplex: "half",
+      headers: {
+        Authorization: "Bearer valid",
+        "Content-Type": "multipart/form-data; boundary=----testbound",
+      },
+      method: "POST",
+    }),
+    deps,
+  );
+  assert.equal(oversizedResponse.status, 413);
+  assert.equal((await oversizedResponse.json()).error.code, "csv_too_large");
+  assert.ok(chunksPulled <= 8, `expected early abort, got ${chunksPulled} chunks`);
+
+  // Malformed multipart payload returns 400 invalid_multipart.
+  const badMultipartResponse = await handleCreateContactImportRequest(
+    new Request(contactsUrl + "/imports", {
+      body: "not-a-valid-multipart-body",
+      headers: {
+        Authorization: "Bearer valid",
+        "Content-Type": "multipart/form-data; boundary=----missing",
+      },
+      method: "POST",
+    }),
+    deps,
+  );
+  assert.equal(badMultipartResponse.status, 400);
+  assert.equal((await badMultipartResponse.json()).error.code, "invalid_multipart");
+
+  // Invalid UTF-8 bytes in a multipart CSV upload fail with 422 instead of U+FFFD replacement.
+  const invalidUtf8Form = new FormData();
+  invalidUtf8Form.append(
+    "file",
+    new File([new Uint8Array([0xff, 0xfe, 0x80])], "bad.csv", { type: "text/csv" }),
+  );
+  const invalidUtf8Response = await handleCreateContactImportRequest(
+    new Request(contactsUrl + "/imports", {
+      body: invalidUtf8Form,
+      headers: { Authorization: "Bearer valid" },
+      method: "POST",
+    }),
+    deps,
+  );
+  assert.equal(invalidUtf8Response.status, 422);
+  assert.equal((await invalidUtf8Response.json()).error.code, "validation_error");
+
+  // Scoped keys without audiences.manage fail with 403 before streaming multipart bodies.
+  const forbiddenImport = await handleCreateContactImportRequest(
+    new Request(contactsUrl + "/imports", {
+      body: "not-multipart",
+      headers: {
+        Authorization: "Bearer valid",
+        "Content-Type": "multipart/form-data; boundary=----missing",
+      },
+      method: "POST",
+    }),
+    dependencies({
+      authenticate: async () => ({ ...principal, scopes: ["audiences.read"] }),
+    }),
+  );
+  assert.equal(forbiddenImport.status, 403);
+  assert.equal((await forbiddenImport.json()).error.code, "forbidden");
+
+  // Errored multipart body stream returns 400 invalid_multipart instead of invalid_json.
+  const brokenStream = new ReadableStream({
+    pull(controller) {
+      controller.error(new Error("connection reset"));
+    },
+  });
+  const brokenMultipartResponse = await handleCreateContactImportRequest(
+    new Request(contactsUrl + "/imports", {
+      body: brokenStream,
+      duplex: "half",
+      headers: {
+        Authorization: "Bearer valid",
+        "Content-Type": "multipart/form-data; boundary=----broken",
+      },
+      method: "POST",
+    }),
+    deps,
+  );
+  assert.equal(brokenMultipartResponse.status, 400);
+  assert.equal((await brokenMultipartResponse.json()).error.code, "invalid_multipart");
 });
 
-test("PHP contact updates encode empty maps as objects and preserve lists", async () => {
+test("PHP contact updates encode empty maps as objects and preserve lists", { timeout: 90_000 }, async () => {
   const serialized = JSON.parse(execFileSync("php", [fileURLToPath(new URL("./fixtures/php-sdk-empty-maps.php", import.meta.url))], { encoding: "utf8" }));
   assert.deepEqual(serialized, {
     update: { properties: {} },

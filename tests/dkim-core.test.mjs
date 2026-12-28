@@ -9,10 +9,17 @@ import {
   dkimDnsName,
   dkimDnsValue,
   encryptDkimPrivateKey,
+  parseDkimEncryptionKey,
   prepareCloudflareManagedMessage,
   prepareEncryptedDkimKey,
   signRawEmail,
 } from "../src/lib/dkim-core.ts";
+import { parseShareSigningKey, ShareConfigurationError } from "../src/lib/share-links.ts";
+import {
+  parseUnsubscribeSigningKey,
+  UnsubscribeConfigurationError,
+} from "../src/lib/unsubscribe-core.ts";
+import { parseWebhookEncryptionKey, WebhookError } from "../src/lib/webhook-core.ts";
 
 const fixedNow = new Date("2026-08-23T01:02:03.456Z");
 const domainId = "11111111-1111-4111-8111-111111111111";
@@ -94,6 +101,9 @@ test("a raw message verifies against its generated public key", async () => {
     "Subject: Signed edition",
     "Date: Sun, 23 Aug 2026 11:02:03 +1000",
     "Message-ID: <known-001@example.com>",
+    "Reply-To: help@example.com",
+    "List-Unsubscribe: <https://paperboy.example.com/unsubscribe/one-click?token=t>",
+    "List-Unsubscribe-Post: List-Unsubscribe=One-Click",
     "Content-Type: text/plain; charset=utf-8",
     "",
     "The body is covered by the DKIM body hash.",
@@ -115,25 +125,46 @@ test("a raw message verifies against its generated public key", async () => {
       ?.split(":")
       .map((header) => header.trim())
       .sort(),
-    ["date", "from", "subject"],
+    [
+      "content-type",
+      "date",
+      "from",
+      "list-unsubscribe",
+      "list-unsubscribe-post",
+      "message-id",
+      "reply-to",
+      "subject",
+      "to",
+    ],
   );
   assert.match(signedText, /\bbh=/);
   assert.equal(JSON.stringify(prepared).includes("PRIVATE KEY"), false);
 
-  const verification = await dkimVerify(signed, {
-    curTime: fixedNow,
-    resolver: async (hostname, type) => {
-      assert.equal(type, "TXT");
-      assert.equal(
-        hostname,
-        "pb20260823known001._domainkey.example.com",
-      );
-      return [[dkimDnsValue(prepared.publicKey)]];
-    },
-  });
+  const verify = (message) =>
+    dkimVerify(message, {
+      curTime: fixedNow,
+      resolver: async (hostname, type) => {
+        assert.equal(type, "TXT");
+        assert.equal(
+          hostname,
+          "pb20260823known001._domainkey.example.com",
+        );
+        return [[dkimDnsValue(prepared.publicKey)]];
+      },
+    });
+  const verification = await verify(signed);
 
   assert.equal(verification.results[0].status.result, "pass");
   assert.equal(verification.results[0].signingDomain, "example.com");
+
+  // Redirecting replies or the opt-out link breaks the signature.
+  for (const [from, to] of [
+    ["Reply-To: help@example.com", "Reply-To: help@attacker.example"],
+    ["paperboy.example.com/unsubscribe", "attacker.example/unsubscribe"],
+  ]) {
+    const tampered = await verify(Buffer.from(signedText.replace(from, to)));
+    assert.equal(tampered.results[0].status.result, "fail", to);
+  }
 });
 
 test("Cloudflare-managed sending receives unsigned raw MIME", () => {
@@ -174,6 +205,79 @@ test("PaperBoy signing rejects raw messages without every signed header", async 
         domain: "example.com",
         privateKey: "not reached",
         rawMessage: "From: news@example.com\r\nSubject: Missing date\r\n\r\nBody",
+        selector: "pb20260823test",
+      }),
+    (error) =>
+      error instanceof DkimError && error.code === "RAW_MESSAGE_INVALID",
+  );
+});
+
+test("32-byte key parsers decode both standard base64 and base64url and reject mixed alphabets", () => {
+  // Choose raw bytes whose base64 contains '+' and '/' and base64url contains '-' and '_'.
+  const raw = Buffer.from(
+    "fbffeffe0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c",
+    "hex",
+  );
+  const b64 = raw.toString("base64");
+  const b64url = raw.toString("base64url");
+  assert.ok(b64.includes("+") && b64.includes("/"));
+  assert.ok(b64url.includes("-") && b64url.includes("_"));
+
+  assert.deepEqual(parseDkimEncryptionKey(b64), raw);
+  assert.deepEqual(parseDkimEncryptionKey(b64url), raw);
+  assert.deepEqual(parseWebhookEncryptionKey(b64), raw);
+  assert.deepEqual(parseWebhookEncryptionKey(b64url), raw);
+  assert.deepEqual(parseShareSigningKey(b64), raw);
+  assert.deepEqual(parseShareSigningKey(b64url), raw);
+  assert.deepEqual(parseUnsubscribeSigningKey(b64), raw);
+  assert.deepEqual(parseUnsubscribeSigningKey(b64url), raw);
+
+  // Mixed alphabet (+ and _) must be rejected across all key parsers.
+  const mixed = b64.replace("/", "_");
+  assert.throws(() => parseDkimEncryptionKey(mixed), DkimError);
+  assert.throws(() => parseWebhookEncryptionKey(mixed), WebhookError);
+  assert.throws(() => parseShareSigningKey(mixed), ShareConfigurationError);
+  assert.throws(
+    () => parseUnsubscribeSigningKey(mixed),
+    UnsubscribeConfigurationError,
+  );
+});
+
+test("DKIM selector, envelope decoding, and header parsing reject malformed edge cases", async () => {
+  assert.throws(
+    () => createDkimSelector(new Date("invalid")),
+    (error) =>
+      error instanceof DkimError && error.code === "CONFIGURATION_INVALID",
+  );
+  assert.throws(
+    () =>
+      decryptDkimPrivateKey({
+        context: { domainId, keyId },
+        encryptedPrivateKey: "v1.invalid+iv.invalid+tag.invalid+cipher",
+        encryptionKey: randomBytes(32),
+      }),
+    (error) =>
+      error instanceof DkimError && error.code === "PRIVATE_KEY_UNAVAILABLE",
+  );
+  await assert.rejects(
+    () =>
+      signRawEmail({
+        domain: "example.com",
+        privateKey: "not reached",
+        rawMessage:
+          " LeadingFold\r\nFrom: news@example.com\r\nSubject: Hi\r\nDate: Sun, 23 Aug 2026 11:02:03 +1000\r\n\r\nBody",
+        selector: "pb20260823test",
+      }),
+    (error) =>
+      error instanceof DkimError && error.code === "RAW_MESSAGE_INVALID",
+  );
+  await assert.rejects(
+    () =>
+      signRawEmail({
+        domain: "example.com",
+        privateKey: "not reached",
+        rawMessage:
+          "From : news@example.com\r\nSubject: Hi\r\nDate: Sun, 23 Aug 2026 11:02:03 +1000\r\n\r\nBody",
         selector: "pb20260823test",
       }),
     (error) =>

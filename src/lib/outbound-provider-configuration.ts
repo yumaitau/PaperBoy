@@ -1,10 +1,15 @@
-import { smtpTransportOptions } from "@/lib/smtp-adapter";
+import { normalizeSendingDomain } from "@/lib/domain-core";
+import {
+  configuredBounceAddress,
+  smtpTransportOptions,
+} from "@/lib/smtp-adapter";
 import {
   isWorkersRuntime,
   workerEmailBinding,
   type CloudflareEmailBinding,
 } from "@/lib/workers-runtime";
 import {
+  LIVE_OUTBOUND_PROVIDERS,
   type LiveOutboundProvider,
   providerLabel,
 } from "@/lib/outbound-provider-core";
@@ -67,10 +72,12 @@ function resolvedRuntime(runtime: ProviderRuntime | undefined) {
 export function cloudflareEmailSenderDomains(
   environment: Readonly<Record<string, string | undefined>> = process.env,
 ): string[] {
-  return (environment.PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS ?? "")
-    .split(",")
-    .map((domain) => domain.trim().toLowerCase())
-    .filter(Boolean);
+  const seen = new Set<string>();
+  for (const part of (environment.PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS ?? "").split(",")) {
+    const normalized = normalizeSendingDomain(part);
+    if (normalized) seen.add(normalized);
+  }
+  return [...seen];
 }
 
 /**
@@ -158,7 +165,10 @@ function firstDefined(
   names: string[],
 ): { name: string; value: string | undefined } | null {
   for (const name of names) {
-    if (Object.prototype.hasOwnProperty.call(environment, name)) {
+    if (
+      Object.prototype.hasOwnProperty.call(environment, name) &&
+      environment[name] !== undefined
+    ) {
       return { name, value: environment[name] };
     }
   }
@@ -166,7 +176,9 @@ function firstDefined(
 }
 
 function isCloudflareSmtpUrl(value: string | undefined): boolean {
-  if (!value) return false;
+  if (!value || value !== value.trim() || /[\u0000-\u001f\u007f]/.test(value)) {
+    return false;
+  }
   try {
     return new URL(value).hostname.toLowerCase() === "smtp.mx.cloudflare.net";
   } catch {
@@ -433,7 +445,37 @@ export function providerSmtpConfiguration(input: {
   };
 }
 
+/**
+ * Whether an organization may use the operator's own credentials and sender
+ * domains. Everybody who signs up or accepts an invitation also gets a workspace
+ * of their own, so without this setting they may all send as those domains. If it
+ * is set, only the organizations it lists may.
+ */
+function mayUseOperatorDefaults(
+  orgId: string,
+  environment: Readonly<Record<string, string | undefined>> = process.env,
+): boolean {
+  const allowed = environment.PAPERBOY_OPERATOR_PROVIDER_ORGS;
+  if (!allowed?.trim()) return true;
+  return allowed
+    .split(",")
+    .some((entry) => entry.trim().toLowerCase() === orgId.toLowerCase());
+}
+
 export function providerRuntimeStatus(input: {
+  environment?: Readonly<Record<string, string | undefined>>;
+  orgId: string;
+  provider: LiveOutboundProvider;
+  runtime?: ProviderRuntime;
+}): ProviderRuntimeStatus {
+  const status = credentialStatus(input);
+  return status.credentialScope !== "operator-default" ||
+    mayUseOperatorDefaults(input.orgId, input.environment)
+    ? status
+    : { configured: false, credentialScope: null, state: "credentials-missing" };
+}
+
+function credentialStatus(input: {
   environment?: Readonly<Record<string, string | undefined>>;
   orgId: string;
   provider: LiveOutboundProvider;
@@ -508,6 +550,9 @@ export function providerRuntimeStatus(input: {
 
   try {
     const options = smtpTransportOptions(configuration.environment);
+    if (input.provider === "smtp") {
+      configuredBounceAddress(configuration.environment);
+    }
     if (
       input.provider === "cloudflare-email" &&
       (options.host?.toLowerCase() !== "smtp.mx.cloudflare.net" ||
@@ -530,6 +575,19 @@ export function providerRuntimeStatus(input: {
     credentialScope: configuration.scope,
     state: "ready",
   };
+}
+
+/** What a new workspace sends through: the first provider that can send here. */
+export function startingProvider(input: {
+  environment?: Readonly<Record<string, string | undefined>>;
+  orgId: string;
+  runtime?: ProviderRuntime;
+}): LiveOutboundProvider {
+  return (
+    LIVE_OUTBOUND_PROVIDERS.find(
+      (provider) => providerRuntimeStatus({ ...input, provider }).configured,
+    ) ?? "smtp"
+  );
 }
 
 export function requireProviderConfigured(input: {
@@ -571,6 +629,9 @@ export function providerConfigurationErrorMessage(
   }
   if (error.code === "CONNECTION_FAILED") {
     return `${label} did not accept the provider connection test.`;
+  }
+  if (error.provider === "smtp" && isWorkersRuntime()) {
+    return "SMTP delivery cannot run on Cloudflare Workers. Choose Cloudflare Email Service instead.";
   }
   return `The operator must add ${label} credentials to the PaperBoy secret store.`;
 }

@@ -1,4 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, gt, isNull, or } from "drizzle-orm";
 import { db } from "@/db";
 import { apiKeys } from "@/db/schema";
 import {
@@ -20,6 +20,13 @@ export type ApiKeyPrincipal = {
   scopes: OrgPermission[] | null;
 };
 
+/**
+ * "Last used" is recorded at most once a minute per key. It is an audit hint,
+ * and writing it on every request would add a D1 round trip and a billed row
+ * write to every API call.
+ */
+const LAST_USED_RESOLUTION_MS = 60_000;
+
 export async function authenticateApiKey(
   rawKey: unknown,
 ): Promise<ApiKeyPrincipal | null> {
@@ -32,10 +39,12 @@ export async function authenticateApiKey(
   const [candidate] = await db
     .select({
       actorUserId: apiKeys.createdByUserId,
+      deletedAt: apiKeys.deletedAt,
       environment: apiKeys.environment,
       id: apiKeys.id,
       expiresAt: apiKeys.expiresAt,
       keyHash: apiKeys.keyHash,
+      lastUsedAt: apiKeys.lastUsedAt,
       orgId: apiKeys.orgId,
       revokedAt: apiKeys.revokedAt,
       scopes: apiKeys.scopes,
@@ -44,10 +53,12 @@ export async function authenticateApiKey(
     .where(eq(apiKeys.keyId, parsed.keyId))
     .limit(1);
 
+  const now = new Date();
   if (
     !candidate ||
+    candidate.deletedAt ||
     candidate.revokedAt ||
-    (candidate.expiresAt && candidate.expiresAt.getTime() <= Date.now()) ||
+    (candidate.expiresAt && candidate.expiresAt.getTime() <= now.getTime()) ||
     candidate.environment !== parsed.environment ||
     !isApiKeyEnvironment(candidate.environment) ||
     !verifyApiKeyHash(rawKey, candidate.keyHash)
@@ -55,20 +66,26 @@ export async function authenticateApiKey(
     return null;
   }
 
-  const [authenticated] = await db
-    .update(apiKeys)
-    .set({ lastUsedAt: new Date() })
-    .where(
-      and(
-        eq(apiKeys.id, candidate.id),
-        eq(apiKeys.keyHash, candidate.keyHash),
-        isNull(apiKeys.revokedAt),
-      ),
-    )
-    .returning({ id: apiKeys.id });
+  const lastUsedAt = candidate.lastUsedAt?.getTime() ?? 0;
+  // Either direction, so a timestamp from a fast clock cannot freeze the value.
+  if (Math.abs(now.getTime() - lastUsedAt) >= LAST_USED_RESOLUTION_MS) {
+    const [authenticated] = await db
+      .update(apiKeys)
+      .set({ lastUsedAt: now })
+      .where(
+        and(
+          eq(apiKeys.id, candidate.id),
+          eq(apiKeys.keyHash, candidate.keyHash),
+          isNull(apiKeys.deletedAt),
+          isNull(apiKeys.revokedAt),
+          or(isNull(apiKeys.expiresAt), gt(apiKeys.expiresAt, now)),
+        ),
+      )
+      .returning({ id: apiKeys.id });
 
-  if (!authenticated) {
-    return null;
+    if (!authenticated) {
+      return null;
+    }
   }
 
   return {

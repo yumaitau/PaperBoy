@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
-import { AuthorizationError } from "@/lib/authorization";
+import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
 import {
   decodeFeedbackReportBase64,
   FeedbackError,
@@ -103,21 +103,20 @@ export function registerPaperBoyFeedbackTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ rawReportBase64 }) => {
-      const principal = await input.authorize();
-
-      if (!principal) {
-        return {
-          content: [
-            {
-              text: "Authorization failed. Reconnect with a valid PaperBoy API key.",
-              type: "text" as const,
-            },
-          ],
-          isError: true,
-        };
-      }
-
       try {
+        const principal = await input.authorize();
+        if (!principal) {
+          return {
+            content: [
+              {
+                text: "Authorization failed. Reconnect with a valid PaperBoy API key.",
+                type: "text" as const,
+              },
+            ],
+            isError: true,
+          };
+        }
+        requireKeyScope(principal.scopes, "feedback.ingest");
         const results = await input.services.ingest(
           principal,
           decodeFeedbackReportBase64(rawReportBase64),

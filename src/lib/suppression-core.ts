@@ -1,3 +1,4 @@
+import { CSV_TOO_MANY_VALUES, CsvError, csvAddressList } from "@/lib/csv";
 import { normalizeEmailAddress } from "@/lib/email-core";
 
 export const SUPPRESSION_REASONS = [
@@ -7,6 +8,16 @@ export const SUPPRESSION_REASONS = [
   "complained",
 ] as const;
 export type SuppressionReason = (typeof SUPPRESSION_REASONS)[number];
+
+/** Why an email is not sent, without saying to whom. */
+export function suppressionMessage(reason: SuppressionReason): string {
+  return {
+    bounced: "Recipient is suppressed after a permanent bounce.",
+    complained: "Recipient is suppressed after a complaint.",
+    manual: "Recipient is on the organization suppression list.",
+    unsubscribed: "Recipient unsubscribed from organization mail.",
+  }[reason];
+}
 
 export const MAX_SUPPRESSION_CSV_BYTES = 1024 * 1024;
 export const MAX_SUPPRESSION_IMPORT_ROWS = 5_000;
@@ -88,7 +99,7 @@ export function isSuppressionReason(value: unknown): value is SuppressionReason 
 function plainEmail(value: unknown): string | null {
   if (
     typeof value !== "string" ||
-    /[<>\r\n]/.test(value)
+    /[<>\u0000-\u001f\u007f]/.test(value)
   ) {
     return null;
   }
@@ -102,6 +113,7 @@ function unsupportedFields(
 ): SuppressionValidationIssue[] {
   return Object.keys(value)
     .filter((field) => !allowed.has(field))
+    .slice(0, 100)
     .map((field) => ({
       field,
       message: "This field is not supported.",
@@ -133,7 +145,7 @@ export function parseCreateSuppressionInput(
   }
 
   if (issues.length > 0 || !email || !isSuppressionReason(reason)) {
-    throw new SuppressionError("VALIDATION_ERROR", issues);
+    throw new SuppressionError("VALIDATION_ERROR", issues.slice(0, 100));
   }
 
   return { email, reason };
@@ -175,7 +187,11 @@ export function parseUpdateSuppressionInput(
     }
   }
 
-  if (result.email === undefined && result.reason === undefined) {
+  if (
+    issues.length === 0 &&
+    result.email === undefined &&
+    result.reason === undefined
+  ) {
     issues.push({
       field: "body",
       message: "Provide email or reason to update.",
@@ -183,7 +199,7 @@ export function parseUpdateSuppressionInput(
   }
 
   if (issues.length > 0) {
-    throw new SuppressionError("VALIDATION_ERROR", issues);
+    throw new SuppressionError("VALIDATION_ERROR", issues.slice(0, 100));
   }
 
   return result;
@@ -212,6 +228,11 @@ export function parseSuppressionListInput(
 
   if (rawQuery !== null && typeof rawQuery !== "string") {
     issues.push({ field: "query", message: "Must be a string." });
+  } else if (typeof rawQuery === "string" && /[\u0000-\u001f\u007f]/.test(rawQuery)) {
+    issues.push({
+      field: "query",
+      message: "Must not contain control characters.",
+    });
   }
 
   if (query && query.length > 254) {
@@ -238,7 +259,7 @@ export function parseSuppressionListInput(
   }
 
   if (issues.length > 0) {
-    throw new SuppressionError("VALIDATION_ERROR", issues);
+    throw new SuppressionError("VALIDATION_ERROR", issues.slice(0, 100));
   }
 
   return {
@@ -246,83 +267,6 @@ export function parseSuppressionListInput(
     query,
     reason: reason === "" || reason === null ? null : (reason as SuppressionReason),
   };
-}
-
-function parseCsvRows(csv: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = "";
-  let quoted = false;
-  let afterQuote = false;
-
-  const finishField = () => {
-    row.push(field);
-    field = "";
-    afterQuote = false;
-  };
-  const finishRow = () => {
-    finishField();
-    rows.push(row);
-    row = [];
-  };
-
-  for (let index = 0; index < csv.length; index += 1) {
-    const character = csv[index];
-
-    if (quoted) {
-      if (character === '"') {
-        if (csv[index + 1] === '"') {
-          field += '"';
-          index += 1;
-        } else {
-          quoted = false;
-          afterQuote = true;
-        }
-      } else {
-        field += character;
-      }
-      continue;
-    }
-
-    if (character === '"') {
-      if (field.length > 0 || afterQuote) {
-        throw new SuppressionError("VALIDATION_ERROR", [
-          { field: "csv", message: "Contains an invalid quoted field." },
-        ]);
-      }
-      quoted = true;
-      continue;
-    }
-
-    if (afterQuote && character !== "," && character !== "\r" && character !== "\n") {
-      throw new SuppressionError("VALIDATION_ERROR", [
-        { field: "csv", message: "Contains text after a closing quote." },
-      ]);
-    }
-
-    if (character === ",") {
-      finishField();
-    } else if (character === "\n") {
-      finishRow();
-    } else if (character === "\r") {
-      if (csv[index + 1] === "\n") index += 1;
-      finishRow();
-    } else {
-      field += character;
-    }
-  }
-
-  if (quoted) {
-    throw new SuppressionError("VALIDATION_ERROR", [
-      { field: "csv", message: "Contains an unterminated quoted field." },
-    ]);
-  }
-
-  if (field.length > 0 || row.length > 0 || afterQuote) {
-    finishRow();
-  }
-
-  return rows;
 }
 
 function strongerReason(
@@ -343,43 +287,25 @@ export function parseSuppressionCsv(value: string): SuppressionCsvImport {
     throw new SuppressionError("CSV_TOO_LARGE");
   }
 
-  const rows = parseCsvRows(value.replace(/^\uFEFF/, ""));
-  const header = rows.shift()?.map((cell) => cell.trim().toLowerCase()) ?? [];
-
-  if (
-    header.length < 1 ||
-    header.length > 2 ||
-    header[0] !== "email" ||
-    (header.length === 2 && header[1] !== "reason")
-  ) {
-    throw new SuppressionError("VALIDATION_ERROR", [
-      {
-        field: "csv.header",
-        message: "Use an email header with an optional reason column.",
-      },
-    ]);
+  let rows: ReturnType<typeof csvAddressList>;
+  try {
+    rows = csvAddressList(value, "reason");
+  } catch (error) {
+    if (!(error instanceof CsvError)) throw error;
+    throw new SuppressionError("VALIDATION_ERROR", [{ field: error.field, message: error.message }]);
   }
 
   const records = new Map<string, SuppressionCsvRow>();
   const issues: SuppressionValidationIssue[] = [];
-  let inputRows = 0;
 
-  rows.forEach((cells, index) => {
-    if (cells.every((cell) => cell.trim().length === 0)) return;
-    inputRows += 1;
-    const line = index + 2;
-
-    if (cells.length !== header.length) {
-      issues.push({
-        field: `csv.${line}`,
-        message: `Must contain exactly ${header.length} column${header.length === 1 ? "" : "s"}.`,
-      });
+  rows.forEach(({ cells, row: line }) => {
+    if (!cells) {
+      issues.push({ field: `csv.${line}`, message: CSV_TOO_MANY_VALUES });
       return;
     }
 
-    const email = plainEmail(cells[0].trim());
-    const reasonCell = header.length === 2 ? cells[1].trim().toLowerCase() : "";
-    const rawReason = reasonCell || "manual";
+    const email = plainEmail(cells.email.trim());
+    const rawReason = cells.extra?.trim().toLowerCase() || "manual";
 
     if (!email) {
       issues.push({
@@ -405,11 +331,11 @@ export function parseSuppressionCsv(value: string): SuppressionCsvImport {
     });
   });
 
-  if (inputRows > MAX_SUPPRESSION_IMPORT_ROWS) {
+  if (rows.length > MAX_SUPPRESSION_IMPORT_ROWS) {
     throw new SuppressionError("CSV_TOO_MANY_ROWS");
   }
 
-  if (inputRows === 0) {
+  if (rows.length === 0) {
     issues.push({ field: "csv", message: "Include at least one data row." });
   }
 
@@ -417,5 +343,5 @@ export function parseSuppressionCsv(value: string): SuppressionCsvImport {
     throw new SuppressionError("VALIDATION_ERROR", issues.slice(0, 100));
   }
 
-  return { inputRows, rows: [...records.values()] };
+  return { inputRows: rows.length, rows: [...records.values()] };
 }

@@ -64,6 +64,7 @@ export interface ListContactTopicsRequest {
 export interface ListOrgContactsRequest {
     segmentId?: string;
     limit?: number;
+    after?: string;
 }
 
 export interface RemoveContactFromSegmentRequest {
@@ -581,6 +582,10 @@ export class ContactsApi extends runtime.BaseAPI {
             queryParameters['limit'] = requestParameters['limit'];
         }
 
+        if (requestParameters['after'] != null) {
+            queryParameters['after'] = requestParameters['after'];
+        }
+
         const headerParameters: runtime.HTTPHeaders = {};
 
         if (this.configuration && this.configuration.accessToken) {
@@ -727,6 +732,7 @@ export class ContactsApi extends runtime.BaseAPI {
     }
 
     /**
+     * Opting out of a topic does not stop broadcasts, which do not look at topics. To stop those, set `unsubscribed` on the contact.
      * Replace one contact\'s topic subscriptions
      */
     async updateContactTopicsRaw(requestParameters: UpdateContactTopicsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<OrgContact>> {
@@ -737,6 +743,7 @@ export class ContactsApi extends runtime.BaseAPI {
     }
 
     /**
+     * Opting out of a topic does not stop broadcasts, which do not look at topics. To stop those, set `unsubscribed` on the contact.
      * Replace one contact\'s topic subscriptions
      */
     async updateContactTopics(requestParameters: UpdateContactTopicsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<OrgContact> {

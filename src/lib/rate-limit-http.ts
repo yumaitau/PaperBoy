@@ -1,5 +1,9 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
-import { AuthorizationError } from "@/lib/authorization";
+import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
+import {
+  MAX_CONTROL_JSON_BYTES,
+  readBoundedJsonOrResponse,
+} from "@/lib/request-json";
 import {
   RateLimitConfigurationError,
   RateLimitSettingsError,
@@ -21,7 +25,11 @@ export type RateLimitHttpDependencies = {
 
 function json(data: unknown, status: number, headers?: HeadersInit): Response {
   return Response.json(data, {
-    headers: { "Cache-Control": "no-store", ...headers },
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
     status,
   });
 }
@@ -130,6 +138,7 @@ export async function handleGetRateLimitsRequest(
   const authenticated = await principal(request, dependencies);
   if (authenticated instanceof Response) return authenticated;
   try {
+    requireKeyScope(authenticated.scopes, "rateLimits.read");
     return json(serialize(await dependencies.services.get(authenticated)), 200);
   } catch (error) {
     return failure(error);
@@ -141,21 +150,21 @@ export async function handleUpdateRateLimitsRequest(
   dependencies: RateLimitHttpDependencies,
 ): Promise<Response> {
   const authenticated = await principal(request, dependencies);
-  if (authenticated instanceof Response) return authenticated;
-  let payload: unknown;
-  try {
-    payload = await request.json();
-  } catch {
-    return json(
-      {
-        error: {
-          code: "invalid_json",
-          message: "Provide a valid JSON request body.",
-        },
-      },
-      400,
-    );
+  if (authenticated instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return authenticated;
   }
+  try {
+    requireKeyScope(authenticated.scopes, "rateLimits.manage");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
+  }
+  const parsed = await readBoundedJsonOrResponse(request, {
+    maxBytes: MAX_CONTROL_JSON_BYTES,
+  });
+  if (!parsed.ok) return parsed.response;
+  const payload = parsed.value;
   try {
     return json(
       serialize(await dependencies.services.update(authenticated, payload)),

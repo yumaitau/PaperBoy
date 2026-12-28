@@ -20,6 +20,7 @@ import type {
     Contact,
     ContactInput,
     ContactListEnvelope,
+    ContactUpdateInput,
     DeletedResource,
     ErrorEnvelope,
 } from '../models/index';
@@ -58,6 +59,8 @@ export interface ImportContactsRequest {
 
 export interface ListContactsRequest {
     audienceId: string;
+    limit?: number;
+    after?: string;
 }
 
 export interface UpdateAudienceRequest {
@@ -68,7 +71,7 @@ export interface UpdateAudienceRequest {
 export interface UpdateContactRequest {
     audienceId: string;
     contactId: string;
-    contactInput: ContactInput;
+    contactUpdateInput: ContactUpdateInput;
 }
 
 /**
@@ -545,6 +548,14 @@ export class AudiencesApi extends runtime.BaseAPI {
 
         const queryParameters: any = {};
 
+        if (requestParameters['limit'] != null) {
+            queryParameters['limit'] = requestParameters['limit'];
+        }
+
+        if (requestParameters['after'] != null) {
+            queryParameters['after'] = requestParameters['after'];
+        }
+
         const headerParameters: runtime.HTTPHeaders = {};
 
         if (this.configuration && this.configuration.accessToken) {
@@ -568,6 +579,7 @@ export class AudiencesApi extends runtime.BaseAPI {
     }
 
     /**
+     * Returns every contact unless `limit` is given. Ask for a large audience in pages.
      * List audience contacts
      */
     async listContactsRaw(requestParameters: ListContactsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<ContactListEnvelope>> {
@@ -578,6 +590,7 @@ export class AudiencesApi extends runtime.BaseAPI {
     }
 
     /**
+     * Returns every contact unless `limit` is given. Ask for a large audience in pages.
      * List audience contacts
      */
     async listContacts(requestParameters: ListContactsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<ContactListEnvelope> {
@@ -666,10 +679,10 @@ export class AudiencesApi extends runtime.BaseAPI {
             );
         }
 
-        if (requestParameters['contactInput'] == null) {
+        if (requestParameters['contactUpdateInput'] == null) {
             throw new runtime.RequiredError(
-                'contactInput',
-                'Required parameter "contactInput" was null or undefined when calling updateContact().'
+                'contactUpdateInput',
+                'Required parameter "contactUpdateInput" was null or undefined when calling updateContact().'
             );
         }
 
@@ -697,7 +710,7 @@ export class AudiencesApi extends runtime.BaseAPI {
             method: 'PATCH',
             headers: headerParameters,
             query: queryParameters,
-            body: requestParameters['contactInput'],
+            body: requestParameters['contactUpdateInput'],
         };
     }
 

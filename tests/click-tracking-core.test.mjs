@@ -4,6 +4,7 @@ import {
   ClickTrackingError,
   createClickTrackingSignature,
   createClickTrackingUrl,
+  extractHtmlLinks,
   isTrackableUrl,
   parseTrackingSubdomain,
   parseUpdateDomainClickTrackingInput,
@@ -11,6 +12,7 @@ import {
   rewriteHtmlLinksForMessage,
   verifyClickTrackingSignature,
 } from "../src/lib/click-tracking-core.ts";
+import { handleClickTrackingRedirectRequest } from "../src/lib/click-tracking-http.ts";
 
 const key = Buffer.alloc(32, 9);
 const messageId = "11111111-1111-4111-8111-111111111111";
@@ -50,6 +52,9 @@ test("tracking subdomains normalise to lowercase hostnames", () => {
     "click.example.com",
   );
   assert.equal(parseTrackingSubdomain("not a host!!"), null);
+  assert.equal(parseTrackingSubdomain("localhost"), null);
+  assert.equal(parseTrackingSubdomain("127.0.0.1"), null);
+  assert.equal(parseTrackingSubdomain("click.example.com\n"), null);
 });
 
 test("click-tracking signatures bind one message to one URL", () => {
@@ -141,6 +146,15 @@ test("already-signed redirects are never double-wrapped", () => {
   assert.ok(html.includes(signed));
 });
 
+test("leaving is not tracked as a click", () => {
+  const leave = "https://paperboy.example.com/unsubscribe?token=pbunsub_v2.abc";
+  const html = `<a href="https://shop.example.com/">Shop</a><a href="${leave}">Unsubscribe</a>`;
+  const rewritten = rewriteHtmlLinks({ html, rewrite: () => "https://tracked.example/" });
+  assert.ok(rewritten.html.includes(`<a href="${leave}">Unsubscribe</a>`));
+  assert.equal(rewritten.rewritten, 1);
+  assert.deepEqual(extractHtmlLinks(html), ["https://shop.example.com/"]);
+});
+
 test("message helper rewrites with a verifiable signature", () => {
   const { html, rewritten } = rewriteHtmlLinksForMessage({
     baseUrl: "https://mail.example.com",
@@ -181,6 +195,10 @@ test("non-http targets are never trackable", () => {
     "data:text/html,<p>x</p>",
     "/relative/path",
     "cid:image001",
+    "https://example.com/\r\nSet-Cookie: a=1",
+    "https://user:pass@example.com/path",
+    "https://trusted.com@evil.example/path",
+    `https://example.com/${"a".repeat(2040)}`,
   ]) {
     assert.equal(isTrackableUrl(value), false);
   }
@@ -219,4 +237,179 @@ test("HTML entities in anchor hrefs are decoded before signing and link tags are
     }),
     true,
   );
+});
+
+test("click-tracking redirects ASCII-encode non-ASCII Unicode target URLs in Location", async () => {
+  const unicodeTarget = "https://example.com/hello—world/café?q=über";
+  const sig = createClickTrackingSignature({
+    key,
+    messageId,
+    targetUrl: unicodeTarget,
+  });
+  let recordedTarget = null;
+  const response = await handleClickTrackingRedirectRequest(
+    { messageId, signature: sig, targetUrl: unicodeTarget },
+    {
+      record: async (input) => {
+        recordedTarget = input.targetUrl;
+        return verifyClickTrackingSignature({ key, ...input });
+      },
+    },
+  );
+  assert.equal(response.status, 302);
+  assert.equal(recordedTarget, unicodeTarget);
+  assert.equal(
+    response.headers.get("location"),
+    "https://example.com/hello%E2%80%94world/caf%C3%A9?q=%C3%BCber",
+  );
+});
+
+test("link rewriting ignores href-like text embedded inside other quoted attributes", () => {
+  const html =
+    '<a title="see href=\'https://decoy.example/x\'" data-href="https://ignored.example/y" href="https://real.example/z">Go</a>';
+  const { html: rewritten, rewritten: count } = rewriteHtmlLinks({
+    html,
+    rewrite: (to) => `https://mail.example.com/c/1/sig?u=${encodeURIComponent(to)}`,
+  });
+  assert.equal(count, 1);
+  assert.ok(rewritten.includes('title="see href=\'https://decoy.example/x\'"'));
+  assert.ok(rewritten.includes('data-href="https://ignored.example/y"'));
+  assert.ok(
+    rewritten.includes(
+      'href="https://mail.example.com/c/1/sig?u=https%3A%2F%2Freal.example%2Fz"',
+    ),
+  );
+});
+
+test("link rewriting skips HTML comments and raw-text tags, rewrites area tags, and runs in linear time", async () => {
+  const html = [
+    '<!-- <a href="https://commented.example/skip">skip</a> -->',
+    '<style>.a::after { content: "<a href=\\"https://style.example/skip\\">"; }</style>',
+    '<script>const x = \'<a href="https://script.example/skip">x</a>\';</script>',
+    '<article href="https://article.example/skip"><area href="https://area.example/map" /></article>',
+  ].join("");
+  const { html: rewritten, rewritten: count } = rewriteHtmlLinks({
+    html,
+    rewrite: (to) => `https://mail.example.com/c/1/sig?u=${encodeURIComponent(to)}`,
+  });
+  assert.equal(count, 1);
+  assert.ok(rewritten.includes("https://commented.example/skip"));
+  assert.ok(rewritten.includes("https://style.example/skip"));
+  assert.ok(rewritten.includes("https://script.example/skip"));
+  assert.ok(rewritten.includes("https://article.example/skip"));
+  assert.ok(
+    rewritten.includes(
+      'href="https://mail.example.com/c/1/sig?u=https%3A%2F%2Farea.example%2Fmap"',
+    ),
+  );
+
+  // Pathological unclosed <a tags must complete in linear time (not O(n^2)).
+  const pathological = "<a ".repeat(20_000);
+  const started = performance.now();
+  const res = rewriteHtmlLinks({ html: pathological, rewrite: (to) => to });
+  const elapsedMs = performance.now() - started;
+  assert.equal(res.rewritten, 0);
+  assert.equal(res.html, pathological);
+  assert.ok(elapsedMs < 250, `expected linear-time link scan, took ${elapsedMs}ms`);
+
+  // Invalid click redirect fallback also suppresses Referer.
+  const fallback = await handleClickTrackingRedirectRequest(
+    { messageId, signature: "bad", targetUrl: "javascript:alert(1)" },
+    { record: async () => true },
+  );
+  assert.equal(fallback.status, 404);
+  assert.equal(fallback.headers.get("referrer-policy"), "no-referrer");
+});
+
+test("extractHtmlLinks extracts only trackable anchor/area hrefs and ignores stylesheets, comments, scripts, and data-href", () => {
+  const html = [
+    '<head><link rel="stylesheet" href="https://fonts.example.com/font.css"></head>',
+    '<!-- <a href="https://commented.example/skip">skip</a> -->',
+    '<style>.x { background: url("https://style.example/skip"); }</style>',
+    '<script>const u = \'<a href="https://script.example/skip">x</a>\';</script>',
+    '<a data-href="https://data-attr.example/skip" href="https://example.com/read?a=1&amp;b=2">Read</a>',
+    '<a href="https://user:pass@secret.example/skip">Creds</a>',
+    '<a href="http:not-a-valid-url">Bad</a>',
+    '<area href="https://example.com/map" />',
+    '<a href="https://example.com/read?a=1&amp;b=2">Duplicate</a>',
+  ].join("");
+
+  assert.deepEqual(extractHtmlLinks(html), [
+    "https://example.com/read?a=1&b=2",
+    "https://example.com/map",
+  ]);
+  assert.equal(isTrackableUrl("https://example.com/read "), false);
+  assert.equal(isTrackableUrl(" https://example.com/read"), false);
+});
+
+test("link rewriting and extraction ignore fake tags and comment markers inside ordinary tag attributes", () => {
+  const html = [
+    '<div title="<a href=\'https://fake-in-attr.example/x\'>">Text</div>',
+    '<div data-note="<!--"><a href="https://real-after-attr.example/y">Go</a></div>',
+  ].join("");
+  const { html: rewritten, rewritten: count } = rewriteHtmlLinks({
+    html,
+    rewrite: (to) => `https://mail.example.com/c/1/sig?u=${encodeURIComponent(to)}`,
+  });
+  assert.equal(count, 1);
+  assert.ok(rewritten.includes('title="<a href=\'https://fake-in-attr.example/x\'>"'));
+  assert.ok(
+    rewritten.includes(
+      'href="https://mail.example.com/c/1/sig?u=https%3A%2F%2Freal-after-attr.example%2Fy"',
+    ),
+  );
+  assert.deepEqual(extractHtmlLinks(html), ["https://real-after-attr.example/y"]);
+});
+
+test("letters that change length when lower-cased do not shift link positions", () => {
+  // "İ".toLowerCase() is two characters long.
+  const html =
+    '<P>İstanbul İİİ</P><A HREF="https://example.com/a">Bir</A><!-- İ --><a href="https://example.com/b">İki</a>';
+  assert.deepEqual(extractHtmlLinks(html), [
+    "https://example.com/a",
+    "https://example.com/b",
+  ]);
+  assert.deepEqual(
+    rewriteHtmlLinks({ html, rewrite: (to) => `${to}?tracked` }),
+    {
+      html: html
+        .replace("example.com/a", "example.com/a?tracked")
+        .replace("example.com/b", "example.com/b?tracked"),
+      rewritten: 2,
+    },
+  );
+});
+
+test("unescaped query parameters that look like entities keep their names", () => {
+  // Browsers leave "&currency=" alone in an attribute; body text rules would
+  // turn it into a currency sign.
+  const query = "a=1&currency=AUD&region=au&section=2&copy=3&notify=4&times=5&lt=6";
+  const html = `<a href="https://shop.example/p?${query}">Open</a><a href="https://shop.example/?x=1&amp;copy;=2">Two</a>`;
+  const targets = [];
+  rewriteHtmlLinks({ html, rewrite: (url) => (targets.push(url), "https://t.example/") });
+  assert.deepEqual(targets, [`https://shop.example/p?${query}`, "https://shop.example/?x=1&copy;=2"]);
+  assert.deepEqual(extractHtmlLinks(html), targets);
+});
+
+test("links are found where a browser finds them, and nothing else changes", () => {
+  const link = (url) => `https://t.example/?u=${encodeURIComponent(url)}`;
+  const one = "https://example.com/1";
+  const two = "https://example.com/2";
+  for (const [html, expected] of [
+    // Minified HTML leaves the quotes out.
+    [`<a class=x href=${one}>go</a>`, `<a class=x href="${link(one)}">go</a>`],
+    // A quote too many is part of a name, and does not hide what follows.
+    [`<td width="100""><a href="${one}">go</a>`, `<td width="100""><a href="${link(one)}">go</a>`],
+    [`<a href="${one}"">go</a> "<a href="${two}">`, `<a href="${link(one)}"">go</a> "<a href="${link(two)}">`],
+    // These comments have ended, whatever they look like.
+    [`<!--><a href="${one}">go</a><!-- x --!><a href='${two}'>`, `<!--><a href="${link(one)}">go</a><!-- x --!><a href='${link(two)}'>`],
+    // Text that shows how to write a link.
+    [`<textarea><a href="${one}"></textarea><a HREF = "${two}">`, `<textarea><a href="${one}"></textarea><a HREF = "${link(two)}">`],
+    // The first of two counts.
+    [`<a href="${one}" href="${two}">`, `<a href="${link(one)}" href="${two}">`],
+    // Places are counted right after line ends and characters of two units.
+    [`🎉\r\n<p>\r🎉</p>\r\n<a\r\n href="${one}"\r\n>🎉</a>`, `🎉\r\n<p>\r🎉</p>\r\n<a\r\n href="${link(one)}"\r\n>🎉</a>`],
+  ]) {
+    assert.equal(rewriteHtmlLinks({ html, rewrite: link }).html, expected);
+  }
 });

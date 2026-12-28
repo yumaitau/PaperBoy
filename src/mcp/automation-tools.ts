@@ -9,6 +9,7 @@ import type {
 } from "@/lib/automations";
 import { protocolTimestamp } from "@/lib/time";
 import { PAPERBOY_MCP_SCHEMA_VERSION } from "@/mcp/contract";
+import { issueText } from "@/mcp/issue-text";
 
 export const PAPERBOY_AUTOMATION_MCP_TOOL_NAMES = [
   "paperboy_list_automations",
@@ -49,7 +50,7 @@ export const PAPERBOY_AUTOMATION_MCP_TOOL_DEFINITIONS = [
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
   },
   {
-    description: "Delete one automation and its run history.",
+    description: "Delete one automation and its run history. Requires confirm=true.",
     mutating: true,
     name: PAPERBOY_AUTOMATION_MCP_TOOL_NAMES[4],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
@@ -67,7 +68,8 @@ export const PAPERBOY_AUTOMATION_MCP_TOOL_DEFINITIONS = [
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
   },
   {
-    description: "List one automation's runs newest first.",
+    description:
+      "List one automation's runs newest first, up to 100 at a time. Pass the last run's ID as after for older ones.",
     mutating: false,
     name: PAPERBOY_AUTOMATION_MCP_TOOL_NAMES[7],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
@@ -106,6 +108,7 @@ export type PaperBoyMcpAutomationServices = {
   listRuns: (
     principal: ApiKeyPrincipal,
     automationId: string,
+    page?: { after?: string; limit?: number },
   ) => Promise<AutomationRunRecord[]>;
   stop: (
     principal: ApiKeyPrincipal,
@@ -157,7 +160,7 @@ const runOutput = z.object({ ...metadataSchema, run: runSchema });
 const automationIdInput = z.object({ automationId: z.string().uuid() }).strict();
 const automationInput = z
   .object({
-    connections: z.array(z.unknown()).optional(),
+    connections: z.array(z.unknown()).max(500).optional(),
     name: z.string().min(1).max(120),
     status: z.enum(["enabled", "disabled"]).default("disabled"),
     steps: z.array(z.unknown()).min(1).max(150),
@@ -166,12 +169,23 @@ const automationInput = z
 const automationUpdateInput = z
   .object({
     automationId: z.string().uuid(),
-    connections: z.array(z.unknown()).optional(),
+    connections: z.array(z.unknown()).max(500).optional(),
     name: z.string().min(1).max(120).optional(),
     status: z.enum(["enabled", "disabled"]).optional(),
     steps: z.array(z.unknown()).min(1).max(150).optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (value) =>
+      value.connections !== undefined ||
+      value.name !== undefined ||
+      value.status !== undefined ||
+      value.steps !== undefined,
+    {
+      message: "Provide name, status, steps, or connections to update.",
+      path: ["body"],
+    },
+  );
 
 function serializeAutomation(record: AutomationRecord) {
   return {
@@ -228,7 +242,7 @@ function errorResult(error: unknown) {
         message = "An automation with that name already exists in this organization.";
         break;
       default:
-        message = error.issues[0]?.message ?? "Check the automation fields.";
+        message = issueText(error.issues, "Check the automation fields.");
     }
   } else {
     console.error("PaperBoy MCP automation operation failed.");
@@ -273,10 +287,9 @@ export function registerPaperBoyAutomationTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ status }: { status?: "enabled" | "disabled" }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const automations = await input.services.list(principal, {
           ...(status ? { status } : {}),
         });
@@ -305,12 +318,10 @@ export function registerPaperBoyAutomationTools(input: {
       title: "Create PaperBoy automation",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
-     
-    async (args: any) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
+    async (args: z.infer<typeof automationInput>) => {
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const automation = await input.services.create(principal, args);
         return successResult({
           ...metadata(),
@@ -338,10 +349,9 @@ export function registerPaperBoyAutomationTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ automationId }: { automationId: string }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const automation = await input.services.get(principal, automationId);
         return successResult({
           ...metadata(),
@@ -368,12 +378,10 @@ export function registerPaperBoyAutomationTools(input: {
       title: "Update PaperBoy automation",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
-     
-    async ({ automationId, ...payload }: any) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
+    async ({ automationId, ...payload }: z.infer<typeof automationUpdateInput>) => {
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const automation = await input.services.update(
           principal,
           automationId,
@@ -399,16 +407,15 @@ export function registerPaperBoyAutomationTools(input: {
         readOnlyHint: false,
       },
       description: PAPERBOY_AUTOMATION_MCP_TOOL_DEFINITIONS[4].description,
-      inputSchema: automationIdInput,
+      inputSchema: automationIdInput.extend({ confirm: z.literal(true) }),
       outputSchema: deleteOutput,
       title: "Delete PaperBoy automation",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ automationId }: { automationId: string }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         await input.services.delete(principal, automationId);
         return successResult({
           ...metadata(),
@@ -437,10 +444,9 @@ export function registerPaperBoyAutomationTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ automationId }: { automationId: string }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const automation = await input.services.duplicate(principal, automationId);
         return successResult({
           ...metadata(),
@@ -468,10 +474,9 @@ export function registerPaperBoyAutomationTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ automationId }: { automationId: string }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const automation = await input.services.stop(principal, automationId);
         return successResult({
           ...metadata(),
@@ -493,17 +498,22 @@ export function registerPaperBoyAutomationTools(input: {
         readOnlyHint: true,
       },
       description: PAPERBOY_AUTOMATION_MCP_TOOL_DEFINITIONS[7].description,
-      inputSchema: automationIdInput,
+      inputSchema: z
+        .object({
+          after: z.string().uuid().optional(),
+          automationId: z.string().uuid(),
+          limit: z.number().int().min(1).max(100).optional(),
+        })
+        .strict(),
       outputSchema: runsOutput,
       title: "List PaperBoy automation runs",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
-    async ({ automationId }: { automationId: string }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
+    async ({ automationId, ...page }) => {
       try {
-        const runs = await input.services.listRuns(principal, automationId);
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
+        const runs = await input.services.listRuns(principal, automationId, page);
         return successResult({
           ...metadata(),
           runs: runs.map(serializeRun),
@@ -538,10 +548,9 @@ export function registerPaperBoyAutomationTools(input: {
       automationId: string;
       runId: string;
     }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const run = await input.services.getRun(principal, automationId, runId);
         return successResult({ ...metadata(), run: serializeRun(run) });
       } catch (error) {

@@ -9,7 +9,7 @@ export default async function ApiDocsPage() {
     <section className="dashboard-wide">
       <h1 className="page-title">API reference</h1>
       <p className="page-sub">
-        {document.title} {document.version}. Bearer keys select one organization
+        {document.title} {document.version}. Bearer keys select one organisation
         and one live or test environment. Protocol timestamps stay UTC.
       </p>
       <div className="card">
@@ -26,12 +26,14 @@ export default async function ApiDocsPage() {
           <a
             className="btn btn-compact"
             href="https://github.com/jusso-dev/PaperBoy/tree/main/crates/paperboy"
+            rel="noreferrer"
           >
             Rust CLI
           </a>
           <a
             className="btn btn-compact"
             href="https://github.com/jusso-dev/PaperBoy/tree/main/clients/go"
+            rel="noreferrer"
           >
             Go CLI
           </a>

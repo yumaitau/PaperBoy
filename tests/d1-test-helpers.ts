@@ -11,27 +11,8 @@ import {
 } from "../src/db/schema";
 import type { BroadcastQueue } from "../src/lib/broadcasts";
 
-/** D1 rejects statements with more than 100 bound parameters. */
-export const D1_MAX_BOUND_PARAMETERS = 100;
-
-/**
- * A migrated in-memory database that also enforces D1's bound-parameter cap,
- * which bun:sqlite does not, so chunking regressions fail locally.
- */
-export function installD1TestDatabase(): LocalDatabase {
-  const local = installTestDatabase();
-  const query = local.sqlite.query.bind(local.sqlite);
-  local.sqlite.query = ((source: string) => {
-    const statement = query(source);
-    if (statement.paramsCount > D1_MAX_BOUND_PARAMETERS) {
-      throw new Error(
-        `D1 limit: statement binds ${statement.paramsCount} parameters (max ${D1_MAX_BOUND_PARAMETERS}).`,
-      );
-    }
-    return statement;
-  }) as typeof local.sqlite.query;
-  return local;
-}
+/** A migrated in-memory database that enforces D1's limits (see src/db/sqlite-d1.ts). */
+export const installD1TestDatabase = installTestDatabase;
 
 export async function seedOrgUsers(
   local: LocalDatabase,
@@ -170,10 +151,21 @@ export async function rejection(promise: Promise<unknown>): Promise<unknown> {
 }
 
 
+function isMutatingBatch(
+  statements: Parameters<Database["batch"]>[0],
+): boolean {
+  return statements.some((statement) => {
+    const query = statement as { toSQL?: () => { sql: string } };
+    if (typeof query.toSQL !== "function") return true;
+    return !/^\s*select\b/i.test(query.toSQL().sql);
+  });
+}
+
 /**
  * Install a database proxy that runs `before` once, immediately before the next
- * `db.batch(...)`. D1 has no row locks, so this is how tests reproduce a
- * concurrent writer committing between a read-check and the guarded batch.
+ * mutating `db.batch(...)`. D1 has no row locks, so this is how tests reproduce
+ * a concurrent writer committing between a read-check and the guarded write
+ * batch (skipping read-only `SELECT` batches).
  */
 export function interleaveBeforeNextBatch(
   local: LocalDatabase,
@@ -184,7 +176,7 @@ export function interleaveBeforeNextBatch(
     get(target, property, receiver) {
       if (property === "batch") {
         return async (statements: Parameters<Database["batch"]>[0]) => {
-          if (pending) {
+          if (pending && isMutatingBatch(statements)) {
             pending = false;
             await before();
           }

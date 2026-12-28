@@ -66,7 +66,7 @@ export const PAPERBOY_DOMAIN_MCP_TOOL_DEFINITIONS = [
   },
   {
     description:
-      "Stage a new DKIM selector while PaperBoy continues signing with the current active selector.",
+      "Stage a new DKIM selector while the current one stays active.",
     mutating: true,
     name: PAPERBOY_DOMAIN_MCP_TOOL_NAMES[5],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
@@ -172,6 +172,10 @@ function domainErrorMessage(error: unknown): string {
         return "Enter a hostname such as mail.example.com, without a URL or wildcard.";
       case "DOMAIN_EXISTS":
         return "That domain already exists in this organization.";
+      case "DOMAIN_NOT_FOUND":
+        return "No domain with that ID exists in this organization.";
+      case "DOMAIN_NOT_VERIFIED":
+        return "Verify the domain before using it.";
       case "DNS_CONFIGURATION_INVALID":
         return "The PaperBoy operator must correct PAPERBOY_SPF_RECORD.";
       case "MEMBERSHIP_REQUIRED":
@@ -304,13 +308,11 @@ export function registerPaperBoyDomainTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async () => {
-      const authorized = await principal();
-
-      if (!authorized) {
-        return unauthorizedResult();
-      }
-
       try {
+        const authorized = await principal();
+        if (!authorized) {
+          return unauthorizedResult();
+        }
         const domains = await input.services.list(authorized);
         return successResult({
           domains: domains.map((domain) =>
@@ -345,13 +347,11 @@ export function registerPaperBoyDomainTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ name }) => {
-      const authorized = await principal();
-
-      if (!authorized) {
-        return unauthorizedResult();
-      }
-
       try {
+        const authorized = await principal();
+        if (!authorized) {
+          return unauthorizedResult();
+        }
         const domain = await input.services.create(authorized, name);
         return successResult({
           domain: serializeDomain(domain, input.services),
@@ -384,13 +384,11 @@ export function registerPaperBoyDomainTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ domainId }) => {
-      const authorized = await principal();
-
-      if (!authorized) {
-        return unauthorizedResult();
-      }
-
       try {
+        const authorized = await principal();
+        if (!authorized) {
+          return unauthorizedResult();
+        }
         const domain = await input.services.verify(authorized, domainId);
         return successResult({
           domain: serializeDomain(domain, input.services),
@@ -429,13 +427,11 @@ export function registerPaperBoyDomainTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ confirm: _confirm, domainId }) => {
-      const authorized = await principal();
-
-      if (!authorized) {
-        return unauthorizedResult();
-      }
-
       try {
+        const authorized = await principal();
+        if (!authorized) {
+          return unauthorizedResult();
+        }
         await input.services.delete(authorized, domainId);
         return successResult({
           deleted: true,
@@ -469,13 +465,11 @@ export function registerPaperBoyDomainTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ domainId }) => {
-      const authorized = await principal();
-
-      if (!authorized) {
-        return unauthorizedResult();
-      }
-
       try {
+        const authorized = await principal();
+        if (!authorized) {
+          return unauthorizedResult();
+        }
         const domain = await input.services.setupDkim(authorized, domainId);
         return successResult({
           domain: serializeDomain(domain, input.services),
@@ -508,13 +502,11 @@ export function registerPaperBoyDomainTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ domainId }) => {
-      const authorized = await principal();
-
-      if (!authorized) {
-        return unauthorizedResult();
-      }
-
       try {
+        const authorized = await principal();
+        if (!authorized) {
+          return unauthorizedResult();
+        }
         const domain = await input.services.rotateDkim(authorized, domainId);
         return successResult({
           domain: serializeDomain(domain, input.services),
@@ -552,13 +544,11 @@ export function registerPaperBoyDomainTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ confirm: _confirm, domainId }) => {
-      const authorized = await principal();
-
-      if (!authorized) {
-        return unauthorizedResult();
-      }
-
       try {
+        const authorized = await principal();
+        if (!authorized) {
+          return unauthorizedResult();
+        }
         const domain = await input.services.finalizeDkimRotation(
           authorized,
           domainId,

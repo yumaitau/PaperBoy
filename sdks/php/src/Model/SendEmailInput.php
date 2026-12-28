@@ -729,7 +729,7 @@ class SendEmailInput implements ModelInterface, ArrayAccess, \JsonSerializable
     /**
      * Sets reply_to
      *
-     * @param \PaperBoy\OpenApi\Model\Recipients|null $reply_to reply_to
+     * @param \PaperBoy\OpenApi\Model\Recipients|null $reply_to Cloudflare Email Service uses only the first address.
      *
      * @return self
      */
@@ -810,7 +810,7 @@ class SendEmailInput implements ModelInterface, ArrayAccess, \JsonSerializable
     /**
      * Sets headers
      *
-     * @param array<string,string>|null $headers Custom MIME headers. Names use RFC 5322 field-name characters (printable ASCII except colon, including parentheses), with at most 128 characters. Reserved names are case-insensitive: Bcc, Cc, Content-Transfer-Encoding, Content-Type, Date, DKIM-Signature, DomainKey-Signature, From, Message-ID, MIME-Version, Received, Reply-To, Return-Path, Return-Receipt-To, Sender, Subject, To, and every name beginning with X-PaperBoy-.
+     * @param array<string,string>|null $headers Custom MIME headers. Names use RFC 5322 field-name characters (printable ASCII except colon, including parentheses), with at most 128 characters. Reserved names are case-insensitive: Bcc, Cc, Content-Transfer-Encoding, Content-Type, Date, DKIM-Signature, DomainKey-Signature, From, Message-ID, MIME-Version, Received, Reply-To, Return-Path, Return-Receipt-To, Sender, Subject, To, and every name beginning with X-PaperBoy-. Cloudflare Email Service delivers names that begin with X- and a fixed list of others, such as List-Unsubscribe, In-Reply-To, and References; it rejects a message with any other header, which then ends as failed.
      *
      * @return self
      */

@@ -7,7 +7,9 @@ import { broadcastRecipients, broadcasts, domains, events, messages, orgMembers,
 import { dashboardWindow, localDateKey } from "../src/lib/dashboard-range";
 
 mock.module("server-only", () => ({}));
-const { getPaperBoyDashboard } = await import("../src/lib/dashboard");
+const { getPaperBoyDashboard, getPaperBoyDashboardExport } = await import(
+  "../src/lib/dashboard"
+);
 
 // listBroadcasts is ported to D1 separately; its smoke check runs once
 // broadcasts.ts no longer depends on Postgres-only SQL.
@@ -43,6 +45,16 @@ async function seed() {
     ["2026-10-04T00:00:00Z", "queued", messageId],
     ...Array.from({ length: 500 }, () => ["2026-10-04T00:00:00Z", "delivered", messageId]),
   ].map(([createdAt, type, id]) => ({ createdAt: new Date(createdAt), type: type as any, messageId: id }));
+  // The dashboard counts messages, so each repeated report belongs to its own.
+  const seen = new Set<string>();
+  for (const event of eventRows) {
+    const key = `${event.type} ${event.messageId}`;
+    if (seen.has(key)) event.messageId = randomUUID();
+    seen.add(key);
+  }
+  const repeats = eventRows
+    .map((event) => event.messageId)
+    .filter((id) => id !== messageId && id !== earlierMessageId);
   await local.seed.insert(orgs).values([{ id: orgId, name: "Performance test" }, { id: otherOrgId, name: "Other tenant" }]);
   await local.seed.insert(users).values({ id: actorUserId, email: `${actorUserId}@example.com`, name: "Owner" });
   await local.seed.insert(orgMembers).values({ orgId, userId: actorUserId, role: "owner" });
@@ -50,6 +62,7 @@ async function seed() {
   await local.seed.insert(messages).values([
     { id: messageId, orgId, domainId, from: "sender@example.com", to: ["reader@example.com"], subject: "Performance", textBody: "Hello", createdAt: now },
     { id: earlierMessageId, orgId, domainId, from: "sender@example.com", to: ["reader@example.com"], subject: "Earlier click", textBody: "Hello", createdAt: new Date("2026-09-25T12:00:00Z") },
+    ...repeats.map((id) => ({ id, orgId, domainId, from: "sender@example.com", to: ["reader@example.com"], subject: "Repeat", textBody: "Hello", createdAt: new Date("2025-01-01T00:00:00Z") })),
   ]);
   await local.seed.insert(events).values(eventRows);
   return { actorUserId, eventRows, now, orgId, otherOrgId };
@@ -96,10 +109,56 @@ test("dashboard aggregation preserves timezone totals", async () => {
   // Smoke check: 16 dashboards over ~500 events stay well inside a request budget.
   assert.ok(performance.now() - started < 5_000, "dashboard aggregation is unexpectedly slow");
   await assert.rejects(getPaperBoyDashboard({ actorUserId, orgId: otherOrgId, now, range: 7, timeZone: "UTC" }));
+  await assert.rejects(getPaperBoyDashboardExport({ actorUserId, orgId: otherOrgId, now, range: 7, timeZone: "UTC" }));
+  const exported = await getPaperBoyDashboardExport({ actorUserId, orgId, now, range: 7, timeZone: "UTC" });
+  assert.equal(exported.messagesTruncated, false);
+  assert.equal(exported.messages.length, 1);
+  assert.equal(exported.dashboard.metrics.find((m) => m.id === "delivered")?.value, 502);
   await local.seed.insert(orgMembers).values({ orgId: otherOrgId, userId: actorUserId, role: "owner" });
   const empty = await getPaperBoyDashboard({ actorUserId, orgId: otherOrgId, now, range: "all", timeZone: "UTC" });
   assert.equal(empty.metrics[0].value, 0);
   assert.deepEqual(empty.recentEmails, []);
+
+  // Dashboard loads (including recent-email event status resolution) run in a single D1 batch.
+  let batchCalls = 0;
+  let totalStatements = 0;
+  let standaloneStatements = 0;
+  let insideBatch = false;
+  const originalBatch = local.db.batch.bind(local.db);
+  const originalQuery = local.sqlite.query.bind(local.sqlite);
+  (local.db as unknown as { batch: typeof local.db.batch }).batch = (async (
+    statements: Parameters<typeof local.db.batch>[0],
+  ) => {
+    batchCalls += 1;
+    insideBatch = true;
+    try {
+      return await originalBatch(statements);
+    } finally {
+      insideBatch = false;
+    }
+  }) as unknown as typeof local.db.batch;
+  local.sqlite.query = ((...args: Parameters<typeof local.sqlite.query>) => {
+    totalStatements += 1;
+    if (!insideBatch) standaloneStatements += 1;
+    return originalQuery(...args);
+  }) as typeof local.sqlite.query;
+  try {
+    const singleTrip = await getPaperBoyDashboard({
+      actorUserId,
+      orgId,
+      now,
+      range: 7,
+      timeZone: "UTC",
+    });
+    assert.equal(batchCalls, 1);
+    assert.equal(standaloneStatements, 0);
+    assert.equal(totalStatements, 3);
+    assert.equal(singleTrip.recentEmails[0].status, "complained");
+    assert.equal(singleTrip.recentEmails[1].status, "clicked");
+  } finally {
+    (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
+    local.sqlite.query = originalQuery;
+  }
 });
 
 test("broadcast list reports grouped progress (smoke)", async () => {

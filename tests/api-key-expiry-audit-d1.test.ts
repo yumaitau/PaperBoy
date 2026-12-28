@@ -1,18 +1,22 @@
 import "./support/d1-test-env";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { installTestDatabase, type LocalDatabase } from "../src/db/local";
 import { apiKeyAuditEvents, apiKeys, orgMembers, orgs, users } from "../src/db/schema";
 import { generateApiKey } from "../src/lib/api-key-crypto";
+import { apiKeyApiServices } from "../src/lib/api-key-http";
+import { AuthorizationError } from "../src/lib/authorization";
 import {
   ApiKeyError,
   authenticateApiKey,
   createApiKey,
+  deleteApiKey,
   listApiKeyAuditEvents,
   listApiKeys,
   revokeApiKey,
   updateApiKey,
 } from "../src/lib/api-keys";
+import { interleaveBeforeNextBatch } from "./d1-test-helpers";
 
 // organizations.ts imports "server-only"; load it after the test env mock.
 const { removeOrganizationMember } = await import("../src/lib/organizations");
@@ -60,6 +64,15 @@ test("API key expiry defaults to none, is enforced at request time, and every ch
   await expect(
     createApiKey({ ...actor, environment: "live", expiresAt: 123, name: "Number" }),
   ).rejects.toMatchObject({ code: "INVALID_EXPIRY" });
+  await expect(
+    createApiKey({ ...actor, environment: "live", expiresAt: "2028-02-31T00:00:00Z", name: "Rollover" }),
+  ).rejects.toMatchObject({ code: "INVALID_EXPIRY" });
+  await expect(
+    createApiKey({ ...actor, environment: "live", expiresAt: "2028-06-01T12:00:00", name: "NoZone" }),
+  ).rejects.toMatchObject({ code: "INVALID_EXPIRY" });
+  await expect(
+    createApiKey({ ...actor, environment: "live", name: "Bad\r\nKey" }),
+  ).rejects.toMatchObject({ code: "INVALID_NAME" });
 
   // The console passes a Date computed from its TTL preset.
   const presetExpiry = new Date(Date.now() + 7 * oneDay);
@@ -179,4 +192,168 @@ test("member removal revokes and audits every live key with its stored scopes", 
   await expect(removeOrganizationMember({ actorUserId: adminId, membershipId: ownerMembership.id })).rejects.toThrow();
   await expect(removeOrganizationMember({ actorUserId: ownerId, membershipId: ownerMembership.id }))
     .rejects.toMatchObject({ code: "CANNOT_REMOVE_SELF" });
+});
+
+test("createApiKey rejects control-char expiry padding and oversized scope lists", async () => {
+  const { orgId, ownerId } = await seed();
+  const futureIso = new Date(Date.now() + oneDay).toISOString();
+
+  await expect(
+    createApiKey({
+      actorUserId: ownerId,
+      environment: "live",
+      expiresAt: `${futureIso}\r\n`,
+      name: "Padded expiry",
+      orgId,
+    }),
+  ).rejects.toMatchObject({ code: "INVALID_EXPIRY" });
+
+  await expect(
+    createApiKey({
+      actorUserId: ownerId,
+      environment: "live",
+      name: "Huge scopes",
+      orgId,
+      scopes: Array.from({ length: 201 }, () => "messages.read"),
+    }),
+  ).rejects.toMatchObject({ code: "INVALID_SCOPES" });
+
+  const deduped = await createApiKey({
+    actorUserId: ownerId,
+    environment: "live",
+    name: "Deduped scopes",
+    orgId,
+    scopes: ["messages.read", "messages.read", "apiKeys.read"],
+  });
+  expect(deduped.scopes).toEqual(["messages.read", "apiKeys.read"]);
+});
+
+test("API key mutations block concurrent demotion or membership removal atomically", async () => {
+  const { db } = local;
+  const { adminId, orgId, ownerId } = await seed();
+
+  // 1. Concurrent demotion before createApiKey write batch blocks minting and audit row.
+  const createRace = interleaveBeforeNextBatch(local, async () => {
+    await db
+      .update(orgMembers)
+      .set({ role: "member" })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+  });
+  try {
+    await expect(
+      createApiKey({
+        actorUserId: adminId,
+        environment: "live",
+        name: "Raced key",
+        orgId,
+      }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+  } finally {
+    createRace.restore();
+  }
+  expect(createRace.fired()).toBe(true);
+  expect(await db.select().from(apiKeys).where(eq(apiKeys.orgId, orgId))).toEqual([]);
+  expect(await db.select().from(apiKeyAuditEvents).where(eq(apiKeyAuditEvents.orgId, orgId))).toEqual([]);
+
+  // Restore admin role and create one key for update/revoke/delete race checks.
+  await db
+    .update(orgMembers)
+    .set({ role: "admin" })
+    .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+  const existing = await createApiKey({
+    actorUserId: adminId,
+    environment: "live",
+    name: "Steady key",
+    orgId,
+  });
+
+  // 2. Concurrent demotion before updateApiKey write batch leaves name & audit untouched.
+  const updateRace = interleaveBeforeNextBatch(local, async () => {
+    await db
+      .update(orgMembers)
+      .set({ role: "member" })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+  });
+  try {
+    await expect(
+      updateApiKey({
+        actorUserId: adminId,
+        apiKeyId: existing.id,
+        name: "Hijacked name",
+        orgId,
+      }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+  } finally {
+    updateRace.restore();
+  }
+  expect(updateRace.fired()).toBe(true);
+  const [afterUpdateRace] = await db.select().from(apiKeys).where(eq(apiKeys.id, existing.id));
+  expect(afterUpdateRace.name).toBe("Steady key");
+
+  // 3. Concurrent demotion before revokeApiKey write batch blocks revocation and throws.
+  await db
+    .update(orgMembers)
+    .set({ role: "admin" })
+    .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+  const revokeRace = interleaveBeforeNextBatch(local, async () => {
+    await db
+      .update(orgMembers)
+      .set({ role: "member" })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+  });
+  try {
+    await expect(
+      revokeApiKey({ actorUserId: adminId, apiKeyId: existing.id, orgId }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+  } finally {
+    revokeRace.restore();
+  }
+  expect(revokeRace.fired()).toBe(true);
+  const [afterRevokeRace] = await db.select().from(apiKeys).where(eq(apiKeys.id, existing.id));
+  expect(afterRevokeRace.revokedAt).toBeNull();
+
+  // 4. Concurrent demotion before deleteApiKey write batch blocks deletion.
+  await revokeApiKey({ actorUserId: ownerId, apiKeyId: existing.id, orgId });
+  await db
+    .update(orgMembers)
+    .set({ role: "admin" })
+    .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+  const deleteRace = interleaveBeforeNextBatch(local, async () => {
+    await db
+      .update(orgMembers)
+      .set({ role: "member" })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, adminId)));
+  });
+  try {
+    await expect(
+      deleteApiKey({ actorUserId: adminId, apiKeyId: existing.id, orgId }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+  } finally {
+    deleteRace.restore();
+  }
+  expect(deleteRace.fired()).toBe(true);
+  const [stillPresent] = await db.select().from(apiKeys).where(eq(apiKeys.id, existing.id));
+  expect(stillPresent).toBeTruthy();
+  const auditActions = (await db.select().from(apiKeyAuditEvents).where(eq(apiKeyAuditEvents.apiKeyId, existing.id)))
+    .map((row) => row.action);
+  expect(auditActions).toEqual(["created", "revoked"]);
+});
+
+test("a key lent for a while cannot make one that lasts longer", async () => {
+  const { orgId, ownerId } = await seed();
+  const actor = { actorUserId: ownerId, orgId };
+  const inDays = (days: number) => new Date(Date.now() + days * 86_400_000);
+  const principalOf = async (rawKey: string) => (await authenticateApiKey(rawKey))!;
+  const lent = await createApiKey({ ...actor, environment: "live", expiresAt: inDays(1), name: "Lent" });
+  const own = await createApiKey({ ...actor, environment: "live", name: "Own" });
+  const make = async (rawKey: string, expires_at?: string | null) =>
+    apiKeyApiServices.create(await principalOf(rawKey), { expires_at, name: "Made" });
+
+  for (const later of [undefined, null, inDays(2).toISOString()]) {
+    await expect(make(lent.rawKey, later)).rejects.toMatchObject({ code: "EXPIRES_AFTER_CALLING_KEY" });
+  }
+  expect(await listApiKeys(actor)).toHaveLength(2);
+  const made = await make(lent.rawKey, lent.expiresAt!.toISOString());
+  await expect(make(made.rawKey)).rejects.toMatchObject({ code: "EXPIRES_AFTER_CALLING_KEY" });
+  expect((await make(own.rawKey)).expiresAt).toBeNull();
 });

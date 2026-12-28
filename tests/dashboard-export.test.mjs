@@ -11,6 +11,9 @@ test("csv cells quote commas and doubled quotes", () => {
   assert.equal(csvCell("hello, world"), '"hello, world"');
   assert.equal(csvCell('Say "hi"'), '"Say ""hi"""');
   assert.equal(csvCell(null), "");
+  assert.equal(csvCell("=SUM(A1:A2)"), "'=SUM(A1:A2)");
+  assert.equal(csvCell("\u0000=1+1"), "'\u0000=1+1");
+  assert.equal(csvCell("\n=1+1"), "\"'\n=1+1\"");
 });
 
 test("overview export filename encodes the selected range", () => {

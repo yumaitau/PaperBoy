@@ -11,14 +11,28 @@ function exactEnvironmentValue(
 }
 
 function passkeyOrigin(value: string): URL {
-  const origin = new URL(value);
+  let origin: URL;
+  try {
+    origin = new URL(value);
+  } catch {
+    throw new Error(
+      "PAPERBOY_PASSKEY_ORIGIN must be an HTTPS origin without a path, except for loopback addresses.",
+    );
+  }
+  const isHttps = origin.protocol === "https:";
+  // Browsers treat loopback as a secure context, so a production build served
+  // locally (`bun run start`) can use passkeys over plain HTTP.
+  const isLoopbackHttp =
+    origin.protocol === "http:" &&
+    ["localhost", "127.0.0.1"].includes(origin.hostname);
   if (
     origin.origin !== value ||
-    (origin.protocol !== "https:" &&
-      !["localhost", "127.0.0.1"].includes(origin.hostname))
+    origin.username ||
+    origin.password ||
+    (!isHttps && !isLoopbackHttp)
   ) {
     throw new Error(
-      "PAPERBOY_PASSKEY_ORIGIN must be an HTTPS origin without a path, except for loopback development.",
+      "PAPERBOY_PASSKEY_ORIGIN must be an HTTPS origin without a path, except for loopback addresses.",
     );
   }
   return origin;
@@ -41,10 +55,14 @@ export function configuredPasskeys(
     exactEnvironmentValue("PAPERBOY_PASSKEY_RP_ID", environment) ??
     origin.hostname;
   if (
+    rpID.length > 253 ||
     !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(
       rpID,
     ) ||
-    (origin.hostname !== rpID && !origin.hostname.endsWith(`.${rpID}`))
+    (origin.hostname !== rpID &&
+      (!rpID.includes(".") ||
+        /^\d+(?:\.\d+)*$/.test(rpID) ||
+        !origin.hostname.endsWith(`.${rpID}`)))
   ) {
     throw new Error(
       "PAPERBOY_PASSKEY_RP_ID must equal the passkey origin host or a registrable parent domain.",

@@ -1,6 +1,12 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
 import {
+  MAX_CONTROL_JSON_BYTES,
+  MAX_WORKFLOW_JSON_BYTES,
+  readBoundedJson,
+  requestJsonErrorResponse,
+} from "@/lib/request-json";
+import {
   createEvent,
   deleteEvent,
   getEvent,
@@ -41,7 +47,11 @@ export type CustomEventHttpDependencies = {
 
 function json(data: unknown, status: number, headers?: HeadersInit): Response {
   return Response.json(data, {
-    headers: { "Cache-Control": "no-store", ...headers },
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
     status,
   });
 }
@@ -219,24 +229,15 @@ async function authenticated(
   return (await dependencies.authenticate(request)) ?? unauthorized();
 }
 
-async function requestBody(request: Request): Promise<unknown> {
-  try {
-    return await request.json();
-  } catch {
-    throw new SyntaxError("INVALID_JSON");
-  }
+async function requestBody(
+  request: Request,
+  maxBytes = MAX_CONTROL_JSON_BYTES,
+): Promise<unknown> {
+  return readBoundedJson(request, { maxBytes });
 }
 
-function invalidJson(): Response {
-  return json(
-    {
-      error: {
-        code: "invalid_json",
-        message: "Provide a valid JSON request body.",
-      },
-    },
-    400,
-  );
+function invalidJson(error?: unknown): Response {
+  return requestJsonErrorResponse(error);
 }
 
 export async function handleListEventsRequest(
@@ -246,6 +247,7 @@ export async function handleListEventsRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "events.read");
     const events = await dependencies.services.list(principal);
     return json({ data: events.map(serializeDefinition) }, 200);
   } catch (error) {
@@ -258,12 +260,21 @@ export async function handleCreateEventRequest(
   dependencies: CustomEventHttpDependencies,
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
+  try {
+    requireKeyScope(principal.scopes, "events.manage");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return customEventFailure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     const created = await dependencies.services.create(principal, payload);
@@ -281,6 +292,7 @@ export async function handleGetEventRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "events.read");
     const event = await dependencies.services.get(principal, identifier);
     return json(serializeDefinition(event), 200);
   } catch (error) {
@@ -294,12 +306,21 @@ export async function handleUpdateEventRequest(
   dependencies: CustomEventHttpDependencies,
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
+  try {
+    requireKeyScope(principal.scopes, "events.manage");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return customEventFailure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     const updated = await dependencies.services.update(
@@ -321,6 +342,7 @@ export async function handleDeleteEventRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "events.delete");
     await dependencies.services.delete(principal, identifier);
     return json({ deleted: true, id: identifier }, 200);
   } catch (error) {
@@ -333,12 +355,21 @@ export async function handleSendEventRequest(
   dependencies: CustomEventHttpDependencies,
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
+  try {
+    requireKeyScope(principal.scopes, "events.manage");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return customEventFailure(error);
+  }
   let payload: unknown;
   try {
-    payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+    payload = await requestBody(request, MAX_WORKFLOW_JSON_BYTES);
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     const occurrence = await dependencies.services.send(principal, payload);

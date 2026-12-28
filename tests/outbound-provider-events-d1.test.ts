@@ -1,17 +1,22 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
-import { asc, count, eq } from "drizzle-orm";
+import { and, asc, count, eq } from "drizzle-orm";
 import { installTestDatabase, type LocalDatabase } from "../src/db/local";
 import {
   emailSuppressions,
   events,
   messages,
+  orgMembers,
   providerEventIngestions,
+  webhookDeliveries,
+  webhookEndpoints,
 } from "../src/db/schema";
+import { AuthorizationError } from "../src/lib/authorization";
 import {
   ingestOutboundProviderEvent,
   OutboundProviderEventError,
 } from "../src/lib/outbound-provider-events";
+import { interleaveBeforeNextBatch } from "./d1-test-helpers";
 import { seedMember, seedOrg } from "./helpers/d1-seed";
 
 let local: LocalDatabase;
@@ -223,4 +228,170 @@ test("concurrent duplicate provider events are ingested once", async () => {
   expect(results.filter((result) => !result[0].replayed)).toHaveLength(1);
   expect(await db.select().from(providerEventIngestions)).toHaveLength(1);
   expect(await db.select().from(events)).toHaveLength(1);
+});
+
+test("SES event ingestion batches lookups and correlates by providerMessageId alone", async () => {
+  const { db } = local;
+  const orgId = await seedOrg(db, "SES provider-id correlation");
+  const userId = await seedMember(db, [orgId]);
+  const messageId = crypto.randomUUID();
+  const providerMessageId = `ses-provider-only-${crypto.randomUUID()}`;
+  const receivedAt = new Date("2026-08-24T01:06:00.000Z");
+  await db.insert(messages).values({
+    deliveryMode: "live",
+    environment: "live",
+    from: "news@example.com",
+    id: messageId,
+    orgId,
+    outboundProvider: "aws-ses",
+    providerMessageId,
+    sentAt: receivedAt,
+    status: "sent",
+    subject: "Provider-ID only",
+    textBody: "Body",
+    to: ["reader@example.net"],
+  });
+
+  const payload = await fixture("aws-ses-sns-delivery", messageId);
+  const inner = JSON.parse(payload.Message);
+  delete inner.mail.tags.paperboy_message_id;
+  inner.mail.messageId = providerMessageId;
+  payload.Message = JSON.stringify(inner);
+  payload.MessageId = `provider-only-${crypto.randomUUID()}`;
+
+  let batchCalls = 0;
+  const originalBatch = db.batch;
+  (db as { batch: unknown }).batch = function (...args: unknown[]) {
+    batchCalls += 1;
+    return (originalBatch as (...a: unknown[]) => unknown).apply(this, args);
+  };
+  try {
+    const result = await ingestOutboundProviderEvent({
+      actorUserId: userId,
+      now: receivedAt,
+      orgId,
+      payload,
+      provider: "aws-ses",
+    });
+    expect(result).toHaveLength(1);
+    expect(result[0].messageId).toBe(messageId);
+    expect(result[0].type).toBe("delivered");
+    // One batched read + one batched write.
+    expect(batchCalls).toBe(2);
+  } finally {
+    (db as { batch: unknown }).batch = originalBatch;
+  }
+});
+
+test("ingestOutboundProviderEvent fails closed on concurrent actor demotion before write batch", async () => {
+  const { db } = local;
+  const orgId = await seedOrg(db, "SES demotion race");
+  const userId = await seedMember(db, [orgId]);
+  const messageId = crypto.randomUUID();
+  const receivedAt = new Date("2026-08-24T01:06:00.000Z");
+  await db.insert(webhookEndpoints).values({
+    encryptedSecret: "integration-only-secret-placeholder-32",
+    orgId,
+    url: "https://hooks.example.com/ses",
+  });
+  await db.insert(messages).values({
+    deliveryMode: "live",
+    environment: "live",
+    from: "news@example.com",
+    id: messageId,
+    orgId,
+    outboundProvider: "aws-ses",
+    providerMessageId: "010001-ses-message-fixture",
+    sentAt: receivedAt,
+    status: "sent",
+    subject: "Demotion race",
+    textBody: "Body",
+    to: ["reader@example.net"],
+  });
+
+  const payload = await fixture("aws-ses-sns-bounce", messageId);
+  const race = interleaveBeforeNextBatch(local, async () => {
+    await db
+      .update(orgMembers)
+      .set({ role: "member" })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, userId)));
+  });
+  try {
+    await expect(
+      ingestOutboundProviderEvent({
+        actorUserId: userId,
+        now: receivedAt,
+        orgId,
+        payload,
+        provider: "aws-ses",
+      }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+  } finally {
+    race.restore();
+  }
+  expect(race.fired()).toBe(true);
+  expect(await db.select().from(events)).toHaveLength(0);
+  expect(await db.select().from(emailSuppressions)).toHaveLength(0);
+  expect(await db.select().from(providerEventIngestions)).toHaveLength(0);
+  expect(await db.select().from(webhookDeliveries)).toHaveLength(0);
+});
+
+test("ingestOutboundProviderEvent rejects oversized or deeply nested payloads before serialization", async () => {
+  const { db } = local;
+  const orgId = await seedOrg(db, "SES payload bounds");
+  const userId = await seedMember(db, [orgId]);
+
+  let nested: Record<string, unknown> = { leaf: "x" };
+  for (let i = 0; i < 80; i += 1) {
+    nested = { child: nested };
+  }
+
+  for (const payload of [nested, { blob: "x".repeat(600_000) }]) {
+    const error = await ingestOutboundProviderEvent({
+      actorUserId: userId,
+      orgId,
+      payload,
+      provider: "aws-ses",
+    }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(OutboundProviderEventError);
+    expect(error).toMatchObject({ code: "INVALID_EVENT" });
+  }
+});
+
+test("ingestOutboundProviderEvent falls back to current time when now is an invalid Date", async () => {
+  const { db } = local;
+  const orgId = await seedOrg(db, "SES invalid now");
+  const userId = await seedMember(db, [orgId]);
+  const messageId = crypto.randomUUID();
+  const sentAt = new Date("2026-08-24T01:00:00.000Z");
+  await db.insert(messages).values({
+    deliveryMode: "live",
+    environment: "live",
+    from: "news@example.com",
+    id: messageId,
+    orgId,
+    outboundProvider: "aws-ses",
+    providerMessageId: "010001-ses-invalid-now",
+    sentAt,
+    status: "sent",
+    subject: "Invalid now",
+    textBody: "Body",
+    to: ["reader@example.net"],
+  });
+
+  const payload = await fixture("aws-ses-sns-delivery", messageId);
+  const inner = JSON.parse(payload.Message);
+  inner.mail.messageId = "010001-ses-invalid-now";
+  payload.Message = JSON.stringify(inner);
+  payload.MessageId = `invalid-now-${crypto.randomUUID()}`;
+
+  const result = await ingestOutboundProviderEvent({
+    actorUserId: userId,
+    now: new Date("not-a-date"),
+    orgId,
+    payload,
+    provider: "aws-ses",
+  });
+  expect(result).toHaveLength(1);
+  expect(Number.isFinite(result[0].createdAt.getTime())).toBe(true);
 });

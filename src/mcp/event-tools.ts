@@ -9,6 +9,7 @@ import type {
 } from "@/lib/custom-events";
 import { protocolTimestamp } from "@/lib/time";
 import { PAPERBOY_MCP_SCHEMA_VERSION } from "@/mcp/contract";
+import { issueText } from "@/mcp/issue-text";
 
 export const PAPERBOY_EVENT_MCP_TOOL_NAMES = [
   "paperboy_list_events",
@@ -46,7 +47,7 @@ export const PAPERBOY_EVENT_MCP_TOOL_DEFINITIONS = [
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
   },
   {
-    description: "Delete one custom event definition. Past occurrences are kept.",
+    description: "Delete one custom event definition. Past occurrences are kept. Requires confirm=true.",
     mutating: true,
     name: PAPERBOY_EVENT_MCP_TOOL_NAMES[4],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
@@ -116,9 +117,38 @@ const sendOutput = z.object({ ...metadataSchema, occurrence: occurrenceSchema })
 
 const identifierInput = z.object({ identifier: z.string().min(1).max(254) }).strict();
 const schemaInput = z
-  .record(z.string(), z.enum(["string", "number", "boolean", "date"]))
+  .record(
+    z.string().regex(/^[A-Za-z0-9_]{1,50}$/),
+    z.enum(["string", "number", "boolean", "date"]),
+  )
+  .refine((value) => Object.keys(value).length <= 100, {
+    message: "Provide at most 100 event schema fields.",
+  })
+  .meta({ maxProperties: 100 })
   .nullable()
   .optional();
+
+const sendEventInput = z
+  .object({
+    contactId: z.string().uuid().optional(),
+    email: z.string().min(3).max(254).optional(),
+    event: z.string().min(1).max(120),
+    payload: z
+      .record(z.string().min(1).max(128), z.unknown())
+      .refine((value) => Object.keys(value).length <= 100, {
+        message: "Provide at most 100 event payload fields.",
+      })
+      .meta({ maxProperties: 100 })
+      .optional(),
+  })
+  .strict()
+  .refine(
+    (value) => Boolean(value.contactId) !== Boolean(value.email),
+    {
+      message: "Provide exactly one of contactId or email.",
+      path: ["contactId"],
+    },
+  );
 
 function serializeDefinition(record: EventDefinitionRecord) {
   return {
@@ -170,7 +200,7 @@ function errorResult(error: unknown) {
         message = "An event with that name already exists in this organization.";
         break;
       default:
-        message = error.issues[0]?.message ?? "Check the event fields.";
+        message = issueText(error.issues, "Check the event fields.");
     }
   } else {
     console.error("PaperBoy MCP event operation failed.");
@@ -215,10 +245,9 @@ export function registerPaperBoyEventTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async () => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const events = await input.services.list(principal);
         return successResult({
           ...metadata(),
@@ -248,10 +277,9 @@ export function registerPaperBoyEventTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async (args: { name: string; schema?: unknown }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const event = await input.services.create(principal, args);
         return successResult({ ...metadata(), event: serializeDefinition(event) });
       } catch (error) {
@@ -276,10 +304,9 @@ export function registerPaperBoyEventTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ identifier }: { identifier: string }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const event = await input.services.get(principal, identifier);
         return successResult({ ...metadata(), event: serializeDefinition(event) });
       } catch (error) {
@@ -304,7 +331,14 @@ export function registerPaperBoyEventTools(input: {
           name: z.string().min(1).max(120).optional(),
           schema: schemaInput,
         })
-        .strict(),
+        .strict()
+        .refine(
+          (value) => value.name !== undefined || value.schema !== undefined,
+          {
+            message: "Provide name or schema to update.",
+            path: ["body"],
+          },
+        ),
       outputSchema: definitionOutput,
       title: "Update PaperBoy event",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
@@ -317,10 +351,9 @@ export function registerPaperBoyEventTools(input: {
       name?: string;
       schema?: unknown;
     }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const event = await input.services.update(principal, identifier, payload);
         return successResult({ ...metadata(), event: serializeDefinition(event) });
       } catch (error) {
@@ -339,16 +372,15 @@ export function registerPaperBoyEventTools(input: {
         readOnlyHint: false,
       },
       description: PAPERBOY_EVENT_MCP_TOOL_DEFINITIONS[4].description,
-      inputSchema: identifierInput,
+      inputSchema: identifierInput.extend({ confirm: z.literal(true) }),
       outputSchema: deleteOutput,
       title: "Delete PaperBoy event",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ identifier }: { identifier: string }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         await input.services.delete(principal, identifier);
         return successResult({
           ...metadata(),
@@ -371,29 +403,20 @@ export function registerPaperBoyEventTools(input: {
         readOnlyHint: false,
       },
       description: PAPERBOY_EVENT_MCP_TOOL_DEFINITIONS[5].description,
-      inputSchema: z
-        .object({
-          contactId: z.string().uuid().optional(),
-          email: z.string().min(3).max(254).optional(),
-          event: z.string().min(1).max(120),
-          payload: z.record(z.string(), z.unknown()).optional(),
-        })
-        .strict(),
+      inputSchema: sendEventInput,
       outputSchema: sendOutput,
       title: "Send PaperBoy event",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
-     
-    async (args: any) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
+    async (args: z.infer<typeof sendEventInput>) => {
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const occurrence = await input.services.send(principal, {
-          contact_id: args.contactId,
-          email: args.email,
+          ...(args.contactId === undefined ? {} : { contact_id: args.contactId }),
+          ...(args.email === undefined ? {} : { email: args.email }),
           event: args.event,
-          payload: args.payload,
+          ...(args.payload === undefined ? {} : { payload: args.payload }),
         });
         return successResult({
           ...metadata(),

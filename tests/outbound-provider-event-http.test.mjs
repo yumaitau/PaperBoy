@@ -62,6 +62,7 @@ test("authenticated SES event REST ingestion is tenant-bound and UTC", async () 
   );
 
   assert.equal(response.status, 202);
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
   assert.deepEqual(await response.json(), {
     data: [
       {
@@ -107,6 +108,58 @@ test("authenticated SES event REST ingestion rejects missing auth and oversized 
   );
   assert.equal(unauthorized.status, 401);
   assert.equal(oversized.status, 413);
+
+  let cancelled = false;
+  let chunksProduced = 0;
+  const stream = new ReadableStream({
+    pull(controller) {
+      chunksProduced += 1;
+      controller.enqueue(new Uint8Array(200 * 1024).fill(0x20));
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const streamedOversized = await handleIngestOutboundProviderEventRequest(
+    new Request("https://paperboy.test/api/v1/providers/aws-ses/events", {
+      body: stream,
+      duplex: "half",
+      headers: { Authorization: "Bearer test" },
+      method: "POST",
+    }),
+    "aws-ses",
+    dependencies,
+  );
+  assert.equal(streamedOversized.status, 413);
+  assert.equal(cancelled, true);
+  assert.ok(chunksProduced <= 4);
+
+  const forbidden = await handleIngestOutboundProviderEventRequest(
+    new Request("https://paperboy.test/api/v1/providers/aws-ses/events", {
+      body: "{bad-json",
+      headers: { Authorization: "Bearer test" },
+      method: "POST",
+    }),
+    "aws-ses",
+    {
+      authenticate: async () => ({ ...principal, scopes: ["messages.read"] }),
+      ingest: async () => [],
+    },
+  );
+  assert.equal(forbidden.status, 403);
+  assert.equal((await forbidden.json()).error.code, "forbidden");
+
+  const invalidUtf8 = await handleIngestOutboundProviderEventRequest(
+    new Request("https://paperboy.test/api/v1/providers/aws-ses/events", {
+      body: new Uint8Array([0x7b, 0xff, 0x7d]),
+      headers: { Authorization: "Bearer test" },
+      method: "POST",
+    }),
+    "aws-ses",
+    dependencies,
+  );
+  assert.equal(invalidUtf8.status, 400);
+  assert.equal((await invalidUtf8.json()).error.code, "invalid_json");
 });
 
 test("the public per-org SNS endpoint verifies the configured topic before ingestion", async () => {
@@ -139,6 +192,7 @@ test("the public per-org SNS endpoint verifies the configured topic before inges
   );
 
   assert.equal(response.status, 202);
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
   assert.deepEqual(await response.json(), { accepted: true });
   assert.equal(calls[0][1], topicArn);
   assert.equal(calls[1][1].orgId, orgId);

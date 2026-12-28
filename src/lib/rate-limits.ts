@@ -1,4 +1,4 @@
-import { and, eq, gt, gte, lt, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, gt, gte, inArray, lt, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import {
   orgMembers,
@@ -9,7 +9,7 @@ import type { ApiKeyEnvironment } from "@/lib/api-key-crypto";
 import {
   isOrgRole,
   requirePermission,
-  type OrgPermission,
+  rolesWithPermission,
 } from "@/lib/authorization";
 import {
   configuredRateLimitDefaults,
@@ -28,33 +28,14 @@ export type RateLimitReceipt = {
   resetAt: Date;
 };
 
-async function requireOrganizationPermission(input: {
-  actorUserId: string;
-  orgId: string;
-  permission: OrgPermission;
-}): Promise<void> {
-  const [membership] = await db
-    .select({ role: orgMembers.role })
-    .from(orgMembers)
-    .where(
-      and(
-        eq(orgMembers.orgId, input.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
-    .limit(1);
-  if (!membership || !isOrgRole(membership.role)) {
-    throw new RateLimitSettingsError("MEMBERSHIP_REQUIRED");
-  }
-  requirePermission(membership.role, input.permission);
-}
-
-function settingsFromRow(row: {
-  liveRateLimitPerMinute: number | null;
-  testRateLimitPerMinute: number | null;
-  updatedAt: Date;
-}): RateLimitSettings {
-  const defaults = configuredRateLimitDefaults();
+function settingsFromRow(
+  row: {
+    liveRateLimitPerMinute: number | null;
+    testRateLimitPerMinute: number | null;
+    updatedAt: Date;
+  },
+  defaults = configuredRateLimitDefaults(),
+): RateLimitSettings {
   const effective = effectiveRateLimits({
     defaults,
     liveOverride: row.liveRateLimitPerMinute,
@@ -75,21 +56,27 @@ export async function getRateLimitSettings(input: {
   actorUserId: string;
   orgId: string;
 }): Promise<RateLimitSettings> {
-  await requireOrganizationPermission({
-    ...input,
-    permission: "rateLimits.read",
-  });
-  const [organization] = await db
+  const [row] = await db
     .select({
       liveRateLimitPerMinute: orgs.liveRateLimitPerMinute,
+      role: orgMembers.role,
       testRateLimitPerMinute: orgs.testRateLimitPerMinute,
       updatedAt: orgs.updatedAt,
     })
-    .from(orgs)
-    .where(eq(orgs.id, input.orgId))
+    .from(orgMembers)
+    .innerJoin(orgs, eq(orgs.id, orgMembers.orgId))
+    .where(
+      and(
+        eq(orgMembers.orgId, input.orgId),
+        eq(orgMembers.userId, input.actorUserId),
+      ),
+    )
     .limit(1);
-  if (!organization) throw new RateLimitSettingsError("MEMBERSHIP_REQUIRED");
-  return settingsFromRow(organization);
+  if (!row || !isOrgRole(row.role)) {
+    throw new RateLimitSettingsError("MEMBERSHIP_REQUIRED");
+  }
+  requirePermission(row.role, "rateLimits.read");
+  return settingsFromRow(row);
 }
 
 export async function updateRateLimitSettings(input: {
@@ -98,28 +85,68 @@ export async function updateRateLimitSettings(input: {
   orgId: string;
   payload: unknown;
 }): Promise<RateLimitSettings> {
+  const [initial] = await db
+    .select({
+      liveRateLimitPerMinute: orgs.liveRateLimitPerMinute,
+      role: orgMembers.role,
+      testRateLimitPerMinute: orgs.testRateLimitPerMinute,
+    })
+    .from(orgMembers)
+    .innerJoin(orgs, eq(orgs.id, orgMembers.orgId))
+    .where(
+      and(
+        eq(orgMembers.orgId, input.orgId),
+        eq(orgMembers.userId, input.actorUserId),
+      ),
+    )
+    .limit(1);
+  if (!initial || !isOrgRole(initial.role)) {
+    throw new RateLimitSettingsError("MEMBERSHIP_REQUIRED");
+  }
+  requirePermission(initial.role, "rateLimits.manage");
+
   const changes = parseUpdateRateLimitInput(input.payload);
   const defaults = configuredRateLimitDefaults();
   const now = input.now ?? new Date();
 
-  await requireOrganizationPermission({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "rateLimits.manage",
-  });
-
   // D1 has no row locks. Read the current overrides, validate the merged
-  // result, then write only if the overrides are still what we validated.
-  // A concurrent change makes the guarded update miss, so re-read and retry.
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const [organization] = await db
+  // result, then write only if the actor still holds rateLimits.manage and the
+  // overrides are still what we validated. A concurrent change makes the
+  // guarded update miss, so re-read membership and overrides and retry.
+  const actorCanManage = sql`exists (select 1 from ${orgMembers}
+    where ${orgMembers.orgId} = ${input.orgId}
+      and ${orgMembers.userId} = ${input.actorUserId}
+      and ${inArray(orgMembers.role, rolesWithPermission("rateLimits.manage"))})`;
+  const readMembershipAndOverrides = () =>
+    db
       .select({
         liveRateLimitPerMinute: orgs.liveRateLimitPerMinute,
+        role: orgMembers.role,
         testRateLimitPerMinute: orgs.testRateLimitPerMinute,
       })
-      .from(orgs)
-      .where(eq(orgs.id, input.orgId))
+      .from(orgMembers)
+      .innerJoin(orgs, eq(orgs.id, orgMembers.orgId))
+      .where(
+        and(
+          eq(orgMembers.orgId, input.orgId),
+          eq(orgMembers.userId, input.actorUserId),
+        ),
+      )
       .limit(1);
+
+  let organization: {
+    liveRateLimitPerMinute: number | null;
+    role: string;
+    testRateLimitPerMinute: number | null;
+  } | undefined = initial;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    if (attempt > 0) {
+      [organization] = await readMembershipAndOverrides();
+      if (!organization || !isOrgRole(organization.role)) {
+        throw new RateLimitSettingsError("MEMBERSHIP_REQUIRED");
+      }
+      requirePermission(organization.role, "rateLimits.manage");
+    }
     if (!organization) throw new RateLimitSettingsError("MEMBERSHIP_REQUIRED");
 
     const liveOverride =
@@ -141,26 +168,43 @@ export async function updateRateLimitSettings(input: {
       ]);
     }
 
-    const [updated] = await db
-      .update(orgs)
-      .set({
-        liveRateLimitPerMinute: liveOverride,
-        testRateLimitPerMinute: testOverride,
-        updatedAt: now,
-      })
-      .where(
-        and(
-          eq(orgs.id, input.orgId),
-          sql`${orgs.liveRateLimitPerMinute} is ${organization.liveRateLimitPerMinute}`,
-          sql`${orgs.testRateLimitPerMinute} is ${organization.testRateLimitPerMinute}`,
-        ),
-      )
-      .returning({
-        liveRateLimitPerMinute: orgs.liveRateLimitPerMinute,
-        testRateLimitPerMinute: orgs.testRateLimitPerMinute,
-        updatedAt: orgs.updatedAt,
-      });
-    if (updated) return settingsFromRow(updated);
+    const [[currentMembership], [updated]] = await db.batch([
+      db
+        .select({ role: orgMembers.role })
+        .from(orgMembers)
+        .where(
+          and(
+            eq(orgMembers.orgId, input.orgId),
+            eq(orgMembers.userId, input.actorUserId),
+          ),
+        )
+        .limit(1),
+      db
+        .update(orgs)
+        .set({
+          liveRateLimitPerMinute: liveOverride,
+          testRateLimitPerMinute: testOverride,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(orgs.id, input.orgId),
+            actorCanManage,
+            sql`${orgs.liveRateLimitPerMinute} is ${organization.liveRateLimitPerMinute}`,
+            sql`${orgs.testRateLimitPerMinute} is ${organization.testRateLimitPerMinute}`,
+          ),
+        )
+        .returning({
+          liveRateLimitPerMinute: orgs.liveRateLimitPerMinute,
+          testRateLimitPerMinute: orgs.testRateLimitPerMinute,
+          updatedAt: orgs.updatedAt,
+        }),
+    ]);
+    if (!currentMembership || !isOrgRole(currentMembership.role)) {
+      throw new RateLimitSettingsError("MEMBERSHIP_REQUIRED");
+    }
+    requirePermission(currentMembership.role, "rateLimits.manage");
+    if (updated) return settingsFromRow(updated, defaults);
   }
   throw new Error("Rate-limit settings changed concurrently; retry the update.");
 }
@@ -175,24 +219,23 @@ export async function updateRateLimitSettings(input: {
  */
 export type SendRateLimitWindow = Awaited<ReturnType<typeof sendRateLimitWindow>>;
 
-export async function sendRateLimitWindow(input: {
+/**
+ * Build a send rate-limit window from already-loaded organization override
+ * values so hot paths (like `queueEmail`) can batch the `orgs` and
+ * `send_rate_limit_windows` reads in one D1 round trip.
+ */
+export function createSendRateLimitWindow(input: {
   environment: ApiKeyEnvironment;
   now?: Date;
   orgId: string;
+  organization: {
+    liveRateLimitPerMinute: number | null;
+    testRateLimitPerMinute: number | null;
+  };
 }) {
-  const [organization] = await db
-    .select({
-      liveRateLimitPerMinute: orgs.liveRateLimitPerMinute,
-      testRateLimitPerMinute: orgs.testRateLimitPerMinute,
-    })
-    .from(orgs)
-    .where(eq(orgs.id, input.orgId))
-    .limit(1);
-  if (!organization) throw new RateLimitConfigurationError();
-
   const limits = effectiveRateLimits({
-    liveOverride: organization.liveRateLimitPerMinute,
-    testOverride: organization.testRateLimitPerMinute,
+    liveOverride: input.organization.liveRateLimitPerMinute,
+    testOverride: input.organization.testRateLimitPerMinute,
   });
   const limit = limits[input.environment];
   const now = input.now ?? new Date();
@@ -264,6 +307,17 @@ export async function sendRateLimitWindow(input: {
     error,
     /** Holds while the stored window can accept one more send. */
     hasRoom: sql`not exists (select 1 from ${sendRateLimitWindows} where ${and(scope, full)})`,
+    isRowFull(
+      stored: { acceptedCount: number; windowStartedAt: Date } | undefined,
+    ): boolean {
+      if (!stored) return false;
+      const storedMs = stored.windowStartedAt.getTime();
+      const targetMs = windowStartedAt.getTime();
+      return (
+        storedMs > targetMs ||
+        (storedMs === targetMs && stored.acceptedCount >= limit)
+      );
+    },
     limit,
     now,
     /** Throw RATE_LIMIT_EXCEEDED now if the stored window is already full. */
@@ -278,6 +332,24 @@ export async function sendRateLimitWindow(input: {
     resetAt,
     windowStartedAt,
   };
+}
+
+export async function sendRateLimitWindow(input: {
+  environment: ApiKeyEnvironment;
+  now?: Date;
+  orgId: string;
+}) {
+  const [organization] = await db
+    .select({
+      liveRateLimitPerMinute: orgs.liveRateLimitPerMinute,
+      testRateLimitPerMinute: orgs.testRateLimitPerMinute,
+    })
+    .from(orgs)
+    .where(eq(orgs.id, input.orgId))
+    .limit(1);
+  if (!organization) throw new RateLimitConfigurationError();
+
+  return createSendRateLimitWindow({ ...input, organization });
 }
 
 /**

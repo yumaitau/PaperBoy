@@ -12,11 +12,14 @@
  *   --verify also loads the SQL into a fresh migrated local database and
  *   compares row counts with the export.
  */
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { chmodSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { getTableColumns, getTableName, is } from "drizzle-orm";
 import { SQLiteTable } from "drizzle-orm/sqlite-core";
 import * as schema from "../src/db/schema";
+
+/** Short-lived operational state that never existed in PostgreSQL. */
+const D1_ONLY = new Set(["auth_rate_limits", "job_heartbeats"]);
 
 // Parents before children (foreign keys are enforced during import).
 const ORDER = [
@@ -70,8 +73,13 @@ function literal(value: unknown, kind: ColumnInfo["kind"]): string {
     }
     case "boolean":
       return value ? "1" : "0";
-    case "integer":
-      return String(Number(value));
+    case "integer": {
+      const numeric = Number(value);
+      if (!Number.isFinite(numeric) || !Number.isInteger(numeric)) {
+        throw new Error(`Bad integer: ${String(value)}`);
+      }
+      return String(numeric);
+    }
     case "json":
       return quote(JSON.stringify(value));
     default:
@@ -81,12 +89,243 @@ function literal(value: unknown, kind: ColumnInfo["kind"]): string {
 
 /** D1 rejects SQL statements over 100 KB; stay well under it. */
 const MAX_STATEMENT_BYTES = 90_000;
-const CHUNK_CHARS = 20_000;
+const INITIAL_SPLIT_COLUMN_BYTES = 1_024;
+const UPDATE_CHUNK_BYTES = 60_000;
+
+function quotedByteLength(text: string): number {
+  let bytes = 2; // surrounding single quotes
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 0x27) {
+      bytes += 2; // escaped single quote ''
+    } else if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
 
 /**
- * Rows too large for one statement: insert with oversized text columns set to
- * their first chunk, then append the rest with `col = col || chunk` updates.
- * (CHECKs on those columns only bound length from above, so partial values pass.)
+ * Find the largest end index > `start` (without splitting a UTF-16 surrogate pair)
+ * whose SQL-quoted UTF-8 byte length fits within `maxQuotedBytes`.
+ */
+function nextQuotedSliceEnd(
+  text: string,
+  start: number,
+  maxQuotedBytes: number,
+): number {
+  let bytes = 2; // surrounding single quotes
+  let index = start;
+  while (index < text.length) {
+    const code = text.charCodeAt(index);
+    let step = 1;
+    let charBytes: number;
+    if (code === 0x27) {
+      charBytes = 2;
+    } else if (code < 0x80) {
+      charBytes = 1;
+    } else if (code < 0x800) {
+      charBytes = 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
+      const next = text.charCodeAt(index + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        charBytes = 4;
+        step = 2;
+      } else {
+        charBytes = 3;
+      }
+    } else {
+      charBytes = 3;
+    }
+    if (index > start && bytes + charBytes > maxQuotedBytes) {
+      break;
+    }
+    bytes += charBytes;
+    index += step;
+  }
+  return index;
+}
+
+const MAX_JSON_MUTATION_PAIRS = 20;
+
+function isPlainJsonObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function appendJsonStringUpdates(
+  out: string[],
+  table: string,
+  column: string,
+  id: string,
+  path: string,
+  text: string,
+  alreadyInitialized: boolean,
+): void {
+  const quotedPath = quote(path);
+  let offset = 0;
+  let initialized = alreadyInitialized;
+  if (!initialized && text.length === 0) {
+    out.push(
+      `UPDATE "${table}" SET "${column}" = json_set("${column}", ${quotedPath}, '') WHERE "id" = ${quote(id)};`,
+    );
+    return;
+  }
+  while (offset < text.length) {
+    const end = nextQuotedSliceEnd(text, offset, UPDATE_CHUNK_BYTES);
+    const chunk = text.slice(offset, end);
+    if (!initialized) {
+      out.push(
+        `UPDATE "${table}" SET "${column}" = json_set("${column}", ${quotedPath}, ${quote(chunk)}) WHERE "id" = ${quote(id)};`,
+      );
+      initialized = true;
+    } else {
+      out.push(
+        `UPDATE "${table}" SET "${column}" = json_set("${column}", ${quotedPath}, json_extract("${column}", ${quotedPath}) || ${quote(chunk)}) WHERE "id" = ${quote(id)};`,
+      );
+    }
+    offset = end;
+  }
+}
+
+function appendJsonValueUpdates(
+  out: string[],
+  table: string,
+  column: string,
+  id: string,
+  path: string,
+  value: unknown,
+): void {
+  if (Array.isArray(value)) {
+    const appendPath = quote(`${path}[#]`);
+    let pendingArgs: string[] = [];
+    let pendingBytes = 0;
+    const flush = () => {
+      if (pendingArgs.length === 0) return;
+      out.push(
+        `UPDATE "${table}" SET "${column}" = json_insert("${column}", ${pendingArgs.join(", ")}) WHERE "id" = ${quote(id)};`,
+      );
+      pendingArgs = [];
+      pendingBytes = 0;
+    };
+
+    for (let index = 0; index < value.length; index += 1) {
+      const item = value[index];
+      const serialized = JSON.stringify(item) ?? "null";
+      const itemBytes = quotedByteLength(serialized);
+      if (itemBytes <= UPDATE_CHUNK_BYTES) {
+        const argPair = `${appendPath}, json(${quote(serialized)})`;
+        const pairBytes = Buffer.byteLength(argPair, "utf8") + 2;
+        if (
+          pendingArgs.length > 0 &&
+          (pendingArgs.length >= MAX_JSON_MUTATION_PAIRS ||
+            pendingBytes + pairBytes > UPDATE_CHUNK_BYTES)
+        ) {
+          flush();
+        }
+        pendingArgs.push(argPair);
+        pendingBytes += pairBytes;
+        continue;
+      }
+      flush();
+      const childPath = `${path}[${index}]`;
+      if (Array.isArray(item)) {
+        out.push(
+          `UPDATE "${table}" SET "${column}" = json_insert("${column}", ${appendPath}, json('[]')) WHERE "id" = ${quote(id)};`,
+        );
+        appendJsonValueUpdates(out, table, column, id, childPath, item);
+      } else if (isPlainJsonObject(item)) {
+        out.push(
+          `UPDATE "${table}" SET "${column}" = json_insert("${column}", ${appendPath}, json('{}')) WHERE "id" = ${quote(id)};`,
+        );
+        appendJsonValueUpdates(out, table, column, id, childPath, item);
+      } else if (typeof item === "string") {
+        out.push(
+          `UPDATE "${table}" SET "${column}" = json_insert("${column}", ${appendPath}, '') WHERE "id" = ${quote(id)};`,
+        );
+        appendJsonStringUpdates(out, table, column, id, childPath, item, true);
+      } else {
+        throw new Error(`${table} ${id}: unsupported oversized JSON array item in ${column}`);
+      }
+    }
+    flush();
+    return;
+  }
+
+  if (isPlainJsonObject(value)) {
+    let pendingArgs: string[] = [];
+    let pendingBytes = 0;
+    const flush = () => {
+      if (pendingArgs.length === 0) return;
+      out.push(
+        `UPDATE "${table}" SET "${column}" = json_set("${column}", ${pendingArgs.join(", ")}) WHERE "id" = ${quote(id)};`,
+      );
+      pendingArgs = [];
+      pendingBytes = 0;
+    };
+
+    for (const [key, entry] of Object.entries(value)) {
+      if (entry === undefined) continue;
+      const childPath = `${path}.${JSON.stringify(key)}`;
+      const quotedPath = quote(childPath);
+      const serialized = JSON.stringify(entry) ?? "null";
+      const entryBytes = quotedByteLength(serialized);
+      if (entryBytes <= UPDATE_CHUNK_BYTES) {
+        const argPair = `${quotedPath}, json(${quote(serialized)})`;
+        const pairBytes = Buffer.byteLength(argPair, "utf8") + 2;
+        if (
+          pendingArgs.length > 0 &&
+          (pendingArgs.length >= MAX_JSON_MUTATION_PAIRS ||
+            pendingBytes + pairBytes > UPDATE_CHUNK_BYTES)
+        ) {
+          flush();
+        }
+        pendingArgs.push(argPair);
+        pendingBytes += pairBytes;
+        continue;
+      }
+      flush();
+      if (Array.isArray(entry)) {
+        out.push(
+          `UPDATE "${table}" SET "${column}" = json_set("${column}", ${quotedPath}, json('[]')) WHERE "id" = ${quote(id)};`,
+        );
+        appendJsonValueUpdates(out, table, column, id, childPath, entry);
+      } else if (isPlainJsonObject(entry)) {
+        out.push(
+          `UPDATE "${table}" SET "${column}" = json_set("${column}", ${quotedPath}, json('{}')) WHERE "id" = ${quote(id)};`,
+        );
+        appendJsonValueUpdates(out, table, column, id, childPath, entry);
+      } else if (typeof entry === "string") {
+        appendJsonStringUpdates(out, table, column, id, childPath, entry, false);
+      } else {
+        throw new Error(`${table} ${id}: unsupported oversized JSON property in ${column}`);
+      }
+    }
+    flush();
+    return;
+  }
+
+  if (typeof value === "string") {
+    appendJsonStringUpdates(out, table, column, id, path, value, true);
+  }
+}
+
+/**
+ * Rows too large for one statement: insert oversized text columns as a small
+ * prefix and oversized JSON columns as an empty valid shell (`[]` / `{}` / `""`),
+ * then append the rest in <= 90 KB statements. Keeping JSON columns valid on
+ * every statement ensures `CHECK (json_type(col) = ...)` constraints pass.
  */
 function splitLargeRow(
   table: string,
@@ -95,23 +334,50 @@ function splitLargeRow(
 ): string[] {
   const id = row.id;
   if (typeof id !== "string") throw new Error(`${table}: oversized row without id`);
-  const pending: { column: string; rest: string }[] = [];
+  const pendingText: { column: string; rest: string }[] = [];
+  const pendingJson: { column: string; value: unknown }[] = [];
   const values = columns.map((column) => {
     const value = row[column.name];
-    const text = column.kind === "json" && value != null ? JSON.stringify(value) : value;
-    if (typeof text === "string" && text.length > CHUNK_CHARS) {
-      pending.push({ column: column.name, rest: text.slice(CHUNK_CHARS) });
-      return quote(text.slice(0, CHUNK_CHARS));
+    if (column.kind === "json" && value != null) {
+      const serialized = JSON.stringify(value);
+      if (quotedByteLength(serialized) > INITIAL_SPLIT_COLUMN_BYTES) {
+        if (Array.isArray(value)) {
+          pendingJson.push({ column: column.name, value });
+          return quote("[]");
+        }
+        if (isPlainJsonObject(value)) {
+          pendingJson.push({ column: column.name, value });
+          return quote("{}");
+        }
+        if (typeof value === "string") {
+          pendingJson.push({ column: column.name, value });
+          return quote('""');
+        }
+      }
+      return literal(value, column.kind);
+    }
+    if (
+      typeof value === "string" &&
+      quotedByteLength(value) > INITIAL_SPLIT_COLUMN_BYTES
+    ) {
+      const end = nextQuotedSliceEnd(value, 0, INITIAL_SPLIT_COLUMN_BYTES);
+      pendingText.push({ column: column.name, rest: value.slice(end) });
+      return quote(value.slice(0, end));
     }
     return literal(value, column.kind);
   });
   const names = columns.map((column) => `"${column.name}"`).join(", ");
   const out = [`INSERT INTO "${table}" (${names}) VALUES (${values.join(", ")});`];
-  for (const { column, rest } of pending) {
-    for (let offset = 0; offset < rest.length; offset += CHUNK_CHARS) {
-      const chunk = rest.slice(offset, offset + CHUNK_CHARS);
+  for (const { column, rest } of pendingText) {
+    for (let offset = 0; offset < rest.length; ) {
+      const end = nextQuotedSliceEnd(rest, offset, UPDATE_CHUNK_BYTES);
+      const chunk = rest.slice(offset, end);
       out.push(`UPDATE "${table}" SET "${column}" = "${column}" || ${quote(chunk)} WHERE "id" = ${quote(id)};`);
+      offset = end;
     }
+  }
+  for (const { column, value } of pendingJson) {
+    appendJsonValueUpdates(out, table, column, id, "$", value);
   }
   for (const statement of out) {
     if (Buffer.byteLength(statement, "utf8") > MAX_STATEMENT_BYTES) {
@@ -139,7 +405,7 @@ export function convert(exportDir: string): { sql: string; counts: Record<string
   const counts: Record<string, number> = {};
   const known = new Set(ORDER);
   for (const table of columnsByTable.keys()) {
-    if (!known.has(table) && table !== "job_heartbeats") {
+    if (!known.has(table) && !D1_ONLY.has(table)) {
       throw new Error(`Table ${table} is missing from ORDER.`);
     }
   }
@@ -149,7 +415,7 @@ export function convert(exportDir: string): { sql: string; counts: Record<string
     if (!columns) throw new Error(`Unknown table ${table}`);
     const file = join(exportDir, `${table}.jsonl`);
     if (!existsSync(file)) { counts[table] = 0; continue; }
-    const rows = readFileSync(file, "utf8").split("\n").filter(Boolean);
+    const rows = readFileSync(file, "utf8").split(/\r?\n/).filter(Boolean);
     counts[table] = rows.length;
     const names = columns.map((column) => `"${column.name}"`).join(", ");
     for (const line of rows) {
@@ -180,6 +446,7 @@ if (import.meta.main) {
   }
   const { sql, counts } = convert(exportDir);
   writeFileSync(outFile, sql, { mode: 0o600 });
+  chmodSync(outFile, 0o600);
   console.error(`Wrote ${outFile}`);
 
   if (process.argv.includes("--verify")) {

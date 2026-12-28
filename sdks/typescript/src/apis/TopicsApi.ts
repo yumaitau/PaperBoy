@@ -82,6 +82,7 @@ export class TopicsApi extends runtime.BaseAPI {
     }
 
     /**
+     * PaperBoy stores who has opted in to or out of a topic for your own use. Broadcasts do not look at topics.
      * Create one topic
      */
     async createTopicRaw(requestParameters: CreateTopicRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Topic>> {
@@ -92,6 +93,7 @@ export class TopicsApi extends runtime.BaseAPI {
     }
 
     /**
+     * PaperBoy stores who has opted in to or out of a topic for your own use. Broadcasts do not look at topics.
      * Create one topic
      */
     async createTopic(requestParameters: CreateTopicRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Topic> {

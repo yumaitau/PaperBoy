@@ -64,6 +64,7 @@ class Broadcast implements ModelInterface, ArrayAccess, \JsonSerializable
         'from' => 'string',
         'id' => 'string',
         'name' => 'string',
+        'hold_reason' => 'string',
         'paused_at' => 'mixed',
         'progress' => '\PaperBoy\OpenApi\Model\BroadcastProgress',
         'scheduled_at' => 'mixed',
@@ -90,6 +91,7 @@ class Broadcast implements ModelInterface, ArrayAccess, \JsonSerializable
         'from' => null,
         'id' => 'uuid',
         'name' => null,
+        'hold_reason' => null,
         'paused_at' => null,
         'progress' => null,
         'scheduled_at' => null,
@@ -114,6 +116,7 @@ class Broadcast implements ModelInterface, ArrayAccess, \JsonSerializable
         'from' => false,
         'id' => false,
         'name' => false,
+        'hold_reason' => true,
         'paused_at' => true,
         'progress' => false,
         'scheduled_at' => true,
@@ -218,6 +221,7 @@ class Broadcast implements ModelInterface, ArrayAccess, \JsonSerializable
         'from' => 'from',
         'id' => 'id',
         'name' => 'name',
+        'hold_reason' => 'hold_reason',
         'paused_at' => 'paused_at',
         'progress' => 'progress',
         'scheduled_at' => 'scheduled_at',
@@ -242,6 +246,7 @@ class Broadcast implements ModelInterface, ArrayAccess, \JsonSerializable
         'from' => 'setFrom',
         'id' => 'setId',
         'name' => 'setName',
+        'hold_reason' => 'setHoldReason',
         'paused_at' => 'setPausedAt',
         'progress' => 'setProgress',
         'scheduled_at' => 'setScheduledAt',
@@ -266,6 +271,7 @@ class Broadcast implements ModelInterface, ArrayAccess, \JsonSerializable
         'from' => 'getFrom',
         'id' => 'getId',
         'name' => 'getName',
+        'hold_reason' => 'getHoldReason',
         'paused_at' => 'getPausedAt',
         'progress' => 'getProgress',
         'scheduled_at' => 'getScheduledAt',
@@ -320,6 +326,9 @@ class Broadcast implements ModelInterface, ArrayAccess, \JsonSerializable
 
     public const ENVIRONMENT_LIVE = 'live';
     public const ENVIRONMENT_TEST = 'test';
+    public const HOLD_REASON_DOMAIN_NOT_VERIFIED = 'domain_not_verified';
+    public const HOLD_REASON_SENDER_NOT_ALLOWED = 'sender_not_allowed';
+    public const HOLD_REASON_SENDING_UNAVAILABLE = 'sending_unavailable';
     public const STATUS_SCHEDULED = 'scheduled';
     public const STATUS_RUNNING = 'running';
     public const STATUS_PAUSED = 'paused';
@@ -336,6 +345,20 @@ class Broadcast implements ModelInterface, ArrayAccess, \JsonSerializable
         return [
             self::ENVIRONMENT_LIVE,
             self::ENVIRONMENT_TEST,
+        ];
+    }
+
+    /**
+     * Gets allowable values of the enum
+     *
+     * @return string[]
+     */
+    public function getHoldReasonAllowableValues()
+    {
+        return [
+            self::HOLD_REASON_DOMAIN_NOT_VERIFIED,
+            self::HOLD_REASON_SENDER_NOT_ALLOWED,
+            self::HOLD_REASON_SENDING_UNAVAILABLE,
         ];
     }
 
@@ -377,6 +400,7 @@ class Broadcast implements ModelInterface, ArrayAccess, \JsonSerializable
         $this->setIfExists('from', $data ?? [], null);
         $this->setIfExists('id', $data ?? [], null);
         $this->setIfExists('name', $data ?? [], null);
+        $this->setIfExists('hold_reason', $data ?? [], null);
         $this->setIfExists('paused_at', $data ?? [], null);
         $this->setIfExists('progress', $data ?? [], null);
         $this->setIfExists('scheduled_at', $data ?? [], null);
@@ -445,6 +469,18 @@ class Broadcast implements ModelInterface, ArrayAccess, \JsonSerializable
         if ($this->container['name'] === null) {
             $invalidProperties[] = "'name' can't be null";
         }
+        if ($this->container['hold_reason'] === null && !$this->isNullableSetToNull('hold_reason')) {
+            $invalidProperties[] = "'hold_reason' is required";
+        }
+        $allowedValues = $this->getHoldReasonAllowableValues();
+        if (!is_null($this->container['hold_reason']) && !in_array($this->container['hold_reason'], $allowedValues, true)) {
+            $invalidProperties[] = sprintf(
+                "invalid value '%s' for 'hold_reason', must be one of '%s'",
+                $this->container['hold_reason'],
+                implode("', '", $allowedValues)
+            );
+        }
+
         if ($this->container['paused_at'] === null && !$this->isNullableSetToNull('paused_at')) {
             $invalidProperties[] = "'paused_at' is required";
         }
@@ -710,6 +746,50 @@ class Broadcast implements ModelInterface, ArrayAccess, \JsonSerializable
     }
 
     /**
+     * Gets hold_reason
+     *
+     * @return string|null
+     */
+    public function getHoldReason()
+    {
+        return $this->container['hold_reason'];
+    }
+
+    /**
+     * Sets hold_reason
+     *
+     * @param string|null $hold_reason Why PaperBoy itself is holding the broadcast back, or null. It pauses when the sender's domain is no longer accepted (`domain_not_verified`) or the member or key that created it may no longer send (`sender_not_allowed`); put that right, then resume. While the provider or PaperBoy's own settings prevent sending (`sending_unavailable`) it tries again every five minutes. Nobody still pending is skipped.
+     *
+     * @return self
+     */
+    public function setHoldReason($hold_reason)
+    {
+        if (is_null($hold_reason)) {
+            array_push($this->openAPINullablesSetToNull, 'hold_reason');
+        } else {
+            $nullablesSetToNull = $this->getOpenAPINullablesSetToNull();
+            $index = array_search('hold_reason', $nullablesSetToNull);
+            if ($index !== FALSE) {
+                unset($nullablesSetToNull[$index]);
+                $this->setOpenAPINullablesSetToNull($nullablesSetToNull);
+            }
+        }
+        $allowedValues = $this->getHoldReasonAllowableValues();
+        if (!is_null($hold_reason) && !in_array($hold_reason, $allowedValues, true)) {
+            throw new \InvalidArgumentException(
+                sprintf(
+                    "Invalid value '%s' for 'hold_reason', must be one of '%s'",
+                    $hold_reason,
+                    implode("', '", $allowedValues)
+                )
+            );
+        }
+        $this->container['hold_reason'] = $hold_reason;
+
+        return $this;
+    }
+
+    /**
      * Gets paused_at
      *
      * @return mixed|null
@@ -885,7 +965,7 @@ class Broadcast implements ModelInterface, ArrayAccess, \JsonSerializable
     /**
      * Sets status
      *
-     * @param string $status status
+     * @param string $status A broadcast that has begun is `scheduled` again while it waits for the send rate limit; `progress` shows who it has reached.
      *
      * @return self
      */

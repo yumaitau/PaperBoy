@@ -321,18 +321,15 @@ class EmailAttachment implements ModelInterface, ArrayAccess, \JsonSerializable
             $invalidProperties[] = "invalid value for 'filename', the character length must be bigger than or equal to 1.";
         }
 
-        if ($this->container['content_type'] === null) {
-            $invalidProperties[] = "'content_type' can't be null";
-        }
-        if ((mb_strlen($this->container['content_type']) > 127)) {
+        if (!is_null($this->container['content_type']) && (mb_strlen($this->container['content_type']) > 127)) {
             $invalidProperties[] = "invalid value for 'content_type', the character length must be smaller than or equal to 127.";
         }
 
-        if ((mb_strlen($this->container['content_type']) < 3)) {
+        if (!is_null($this->container['content_type']) && (mb_strlen($this->container['content_type']) < 3)) {
             $invalidProperties[] = "invalid value for 'content_type', the character length must be bigger than or equal to 3.";
         }
 
-        if (!preg_match("/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+$/", $this->container['content_type'])) {
+        if (!is_null($this->container['content_type']) && !preg_match("/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+$/", $this->container['content_type'])) {
             $invalidProperties[] = "invalid value for 'content_type', must be conform to the pattern /^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+$/.";
         }
 
@@ -455,7 +452,7 @@ class EmailAttachment implements ModelInterface, ArrayAccess, \JsonSerializable
     /**
      * Gets content_type
      *
-     * @return string
+     * @return string|null
      */
     public function getContentType()
     {
@@ -465,7 +462,7 @@ class EmailAttachment implements ModelInterface, ArrayAccess, \JsonSerializable
     /**
      * Sets content_type
      *
-     * @param string $content_type content_type
+     * @param string|null $content_type Derived from the filename extension when omitted, or application/octet-stream if the extension is unknown.
      *
      * @return self
      */

@@ -160,3 +160,122 @@ test("folded original headers and delivery-status recipient blocks still correla
     .replace("Final-Recipient:", `Original-Envelope-Id:\n ${originalId}\nFinal-Recipient:`);
   assert.deepEqual((await parseFeedbackReport(Buffer.from(statusOnly))).outcomes, expected);
 });
+
+test("DSN Action: delayed stays soft_bounce even with 5.x status and UUIDv7 correlates", async () => {
+  const raw = (await fixture("hard-bounce")).toString("utf8");
+  const delayed = raw
+    .replace("Action: failed", "Action: delayed")
+    .replaceAll(
+      "11111111-1111-4111-8111-111111111111",
+      "0195a0b0-1234-7abc-8def-111111111111",
+    );
+  const parsed = await parseFeedbackReport(Buffer.from(delayed));
+  assert.deepEqual(parsed.outcomes, [
+    {
+      classification: "soft_bounce",
+      messageId: "0195a0b0-1234-7abc-8def-111111111111",
+      recipient: "hard-bounce@example.net",
+      status: "5.1.1",
+    },
+  ]);
+
+  // Non-multiple-of-4 base64 is rejected cleanly before decoding.
+  assert.throws(
+    () => decodeFeedbackReportBase64("abc"),
+    (error) => error instanceof FeedbackError && error.code === "INVALID_REPORT",
+  );
+
+  // Duplicate outcomes deduplicate cleanly and >50 unique outcomes are rejected.
+  const manyRecipients = Array.from(
+    { length: 55 },
+    (_, index) =>
+      `Final-Recipient: rfc822; bounce${index}@example.net\r\nAction: failed\r\nStatus: 5.1.1\r\n`,
+  ).join("\r\n");
+  const overLimit = raw.replace(
+    /Final-Recipient:[\s\S]*?Status: 5\.1\.1/,
+    manyRecipients.trim(),
+  );
+  await assert.rejects(
+    () => parseFeedbackReport(Buffer.from(overLimit)),
+    (error) => error instanceof FeedbackError && error.code === "INVALID_REPORT",
+  );
+});
+
+test("feedback reports reject excessive embedded original-message parts and ignore huge embedded bodies", async () => {
+  const raw = (await fixture("complaint")).toString("utf8");
+  const expected = (await parseFeedbackReport(Buffer.from(raw))).outcomes;
+
+  const hugeBody = `${"Line of embedded message body text.\r\n".repeat(40_000)}`;
+  const withHugeBody = raw.replace("Example body.", hugeBody);
+  const parsed = await parseFeedbackReport(Buffer.from(withHugeBody));
+  assert.deepEqual(parsed.outcomes, expected);
+
+  const manyOriginals = Array.from(
+    { length: 12 },
+    () =>
+      [
+        "--arf-boundary",
+        "Content-Type: message/rfc822",
+        "",
+        "From: sender@example.com",
+        "To: complaint@example.net",
+        "Message-ID: <33333333-3333-4333-8333-333333333333@example.com>",
+        "",
+        "Body",
+      ].join("\r\n"),
+  ).join("\r\n");
+  const overOriginalLimit = raw.replace("--arf-boundary--", `${manyOriginals}\r\n--arf-boundary--`);
+  await assert.rejects(
+    () => parseFeedbackReport(Buffer.from(overOriginalLimit)),
+    (error) => error instanceof FeedbackError && error.code === "INVALID_REPORT",
+  );
+});
+
+test("feedback reports reject oversized or excessive delivery-status parts and header blocks", async () => {
+  const raw = (await fixture("hard-bounce")).toString("utf8");
+
+  // >200 header blocks inside message/delivery-status is rejected cleanly.
+  const manyBlocks = Array.from(
+    { length: 205 },
+    (_, i) => `Diagnostic-Code: x-${i}`,
+  ).join("\r\n\r\n");
+  const overBlocks = raw.replace(
+    "Status: 5.1.1",
+    `Status: 5.1.1\r\n\r\n${manyBlocks}`,
+  );
+  await assert.rejects(
+    () => parseFeedbackReport(Buffer.from(overBlocks)),
+    (error) => error instanceof FeedbackError && error.code === "INVALID_REPORT",
+  );
+
+  // >256 KiB message/delivery-status part is rejected cleanly.
+  const hugeStatus = `X-Padding: ${"a".repeat(270 * 1024)}`;
+  const overPartSize = raw.replace(
+    "Status: 5.1.1",
+    `Status: 5.1.1\r\n${hugeStatus}`,
+  );
+  await assert.rejects(
+    () => parseFeedbackReport(Buffer.from(overPartSize)),
+    (error) => error instanceof FeedbackError && error.code === "INVALID_REPORT",
+  );
+
+  // >10 message/delivery-status parts is rejected cleanly.
+  const manyStatusParts = Array.from(
+    { length: 11 },
+    () =>
+      [
+        "--hard-boundary",
+        "Content-Type: message/delivery-status",
+        "",
+        "Reporting-MTA: dns; mx.example.net",
+      ].join("\r\n"),
+  ).join("\r\n");
+  const overPartCount = raw.replace(
+    "--hard-boundary--",
+    `${manyStatusParts}\r\n--hard-boundary--`,
+  );
+  await assert.rejects(
+    () => parseFeedbackReport(Buffer.from(overPartCount)),
+    (error) => error instanceof FeedbackError && error.code === "INVALID_REPORT",
+  );
+});
