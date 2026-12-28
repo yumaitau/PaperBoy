@@ -29,7 +29,9 @@ export function isPostgresErrorCode(
     return true;
   }
 
-  const pattern = SQLITE_EQUIVALENTS[expectedCode];
+  const pattern = Object.hasOwn(SQLITE_EQUIVALENTS, expectedCode)
+    ? SQLITE_EQUIVALENTS[expectedCode]
+    : undefined;
   if (
     pattern &&
     "message" in error &&

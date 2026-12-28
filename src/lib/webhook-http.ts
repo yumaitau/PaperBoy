@@ -1,5 +1,11 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
-import { AuthorizationError } from "@/lib/authorization";
+import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
+import {
+  MAX_CONTROL_JSON_BYTES,
+  readBoundedJson,
+  readBoundedJsonOrResponse,
+  requestJsonErrorResponse,
+} from "@/lib/request-json";
 import type {
   WebhookConfigurationResult,
   WebhookEndpointRecord,
@@ -37,6 +43,7 @@ export type WebhookHttpServices = {
   listEvents: (
     principal: ApiKeyPrincipal,
     webhookId: string,
+    filter: { after?: string; limit?: number; status?: string },
   ) => Promise<WebhookEventRecord[]>;
   replayEvent: (
     principal: ApiKeyPrincipal,
@@ -57,7 +64,11 @@ type WebhookHttpDependencies = {
 
 function json(body: unknown, status: number, headers?: HeadersInit): Response {
   return Response.json(body, {
-    headers: { "Cache-Control": "no-store", ...headers },
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
     status,
   });
 }
@@ -179,7 +190,46 @@ function failure(error: unknown): Response {
       );
     }
 
-    if (error.code === "INVALID_INPUT" || error.code === "INVALID_URL") {
+    if (error.code === "SEVERAL_WEBHOOKS") {
+      return json(
+        {
+          error: {
+            code: "several_webhooks",
+            message:
+              "This organization has several webhooks. Change the address of one with PATCH /api/v1/webhooks/{webhookId}, or add one with POST /api/v1/webhooks.",
+          },
+        },
+        422,
+      );
+    }
+
+    if (error.code === "INVALID_LIST_FILTER") {
+      return json(
+        {
+          error: {
+            code: "validation_error",
+            message:
+              "status must be queued, sending, delivered, or failed, and after must be the ID of the last event you received.",
+          },
+        },
+        422,
+      );
+    }
+
+    if (error.code === "INVALID_INPUT") {
+      return json(
+        {
+          error: {
+            code: "validation_error",
+            message:
+              "Send only documented webhook fields: url, and enabled (true or false) when creating or updating.",
+          },
+        },
+        422,
+      );
+    }
+
+    if (error.code === "INVALID_URL") {
       return json(
         {
           error: {
@@ -234,6 +284,7 @@ export async function handleGetWebhookRequest(
   }
 
   try {
+    requireKeyScope(authenticated.scopes, "webhooks.read");
     const endpoint = await dependencies.services.get(authenticated);
     return json({ data: endpoint ? serialize(endpoint) : null }, 200);
   } catch (error) {
@@ -248,24 +299,23 @@ export async function handleConfigureWebhookRequest(
   const authenticated = await principal(request, dependencies);
 
   if (authenticated instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
     return authenticated;
   }
 
-  let payload: unknown;
-
   try {
-    payload = await request.json();
-  } catch {
-    return json(
-      {
-        error: {
-          code: "invalid_json",
-          message: "Request body must be valid JSON.",
-        },
-      },
-      400,
-    );
+    requireKeyScope(authenticated.scopes, "webhooks.manage");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
   }
+
+  const parsed = await readBoundedJsonOrResponse(request, {
+    invalidMessage: "Request body must be valid JSON.",
+    maxBytes: MAX_CONTROL_JSON_BYTES,
+  });
+  if (!parsed.ok) return parsed.response;
+  const payload = parsed.value;
 
   try {
     const configured = await dependencies.services.configure(
@@ -287,23 +337,13 @@ export async function handleConfigureWebhookRequest(
 }
 
 async function requestPayload(request: Request): Promise<unknown> {
-  try {
-    return await request.json();
-  } catch {
-    throw new SyntaxError("INVALID_JSON");
-  }
+  return readBoundedJson(request, { maxBytes: MAX_CONTROL_JSON_BYTES });
 }
 
-function badJson(): Response {
-  return json(
-    {
-      error: {
-        code: "invalid_json",
-        message: "Request body must be valid JSON.",
-      },
-    },
-    400,
-  );
+function badJson(error?: unknown): Response {
+  return requestJsonErrorResponse(error, {
+    invalidMessage: "Request body must be valid JSON.",
+  });
 }
 
 export async function handleListWebhooksRequest(
@@ -317,6 +357,7 @@ export async function handleListWebhooksRequest(
   }
 
   try {
+    requireKeyScope(authenticated.scopes, "webhooks.read");
     const endpoints = await dependencies.services.list(authenticated);
     return json({ data: endpoints.map(serialize) }, 200);
   } catch (error) {
@@ -331,15 +372,23 @@ export async function handleCreateWebhookRequest(
   const authenticated = await principal(request, dependencies);
 
   if (authenticated instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
     return authenticated;
+  }
+
+  try {
+    requireKeyScope(authenticated.scopes, "webhooks.manage");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
   }
 
   let payload: unknown;
 
   try {
     payload = await requestPayload(request);
-  } catch {
-    return badJson();
+  } catch (error) {
+    return badJson(error);
   }
 
   try {
@@ -368,6 +417,7 @@ export async function handleGetWebhookByIdRequest(
   }
 
   try {
+    requireKeyScope(authenticated.scopes, "webhooks.read");
     return json(
       serialize(await dependencies.services.getWebhook(authenticated, webhookId)),
       200,
@@ -385,15 +435,23 @@ export async function handleUpdateWebhookRequest(
   const authenticated = await principal(request, dependencies);
 
   if (authenticated instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
     return authenticated;
+  }
+
+  try {
+    requireKeyScope(authenticated.scopes, "webhooks.manage");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
   }
 
   let payload: unknown;
 
   try {
     payload = await requestPayload(request);
-  } catch {
-    return badJson();
+  } catch (error) {
+    return badJson(error);
   }
 
   try {
@@ -426,6 +484,7 @@ export async function handleDeleteWebhookRequest(
   }
 
   try {
+    requireKeyScope(authenticated.scopes, "webhooks.delete");
     await dependencies.services.delete(authenticated, webhookId);
     return json({ deleted: true, id: webhookId }, 200);
   } catch (error) {
@@ -445,7 +504,14 @@ export async function handleListWebhookEventsRequest(
   }
 
   try {
-    const events = await dependencies.services.listEvents(authenticated, webhookId);
+    requireKeyScope(authenticated.scopes, "webhooks.read");
+    const query = new URL(request.url).searchParams;
+    const limit = query.get("limit") ?? "";
+    const events = await dependencies.services.listEvents(authenticated, webhookId, {
+      ...(query.get("after") ? { after: query.get("after") as string } : {}),
+      ...(/^\d+$/.test(limit) ? { limit: Number(limit) } : {}),
+      ...(query.get("status") ? { status: query.get("status") as string } : {}),
+    });
     return json({ data: events.map(serializeEvent) }, 200);
   } catch (error) {
     return failure(error);
@@ -465,6 +531,7 @@ export async function handleGetWebhookEventRequest(
   }
 
   try {
+    requireKeyScope(authenticated.scopes, "webhooks.read");
     return json(
       serializeEvent(
         await dependencies.services.getEvent(authenticated, webhookId, eventId),
@@ -489,6 +556,7 @@ export async function handleReplayWebhookEventRequest(
   }
 
   try {
+    requireKeyScope(authenticated.scopes, "webhooks.manage");
     return json(
       serializeEvent(
         await dependencies.services.replayEvent(authenticated, webhookId, eventId),
@@ -513,6 +581,7 @@ export async function handleListWebhookEventAttemptsRequest(
   }
 
   try {
+    requireKeyScope(authenticated.scopes, "webhooks.read");
     const attempts = await dependencies.services.listEventAttempts(
       authenticated,
       webhookId,

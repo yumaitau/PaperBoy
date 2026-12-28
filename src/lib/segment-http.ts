@@ -1,6 +1,12 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
 import {
+  MAX_CONTROL_JSON_BYTES,
+  MAX_IMPORT_JSON_BYTES,
+  readBoundedJson,
+  requestJsonErrorResponse,
+} from "@/lib/request-json";
+import {
   addContactToSegment,
   createContactImport,
   createContactProperty,
@@ -35,7 +41,7 @@ import {
   type SegmentRecord,
   type TopicRecord,
 } from "@/lib/segments";
-import { SegmentError } from "@/lib/segment-core";
+import { MAX_CONTACT_CSV_BYTES, SegmentError } from "@/lib/segment-core";
 
 export type SegmentHttpServices = {
   addContactToSegment: (
@@ -66,7 +72,7 @@ export type SegmentHttpServices = {
   deleteContact: (
     principal: ApiKeyPrincipal,
     contactId: string,
-  ) => Promise<void>;
+  ) => Promise<string>;
   deleteContactProperty: (
     principal: ApiKeyPrincipal,
     propertyId: string,
@@ -104,7 +110,7 @@ export type SegmentHttpServices = {
   ) => Promise<ContactPropertyRecord[]>;
   listContacts: (
     principal: ApiKeyPrincipal,
-    filter: { limit?: number; segmentId?: string },
+    filter: { after?: string; limit?: number; segmentId?: string },
   ) => Promise<SegmentContactRecord[]>;
   listSegments: (principal: ApiKeyPrincipal) => Promise<SegmentRecord[]>;
   listTopics: (principal: ApiKeyPrincipal) => Promise<TopicRecord[]>;
@@ -158,7 +164,11 @@ export type SegmentHttpDependencies = {
 
 function json(data: unknown, status: number, headers?: HeadersInit): Response {
   return Response.json(data, {
-    headers: { "Cache-Control": "no-store", ...headers },
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
     status,
   });
 }
@@ -236,6 +246,18 @@ function failure(error: unknown): Response {
           },
         },
         409,
+      );
+    }
+
+    if (error.code === "CSV_TOO_LARGE") {
+      return json(
+        {
+          error: {
+            code: "csv_too_large",
+            message: "Contact CSV files must not exceed 1 MiB.",
+          },
+        },
+        413,
       );
     }
 
@@ -328,41 +350,115 @@ function serializeImport(record: ContactImportRecord) {
   };
 }
 
-async function requestBody(request: Request): Promise<unknown> {
-  try {
-    return await request.json();
-  } catch {
-    throw new SyntaxError("INVALID_JSON");
+async function requestBody(
+  request: Request,
+  maxBytes = MAX_CONTROL_JSON_BYTES,
+): Promise<unknown> {
+  return readBoundedJson(request, { maxBytes });
+}
+
+function invalidJson(error?: unknown): Response {
+  return requestJsonErrorResponse(error);
+}
+
+const MAX_MULTIPART_IMPORT_OVERHEAD = 256 * 1024;
+const MAX_MULTIPART_IMPORT_BYTES =
+  MAX_CONTACT_CSV_BYTES + MAX_MULTIPART_IMPORT_OVERHEAD;
+
+class InvalidMultipartError extends Error {
+  constructor() {
+    super("INVALID_MULTIPART");
+    this.name = "InvalidMultipartError";
   }
 }
 
-function invalidJson(): Response {
-  return json(
-    {
-      error: {
-        code: "invalid_json",
-        message: "Provide a valid JSON request body.",
-      },
-    },
-    400,
-  );
+async function readBoundedBytes(
+  request: Request,
+  maxBytes: number,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const length = request.headers.get("content-length")?.trim();
+  if (length && /^\d+$/.test(length)) {
+    const declared = Number(length);
+    if (!Number.isFinite(declared) || declared > maxBytes) {
+      await request.body?.cancel().catch(() => undefined);
+      throw new SegmentError("CSV_TOO_LARGE");
+    }
+  }
+  if (!request.body) return new Uint8Array(0);
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const result = await reader.read();
+      if (result.done) break;
+      if (!result.value) continue;
+      total += result.value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new SegmentError("CSV_TOO_LARGE");
+      }
+      chunks.push(result.value);
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => undefined);
+    if (error instanceof SegmentError) throw error;
+    throw new InvalidMultipartError();
+  } finally {
+    reader.releaseLock();
+  }
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return combined;
 }
 
 async function importPayload(request: Request): Promise<unknown> {
-  const contentType = request.headers.get("content-type") ?? "";
+  const rawContentType = request.headers.get("content-type") ?? "";
+  const mediaType = rawContentType.split(";", 1)[0].trim().toLowerCase();
 
-  if (contentType.includes("multipart/form-data")) {
-    const form = await request.formData();
+  if (mediaType === "multipart/form-data") {
+    const rawBody = await readBoundedBytes(request, MAX_MULTIPART_IMPORT_BYTES);
+    let form: FormData;
+    try {
+      form = await new Response(rawBody, {
+        headers: { "content-type": rawContentType },
+      }).formData();
+    } catch {
+      throw new InvalidMultipartError();
+    }
     const file = form.get("file");
     const payload: Record<string, unknown> = {};
 
     if (typeof file === "string") {
+      if (Buffer.byteLength(file, "utf8") > MAX_CONTACT_CSV_BYTES) {
+        throw new SegmentError("CSV_TOO_LARGE");
+      }
       payload["csv"] = file;
-    } else if (file && typeof file === "object" && "text" in file) {
-      payload["csv"] = await (file as File).text();
+    } else if (file && typeof file === "object" && "arrayBuffer" in file) {
+      const upload = file as File;
+      if (typeof upload.size === "number" && upload.size > MAX_CONTACT_CSV_BYTES) {
+        throw new SegmentError("CSV_TOO_LARGE");
+      }
+      const bytes = new Uint8Array(await upload.arrayBuffer());
+      if (bytes.byteLength > MAX_CONTACT_CSV_BYTES) {
+        throw new SegmentError("CSV_TOO_LARGE");
+      }
+      let csv: string;
+      try {
+        csv = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      } catch {
+        throw new SegmentError("VALIDATION_ERROR", [
+          { field: "csv", message: "Must be valid UTF-8 text." },
+        ]);
+      }
+      payload["csv"] = csv;
       payload["file_name"] =
-        "name" in file && typeof (file as File).name === "string"
-          ? (file as File).name
+        "name" in upload && typeof upload.name === "string"
+          ? upload.name
           : null;
     }
 
@@ -381,7 +477,7 @@ async function importPayload(request: Request): Promise<unknown> {
     return payload;
   }
 
-  return requestBody(request);
+  return requestBody(request, MAX_IMPORT_JSON_BYTES);
 }
 
 function actorUserId(principal: ApiKeyPrincipal): string {
@@ -502,6 +598,7 @@ export const segmentApiServices: SegmentHttpServices = {
   listContacts: (principal, filter) =>
     listTopLevelContacts({
       actorUserId: scoped(principal, "audiences.read"),
+      after: filter.after,
       limit: filter.limit,
       orgId: principal.orgId,
       segmentId: filter.segmentId,
@@ -582,13 +679,19 @@ async function authenticated(
   return (await dependencies.authenticate(request)) ?? unauthorized();
 }
 
-function contactFilter(url: string): { limit?: number; segmentId?: string } {
+function contactFilter(url: string): {
+  after?: string;
+  limit?: number;
+  segmentId?: string;
+} {
   const query = new URL(url).searchParams;
-  const limit = Number(query.get("limit"));
+  const rawLimit = query.get("limit")?.trim() ?? "";
+  const limit = /^\d+$/.test(rawLimit) ? Number(rawLimit) : Number.NaN;
   const segmentId = query.get("segment_id") ?? undefined;
 
   return {
-    ...(Number.isInteger(limit) && limit >= 1
+    ...(query.get("after") ? { after: query.get("after") as string } : {}),
+    ...(Number.isSafeInteger(limit) && limit >= 1
       ? { limit: Math.min(limit, 100) }
       : {}),
     ...(segmentId ? { segmentId } : {}),
@@ -602,6 +705,7 @@ export async function handleListSegmentsRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "segments.read");
     const segments = await dependencies.services.listSegments(principal);
     return json({ data: segments.map(serializeSegment) }, 200);
   } catch (error) {
@@ -614,12 +718,21 @@ export async function handleCreateSegmentRequest(
   dependencies: SegmentHttpDependencies,
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
+  try {
+    requireKeyScope(principal.scopes, "segments.manage");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     return json(
@@ -639,6 +752,7 @@ export async function handleGetSegmentRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "segments.read");
     return json(
       serializeSegment(await dependencies.services.getSegment(principal, segmentId)),
       200,
@@ -654,12 +768,21 @@ export async function handleUpdateSegmentRequest(
   dependencies: SegmentHttpDependencies,
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
+  try {
+    requireKeyScope(principal.scopes, "segments.manage");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     return json(
@@ -681,6 +804,7 @@ export async function handleDeleteSegmentRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "segments.delete");
     await dependencies.services.deleteSegment(principal, segmentId);
     return json({ deleted: true, id: segmentId }, 200);
   } catch (error) {
@@ -695,6 +819,7 @@ export async function handleListTopicsRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "topics.read");
     const topics = await dependencies.services.listTopics(principal);
     return json({ data: topics.map(serializeTopic) }, 200);
   } catch (error) {
@@ -707,12 +832,21 @@ export async function handleCreateTopicRequest(
   dependencies: SegmentHttpDependencies,
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
+  try {
+    requireKeyScope(principal.scopes, "topics.manage");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     return json(
@@ -732,6 +866,7 @@ export async function handleGetTopicRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "topics.read");
     return json(
       serializeTopic(await dependencies.services.getTopic(principal, topicId)),
       200,
@@ -747,12 +882,21 @@ export async function handleUpdateTopicRequest(
   dependencies: SegmentHttpDependencies,
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
+  try {
+    requireKeyScope(principal.scopes, "topics.manage");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     return json(
@@ -774,6 +918,7 @@ export async function handleDeleteTopicRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "topics.delete");
     await dependencies.services.deleteTopic(principal, topicId);
     return json({ deleted: true, id: topicId }, 200);
   } catch (error) {
@@ -788,6 +933,7 @@ export async function handleListContactPropertiesRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "contactProperties.read");
     const properties = await dependencies.services.listContactProperties(principal);
     return json({ data: properties.map(serializeProperty) }, 200);
   } catch (error) {
@@ -800,12 +946,21 @@ export async function handleCreateContactPropertyRequest(
   dependencies: SegmentHttpDependencies,
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
+  try {
+    requireKeyScope(principal.scopes, "contactProperties.manage");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     return json(
@@ -827,6 +982,7 @@ export async function handleGetContactPropertyRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "contactProperties.read");
     return json(
       serializeProperty(
         await dependencies.services.getContactProperty(principal, propertyId),
@@ -844,12 +1000,21 @@ export async function handleUpdateContactPropertyRequest(
   dependencies: SegmentHttpDependencies,
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
+  try {
+    requireKeyScope(principal.scopes, "contactProperties.manage");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     return json(
@@ -875,6 +1040,7 @@ export async function handleDeleteContactPropertyRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "contactProperties.delete");
     await dependencies.services.deleteContactProperty(principal, propertyId);
     return json({ deleted: true, id: propertyId }, 200);
   } catch (error) {
@@ -889,6 +1055,7 @@ export async function handleListContactsRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.read");
     const contacts = await dependencies.services.listContacts(
       principal,
       contactFilter(request.url),
@@ -904,12 +1071,21 @@ export async function handleCreateContactRequest(
   dependencies: SegmentHttpDependencies,
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
+  try {
+    requireKeyScope(principal.scopes, "audiences.manage");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     return json(
@@ -929,6 +1105,7 @@ export async function handleGetContactRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.read");
     return json(
       serializeContact(await dependencies.services.getContact(principal, contactId)),
       200,
@@ -944,12 +1121,21 @@ export async function handleUpdateContactRequest(
   dependencies: SegmentHttpDependencies,
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
+  try {
+    requireKeyScope(principal.scopes, "audiences.manage");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     return json(
@@ -971,8 +1157,9 @@ export async function handleDeleteContactRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
-    await dependencies.services.deleteContact(principal, contactId);
-    return json({ deleted: true, id: contactId }, 200);
+    requireKeyScope(principal.scopes, "audiences.delete");
+    const id = await dependencies.services.deleteContact(principal, contactId);
+    return json({ deleted: true, id }, 200);
   } catch (error) {
     return failure(error);
   }
@@ -987,6 +1174,7 @@ export async function handleAddContactToSegmentRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.manage");
     return json(
       serializeContact(
         await dependencies.services.addContactToSegment(
@@ -1011,6 +1199,7 @@ export async function handleRemoveContactFromSegmentRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.manage");
     return json(
       serializeContact(
         await dependencies.services.removeContactFromSegment(
@@ -1033,12 +1222,21 @@ export async function handleSetContactTopicRequest(
   dependencies: SegmentHttpDependencies,
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
+  try {
+    requireKeyScope(principal.scopes, "audiences.manage");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     return json(
@@ -1066,6 +1264,7 @@ export async function handleRemoveContactTopicRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.manage");
     return json(
       serializeContact(
         await dependencies.services.removeContactTopic(
@@ -1086,12 +1285,35 @@ export async function handleCreateContactImportRequest(
   dependencies: SegmentHttpDependencies,
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
+  try {
+    requireKeyScope(principal.scopes, "audiences.manage");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
+  }
   let payload: unknown;
   try {
     payload = await importPayload(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    if (error instanceof SegmentError) {
+      return failure(error);
+    }
+    if (error instanceof InvalidMultipartError) {
+      return json(
+        {
+          error: {
+            code: "invalid_multipart",
+            message: "Provide a valid multipart/form-data request body.",
+          },
+        },
+        400,
+      );
+    }
+    return invalidJson(error);
   }
   try {
     return json(
@@ -1112,6 +1334,7 @@ export async function handleListContactImportsRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.read");
     const imports = await dependencies.services.listContactImports(principal);
     return json({ data: imports.map(serializeImport) }, 200);
   } catch (error) {
@@ -1127,6 +1350,7 @@ export async function handleGetContactImportRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.read");
     return json(
       serializeImport(
         await dependencies.services.getContactImport(principal, importId),
@@ -1146,6 +1370,7 @@ export async function handleListContactSegmentsRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.read");
     const contact = await dependencies.services.getContact(
       principal,
       contactId,
@@ -1164,6 +1389,7 @@ export async function handleListContactTopicsRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "audiences.read");
     const contact = await dependencies.services.getContact(
       principal,
       contactId,
@@ -1180,12 +1406,21 @@ export async function handleUpdateContactTopicsRequest(
   dependencies: SegmentHttpDependencies,
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
+  try {
+    requireKeyScope(principal.scopes, "audiences.manage");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return failure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     return json(

@@ -17,7 +17,7 @@ const dependencies = {
 
 export async function GET(request: Request, context: ContactTopicsRouteContext) {
   const { contactId } = await context.params;
-  return withApiLog(request, dependencies, async (scoped) => handleListContactTopicsRequest(request, decodeURIComponent(contactId), scoped));
+  return withApiLog(request, dependencies, async (scoped) => handleListContactTopicsRequest(request, contactId, scoped));
 }
 
 export async function PATCH(
@@ -25,5 +25,5 @@ export async function PATCH(
   context: ContactTopicsRouteContext,
 ) {
   const { contactId } = await context.params;
-  return withApiLog(request, dependencies, async (scoped) => handleUpdateContactTopicsRequest(request, decodeURIComponent(contactId), scoped));
+  return withApiLog(request, dependencies, async (scoped) => handleUpdateContactTopicsRequest(request, contactId, scoped));
 }

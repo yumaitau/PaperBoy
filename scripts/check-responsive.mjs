@@ -1,46 +1,87 @@
+/**
+ * Opens every console page in Chromium at five widths, against the built Worker
+ * on workerd, and fails on horizontal overflow, words broken across lines,
+ * accessibility problems axe can find, or browser errors. Then checks that a
+ * failed email can be sent again, and that a missing page and a failed one both
+ * leave the console usable.
+ *
+ *   bun run build:vinext && bun run test:responsive
+ *
+ * Set PAPERBOY_SCREENSHOT_DIR to keep full-page screenshots at 390 and 1440px.
+ */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
-import { setTimeout as delay } from "node:timers/promises";
 import { mkdir } from "node:fs/promises";
+import axe from "axe-core";
 import { chromium } from "playwright";
+import { startLocalWorker } from "./local-worker.mjs";
 
-// Start a separate app against an explicitly supplied disposable test database.
-assert.ok(process.env.PAPERBOY_TEST_DATABASE_URL, "PAPERBOY_TEST_DATABASE_URL must point to a migrated disposable database");
-const port = process.env.PAPERBOY_RESPONSIVE_PORT ?? "3491";
-const baseURL = `http://127.0.0.1:${port}`;
-const server = spawn("bun", ["run", "start", "--hostname", "127.0.0.1", "--port", port], {
-  env: {
-    ...process.env,
-    DATABASE_URL: process.env.PAPERBOY_TEST_DATABASE_URL,
-    BETTER_AUTH_SECRET: randomUUID(),
-    BETTER_AUTH_URL: baseURL,
-    PAPERBOY_PUBLIC_SIGNUP_ENABLED: "true",
-  },
-  stdio: ["ignore", "pipe", "pipe"],
-});
-let serverLog = "";
-for (const stream of [server.stdout, server.stderr]) {
-  stream.on("data", (chunk) => { serverLog = (serverLog + chunk).slice(-4000); });
-}
-let browser;
-try {
-  let ready = false;
-  for (let attempt = 0; attempt < 120; attempt++) {
-    if (server.exitCode !== null) throw new Error(serverLog);
-    try {
-      ready = (await fetch(`${baseURL}/sign-in`, { signal: AbortSignal.timeout(1_000) })).ok;
-    } catch { /* The server is still starting. */ }
-    if (ready) break;
-    await delay(500);
+/** Ordinary words split across two lines, as "Clos" and "e". Runs in the page. */
+function brokenWords() {
+  const broken = new Set();
+  const range = document.createRange();
+  const text = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let node = text.nextNode(); node; node = text.nextNode()) {
+    // Operation names in the API docs are long enough that some must break.
+    if (node.parentElement.closest("script, style, code")) continue;
+    for (const word of node.data.matchAll(/(?<!\S)[A-Za-z]{2,14}(?![^\s.,:;])/g)) {
+      range.setStart(node, word.index);
+      range.setEnd(node, word.index + word[0].length);
+      const lines = new Set([...range.getClientRects()].map((line) => Math.round(line.top)));
+      if (lines.size > 1) broken.add(word[0]);
+    }
   }
-  assert.ok(ready, `App failed to start: ${serverLog}`);
+  return [...broken];
+}
+
+async function accessible(page, where) {
+  await page.evaluate(axe.source);
+  const problems = await page.evaluate(async () => {
+    const { violations } = await window.axe.run(document, {
+      resultTypes: ["violations"],
+      runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"],
+    });
+    return violations.map(({ help, nodes }) => `${help}: ${nodes.map((node) => node.target).join(", ")}`);
+  });
+  assert.deepEqual(problems, [], `${where} has accessibility problems`);
+}
+
+const { db, mf, origin: baseURL, output } = await startLocalWorker({
+  port: Number(process.env.PAPERBOY_RESPONSIVE_PORT ?? 3491),
+});
+let browser;
+let page;
+try {
   browser = await chromium.launch({
     ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
       ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
       : {}),
   });
   const context = await browser.newContext();
+  const visitor = await context.newPage();
+  /** What anybody can open must fit a phone, whatever an email has in it. */
+  const visit = async (route) => {
+    for (const width of [390, 1440]) {
+      await visitor.setViewportSize({ width, height: 900 });
+      await visitor.goto(`${baseURL}${route}`);
+      await accessible(visitor, route);
+      const wider = await visitor.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      assert.ok(wider <= 1, `${route} is ${wider}px wider than a ${width}px screen`);
+    }
+  };
+  for (const route of [
+    "/",
+    "/sign-in",
+    "/sign-up",
+    "/two-factor",
+    `/invite/${randomUUID()}`,
+    "/share/expired",
+    "/unsubscribe",
+    "/unsubscribe?status=done",
+    "/unsubscribe?status=error",
+  ]) {
+    await visit(route);
+  }
   const response = await context.request.post(`${baseURL}/api/auth/sign-up/email`, {
     headers: { Origin: baseURL },
     data: {
@@ -50,9 +91,27 @@ try {
     },
   });
   assert.equal(response.status(), 200, "Test account signup failed");
-  const page = await context.newPage();
+  page = await context.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  // Our own scripts must all be allowed. A library tries out eval, and copes without.
+  await context.exposeFunction("noteRefusal", (refused) => errors.push(refused));
+  await context.addInitScript(() =>
+    document.addEventListener("securitypolicyviolation", ({ blockedURI, effectiveDirective }) => {
+      if (window === top && blockedURI !== "eval") window.noteRefusal(`${effectiveDirective} refused ${blockedURI}`);
+    }),
+  );
+  // PaperBoy is self-hosted: opening it must not tell anyone else.
+  const elsewhere = new Set();
+  const noteRequest = (request) => {
+    const { origin, protocol } = new URL(request.url());
+    if (protocol.startsWith("http") && origin !== baseURL) elsewhere.add(request.url());
+  };
+  context.on("requestfinished", noteRequest);
+  context.on("requestfailed", (request) => {
+    // "csp" is the browser refusing to send it, which is the point.
+    if (request.failure()?.errorText !== "csp") noteRequest(request);
+  });
 
   // Populate a real detail view, including an unbroken name that stresses grids.
   await page.goto(`${baseURL}/app/audiences`);
@@ -60,13 +119,232 @@ try {
   await page.getByRole("button", { name: "Create audience", exact: true }).click();
   await page.waitForURL(/saved=/);
   assert.equal(await page.getByRole("status").count(), 1);
+  // An address longer than its column stresses the editable contact table.
+  await page.locator("#contact-email").fill(`${"reader".repeat(8)}@example.com`);
+  await page.locator(".contact-create-form button[type=submit]").click();
+  await page.locator(".contact-table input[type=email]").waitFor();
   const plainInputs = await page.locator("input:not([type])").evaluateAll((elements) =>
     elements.map((element) => getComputedStyle(element).borderTopWidth),
   );
   assert.ok(plainInputs.length > 0, "Populated audience must include plain text inputs");
   assert.ok(plainInputs.every((width) => parseFloat(width) > 0), "Text inputs need visible borders");
 
-  const routes = ["/app", "/app/api-keys", "/app/audiences", "/app/broadcasts", "/app/domains", "/app/logs", "/app/organization", "/app/send", "/app/settings", "/app/suppressions", "/app/templates", "/app/docs"];
+  // A refused form must come back with what was typed, and an accepted one empty.
+  // The editor's own buttons only work once its scripts have loaded.
+  await page.goto(`${baseURL}/app/templates`, { waitUntil: "networkidle" });
+  const form = page.locator("form.template-form").first();
+  const submitTemplate = async (name) => {
+    await form.locator("[name=name]").fill(name);
+    await form.locator("[name=subject]").fill("Hello");
+    await form.getByRole("button", { name: "HTML", exact: true }).click();
+    await form.locator("#template-html").fill("<p>Hello</p>");
+    await form.locator("[name=text]").fill("Hello there");
+    await form.locator("button[type=submit]").click();
+  };
+  await submitTemplate("Welcome");
+  await page.waitForURL(/saved=/);
+  await submitTemplate("Welcome");
+  await page.waitForURL(/error=/);
+  await page.waitForFunction(() => document.querySelector("#template-html")?.value);
+  for (const [field, value] of Object.entries({
+    "#template-html": "<p>Hello</p>",
+    "[name=subject]": "Hello",
+    "[name=text]": "Hello there",
+  })) {
+    assert.equal(await form.locator(field).inputValue(), value, `${field} was lost`);
+  }
+  await form.locator("[name=name]").fill("Welcome again");
+  await form.locator("button[type=submit]").click();
+  await page.waitForURL(/saved=/);
+  await page.waitForFunction(() => !document.querySelector("form.template-form [name=subject]")?.value);
+
+  // One editor serves every template, so nothing may carry over between them.
+  const openTemplate = async (name) => {
+    await page.getByRole("link", { exact: true, name }).click();
+    await page.locator(".template-card h2", { hasText: new RegExp(`^${name}$`) }).waitFor();
+  };
+  await openTemplate("Welcome again");
+  await page.locator("[id^=template-html-]").fill("<p>Unsaved</p>");
+  await openTemplate("Welcome");
+  assert.equal(await page.locator(".template-card [name=html]").inputValue(), "<p>Hello</p>");
+
+  // A key and a failed email give those pages the rows and buttons they are for.
+  await page.goto(`${baseURL}/app/api-keys`);
+  await page.locator("#key-name").fill("Order confirmations");
+  await page.getByRole("button", { name: "Create API key" }).click();
+  await page.getByRole("button", { name: "Revoke" }).waitFor();
+  const key = await page.locator("code", { hasText: /^pb_live_[^•]+$/ }).innerText();
+  const { active_org_id: orgId } = await db.prepare("select active_org_id from users").first();
+  await db
+    .prepare(
+      `insert into messages (id, org_id, "from", "to", subject, text, environment, delivery_mode, outbound_provider,
+         status, attempt_count, failed_at, last_error_code, failure_reason)
+       values (?, ?, 'orders@example.com', '["reader@example.net"]', 'Your order', 'On its way.', 'test', 'test-sink',
+         'test-sink', 'failed', 5, ?, 'smtp_unavailable', 'The mail server did not answer.')`,
+    )
+    .bind(randomUUID(), orgId, Date.now())
+    .run();
+
+  // A shared email fits a phone however long its links are.
+  const long = `https://example.com/?t=${"x".repeat(400)}`;
+  for (const [subject, field, body] of [["Plain", "text", long], [long, "html", `<p>${long}</p>`]]) {
+    const id = randomUUID();
+    await db
+      .prepare(
+        `insert into messages (id, org_id, "from", "to", subject, ${field}, environment, delivery_mode, outbound_provider,
+           status, sent_at) values (?, ?, 'orders@example.com', '["reader@example.net"]', ?, ?, 'live', 'live',
+           'cloudflare-email', 'sent', 1)`,
+      )
+      .bind(id, orgId, subject, body)
+      .run();
+    const share = await context.request.post(`${baseURL}/api/v1/emails/${id}/share`, {
+      data: { expires_in: "1 hour" },
+      headers: { authorization: `Bearer ${key}` },
+    });
+    await visit(new URL((await share.json()).url).pathname);
+  }
+  await visitor.close();
+
+  // Whatever gets into a page, only the scripts that came with it run.
+  const intruded = await browser.newPage();
+  await intruded.route("**/sign-in", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace(
+      "<main",
+      '<script>window.ran = "script"</script><img src="data:," onerror="window.ran = \'handler\'"><main',
+    );
+    await route.fulfill({ body, response });
+  });
+  await intruded.goto(`${baseURL}/sign-in`, { waitUntil: "networkidle" });
+  const ran = await intruded.evaluate(async () => {
+    for (const change of [{ textContent: "window.ran = 'added'" }, { src: "data:text/javascript,window.ran='loaded'" }]) {
+      document.body.append(Object.assign(document.createElement("script"), change));
+    }
+    await new Promise((done) => setTimeout(done, 300));
+    return [document.querySelectorAll("[onerror]").length, window.ran ?? "nothing"];
+  });
+  assert.deepEqual(ran, [1, "nothing"], "Only the scripts that came with a page may run");
+  await intruded.close();
+
+  // An endpoint shows its secret once, and an event it refused can be sent again.
+  await page.goto(`${baseURL}/app/webhooks`);
+  await page.locator("#webhook-url").fill("https://hooks.example.com/paperboy");
+  await page.getByRole("button", { name: "Add endpoint" }).click();
+  await page.getByText(/^whsec_\S+$/).waitFor();
+  const webhookEvent = (field) =>
+    db.prepare(`select ${field} as value from webhook_deliveries where status <> 'queued'`).first();
+  await db
+    .prepare(
+      `insert into received_emails (id, org_id, environment, "from", "to", subject, text, content_sha256)
+       values ('5f0e2b0c-6f0e-4c1c-8a51-0d6a4e0f1a11', ?, 'live', 'Ann <ann@example.net>', '["help@example.com"]', 'Hello', 'Hi', ?)`,
+    )
+    .bind(orgId, "1".repeat(64))
+    .run();
+  await db
+    .prepare(
+      `insert into webhook_deliveries (id, org_id, endpoint_id, received_email_id, url, encrypted_secret, body, status,
+         attempt_count, last_attempt_at, failed_at, response_status, last_error_code, failure_reason)
+       select ?, org_id, id, '5f0e2b0c-6f0e-4c1c-8a51-0d6a4e0f1a11', url, encrypted_secret, '{}', 'failed',
+         1, ?2, ?2, 404, 'webhook_http_404', 'Webhook endpoint returned 404.'
+       from webhook_endpoints`,
+    )
+    .bind(randomUUID(), Date.now())
+    .run();
+  await page.goto(`${baseURL}/app/webhooks`);
+  assert.equal(await page.getByText(/whsec_/).count(), 0, "A signing secret is shown only once");
+  await page.getByRole("link", { name: "Show problems only" }).click();
+  // A click while that page is still loading can lose the confirmation below.
+  await page.getByRole("heading", { name: "Events with problems" }).waitFor();
+  await page.getByText("Webhook endpoint returned 404.").waitFor();
+  await page.getByRole("button", { name: "Send again" }).click();
+  await page.getByText("The event is on its way again.").waitFor();
+  for (let wait = 0; (await webhookEvent("status"))?.value !== "delivered"; wait += 1) {
+    assert.ok(wait < 40, "The event was not delivered again");
+    await page.waitForTimeout(250);
+  }
+
+  // After an outage: a corrected address, and everything that failed sent to it at once.
+  const missed = Array.from({ length: 3 }, () => randomUUID());
+  await db.batch(
+    missed.flatMap((id) => [
+      db
+        .prepare(
+          `insert into received_emails (id, org_id, environment, "from", "to", subject, text, content_sha256)
+           values (?, ?, 'live', 'Ann <ann@example.net>', '["help@example.com"]', 'Hello', 'Hi', ?)`,
+        )
+        .bind(id, orgId, id.replaceAll("-", "").repeat(2)),
+      db
+        .prepare(
+          `insert into webhook_deliveries (id, org_id, endpoint_id, received_email_id, url, encrypted_secret, body, status,
+             attempt_count, last_attempt_at, failed_at, response_status, last_error_code, failure_reason)
+           select ?1, org_id, id, ?1, url, encrypted_secret, '{}', 'failed', 1, ?2, ?2, 404, 'webhook_http_404',
+             'Webhook endpoint returned 404.'
+           from webhook_endpoints`,
+        )
+        .bind(id, Date.now()),
+    ]),
+  );
+  await page.goto(`${baseURL}/app/webhooks`, { waitUntil: "networkidle" });
+  await page.getByText("Change address").click();
+  const address = page.locator(".webhook-address input[type=url]");
+  await address.fill("https://10.0.0.4/paperboy");
+  await page.getByRole("button", { name: "Save address" }).click();
+  await page.locator(".webhook-address [role=alert]").waitFor();
+  assert.equal(await address.inputValue(), "https://10.0.0.4/paperboy", "A refused address stays to be corrected");
+  await address.fill("https://hooks.example.com/moved");
+  await page.getByRole("button", { name: "Save address" }).click();
+  await page.getByText("Events now go to https://hooks.example.com/moved").waitFor();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Send all 3 failed events again" }).click();
+  await page.getByText("3 events are back in the queue.").waitFor();
+  const arrived = () =>
+    db
+      .prepare("select count(*) as events from webhook_deliveries where status = 'delivered' and url like '%/moved'")
+      .first();
+  for (let wait = 0; (await arrived()).events < missed.length; wait += 1) {
+    assert.ok(wait < 60, "Not every failed event was delivered to the new address");
+    await page.waitForTimeout(250);
+  }
+
+  // Impatient clicks while the server is thinking must not send a broadcast twice.
+  const audienceId = randomUUID();
+  const templateId = randomUUID();
+  await db.batch([
+    db.prepare("insert into audiences (id, org_id, name) values (?, ?, 'Readers')").bind(audienceId, orgId),
+    db
+      .prepare("insert into contacts (id, org_id, audience_id, email) values (?, ?, ?, 'reader@example.net')")
+      .bind(randomUUID(), orgId, audienceId),
+    db
+      .prepare(
+        `insert into email_templates (id, org_id, name, subject, text, status, published_at, published_version)
+         values (?, ?, 'Edition', 'Hello', 'Hello', 'published', ?, 1)`,
+      )
+      .bind(templateId, orgId, Date.now()),
+  ]);
+  await page.goto(`${baseURL}/app/broadcasts`, { waitUntil: "networkidle" });
+  // A time on the screen and "Send now" must never go together.
+  const time = page.locator("input[name=scheduledLocal]");
+  await time.fill("2090-03-01T09:00");
+  assert.ok(await page.getByLabel("Schedule", { exact: true }).isChecked(), "A time does not schedule");
+  await page.getByLabel("Send now").check();
+  assert.equal(await time.inputValue(), "", "Send now left the time standing");
+  await page.locator("#broadcast-name").fill("Once only");
+  await page.locator("#broadcast-audience").selectOption(audienceId);
+  await page.locator("#broadcast-template").selectOption(templateId);
+  await page.locator("#broadcast-from").fill("news@sender.example.com");
+  await page.locator("[name=consentConfirmed]").check();
+  const slowly = async (route) => {
+    if (route.request().method() === "POST") await new Promise((done) => setTimeout(done, 700));
+    await route.continue();
+  };
+  await page.route("**/app/broadcasts*", slowly);
+  await page.getByRole("button", { name: "Send or schedule broadcast" }).click({ clickCount: 3, delay: 60 });
+  await page.waitForURL(/success=created/);
+  await page.unroute("**/app/broadcasts*", slowly);
+  const made = await db.prepare("select count(*) as n from broadcasts where name = 'Once only'").first();
+  assert.equal(made.n, 1, "Three clicks must make one broadcast");
+
+  const routes = ["/app", "/app/api-keys", "/app/audiences", "/app/broadcasts", "/app/logs", "/app/organization", "/app/received", "/app/send", "/app/settings", "/app/suppressions", "/app/templates", "/app/webhooks", "/app/docs"];
   let checks = 0;
   if (process.env.PAPERBOY_SCREENSHOT_DIR) await mkdir(process.env.PAPERBOY_SCREENSHOT_DIR, { recursive: true });
   for (const width of [320, 390, 768, 1024, 1440]) {
@@ -81,6 +359,8 @@ try {
         content: document.documentElement.scrollWidth,
       }));
       assert.ok(size.content <= size.viewport + 1, `${route} at ${width}px overflows: ${JSON.stringify(size)}`);
+      assert.deepEqual(await page.evaluate(brokenWords), [], `${route} at ${width}px breaks words`);
+      if ([390, 1440].includes(width)) await accessible(page, `${route} at ${width}px`);
       if (process.env.PAPERBOY_SCREENSHOT_DIR && [390, 1440].includes(width)) {
         await page.screenshot({ path: `${process.env.PAPERBOY_SCREENSHOT_DIR}/${route.split("/").at(-1)}-${width}.png`, fullPage: true });
       }
@@ -88,6 +368,27 @@ try {
     }
   }
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${baseURL}/app/logs?status=failed`);
+  await page.getByRole("row", { name: "Open Your order" }).click();
+  await page.getByRole("button", { name: "Send again" }).waitFor();
+  assert.deepEqual(await page.evaluate(brokenWords), [], "The email drawer breaks words");
+  await accessible(page, "The email drawer");
+  for (let press = 0; press < 12; press += 1) {
+    await page.keyboard.press("Tab");
+    const escaped = await page.evaluate(
+      () => document.activeElement !== document.body && !document.activeElement.closest("dialog"),
+    );
+    assert.ok(!escaped, "Tab must stay in the open drawer");
+  }
+  await page.keyboard.press("Escape");
+  await page.locator("dialog").waitFor({ state: "detached" });
+  assert.match(await page.evaluate(() => document.activeElement.ariaLabel ?? ""), /^Open Your order/, "Closing returns focus");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Send again" }).click();
+  // The list is empty now, which must not close the drawer that says so.
+  await page.getByText("No messages match these filters.").waitFor();
+  await page.getByRole("status").getByText("Queued to send again.").waitFor();
+
   await page.goto(`${baseURL}/app`);
   await page.getByRole("button", { name: "Open navigation" }).click();
   const dialog = page.getByRole("dialog");
@@ -101,8 +402,86 @@ try {
   await dialog.getByRole("link", { name: "Templates", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
   assert.deepEqual(errors, [], "Browser runtime errors");
-  console.log(`${checks} responsive page checks passed; drawer closes on new and current routes.`);
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const menu = page.locator(".dashboard-sidebar").getByRole("link", { name: "Suppressions" });
+  const missing = await page.goto(`${baseURL}/app/broadcasts/${randomUUID()}/preview`);
+  assert.equal(missing.status(), 404);
+  await page.getByRole("heading", { name: "Not found" }).waitFor();
+  await db.prepare("alter table email_suppressions rename to unavailable").run();
+  await menu.click();
+  await page.getByRole("heading", { name: "This page could not be loaded" }).waitFor();
+  await db.prepare("alter table unavailable rename to email_suppressions").run();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("heading", { name: "Suppressions" }).first().waitFor();
+  assert.equal((await page.goto(`${baseURL}/no-such-page`)).status(), 404);
+  await page.getByRole("heading", { name: "Page not found" }).waitFor();
+  await page.goto(`${baseURL}/unsubscribe?status=done`, { waitUntil: "networkidle" });
+
+  // Opening mail from a stranger must fetch nothing until pictures are asked for.
+  const remote = "https://tracker.example.net";
+  const hostile = `<head><link rel="stylesheet" href="${remote}/a.css"><link rel="preconnect" href="${remote}">
+    <style>@import "${remote}/b.css"; @font-face { font-family: x; src: url(${remote}/c.woff2) } p { font-family: x; background: url(${remote}/d.png) }</style></head>
+    <body background="${remote}/e.png"><p>Hello</p><img src="${remote}/f.gif"><img srcset="${remote}/g.png 2x"><video poster="${remote}/h.png"></video>
+    <iframe src="${remote}/i"></iframe><object data="${remote}/j"></object><script src="${remote}/k.js"></script><meta http-equiv="refresh" content="0;url=${remote}/l">
+    <a href="${remote}/link">Track my parcel</a></body>`;
+  const receivedId = randomUUID();
+  await db
+    .prepare(
+      `insert into received_emails (id, org_id, environment, "from", "to", subject, html, content_sha256)
+       values (?, ?, 'live', 'Stranger <stranger@example.net>', '["help@example.com"]', 'Parcel', ?, ?)`,
+    )
+    .bind(receivedId, orgId, hostile, "0".repeat(64))
+    .run();
+  await page.goto(`${baseURL}/app/received?q=stranger`);
+  await page.getByRole("link", { name: "Parcel" }).click();
+  await page.frameLocator(".received-frame").getByText("Hello").waitFor();
+  await page.waitForLoadState("networkidle");
+  assert.deepEqual([...elsewhere], [], "Pages must load nothing from other sites");
+  await context.route(`${remote}/**`, (route) => route.abort());
+  const picture = page.waitForEvent("requestfailed", (request) => request.url() === `${remote}/f.gif`);
+  await page.getByRole("link", { name: "Show pictures" }).click();
+  await picture;
+  await page.getByRole("link", { name: "Hide pictures" }).waitFor();
+  await page.getByRole("link", { name: "Back to received mail" }).click();
+  await page.waitForURL(`${baseURL}/app/received?q=stranger`);
+  assert.ok(!elsewhere.has(`${remote}/k.js`), "Scripts must never load");
+
+  // The overview's choices can be read before any script has run.
+  const served = await (await context.request.get(`${baseURL}/app?range=14`)).text();
+  assert.match(served, />Last 14 days</);
+  assert.match(served, />Daily</);
+
+  // Somebody who may only read is not shown the way to pages that would turn them away.
+  await db.prepare("update org_members set role = 'member'").run();
+  const offered = new Set();
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${baseURL}/app`);
+    const links = await page.locator("a[href^='/app']").evaluateAll((all) => all.map((link) => link.getAttribute("href")));
+    for (const link of links) if (!link.includes("/export")) offered.add(link);
+    if (process.env.PAPERBOY_SCREENSHOT_DIR) {
+      await page.screenshot({ path: `${process.env.PAPERBOY_SCREENSHOT_DIR}/member-${width}.png` });
+    }
+  }
+  assert.ok(offered.size >= 8, `A member is offered only ${[...offered]}`);
+  for (const link of offered) {
+    await page.goto(`${baseURL}${link}`);
+    assert.doesNotMatch(
+      await page.locator("main").innerText(),
+      /Your role can(?:not| inspect)|can view API key metadata/,
+      `${link} turns away the member who was offered it`,
+    );
+  }
+  console.log(`${checks} responsive page checks passed; drawer closes on new and current routes; missing and failed pages keep the menu; a failed email sends again.`);
+} catch (error) {
+  console.error(output().slice(-2_000));
+  if (page) {
+    const shown = await page.locator("main").innerText({ timeout: 1_000 }).catch(() => "nothing");
+    console.error(`Stopped at ${page.url()}, which showed:\n${shown.slice(0, 1_500)}`);
+  }
+  throw error;
 } finally {
   await browser?.close();
-  server.kill("SIGTERM");
+  await mf.dispose();
 }

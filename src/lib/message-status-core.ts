@@ -27,6 +27,8 @@ export type MessageDeliveryStatusRecord = {
 };
 
 export type MessageDeliveryOverviewRecord = MessageDeliveryStatusRecord & {
+  /** What the recipient's side reported after the message was sent, if bad. */
+  feedback: "bounced" | "complained" | null;
   from: string;
   subject: string;
   to: string[];
@@ -54,30 +56,44 @@ export type MessageDeliveryStatusFilters = {
 export type MessageDeliveryCounts = Record<MessageStatus, number>;
 
 export function parseMessageLogQuery(
-  value: string | undefined,
+  value: unknown,
 ): string | undefined {
-  const query = value?.trim() ?? "";
+  if (typeof value !== "string") return undefined;
+  const query = value
+    .toWellFormed()
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .trim();
   if (!query) return undefined;
-  return query.slice(0, MESSAGE_LOG_QUERY_MAX);
+  if (query.length <= MESSAGE_LOG_QUERY_MAX) return query;
+  let bounded = query.slice(0, MESSAGE_LOG_QUERY_MAX);
+  if (/[\ud800-\udbff]$/.test(bounded)) {
+    bounded = bounded.slice(0, -1);
+  }
+  return bounded.trimEnd() || undefined;
 }
 
 export function parseMessageLogSort(
-  value: string | undefined,
+  value: unknown,
 ): MessageLogSort {
-  return MESSAGE_LOG_SORTS.includes(value as MessageLogSort)
+  return typeof value === "string" && MESSAGE_LOG_SORTS.includes(value as MessageLogSort)
     ? (value as MessageLogSort)
     : "created";
 }
 
 export function parseMessageLogOrder(
-  value: string | undefined,
+  value: unknown,
 ): MessageLogOrder {
   return value === "asc" ? "asc" : "desc";
 }
 
-export function parseMessageLogPage(value: string | undefined): number {
+const MAX_MESSAGE_LOG_PAGE = 1_000_000;
+
+export function parseMessageLogPage(value: unknown): number {
+  if (typeof value !== "string" || !/^\d+$/.test(value)) return 1;
   const page = Number(value);
-  return Number.isInteger(page) && page >= 1 ? page : 1;
+  return Number.isSafeInteger(page) && page >= 1 && page <= MAX_MESSAGE_LOG_PAGE
+    ? page
+    : 1;
 }
 
 export class MessageStatusError extends Error {

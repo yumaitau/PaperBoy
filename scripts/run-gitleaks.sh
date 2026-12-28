@@ -31,10 +31,10 @@ trap 'rm -rf "${temporary_directory}"' EXIT
 readonly checksums_path="${temporary_directory}/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
 readonly archive_path="${temporary_directory}/${archive}"
 
-curl --fail --location --silent --show-error \
+curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error \
   "${RELEASE_BASE_URL}/gitleaks_${GITLEAKS_VERSION}_checksums.txt" \
   --output "${checksums_path}"
-curl --fail --location --silent --show-error \
+curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error \
   "${RELEASE_BASE_URL}/${archive}" \
   --output "${archive_path}"
 
@@ -64,5 +64,7 @@ if [[ "$(sha256 "${archive_path}")" != "${archive_sha256}" ]]; then
 fi
 
 tar -xzf "${archive_path}" -C "${temporary_directory}" gitleaks
-exec "${temporary_directory}/gitleaks" "$@"
+status=0
+"${temporary_directory}/gitleaks" "$@" || status=$?
+exit "${status}"
 

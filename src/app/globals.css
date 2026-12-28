@@ -38,6 +38,9 @@
   --postal-blue-dark: #174a74;
   --postal-blue-light: #afc9da;
   --airmail-red: #a45648;
+  /* At least 3:1 against --paper-light, as graphics need. */
+  --chart-opened: #5f93b8;
+  --chart-clicked: #a8762f;
   --tape: #d9c48f;
   --line: #d8d2c6;
   --success: #436139;
@@ -71,6 +74,7 @@
 
 html {
   color-scheme: light;
+  scroll-padding-top: 16px;
 }
 
 body {
@@ -232,6 +236,16 @@ h3 {
   margin-top: 16px;
 }
 
+.card > p + p,
+.card > p + form,
+.card > p + .table-scroll,
+.card > form + .table-scroll,
+.card > .organization-heading + form,
+.card + .empty-state,
+.card + p {
+  margin-top: 12px;
+}
+
 .card h2 {
   border-bottom: 1px solid var(--rule);
   font-size: 17px;
@@ -249,9 +263,11 @@ h3 {
   box-shadow: var(--paper-button-shadow);
   color: var(--ink);
   cursor: pointer;
-  display: inline-block;
+  align-items: center;
+  display: inline-flex;
   font-family: inherit;
   font-size: 15px;
+  justify-content: center;
   line-height: 1.2;
   min-height: 38px;
   padding: 8px 18px;
@@ -280,10 +296,28 @@ h3 {
   color: var(--paper-light);
 }
 
-.btn:disabled {
+.btn[aria-disabled="true"],
+.btn:disabled:not([data-starting], [data-starting] *) {
   box-shadow: none;
   cursor: not-allowed;
   opacity: 0.55;
+}
+
+/* Waiting for the page's scripts. Fade only when that takes long enough to see. */
+.btn:is([data-starting], [data-starting] *) {
+  animation: btn-starting 0s 400ms forwards;
+  cursor: progress;
+}
+
+@keyframes btn-starting {
+  to {
+    opacity: 0.55;
+  }
+}
+
+.confirm-fields {
+  border: 0;
+  display: contents;
 }
 
 .btn-compact {
@@ -423,6 +457,15 @@ select:focus-visible {
   margin: 8px 0 22px;
 }
 
+.auth-card h1 + .form-error,
+.auth-card h1 + .form-success {
+  margin-top: 14px;
+}
+
+.unsubscribe-note {
+  margin-top: 14px;
+}
+
 .auth-submit {
   margin-top: 4px;
   width: 100%;
@@ -469,6 +512,10 @@ select:focus-visible {
   font-size: 14px;
   margin-top: 22px;
   padding-top: 16px;
+}
+
+.auth-switch a {
+  text-decoration: underline;
 }
 
 /* ---- Settings --------------------------------------------------------- */
@@ -545,6 +592,10 @@ select:focus-visible {
   list-style: none;
   margin: 14px 0;
   padding: 0;
+}
+
+.passkey-empty {
+  margin-top: 14px;
 }
 
 .passkey-list {
@@ -644,7 +695,7 @@ select:focus-visible {
 }
 
 .rate-limit-summary strong {
-  font-family: Georgia, "Times New Roman", Times, serif;
+  font-family: var(--font-display);
   font-size: 22px;
 }
 
@@ -659,6 +710,16 @@ select:focus-visible {
   margin-bottom: 0;
 }
 
+/* Grid items stretch by default, which turned these buttons into wide bars. */
+.rate-limit-form > .btn,
+.invite-form > .btn,
+.audience-create-form > .btn,
+.audience-update-form > .btn,
+.contact-create-form > .btn,
+.contact-import-form > .btn {
+  justify-self: start;
+}
+
 .send-compose-form {
   display: grid;
   gap: 18px;
@@ -667,6 +728,12 @@ select:focus-visible {
 .send-envelope-grid,
 .send-compose-form .field {
   margin-bottom: 0;
+}
+
+.send-envelope-grid {
+  display: grid;
+  gap: 14px 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .send-submit-row {
@@ -700,14 +767,19 @@ select:focus-visible {
 }
 
 .pending-invitations li {
+  align-items: center;
   display: flex;
   font-size: 14px;
   gap: 16px;
-  justify-content: space-between;
   padding: 5px 0;
 }
 
-.pending-invitations li span:last-child {
+.pending-invitations li span:first-child {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.pending-invitations li span + span {
   color: var(--ink-soft);
   text-align: right;
 }
@@ -760,8 +832,12 @@ select:focus-visible {
   font-size: 13px;
 }
 
+.api-key-table {
+  min-width: 820px;
+}
+
 .api-key-table code {
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
 /* ---- Suppressions ---------------------------------------------------- */
@@ -779,6 +855,10 @@ select:focus-visible {
 
 .suppression-filter-form {
   grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+}
+
+.suppression-filter-form {
+  margin-bottom: 14px;
 }
 
 .suppression-create-form .field,
@@ -988,6 +1068,10 @@ select:focus-visible {
   margin-top: 18px;
 }
 
+.template-form > .field-help + .btn {
+  margin-top: 14px;
+}
+
 .template-form-heading {
   display: grid;
   gap: 14px;
@@ -1051,7 +1135,7 @@ select:focus-visible {
 
 .visual-email-blocks small {
   color: var(--ink-soft);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .visual-email-blocks ul {
@@ -1140,14 +1224,15 @@ select:focus-visible {
 
 .template-html-preview > header small {
   color: var(--ink-soft);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .template-html-preview > header span {
   background: color-mix(in srgb, var(--success) 15%, var(--paper-raised));
   border: 1px solid color-mix(in srgb, var(--success) 55%, var(--line));
   color: var(--success);
-  font-size: 10px;
+  flex-shrink: 0;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.08em;
   padding: 3px 6px;
@@ -1162,10 +1247,12 @@ select:focus-visible {
   width: 100%;
 }
 
-.template-list {
-  display: grid;
-  gap: 20px;
-  margin-top: 20px;
+.template-name {
+  font-weight: 700;
+}
+
+.table tr:has(.template-name[aria-current]) {
+  background: color-mix(in srgb, var(--sidebar) 45%, transparent);
 }
 
 .template-card {
@@ -1177,6 +1264,10 @@ select:focus-visible {
   display: flex;
   gap: 16px;
   justify-content: space-between;
+}
+
+.template-heading + .table-scroll {
+  margin-top: 14px;
 }
 
 .template-heading h2 {
@@ -1317,8 +1408,8 @@ select:focus-visible {
 .broadcast-counts {
   display: grid;
   gap: 10px;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  margin: 0;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  margin: 18px 0;
 }
 
 .broadcast-counts div {
@@ -1584,7 +1675,7 @@ body:has(.broadcast-workspace) {
 
 .broadcast-workspace-test-to-label {
   color: var(--ink-muted);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -1663,7 +1754,7 @@ body:has(.broadcast-workspace) {
 .broadcast-window-title span {
   color: var(--postal-blue-dark);
   display: block;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -1695,7 +1786,7 @@ body:has(.broadcast-workspace) {
 
 .broadcast-window-resize-e {
   cursor: ew-resize;
-  height: calc(100% - 18px);
+  height: calc(100% - 26px);
   right: 0;
   top: 0;
   width: 8px;
@@ -1706,15 +1797,15 @@ body:has(.broadcast-workspace) {
   cursor: ns-resize;
   height: 8px;
   left: 0;
-  width: calc(100% - 18px);
+  width: calc(100% - 26px);
 }
 
 .broadcast-window-resize-se {
   bottom: 0;
   cursor: nwse-resize;
-  height: 16px;
+  height: 24px;
   right: 0;
-  width: 16px;
+  width: 24px;
 }
 
 .broadcast-window-resize-se::after {
@@ -1786,7 +1877,7 @@ body:has(.broadcast-workspace) {
 .broadcast-source-heading span {
   color: var(--postal-blue-dark);
   display: block;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -1923,7 +2014,7 @@ body:has(.broadcast-workspace) {
 
 .broadcast-edit-form label {
   color: var(--ink-muted);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -1947,7 +2038,7 @@ body:has(.broadcast-workspace) {
 }
 
 .broadcast-natural-schedule p {
-  font-size: 10px;
+  font-size: 12px;
   margin: 5px 0 0;
 }
 
@@ -1962,7 +2053,7 @@ body:has(.broadcast-workspace) {
 
 .broadcast-edit-footer p {
   color: var(--ink-muted);
-  font-size: 10px;
+  font-size: 12px;
   margin: 0;
 }
 
@@ -2174,10 +2265,14 @@ body:has(.broadcast-workspace) {
   width: 100%;
 }
 
+.shared-email-card h1 {
+  overflow-wrap: anywhere;
+}
+
 .shared-email-meta {
   display: grid;
   gap: 4px;
-  margin: 0 0 14px;
+  margin: 12px 0 18px;
 }
 
 .shared-email-meta div {
@@ -2199,11 +2294,161 @@ body:has(.broadcast-workspace) {
   background: #fff;
   border: 1px solid var(--rule-heavy);
   min-height: 480px;
+  padding: 8px;
   width: 100%;
 }
 
 .shared-email-text {
+  border-top: 1px solid var(--rule);
+  overflow-wrap: anywhere;
+  padding-top: 18px;
   white-space: pre-wrap;
+}
+
+.received-frame {
+  background: #fff;
+  border: 1px solid var(--rule-heavy);
+  display: block;
+  height: 60vh;
+  min-height: 360px;
+  width: 100%;
+}
+
+.received-text {
+  font-family: inherit;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.received-title {
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+}
+
+.received-privacy {
+  align-items: center;
+  color: var(--ink-soft);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 13px;
+  gap: 6px 14px;
+  margin-bottom: 10px;
+}
+
+.webhook-card h2 {
+  border-bottom: 0;
+  overflow-wrap: anywhere;
+  padding-bottom: 0;
+}
+
+.broadcast-heading .webhook-trouble {
+  color: var(--error);
+}
+
+.webhook-add-form {
+  align-items: stretch;
+  margin-bottom: 0;
+}
+
+.webhook-add-form .btn {
+  align-self: end;
+  min-height: 43px;
+}
+
+.webhook-replay {
+  margin-top: 8px;
+}
+
+.webhook-replay-all {
+  margin-bottom: 12px;
+}
+
+.webhook-address {
+  margin-top: 14px;
+}
+
+.webhook-address summary {
+  cursor: pointer;
+  font-size: 13px;
+  text-decoration: underline;
+}
+
+.webhook-address-saved {
+  overflow-wrap: anywhere;
+}
+
+.webhook-address-help {
+  color: var(--ink-soft);
+  font-size: 13px;
+  margin: 8px 0 0;
+}
+
+.table.webhook-events-table td:first-child {
+  width: 26%;
+}
+
+.webhook-events {
+  border-top: 1px solid var(--rule);
+  margin-top: 16px;
+  padding-top: 14px;
+}
+
+.webhook-events h3 {
+  color: var(--ink);
+  font-size: 16px;
+  margin: 0;
+}
+
+.received-summary {
+  align-items: center;
+  color: var(--ink-soft);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 13px;
+  gap: 8px 16px;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.received-subject {
+  display: block;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.received-table td {
+  overflow-wrap: break-word;
+}
+
+.received-table td:first-child {
+  width: 60%;
+}
+
+.received-from,
+.received-when {
+  display: block;
+}
+
+.received-to {
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+
+@media (min-width: 721px) {
+  .received-table .received-when {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .table.received-table {
+    min-width: 0;
+  }
+
+  .received-at,
+  .received-to {
+    display: none;
+  }
 }
 
 .segment-card {
@@ -2212,6 +2457,16 @@ body:has(.broadcast-workspace) {
 
 .segment-card .audience-create-form {
   margin-bottom: 16px;
+}
+
+.card + .audience-layout {
+  margin-top: 16px;
+}
+
+.audience-create-form .field,
+.audience-update-form .field,
+.contact-create-form .field {
+  margin-bottom: 0;
 }
 
 .audience-layout {
@@ -2286,11 +2541,15 @@ body:has(.broadcast-workspace) {
 }
 
 .audience-picker span,
-.contact-status-time {
-  color: var(--ink-soft);
+.table-time,
+.table-time span {
   display: block;
-  font-size: 12px;
-  margin-top: 3px;
+  white-space: nowrap;
+}
+
+.table-time span {
+  color: var(--ink-soft);
+  font-size: 13px;
 }
 
 .audience-heading,
@@ -2346,9 +2605,10 @@ body:has(.broadcast-workspace) {
 }
 
 .contact-delete-form {
-  align-items: center;
-  display: flex;
+  display: grid;
   gap: 8px;
+  justify-items: start;
+  white-space: normal;
 }
 
 .contact-import-form {
@@ -2356,13 +2616,40 @@ body:has(.broadcast-workspace) {
   gap: 12px;
 }
 
-.contact-table {
-  min-width: 900px;
+.table input[type='email'] {
+  min-width: 17rem;
 }
 
-.contact-table th:last-child,
-.contact-table td:last-child {
-  min-width: 310px;
+/* This table shares its row with the audience list. */
+.contact-table input[type='email'] {
+  min-width: 14rem;
+}
+
+.suppression-table select {
+  min-width: 11.5rem;
+}
+
+/* Phones keep 16px, below which iOS zooms in on focus. */
+@media (min-width: 721px) {
+  .table input,
+  .table select {
+    font-size: 14px;
+  }
+}
+
+.table input:not([type]),
+.table select {
+  min-width: 8rem;
+}
+
+.contact-delete summary {
+  cursor: pointer;
+  font-size: 13px;
+  text-decoration: underline;
+}
+
+.contact-delete[open] .contact-delete-form {
+  margin-top: 8px;
 }
 
 /* ---- Delivery worker ------------------------------------------------- */
@@ -2412,29 +2699,37 @@ body:has(.broadcast-workspace) {
 }
 
 .delivery-count dd {
-  font-family: Georgia, "Times New Roman", Times, serif;
+  font-family: var(--font-display);
   font-size: 26px;
   font-weight: 700;
 }
 
 .delivery-count-sending,
-.delivery-status-sending {
+.pill.delivery-status-sending {
   border-color: var(--accent-ink);
 }
 
 .delivery-count-sent,
-.delivery-status-sent {
+.pill.delivery-status-sent {
   border-color: #557a5f;
 }
 
 .delivery-count-failed,
-.delivery-status-failed {
+.pill.delivery-status-failed {
   border-color: #a14b3d;
 }
 
 .delivery-count-cancelled,
-.delivery-status-cancelled {
+.pill.delivery-status-cancelled {
   border-color: #8a7a52;
+}
+
+.pill.delivery-feedback {
+  border-color: var(--error);
+  color: var(--error);
+  display: block;
+  margin-top: 6px;
+  width: max-content;
 }
 
 .delivery-table {
@@ -2511,7 +2806,7 @@ body:has(.broadcast-workspace) {
   margin: 0;
 }
 
-.message-log-pager {
+.pager {
   align-items: center;
   color: var(--ink-soft);
   display: flex;
@@ -2520,8 +2815,8 @@ body:has(.broadcast-workspace) {
   margin: 0;
 }
 
-.message-log-pager span:first-child,
-.message-log-pager span:last-child {
+.pager span:first-child,
+.pager span:last-child {
   opacity: 0.45;
 }
 
@@ -2530,7 +2825,7 @@ body:has(.broadcast-workspace) {
   margin-top: 0;
 }
 
-.message-log-pager-after {
+.pager-after {
   justify-content: flex-end;
   margin-top: 12px;
 }
@@ -2575,9 +2870,22 @@ body:has(.broadcast-workspace) {
 
 .message-drawer-backdrop {
   background: rgba(26, 26, 26, 0.42);
+  border: 0;
+  color: inherit;
+  height: 100%;
   inset: 0;
+  margin: 0;
+  max-height: none;
+  max-width: none;
+  overflow: hidden;
+  padding: 0;
   position: fixed;
-  z-index: 60;
+  width: 100%;
+}
+
+/* The page behind an open drawer must not scroll. */
+html:has(.message-drawer-backdrop) {
+  overflow: hidden;
 }
 
 .message-drawer {
@@ -2588,6 +2896,7 @@ body:has(.broadcast-workspace) {
   margin-left: auto;
   max-width: 760px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 24px;
   width: min(94vw, 760px);
 }
@@ -2653,6 +2962,18 @@ body:has(.broadcast-workspace) {
   padding: 10px 12px;
 }
 
+.message-drawer-retry {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-top: 10px;
+}
+
+.message-drawer-content > .form-success {
+  margin: 0;
+}
+
 .message-drawer-section {
   border-top: 1px solid var(--rule-heavy);
   padding-top: 16px;
@@ -2673,6 +2994,7 @@ body:has(.broadcast-workspace) {
   background: #fff;
   border: 1px solid var(--rule);
   min-height: 220px;
+  padding: 12px;
 }
 
 .message-body-preview iframe {
@@ -2767,13 +3089,27 @@ body:has(.broadcast-workspace) {
   background: var(--paper-raised);
   border: 1px solid var(--rule);
   border-collapse: collapse;
+  /* Cards break words anywhere, which would let columns shrink to one letter. */
+  overflow-wrap: break-word;
   width: 100%;
+}
+
+.table .template-delete {
+  border-top: 0;
+  margin-top: 0;
+  padding-top: 0;
 }
 
 .table-scroll {
   min-width: 0;
   max-width: 100%;
   overflow-x: auto;
+}
+
+.table-scroll:focus-visible,
+.api-guide-example pre:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 2px;
 }
 
 .table caption {
@@ -2875,6 +3211,16 @@ body:has(.broadcast-workspace) {
     flex-direction: column;
   }
 
+  .pending-invitations li {
+    align-items: flex-start;
+    gap: 4px;
+    padding: 12px 0;
+  }
+
+  .pending-invitations li form {
+    margin-top: 4px;
+  }
+
   .invite-form {
     grid-template-columns: 1fr;
   }
@@ -2974,8 +3320,7 @@ body:has(.broadcast-workspace) {
     justify-items: start;
   }
 
-  .broadcast-heading,
-  .broadcast-actions {
+  .broadcast-heading {
     align-items: stretch;
     flex-direction: column;
   }
@@ -2994,7 +3339,7 @@ body:has(.broadcast-workspace) {
     width: 100%;
   }
 
-  .pending-invitations li span:last-child {
+  .pending-invitations li span + span {
     text-align: left;
   }
 }
@@ -3097,7 +3442,7 @@ body:has(.broadcast-workspace) {
 }
 
 .paperboy-logo-image {
-  background: url("https://raw.githubusercontent.com/jusso-dev/PaperBoy/main/docs/banner.jpg") center / cover no-repeat;
+  background: url("../../docs/banner.jpg") center / cover no-repeat;
   border: 1px solid rgba(23, 74, 116, 0.24);
   box-shadow: 0 2px 4px rgba(55, 45, 30, 0.08);
   display: block;
@@ -3106,18 +3451,21 @@ body:has(.broadcast-workspace) {
   width: 228px;
 }
 
-.paperboy-logo-compact {
-  height: 46px;
-  overflow: hidden;
-  width: 120px;
+/* Only the name from the top of the picture, so nothing is cut through. */
+.paperboy-logo-compact .paperboy-logo-image {
+  background-position: 53% 3%;
+  background-size: 208px auto;
+  height: 38px;
+  transform: none;
+  width: 128px;
 }
 
-.paperboy-logo-compact .paperboy-logo-image {
-  height: 80px;
-  object-fit: cover;
-  object-position: center 8%;
-  transform: none;
-  width: 120px;
+.auth-card > .paperboy-logo {
+  margin-bottom: 18px;
+}
+
+.page-error-reference {
+  margin-bottom: 14px;
 }
 
 .dashboard-nav {
@@ -3215,7 +3563,7 @@ body:has(.broadcast-workspace) {
 
 .sidebar-account-copy small {
   color: var(--ink-muted);
-  font-size: 9px;
+  font-size: 12px;
   margin-top: 2px;
 }
 
@@ -3236,7 +3584,7 @@ body:has(.broadcast-workspace) {
 .sidebar-account-menu p {
   border-bottom: 1px solid var(--line);
   color: var(--ink-muted);
-  font-size: 10px;
+  font-size: 12px;
   margin-bottom: 3px;
   overflow-wrap: anywhere;
   padding: 3px 5px 8px;
@@ -3409,7 +3757,7 @@ body:has(.broadcast-workspace) {
   border: 0 !important;
   border-left: 1px solid rgba(201, 185, 152, 0.75) !important;
   box-shadow: none !important;
-  font-size: 10px !important;
+  font-size: 12px !important;
   height: 40px !important;
   min-width: 112px;
   padding-left: 10px !important;
@@ -3483,7 +3831,7 @@ body:has(.broadcast-workspace) {
   color: var(--postal-blue-dark);
   display: inline-flex;
   flex: none;
-  font-size: 10px;
+  font-size: 12px;
   gap: 2px;
   padding: 3px 5px;
 }
@@ -3504,7 +3852,7 @@ body:has(.broadcast-workspace) {
   border-radius: 2px;
   color: var(--paper-light);
   display: block;
-  font-size: 10px;
+  font-size: 12px;
   padding: 3px 5px;
 }
 
@@ -3541,7 +3889,7 @@ body:has(.broadcast-workspace) {
   background: rgba(250, 243, 228, 0.72);
   border: 1px solid var(--line);
   display: inline-flex;
-  font-size: 11px;
+  font-size: 12px;
   gap: 8px;
   height: 34px;
   padding: 0 10px;
@@ -3556,7 +3904,7 @@ body:has(.broadcast-workspace) {
 .activity-legend {
   display: flex;
   flex-wrap: wrap;
-  font-size: 11px;
+  font-size: 12px;
   gap: 18px;
   margin: 16px 0 4px;
 }
@@ -3580,11 +3928,11 @@ body:has(.broadcast-workspace) {
 }
 
 .legend-opened {
-  background: var(--postal-blue-light);
+  background: var(--chart-opened);
 }
 
 .legend-clicked {
-  background: var(--line);
+  background: var(--chart-clicked);
 }
 
 .activity-chart {
@@ -3597,7 +3945,7 @@ body:has(.broadcast-workspace) {
   border: 1px solid var(--line);
   box-shadow: var(--paper-shadow);
   display: grid;
-  font-size: 10px;
+  font-size: 12px;
   gap: 4px;
   padding: 8px 10px;
 }
@@ -3623,7 +3971,7 @@ body:has(.broadcast-workspace) {
 }
 
 .recent-emails-header a {
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .recent-email-list {
@@ -3635,9 +3983,11 @@ body:has(.broadcast-workspace) {
   align-items: center;
   border-bottom: 1px solid rgba(201, 185, 152, 0.55);
   display: grid;
-  gap: 10px;
-  grid-template-columns: 22px minmax(0, 1fr) auto 50px;
+  column-gap: 10px;
+  grid-template-areas: "icon copy status" "icon copy age";
+  grid-template-columns: 22px minmax(0, 1fr) auto;
   min-height: 53px;
+  row-gap: 3px;
   padding: 7px 0;
   transition: background-color 150ms ease-out;
 }
@@ -3652,13 +4002,21 @@ body:has(.broadcast-workspace) {
 
 .recent-email-icon {
   color: var(--ink);
+  grid-area: icon;
   height: 18px;
   width: 18px;
 }
 
 .recent-email-copy {
   display: grid;
+  grid-area: copy;
   min-width: 0;
+}
+
+.recent-email-list li > [data-slot='badge'] {
+  align-self: end;
+  grid-area: status;
+  justify-self: end;
 }
 
 .recent-email-copy strong,
@@ -3669,18 +4027,20 @@ body:has(.broadcast-workspace) {
 }
 
 .recent-email-copy strong {
-  font-size: 10px;
+  font-size: 13px;
 }
 
 .recent-email-copy small {
   color: var(--ink-muted);
-  font-size: 9px;
+  font-size: 12px;
   margin-top: 2px;
 }
 
 .recent-email-list time {
+  align-self: start;
   color: var(--ink-muted);
-  font-size: 9px;
+  font-size: 12px;
+  grid-area: age;
   text-align: right;
   white-space: nowrap;
 }
@@ -3763,6 +4123,11 @@ body:has(.broadcast-workspace) {
     margin-left: 0;
   }
 
+  /* Keeps linked headings and focused fields clear of the header below. */
+  html:has(.dashboard-mobile-header) {
+    scroll-padding-top: 80px;
+  }
+
   .dashboard-mobile-header {
     align-items: center;
     background: color-mix(in srgb, var(--sidebar) 94%, transparent);
@@ -3779,6 +4144,12 @@ body:has(.broadcast-workspace) {
   .dashboard-mobile-header > button,
   .dashboard-mobile-header > a {
     flex: none;
+  }
+
+  /* As wide as the menu button opposite, so that the logo stays in the middle. */
+  .dashboard-mobile-spacer {
+    flex: none;
+    width: 40px;
   }
 
   .dashboard-mobile-sheet {
@@ -3866,12 +4237,8 @@ body:has(.broadcast-workspace) {
   }
 
   .recent-email-list li {
-    gap: 8px;
+    column-gap: 8px;
     grid-template-columns: 20px minmax(0, 1fr) auto;
-  }
-
-  .recent-email-list time {
-    display: none;
   }
 }
 
@@ -4004,6 +4371,15 @@ body:has(.broadcast-workspace) {
   overflow-wrap: anywhere;
 }
 
+.openapi-operation {
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+
+.openapi-operation::before {
+  content: "· ";
+}
+
 .openapi-method {
   align-self: start;
   background: color-mix(in srgb, var(--postal-blue) 14%, var(--paper-light));
@@ -4100,6 +4476,14 @@ body:has(.broadcast-workspace) {
     align-items: stretch;
     flex-direction: column;
   }
+
+  /* Stretching suits the form controls above, not a status pill. */
+  .domain-heading > .pill,
+  .template-heading > .pill,
+  .broadcast-heading > .pill,
+  .audience-heading > .pill {
+    align-self: flex-start;
+  }
 }
 
 @media (max-width: 480px) {
@@ -4116,8 +4500,26 @@ body:has(.broadcast-workspace) {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  /* One short row each, so the activity chart stays within reach. */
+  .metric-card {
+    align-items: center;
+    column-gap: 16px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 38%;
+    min-height: 0;
+    padding: 12px 16px;
+  }
+
+  .metric-sparkline {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    height: 48px;
+    margin-top: 0;
+  }
+
+  /* "anywhere" would let a tight row squeeze a button until its word broke. */
   .btn {
     white-space: normal;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
   }
 }

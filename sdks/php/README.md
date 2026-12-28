@@ -146,8 +146,10 @@ Class | Method | HTTP request | Description
 *EmailsApi* | [**listEmailAttachments**](docs/Api/EmailsApi.md#listemailattachments) | **GET** /api/v1/emails/{emailId}/attachments | List one email&#39;s attachments
 *EmailsApi* | [**listEmails**](docs/Api/EmailsApi.md#listemails) | **GET** /api/v1/emails | List emails
 *EmailsApi* | [**listReceivedEmailAttachments**](docs/Api/EmailsApi.md#listreceivedemailattachments) | **GET** /api/v1/received-emails/{emailId}/attachments | List one inbound email&#39;s attachments
+*EmailsApi* | [**listReceivedEmails**](docs/Api/EmailsApi.md#listreceivedemails) | **GET** /api/v1/received-emails | List inbound emails
 *EmailsApi* | [**receiveInboundEmail**](docs/Api/EmailsApi.md#receiveinboundemail) | **POST** /api/v1/received-emails | Store one inbound email
 *EmailsApi* | [**rescheduleEmail**](docs/Api/EmailsApi.md#rescheduleemail) | **PATCH** /api/v1/emails/{emailId} | Reschedule a queued email
+*EmailsApi* | [**retryEmail**](docs/Api/EmailsApi.md#retryemail) | **POST** /api/v1/emails/{emailId}/retry | Send a failed email again
 *EmailsApi* | [**sendEmail**](docs/Api/EmailsApi.md#sendemail) | **POST** /api/v1/emails | Queue one email
 *EmailsApi* | [**sendEmailBatch**](docs/Api/EmailsApi.md#sendemailbatch) | **POST** /api/v1/emails/batch | Queue one to 100 emails
 *EmailsApi* | [**shareEmail**](docs/Api/EmailsApi.md#shareemail) | **POST** /api/v1/emails/{emailId}/share | Create a shareable link for one email
@@ -246,10 +248,12 @@ Class | Method | HTTP request | Description
 - [ContactTopicListEnvelope](docs/Model/ContactTopicListEnvelope.md)
 - [ContactTopicRef](docs/Model/ContactTopicRef.md)
 - [ContactTopicsUpdateInput](docs/Model/ContactTopicsUpdateInput.md)
+- [ContactUpdateInput](docs/Model/ContactUpdateInput.md)
 - [CustomEvent](docs/Model/CustomEvent.md)
 - [CustomEventInput](docs/Model/CustomEventInput.md)
 - [CustomEventListEnvelope](docs/Model/CustomEventListEnvelope.md)
 - [CustomEventUpdateInput](docs/Model/CustomEventUpdateInput.md)
+- [DeletedBroadcastEnvelope](docs/Model/DeletedBroadcastEnvelope.md)
 - [DeletedResource](docs/Model/DeletedResource.md)
 - [Email](docs/Model/Email.md)
 - [EmailAttachment](docs/Model/EmailAttachment.md)
@@ -301,6 +305,8 @@ Class | Method | HTTP request | Description
 - [ReceivedEmail](docs/Model/ReceivedEmail.md)
 - [ReceivedEmailAccepted](docs/Model/ReceivedEmailAccepted.md)
 - [ReceivedEmailDiscarded](docs/Model/ReceivedEmailDiscarded.md)
+- [ReceivedEmailListEnvelope](docs/Model/ReceivedEmailListEnvelope.md)
+- [ReceivedEmailSummary](docs/Model/ReceivedEmailSummary.md)
 - [Recipients](docs/Model/Recipients.md)
 - [RescheduleEmailInput](docs/Model/RescheduleEmailInput.md)
 - [RetrievedEmailAttachment](docs/Model/RetrievedEmailAttachment.md)
@@ -313,6 +319,7 @@ Class | Method | HTTP request | Description
 - [ShareEmailInput](docs/Model/ShareEmailInput.md)
 - [SharedEmail](docs/Model/SharedEmail.md)
 - [SharedEmailContent](docs/Model/SharedEmailContent.md)
+- [SnsReceipt](docs/Model/SnsReceipt.md)
 - [StoredAttachment](docs/Model/StoredAttachment.md)
 - [Suppression](docs/Model/Suppression.md)
 - [SuppressionInput](docs/Model/SuppressionInput.md)
@@ -325,6 +332,7 @@ Class | Method | HTTP request | Description
 - [TemplateListEnvelope](docs/Model/TemplateListEnvelope.md)
 - [TemplatePreview](docs/Model/TemplatePreview.md)
 - [TemplatePreviewInput](docs/Model/TemplatePreviewInput.md)
+- [TemplateUpdateInput](docs/Model/TemplateUpdateInput.md)
 - [Topic](docs/Model/Topic.md)
 - [TopicInput](docs/Model/TopicInput.md)
 - [TopicListEnvelope](docs/Model/TopicListEnvelope.md)
@@ -345,6 +353,7 @@ Class | Method | HTTP request | Description
 - [WebhookEventData](docs/Model/WebhookEventData.md)
 - [WebhookListEnvelope](docs/Model/WebhookListEnvelope.md)
 - [WebhookReadEnvelope](docs/Model/WebhookReadEnvelope.md)
+- [WebhookUpdateEnvelope](docs/Model/WebhookUpdateEnvelope.md)
 - [WebhookUpdateInput](docs/Model/WebhookUpdateInput.md)
 
 ## Authorization

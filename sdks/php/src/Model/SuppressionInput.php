@@ -284,9 +284,6 @@ class SuppressionInput implements ModelInterface, ArrayAccess, \JsonSerializable
         if ($this->container['email'] === null) {
             $invalidProperties[] = "'email' can't be null";
         }
-        if ($this->container['reason'] === null) {
-            $invalidProperties[] = "'reason' can't be null";
-        }
         return $invalidProperties;
     }
 
@@ -332,7 +329,7 @@ class SuppressionInput implements ModelInterface, ArrayAccess, \JsonSerializable
     /**
      * Gets reason
      *
-     * @return \PaperBoy\OpenApi\Model\SuppressionReason
+     * @return \PaperBoy\OpenApi\Model\SuppressionReason|null
      */
     public function getReason()
     {
@@ -342,7 +339,7 @@ class SuppressionInput implements ModelInterface, ArrayAccess, \JsonSerializable
     /**
      * Sets reason
      *
-     * @param \PaperBoy\OpenApi\Model\SuppressionReason $reason reason
+     * @param \PaperBoy\OpenApi\Model\SuppressionReason|null $reason `manual` if left out.
      *
      * @return self
      */

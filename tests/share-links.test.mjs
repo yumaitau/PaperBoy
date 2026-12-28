@@ -7,6 +7,8 @@ import {
 import {
   createShareToken,
   parseShareExpiry,
+  parseShareSigningKey,
+  ShareConfigurationError,
   verifyShareToken,
 } from "../src/lib/share-links.ts";
 
@@ -37,6 +39,26 @@ test("share tokens round-trip and expire", () => {
     null,
   );
   assert.equal(verifyShareToken({ key, now, token: "bogus" }), null);
+  assert.equal(verifyShareToken({ key, now, token: `${token}.` }), null);
+  const [prefix, payload, sig] = token.split(".");
+  assert.equal(
+    verifyShareToken({ key, now, token: `${prefix}.${payload}=.${sig}` }),
+    null,
+  );
+  assert.throws(() =>
+    createShareToken({ expiresInSeconds: Number.NaN, key, now, subject: { messageId } }),
+  );
+  assert.throws(() =>
+    createShareToken({ expiresInSeconds: Number.POSITIVE_INFINITY, key, now, subject: { messageId } }),
+  );
+  assert.throws(() =>
+    createShareToken({ key, now: new Date("invalid"), subject: { messageId } }),
+  );
+  assert.equal(verifyShareToken({ key, now: new Date("invalid"), token }), null);
+  assert.throws(
+    () => parseShareSigningKey("a".repeat(65)),
+    ShareConfigurationError,
+  );
 });
 
 test("share attachment tokens carry the attachment subject", () => {
@@ -55,6 +77,19 @@ test("share attachment tokens carry the attachment subject", () => {
     verified && "attachmentId" in verified && verified.attachmentId,
     "33333333-3333-4333-8333-333333333333",
   );
+  assert.equal(verifyShareToken({ key, now, token: null }), null);
+  assert.equal(verifyShareToken({ key, now, token: 123 }), null);
+  assert.throws(() =>
+    createShareToken({
+      key,
+      now,
+      subject: {
+        attachmentId: "33333333-3333-4333-8333-333333333333",
+        messageId: "22222222-2222-4222-8222-222222222222",
+        receivedEmailId: "44444444-4444-4444-8444-444444444444",
+      },
+    }),
+  );
 });
 
 test("share expiry parsing caps at 48 hours", () => {
@@ -64,6 +99,9 @@ test("share expiry parsing caps at 48 hours", () => {
   assert.equal(parseShareExpiry("3 days"), 48 * 60 * 60);
   assert.equal(parseShareExpiry("10s"), null);
   assert.equal(parseShareExpiry("soon"), null);
+  assert.equal(parseShareExpiry("10m\r\n"), null);
+  assert.equal(parseShareExpiry("\t1 hour"), null);
+  assert.equal(parseShareExpiry(`${" ".repeat(100)}10m`), null);
 });
 
 test("metrics queries default sanely and reject bad combinations", () => {

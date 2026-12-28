@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 export default async function TwoFactorPage({
   searchParams,
 }: {
-  searchParams?: Promise<{ callbackURL?: string }>;
+  searchParams?: Promise<{ callbackURL?: string | string[] }>;
 }) {
   const callbackURL = safeAuthCallbackPath((await searchParams)?.callbackURL);
   if (await getSession()) redirect(callbackURL);

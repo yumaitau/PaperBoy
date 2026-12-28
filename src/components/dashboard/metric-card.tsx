@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo } from "react";
 import { ArrowDownRight, ArrowUpRight, Minus } from "lucide-react";
 import { Area, AreaChart, ResponsiveContainer, Tooltip } from "recharts";
 import { PaperCard } from "@/components/paper/paper-card";
@@ -17,7 +18,10 @@ function MetricTooltip({
 }
 
 export function MetricCard({ metric }: { metric: DashboardMetric }) {
-  const chartData = metric.trend.map((value, index) => ({ index, value }));
+  const chartData = useMemo(
+    () => metric.trend.map((value, index) => ({ index, value })),
+    [metric.trend],
+  );
   const delta = metric.delta;
   const DeltaIcon = delta === null || delta === 0
     ? Minus

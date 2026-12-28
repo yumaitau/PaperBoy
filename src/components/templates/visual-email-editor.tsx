@@ -3,7 +3,7 @@
 import "@react-email/editor/themes/default.css";
 import { EmailEditor, type EmailEditorRef } from "@react-email/editor";
 import { defaultSlashCommands, type SlashCommandItem } from "@react-email/editor/ui";
-import { useRef, useState, type DragEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 
 type Editor = NonNullable<EmailEditorRef["editor"]>;
 
@@ -28,6 +28,9 @@ function separateCssBraces(html: string) {
 // Exported documents wrap the editor's container table in a body table. Drop
 // that outer layer on import so the container is not nested inside itself.
 function unwrapEmailDocument(html: string) {
+  if (typeof DOMParser === "undefined") {
+    return html;
+  }
   const body = new DOMParser().parseFromString(html, "text/html").body;
   const wrapper = body.firstElementChild;
   if (body.childElementCount !== 1 || !wrapper?.matches('table[role="presentation"]')) {
@@ -83,6 +86,18 @@ function insertBlock(
 export function VisualEmailEditor({ content, label, onChange }: VisualEmailEditorProps) {
   const [editor, setEditor] = useState<Editor | null>(null);
   const exportVersion = useRef(0);
+  const mounted = useRef(true);
+  const initialContent = useMemo(
+    () => (typeof content === "string" ? unwrapEmailDocument(content) : content),
+    [content],
+  );
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   function handleDragOver(event: DragEvent<HTMLDivElement>) {
     if (!event.dataTransfer.types.includes(blockMimeType)) return;
@@ -92,8 +107,9 @@ export function VisualEmailEditor({ content, label, onChange }: VisualEmailEdito
 
   function handleDrop(event: DragEvent<HTMLDivElement>) {
     const index = event.dataTransfer.getData(blockMimeType);
+    if (!/^\d+$/.test(index)) return;
     const item = defaultSlashCommands[Number(index)];
-    if (!index || !item || !editor) return;
+    if (!item || !editor) return;
     event.preventDefault();
     event.stopPropagation();
     const position = editor.view.posAtCoords({
@@ -139,13 +155,22 @@ export function VisualEmailEditor({ content, label, onChange }: VisualEmailEdito
         onDropCapture={handleDrop}
       >
         <EmailEditor
-          content={typeof content === "string" ? unwrapEmailDocument(content) : content}
-          onReady={(ref) => setEditor(ref.editor)}
+          content={initialContent}
+          onReady={(ref) => {
+            ref.editor?.view.dom.setAttribute("aria-label", label);
+            setEditor(ref.editor);
+          }}
           onUpdate={async (ref) => {
             const version = ++exportVersion.current;
-            const json = ref.getJSON();
-            const html = separateCssBraces(await ref.getEmailHTML());
-            if (version === exportVersion.current) onChange(html, json);
+            try {
+              const json = ref.getJSON();
+              const html = separateCssBraces(await ref.getEmailHTML());
+              if (mounted.current && version === exportVersion.current) {
+                onChange(html, json);
+              }
+            } catch {
+              // Ignore transient export failures while the user continues typing.
+            }
           }}
         />
       </div>

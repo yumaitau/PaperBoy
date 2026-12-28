@@ -1,9 +1,8 @@
 import { Database as SqliteDatabase } from "bun:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { drizzle } from "drizzle-orm/sqlite-proxy";
-import { setDatabase, type Database } from "./index";
-import * as schema from "./schema";
+import { createDatabase, setDatabase, type Database } from "./index";
+import { createSqliteD1Binding } from "./sqlite-d1";
 
 /**
  * Local D1 stand-in for scripts and tests, backed by bun:sqlite.
@@ -11,7 +10,8 @@ import * as schema from "./schema";
  * It mirrors the D1 contract that matters for correctness:
  *  - single statements run independently (autocommit);
  *  - `db.batch([...])` runs atomically in one transaction;
- *  - `db.transaction(...)` is rejected, exactly as D1 rejects BEGIN/SAVEPOINT.
+ *  - `db.transaction(...)` is rejected, exactly as D1 rejects BEGIN/SAVEPOINT;
+ *  - queries go through the production D1 driver (see `./sqlite-d1`).
  */
 export type LocalDatabase = {
   db: Database;
@@ -24,59 +24,13 @@ export type LocalDatabase = {
   close: () => void;
 };
 
-/** D1 limit: bound parameters per query. Enforced locally so tests catch it. */
-export const D1_MAX_BOUND_PARAMETERS = 100;
-
-const TRANSACTION_CONTROL = /^\s*(begin|commit|rollback|savepoint|release)\b/i;
-
-function run(
-  sqlite: SqliteDatabase,
-  sql: string,
-  params: unknown[],
-  method: "run" | "all" | "values" | "get",
-  enforceParameterLimit = true,
-): { rows: unknown[] } {
-  if (enforceParameterLimit && params.length > D1_MAX_BOUND_PARAMETERS) {
-    throw new Error(
-      `D1 allows at most ${D1_MAX_BOUND_PARAMETERS} bound parameters per query (got ${params.length}).`,
-    );
-  }
-  if (TRANSACTION_CONTROL.test(sql)) {
-    throw new Error(
-      "D1 does not support SQL transaction control statements; use db.batch().",
-    );
-  }
-  const statement = sqlite.query(sql);
-  const bound = params as never[];
-  switch (method) {
-    case "run":
-      statement.run(...bound);
-      return { rows: [] };
-    case "get": {
-      const row = statement.values(...bound)[0];
-      return { rows: row ?? [] };
-    }
-    default:
-      return { rows: statement.values(...bound) };
-  }
-}
-
 export function openLocalDatabase(path = ":memory:"): LocalDatabase {
   const sqlite = new SqliteDatabase(path, { create: true, strict: true });
   sqlite.exec("pragma foreign_keys = on");
   sqlite.exec("pragma journal_mode = wal");
 
-  const make = (enforce: boolean) =>
-    drizzle(
-      async (sql, params, method) => run(sqlite, sql, params, method, enforce),
-      async (queries) =>
-        sqlite.transaction(() =>
-          queries.map((query) =>
-            run(sqlite, query.sql, query.params, query.method, enforce),
-          ),
-        )(),
-      { schema },
-    ) as unknown as Database;
+  const make = (enforceLimits: boolean) =>
+    createDatabase(createSqliteD1Binding(sqlite, { enforceLimits }));
 
   return { close: () => sqlite.close(), db: make(true), seed: make(false), sqlite };
 }

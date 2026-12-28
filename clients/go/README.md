@@ -49,6 +49,7 @@ paperboy broadcasts recipients <id> --query type=opened --query limit=10
 paperboy webhooks replay <webhook-id> <event-id>
 paperboy events send --set event=signup --set email=reader@example.net
 paperboy logs list --query limit=25
+paperboy contacts list --query after=<last id>   # the next page
 ```
 
 Input flags:

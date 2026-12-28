@@ -129,7 +129,7 @@ test("provider REST exposes only safe Amazon SES account mode details", async ()
             accountMode: "sandbox",
             region: "ap-southeast-2",
             sendingEnabled: true,
-            verifiedDomains: ["rangeros.com.au", "yumait.au"],
+            verifiedDomains: ["mail.example.com", "news.example.com"],
           },
           provider: "aws-ses",
           testedAt: fixedNow,
@@ -144,7 +144,7 @@ test("provider REST exposes only safe Amazon SES account mode details", async ()
       account_mode: "sandbox",
       region: "ap-southeast-2",
       sending_enabled: true,
-      verified_domains: ["rangeros.com.au", "yumait.au"],
+      verified_domains: ["mail.example.com", "news.example.com"],
     },
     ok: true,
     protocol_time_zone: "UTC",
@@ -193,4 +193,14 @@ test("provider REST returns explicit auth, validation, and credential 4xx errors
   assert.equal(invalid.status, 422);
   assert.equal(missing.status, 422);
   assert.equal((await missing.json()).error.code, "provider_credentials_missing");
+
+  const missingReadScope = await handleGetOutboundProvidersRequest(
+    request("/api/v1/providers"),
+    {
+      ...dependencies(),
+      authenticate: async () => ({ ...principal, scopes: ["messages.read"] }),
+    },
+  );
+  assert.equal(missingReadScope.status, 403);
+  assert.equal((await missingReadScope.json()).error.code, "forbidden");
 });

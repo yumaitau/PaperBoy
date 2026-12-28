@@ -17,6 +17,7 @@ import {
   sendRateLimitWindows,
   users,
 } from "../src/db/schema";
+import { AuthorizationError } from "../src/lib/authorization";
 import { generateApiKey } from "../src/lib/api-key-crypto";
 import { queueEmail } from "../src/lib/messages";
 import { RateLimitError, RateLimitSettingsError } from "../src/lib/rate-limit-core";
@@ -308,6 +309,27 @@ test("rate-limit settings validate the merged result and require membership", as
     .from(orgs)
     .where(sql`${orgs.id} = ${orgId}`);
   expect(row.live).toBe(7);
+
+  // Demoting the actor between the initial read and the write batch rejects without writing.
+  const race = interleaveBeforeNextBatch(local, async () => {
+    await local.db
+      .update(orgMembers)
+      .set({ role: "member" })
+      .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, userId)));
+  });
+  try {
+    await expect(
+      updateRateLimitSettings({ actorUserId: userId, orgId, payload: { live_limit_per_minute: 9 } }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+    expect(race.fired()).toBe(true);
+  } finally {
+    race.restore();
+  }
+  const [unchanged] = await local.db
+    .select({ live: orgs.liveRateLimitPerMinute })
+    .from(orgs)
+    .where(eq(orgs.id, orgId));
+  expect(unchanged?.live).toBe(7);
 });
 
 test("a capped broadcast is scheduled for the next window", async () => {
@@ -364,4 +386,35 @@ test("a capped broadcast is scheduled for the next window", async () => {
   expect(cappedBroadcast.progress.pending).toBe(1);
   expect(cappedBroadcast.progress.failed).toBe(0);
   expect(cappedBroadcast.progress.queued).toBe(0);
+});
+
+test("an operator's new default does not stop an organisation that set its own limit", async () => {
+  const previous = process.env.PAPERBOY_TEST_RATE_LIMIT_PER_MINUTE;
+  const orgId = randomUUID();
+  const actorUserId = randomUUID();
+  await local.db.insert(orgs).values({ id: orgId, name: "Busy" });
+  await local.db.insert(users).values({ email: "busy@example.com", id: actorUserId, name: "Busy" });
+  await local.db.insert(orgMembers).values({ orgId, role: "owner", userId: actorUserId });
+  await updateRateLimitSettings({ actorUserId, orgId, payload: { live_limit_per_minute: 500 } });
+  try {
+    process.env.PAPERBOY_TEST_RATE_LIMIT_PER_MINUTE = "300";
+    // The Organization page shows this, and would not open without it.
+    expect(await getRateLimitSettings({ actorUserId, orgId })).toMatchObject({
+      liveLimitPerMinute: 500,
+      testLimitPerMinute: 501,
+      testOverridePerMinute: null,
+    });
+    const { id } = await queueEmail({
+      payload: { from: "a@example.org", subject: "S", text: "Hi", to: "b@example.net" },
+      principal: { actorUserId, apiKeyId: null, environment: "test", orgId, scopes: null },
+    });
+    expect(id).toBeString();
+    // Setting limits in the wrong order is still refused.
+    await expect(
+      updateRateLimitSettings({ actorUserId, orgId, payload: { test_limit_per_minute: 400 } }),
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+  } finally {
+    if (previous === undefined) delete process.env.PAPERBOY_TEST_RATE_LIMIT_PER_MINUTE;
+    else process.env.PAPERBOY_TEST_RATE_LIMIT_PER_MINUTE = previous;
+  }
 });

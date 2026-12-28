@@ -1,8 +1,8 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
-import { AuthorizationError } from "@/lib/authorization";
-import { ApiKeyError } from "@/lib/api-keys";
+import { AuthorizationError, ORG_PERMISSIONS } from "@/lib/authorization";
+import { ApiKeyError, apiKeyIssue } from "@/lib/api-keys";
 import { protocolTimestamp } from "@/lib/time";
 import { PAPERBOY_MCP_SCHEMA_VERSION } from "@/mcp/contract";
 
@@ -166,7 +166,7 @@ const createApiKeyInputSchema = z
     environment: z.enum(["live", "test"]).optional(),
     expiresAt: z.iso.datetime({ offset: true }).optional(),
     name: z.string().min(1).max(80),
-    scopes: z.array(z.string().min(1)).max(100).nullable().optional(),
+    scopes: z.array(z.enum(ORG_PERMISSIONS)).max(100).nullable().optional(),
   })
   .strict();
 
@@ -174,7 +174,7 @@ const updateApiKeyInputSchema = z
   .object({
     apiKeyId: z.string().uuid(),
     name: z.string().min(1).max(80).optional(),
-    scopes: z.array(z.string().min(1)).max(100).nullable().optional(),
+    scopes: z.array(z.enum(ORG_PERMISSIONS)).max(100).nullable().optional(),
   })
   .strict()
   .refine((value) => value.name !== undefined || value.scopes !== undefined, {
@@ -232,9 +232,20 @@ function errorResult(error: unknown) {
       case "KEY_NOT_FOUND":
         message = "No API key with that ID exists in this organization.";
         break;
-      default:
+      case "INVALID_EXPIRY":
+        message = "Choose an expiry in the future, or omit expiresAt.";
+        break;
+      case "KEY_NOT_REVOKED":
+        message = "Revoke this API key before deleting it.";
+        break;
+      case "KEY_IN_USE":
         message =
-          "Provide a key name of 1-80 characters, a live or test environment, and scopes within your role.";
+          "Cancel broadcasts sent with this API key before deleting it.";
+        break;
+      default: {
+        const issue = apiKeyIssue(error.code);
+        message = issue ? `${issue.field}: ${issue.message}` : "Check the API key fields.";
+      }
     }
   } else {
     console.error("PaperBoy MCP API key operation failed.");
@@ -279,10 +290,9 @@ export function registerPaperBoyApiKeyTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async () => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const keys = await input.services.list(principal);
         return successResult({
           ...metadata(),
@@ -310,10 +320,9 @@ export function registerPaperBoyApiKeyTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ environment, expiresAt, name, scopes }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const created = await input.services.create(principal, {
           environment,
           expiresAt,
@@ -354,10 +363,9 @@ export function registerPaperBoyApiKeyTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ apiKeyId }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const key = await input.services.get(principal, apiKeyId);
         return successResult({ ...metadata(), apiKey: serialize(key) });
       } catch (error) {
@@ -382,10 +390,9 @@ export function registerPaperBoyApiKeyTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ apiKeyId, name, scopes }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const key = await input.services.update(principal, apiKeyId, {
           name,
           scopes,
@@ -413,10 +420,9 @@ export function registerPaperBoyApiKeyTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ apiKeyId }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         await input.services.revoke(principal, apiKeyId);
         return successResult({
           ...metadata(),

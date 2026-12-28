@@ -2,27 +2,29 @@ import { updateTimeZoneAction } from "./actions";
 import { DeviceTimeZone } from "./device-time-zone";
 import { SecuritySettings } from "./security-settings";
 import { headers } from "next/headers";
+import { ActionButton } from "@/components/ui/submit-button";
 import { auth } from "@/lib/auth";
+import { firstSearchParam } from "@/lib/console-flash";
 import { requireSession } from "@/lib/session";
 import { configuredPasskeys } from "@/lib/passkey-configuration";
 import { formatDateTime, timeZoneLabel } from "@/lib/time";
 
 type SettingsPageProps = {
   searchParams: Promise<{
-    error?: string;
-    saved?: string;
+    error?: string | string[];
+    saved?: string | string[];
   }>;
 };
 
-const timeZones = ["UTC", ...Intl.supportedValuesOf("timeZone")].filter(
-  (timeZone, index, values) => values.indexOf(timeZone) === index,
-);
+const timeZones = [...new Set(["UTC", ...Intl.supportedValuesOf("timeZone")])];
 
 export default async function SettingsPage({ searchParams }: SettingsPageProps) {
   const [session, status] = await Promise.all([
     requireSession(),
     searchParams,
   ]);
+  const saved = firstSearchParam(status.saved);
+  const error = firstSearchParam(status.error);
   const passkeys = configuredPasskeys();
   const enrolledPasskeys = await auth.api.listPasskeys({
     headers: await headers(),
@@ -40,14 +42,18 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
           Protocol timestamps and stored instants remain UTC.
         </p>
 
-        {status.saved === "timezone" ? (
+        {saved === "timezone" ? (
           <p className="form-success" role="status">
             Timezone saved.
           </p>
         ) : null}
-        {status.error === "invalid-timezone" ? (
+        {error === "invalid-timezone" ? (
           <p className="form-error" role="alert">
             Choose a valid IANA timezone.
+          </p>
+        ) : error === "save-failed" ? (
+          <p className="form-error" role="alert">
+            Your timezone could not be saved. Try again.
           </p>
         ) : null}
 
@@ -75,9 +81,9 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
               ))}
             </select>
           </div>
-          <button className="btn btn-primary" type="submit">
+          <ActionButton className="btn btn-primary">
             Save timezone
-          </button>
+          </ActionButton>
         </form>
       </div>
 

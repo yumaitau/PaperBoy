@@ -7,6 +7,7 @@ export const paperBoyMcpFeedbackServices: PaperBoyMcpFeedbackServices = {
     requireKeyScope(principal.scopes, "feedback.ingest");
     return ingestFeedbackReport({
       actorUserId: principal.actorUserId,
+      environment: principal.environment,
       orgId: principal.orgId,
       raw,
     });

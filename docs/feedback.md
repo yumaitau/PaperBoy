@@ -18,7 +18,7 @@ PAPERBOY_BOUNCE_ADDRESS=paperboy-bounce@bounces.example.com
 
 PaperBoy then uses that address as SMTP `MAIL FROM`, adds `X-PaperBoy-Message-ID`, and requests failure/delay DSNs with the message UUID as `ENVID`. The visible `From` header does not change. The upstream MTA must advertise the optional SMTP DSN extension for `ENVID`, `RET=HDRS`, and `NOTIFY=FAILURE,DELAY` to take effect; header correlation remains as fallback.
 
-Create a separate organization API key whose creator remains an owner or admin. Store the raw key in a file readable only by the unprivileged `paperboy` account; do not put it in `master.cf`, a command argument, source control, or logs. Configure the deployed app directory's protected `.env` with `DATABASE_URL` and:
+Create a separate organization API key whose creator remains an owner or admin. Store the raw key in a file readable only by the unprivileged `paperboy` account; do not put it in `master.cf`, a command argument, source control, or logs. Configure the deployed app directory's protected `.env` with `PAPERBOY_LOCAL_DATABASE_PATH` and:
 
 ```dotenv
 PAPERBOY_FEEDBACK_API_KEY_FILE=/run/secrets/paperboy_feedback_api_key
@@ -62,7 +62,7 @@ bun test tests/feedback-core.test.mjs
 
 ## Cloudflare Email Service
 
-Cloudflare Email Sending replaces `Return-Path` with its provider-managed `cf-bounce` domain and performs its own bounce processing and suppression checks. Keep that boundary: do not point Cloudflare's `cf-bounce` MX records at this Postfix hook and do not replace its return path. Cloudflare SMTP submission remains compatible with PaperBoy's provider-neutral queue, message events, and signed webhooks. PaperBoy can ingest a standard report only when it is separately routed to the configured hook; this Postfix path does not claim to replace Cloudflare's provider analytics or suppression pipeline.
+Cloudflare Email Sending replaces `Return-Path` with its provider-managed `cf-bounce` domain and performs its own bounce processing and suppression checks. Keep that boundary: do not point Cloudflare's `cf-bounce` MX records at this Postfix hook and do not replace its return path. Cloudflare SMTP submission remains compatible with PaperBoy's provider-neutral queue, message events, and signed webhooks. Bounces and complaints about mail sent through Cloudflare reach PaperBoy through a [Queues event subscription](outbound-providers.md#bounces-and-complaints), not this Postfix hook.
 
 ## Amazon SES
 

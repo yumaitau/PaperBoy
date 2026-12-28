@@ -1,16 +1,44 @@
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { createPaperBoyMcpServer } from "@/mcp/server";
 
-async function main() {
-  const rawApiKey = process.env.PAPERBOY_API_KEY;
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 
+async function main() {
+  let rawApiKey = process.env.PAPERBOY_API_KEY;
+
+  if (!rawApiKey || CONTROL_CHARS.test(rawApiKey)) {
+    console.error("PaperBoy MCP requires a valid PAPERBOY_API_KEY.");
+    process.exitCode = 1;
+    return;
+  }
+  rawApiKey = rawApiKey.trim();
   if (!rawApiKey) {
-    console.error("PaperBoy MCP requires PAPERBOY_API_KEY.");
+    console.error("PaperBoy MCP requires a valid PAPERBOY_API_KEY.");
+    process.exitCode = 1;
+    return;
+  }
+
+  let databasePath = process.env.PAPERBOY_LOCAL_DATABASE_PATH;
+
+  if (!databasePath || CONTROL_CHARS.test(databasePath)) {
+    console.error(
+      "PaperBoy MCP stdio requires PAPERBOY_LOCAL_DATABASE_PATH pointing to a migrated local SQLite database.",
+    );
+    process.exitCode = 1;
+    return;
+  }
+  databasePath = databasePath.trim();
+  if (!databasePath) {
+    console.error(
+      "PaperBoy MCP stdio requires PAPERBOY_LOCAL_DATABASE_PATH pointing to a migrated local SQLite database.",
+    );
     process.exitCode = 1;
     return;
   }
 
   const [
+    { setDatabase },
+    { openLocalDatabase },
     { authenticateApiKey },
     { findOrganizationById },
     { paperBoyMcpAudienceServices },
@@ -32,6 +60,8 @@ async function main() {
     { paperBoyMcpAutomationServices },
     { paperBoyMcpLogServices },
   ] = await Promise.all([
+    import("@/db"),
+    import("@/db/local"),
     import("@/lib/api-key-auth"),
     import("@/lib/organization-reader"),
     import("@/mcp/audience-services"),
@@ -53,50 +83,76 @@ async function main() {
     import("@/mcp/automation-services"),
     import("@/mcp/log-services"),
   ]);
-  const principal = await authenticateApiKey(rawApiKey);
+  const local = openLocalDatabase(databasePath);
+  setDatabase(local.db);
+  let closed = false;
+  const closeLocal = () => {
+    if (closed) return;
+    closed = true;
+    setDatabase(null);
+    local.close();
+  };
 
-  if (!principal) {
-    console.error("PaperBoy MCP could not authenticate the API key.");
-    process.exitCode = 1;
-    return;
+  try {
+    const principal = await authenticateApiKey(rawApiKey);
+
+    if (!principal) {
+      closeLocal();
+      console.error("PaperBoy MCP could not authenticate the API key.");
+      process.exitCode = 1;
+      return;
+    }
+
+    process.once("exit", closeLocal);
+    process.once("SIGINT", () => {
+      closeLocal();
+      process.exit(0);
+    });
+    process.once("SIGTERM", () => {
+      closeLocal();
+      process.exit(0);
+    });
+
+    serveStdio(
+      () =>
+        createPaperBoyMcpServer({
+          authorize: () => authenticateApiKey(rawApiKey),
+          audiences: paperBoyMcpAudienceServices,
+          broadcasts: paperBoyMcpBroadcastServices,
+          deliveries: paperBoyMcpDeliveryServices,
+          domains: paperBoyMcpDomainServices,
+          emails: paperBoyMcpEmailServices,
+          feedback: paperBoyMcpFeedbackServices,
+          findOrganization: findOrganizationById,
+          invitations: paperBoyMcpInvitationServices,
+          openTracking: paperBoyMcpOpenTrackingServices,
+          outboundProviders: paperBoyMcpOutboundProviderServices,
+          rateLimits: paperBoyMcpRateLimitServices,
+          suppressions: paperBoyMcpSuppressionServices,
+          templates: paperBoyMcpTemplateServices,
+          webhooks: paperBoyMcpWebhookServices,
+          apiKeys: paperBoyMcpApiKeyServices,
+          segments: paperBoyMcpSegmentServices,
+          events: paperBoyMcpEventServices,
+          automations: paperBoyMcpAutomationServices,
+          logs: paperBoyMcpLogServices,
+        }),
+      {
+        onerror: () =>
+          console.error("PaperBoy MCP encountered a protocol error."),
+      },
+    );
+
+    console.error("PaperBoy MCP ready on stdio.");
+  } catch (error) {
+    closeLocal();
+    throw error;
   }
-
-  serveStdio(
-    () =>
-      createPaperBoyMcpServer({
-        authorize: () => authenticateApiKey(rawApiKey),
-        audiences: paperBoyMcpAudienceServices,
-        broadcasts: paperBoyMcpBroadcastServices,
-        deliveries: paperBoyMcpDeliveryServices,
-        domains: paperBoyMcpDomainServices,
-        emails: paperBoyMcpEmailServices,
-        feedback: paperBoyMcpFeedbackServices,
-        findOrganization: findOrganizationById,
-        invitations: paperBoyMcpInvitationServices,
-        openTracking: paperBoyMcpOpenTrackingServices,
-        outboundProviders: paperBoyMcpOutboundProviderServices,
-        rateLimits: paperBoyMcpRateLimitServices,
-        suppressions: paperBoyMcpSuppressionServices,
-        templates: paperBoyMcpTemplateServices,
-        webhooks: paperBoyMcpWebhookServices,
-        apiKeys: paperBoyMcpApiKeyServices,
-        segments: paperBoyMcpSegmentServices,
-        events: paperBoyMcpEventServices,
-        automations: paperBoyMcpAutomationServices,
-        logs: paperBoyMcpLogServices,
-      }),
-    {
-      onerror: () =>
-        console.error("PaperBoy MCP encountered a protocol error."),
-    },
-  );
-
-  console.error("PaperBoy MCP ready on stdio.");
 }
 
 void main().catch(() => {
   console.error(
-    "PaperBoy MCP failed to start. Check DATABASE_URL, migrations, and PAPERBOY_API_KEY.",
+    "PaperBoy MCP failed to start. Check PAPERBOY_LOCAL_DATABASE_PATH, migrations, and PAPERBOY_API_KEY.",
   );
   process.exitCode = 1;
 });

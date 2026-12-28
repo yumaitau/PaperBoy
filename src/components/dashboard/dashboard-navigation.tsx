@@ -4,6 +4,7 @@ import {
   BookOpenText,
   Clock3,
   House,
+  Inbox,
   KeyRound,
   LayoutTemplate,
   ListChecks,
@@ -11,6 +12,7 @@ import {
   Radio,
   Settings,
   ShieldX,
+  Webhook,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -24,9 +26,11 @@ const icons = {
   emails: Mail,
   keys: KeyRound,
   overview: House,
+  received: Inbox,
   settings: Settings,
   suppressions: ShieldX,
   templates: LayoutTemplate,
+  webhooks: Webhook,
 };
 
 export type DashboardNavItem = {

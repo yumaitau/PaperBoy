@@ -79,9 +79,10 @@ export const webhookApiServices: WebhookHttpServices = {
       webhookId,
     });
   },
-  listEvents: (principal, webhookId) => {
+  listEvents: (principal, webhookId, filter) => {
     requireKeyScope(principal.scopes, "webhooks.read");
     return listWebhookEvents({
+      ...filter,
       actorUserId: principal.actorUserId,
       orgId: principal.orgId,
       webhookId,

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   and,
   eq,
@@ -14,6 +14,7 @@ import {
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import { db } from "@/db";
 import {
+  apiKeys,
   broadcastRecipients,
   broadcasts,
   domains,
@@ -23,12 +24,14 @@ import {
   messages,
   orgs,
   orgMembers,
+  sendRateLimitWindows,
 } from "@/db/schema";
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import {
   AuthorizationError,
   isOrgRole,
   requirePermission,
+  rolesWithPermission,
 } from "@/lib/authorization";
 import {
   attachmentStore as configuredAttachmentStore,
@@ -44,6 +47,7 @@ import {
   matchesEmailRequestHash,
   normalizeEmailAddress,
   normalizeIdempotencyKey,
+  takeIdempotencyKey,
   parseSendEmailInput,
   type MessageDeliveryMode,
   type MessageStatus,
@@ -52,25 +56,36 @@ import {
 import { authorizeSendingDomain } from "@/lib/domains";
 import { isOrganizationInviteMessage } from "@/lib/organization-invite-content";
 import type { providerVerifiedSenderDomains } from "@/lib/provider-sender-identities";
+import { jsonValues } from "@/lib/d1-bulk";
+import { OutcomeUnknownError, writtenAfterAll } from "@/lib/lost-answer";
 import { messageEventStatements } from "@/lib/message-events";
-import { requestMessageJob } from "@/lib/job-queue";
+import {
+  requestEventWebhookJobs,
+  requestMessageJob,
+} from "@/lib/job-queue";
 import {
   appendOpenTrackingPixel,
   createOpenTrackingUrl,
 } from "@/lib/open-tracking-core";
-import { rewriteHtmlLinksForMessage } from "@/lib/click-tracking-core";
+import {
+  parseTrackingSubdomain,
+  rewriteHtmlLinksForMessage,
+} from "@/lib/click-tracking-core";
 import {
   isOutboundProvider,
   type OutboundProvider,
 } from "@/lib/outbound-provider-core";
 import { isPostgresErrorCode } from "@/lib/postgres-errors";
-import { sendRateLimitWindow } from "@/lib/rate-limits";
+import { RateLimitConfigurationError } from "@/lib/rate-limit-core";
+import { createSendRateLimitWindow } from "@/lib/rate-limits";
+import { contentBytes, MAX_ROW_CONTENT_BYTES } from "@/lib/row-size";
 import { materializeTemplateSendPayload } from "@/lib/templates";
 
 export {
   loadMessageAttachments,
   type LoadedMessageAttachment,
 } from "@/lib/stored-message-attachments";
+import { suppressionMessage } from "@/lib/suppression-core";
 
 export type QueuedMessageRecord = {
   createdAt: Date;
@@ -144,7 +159,7 @@ type RecipientSuppression = {
  * rows. Throw RECIPIENT_SUPPRESSED with original field/index paths for matches;
  * unrelated rows do not block a send. The caller owns the tenant-scoped lookup.
  */
-function requireRecipientsNotSuppressed(
+export function requireRecipientsNotSuppressed(
   recipients: { bcc: string[]; cc: string[]; to: string[] },
   suppressions: RecipientSuppression[],
 ): void {
@@ -152,15 +167,6 @@ function requireRecipientsNotSuppressed(
   const reasons = new Map(
     suppressions.map((suppression) => [suppression.email, suppression.reason]),
   );
-  /** Map a stored suppression reason to a safe field error without recipient data. */
-  const reasonMessage = (reason: RecipientSuppression["reason"]) =>
-    reason === "bounced"
-      ? "Recipient is suppressed after a permanent bounce."
-      : reason === "complained"
-        ? "Recipient is suppressed after a complaint."
-        : reason === "unsubscribed"
-          ? "Recipient unsubscribed from organization mail."
-          : "Recipient is on the organization suppression list.";
   const issues = (
     [
       ["to", recipients.to],
@@ -171,7 +177,7 @@ function requireRecipientsNotSuppressed(
     addresses.flatMap((recipient, index) => {
       const reason = reasons.get(normalizeEmailAddress(recipient) ?? "");
       if (!reason) return [];
-      return [{ field: `${field}.${index}`, message: reasonMessage(reason) }];
+      return [{ field: `${field}.${index}`, message: suppressionMessage(reason) }];
     }),
   );
   if (issues.length > 0) {
@@ -230,10 +236,11 @@ function replayMessage(
   };
 }
 
-// API keys act for their creator. Removing or demoting the creator must stop
-// the key from sending, as every other key operation already enforces.
-async function requireApiKeyCreatorCanSend(principal: MessageQueuePrincipal) {
-  if (!principal.apiKeyId) return;
+// API keys act for their creator. Removing or demoting the creator, or
+// revoking/expiring the key, must stop the key from sending.
+const SEND_ROLES = rolesWithPermission("messages.send");
+
+async function requireActorCanSend(principal: MessageQueuePrincipal) {
   if (!principal.actorUserId) throw new AuthorizationError("messages.send");
   const [membership] = await db
     .select({ role: orgMembers.role })
@@ -249,6 +256,52 @@ async function requireApiKeyCreatorCanSend(principal: MessageQueuePrincipal) {
     throw new AuthorizationError("messages.send");
   }
   requirePermission(membership.role, "messages.send");
+}
+
+async function requireApiKeyCreatorCanSend(
+  principal: MessageQueuePrincipal,
+  now = new Date(),
+) {
+  if (!principal.apiKeyId) return;
+  if (!principal.actorUserId) throw new AuthorizationError("messages.send");
+  const [[membership], [key]] = await db.batch([
+    db
+      .select({ role: orgMembers.role })
+      .from(orgMembers)
+      .where(
+        and(
+          eq(orgMembers.orgId, principal.orgId),
+          eq(orgMembers.userId, principal.actorUserId),
+        ),
+      )
+      .limit(1),
+    db
+      .select({
+        deletedAt: apiKeys.deletedAt,
+        expiresAt: apiKeys.expiresAt,
+        revokedAt: apiKeys.revokedAt,
+      })
+      .from(apiKeys)
+      .where(
+        and(
+          eq(apiKeys.id, principal.apiKeyId),
+          eq(apiKeys.orgId, principal.orgId),
+        ),
+      )
+      .limit(1),
+  ]);
+  if (!membership || !isOrgRole(membership.role)) {
+    throw new AuthorizationError("messages.send");
+  }
+  requirePermission(membership.role, "messages.send");
+  if (
+    !key ||
+    key.revokedAt !== null ||
+    key.deletedAt !== null ||
+    (key.expiresAt !== null && key.expiresAt <= now)
+  ) {
+    throw new AuthorizationError("messages.send");
+  }
 }
 
 type BatchStatement = Parameters<typeof db.batch>[0][number];
@@ -335,16 +388,11 @@ type QueuedMessageRow = {
   status: string;
 };
 
-/**
- * Read the broadcast recipient for this lease. A recipient already linked to a
- * message replays that message (reclaims never enqueue a second send); a stale
- * or missing lease throws.
- */
-async function readBroadcastLease(
+function broadcastLeaseQuery(
   lease: BroadcastRecipientLease,
   principal: MessageQueuePrincipal,
-): Promise<BroadcastLeaseState> {
-  const [recipient] = await db
+) {
+  return db
     .select({
       messageId: broadcastRecipients.messageId,
       status: broadcastRecipients.status,
@@ -361,6 +409,17 @@ async function readBroadcastLease(
       ),
     )
     .limit(1);
+}
+
+/**
+ * Interpret the recipient row read for this lease. A recipient already linked to
+ * a message replays that message (reclaims never enqueue a second send); a stale
+ * or missing lease throws.
+ */
+async function broadcastLeaseState(
+  lease: BroadcastRecipientLease,
+  recipient: Awaited<ReturnType<typeof broadcastLeaseQuery>>[number] | undefined,
+): Promise<BroadcastLeaseState> {
   if (!recipient) throw new Error("Broadcast recipient is unavailable.");
   if (recipient.messageId) {
     const [existing] = await db
@@ -380,7 +439,7 @@ async function readBroadcastLease(
   return { kind: "available" };
 }
 
-async function readRecipientSuppressions(orgId: string, normalized: string[]) {
+export function recipientSuppressionsQuery(orgId: string, normalized: string[]) {
   return db
     .select({
       email: emailSuppressions.email,
@@ -390,9 +449,14 @@ async function readRecipientSuppressions(orgId: string, normalized: string[]) {
     .where(
       and(
         eq(emailSuppressions.orgId, orgId),
-        inArray(emailSuppressions.email, normalized),
+        inArray(emailSuppressions.email, jsonValues(normalized)),
       ),
     );
+}
+
+async function readRecipientSuppressions(orgId: string, normalized: string[]) {
+  if (normalized.length === 0) return [];
+  return recipientSuppressionsQuery(orgId, normalized);
 }
 
 /**
@@ -410,6 +474,7 @@ async function persistQueuedMessage(input: {
   broadcastRecipient?: BroadcastRecipientLease;
   domain: Awaited<ReturnType<typeof authorizeSendingDomain>>;
   email: SendEmailInput;
+  enforceActorSendPermission?: boolean;
   idempotencyKey: string | null;
   messageId: string;
   normalizedRecipients: string[];
@@ -423,48 +488,88 @@ async function persistQueuedMessage(input: {
   rateLimitNow?: Date;
   requestHash: string;
   scheduledAt: Date | null;
-}): Promise<QueuedMessageRow & { replayed: boolean }> {
+}): Promise<QueuedMessageRow & { eventIds: string[]; replayed: boolean }> {
   const { email, messageId, principal } = input;
   const recipients = { bcc: email.bcc, cc: email.cc, to: email.to };
 
-  // Pre-checks, in the order the transactional version applied them.
+  // Pre-checks run in one round trip and are evaluated in the order the
+  // transactional version applied them.
+  const preChecks = [
+    db
+      .select({
+        liveRateLimitPerMinute: orgs.liveRateLimitPerMinute,
+        openTrackingEnabled: orgs.openTrackingEnabled,
+        testRateLimitPerMinute: orgs.testRateLimitPerMinute,
+      })
+      .from(orgs)
+      .where(eq(orgs.id, principal.orgId))
+      .limit(1),
+    db
+      .select({
+        acceptedCount: sendRateLimitWindows.acceptedCount,
+        windowStartedAt: sendRateLimitWindows.windowStartedAt,
+      })
+      .from(sendRateLimitWindows)
+      .where(
+        and(
+          eq(sendRateLimitWindows.orgId, principal.orgId),
+          eq(sendRateLimitWindows.environment, principal.environment),
+        ),
+      )
+      .limit(1),
+    recipientSuppressionsQuery(principal.orgId, input.normalizedRecipients),
+    db
+      .select({
+        clickTrackingSubdomain: domains.clickTrackingSubdomain,
+        enabled: domains.clickTrackingEnabled,
+      })
+      .from(domains)
+      // Test sends and provider-verified senders have no domain row.
+      .where(eq(domains.id, input.domain.domainId ?? ""))
+      .limit(1),
+  ] as const;
+  const [orgRows, rateLimitRows, suppressions, domainRows, leaseRows] =
+    input.broadcastRecipient
+      ? await db.batch([
+          ...preChecks,
+          broadcastLeaseQuery(input.broadcastRecipient, principal),
+        ])
+      : [...(await db.batch(preChecks)), []];
   if (input.broadcastRecipient) {
-    const lease = await readBroadcastLease(input.broadcastRecipient, principal);
-    if (lease.kind === "linked") return { ...lease.message, replayed: true };
+    const lease = await broadcastLeaseState(input.broadcastRecipient, leaseRows[0]);
+    if (lease.kind === "linked") {
+      return { ...lease.message, eventIds: [], replayed: true };
+    }
   }
-  const window = await sendRateLimitWindow({
+  const [organization] = orgRows;
+  if (!organization) {
+    throw new RateLimitConfigurationError();
+  }
+  const window = createSendRateLimitWindow({
     environment: principal.environment,
     now: input.rateLimitNow,
     orgId: principal.orgId,
+    organization,
   });
-  await window.precheck();
-  requireRecipientsNotSuppressed(
-    recipients,
-    await readRecipientSuppressions(principal.orgId, input.normalizedRecipients),
-  );
+  if (window.isRowFull(rateLimitRows[0])) {
+    throw window.error();
+  }
+  requireRecipientsNotSuppressed(recipients, suppressions);
 
-  const [organization] = await db
-    .select({ openTrackingEnabled: orgs.openTrackingEnabled })
-    .from(orgs)
-    .where(eq(orgs.id, principal.orgId))
-    .limit(1);
-  if (!organization) {
-    throw new Error("Message organization is unavailable.");
-  }
-  let domainClickEnabled = false;
-  if (input.domain.domainId) {
-    const [domainRow] = await db
-      .select({ enabled: domains.clickTrackingEnabled })
-      .from(domains)
-      .where(eq(domains.id, input.domain.domainId))
-      .limit(1);
-    domainClickEnabled = domainRow?.enabled === true;
-  }
+  const [domainRow] = domainRows;
+  const domainClickEnabled = domainRow?.enabled === true;
+  const trackingSubdomain = domainClickEnabled
+    ? parseTrackingSubdomain(domainRow?.clickTrackingSubdomain)
+    : null;
   const isInvitation = isOrganizationInviteMessage(email);
   let html = email.html;
   let clickTrackingEnabled = false;
   if (!isInvitation && domainClickEnabled && html !== null) {
-    const rewritten = rewriteHtmlLinksForMessage({ html, messageId });
+    const rewritten = rewriteHtmlLinksForMessage({
+      baseUrl: trackingSubdomain ? `https://${trackingSubdomain}` : undefined,
+      html,
+      messageId,
+    });
     if (rewritten.rewritten > 0) {
       html = rewritten.html;
       clickTrackingEnabled = true;
@@ -479,14 +584,55 @@ async function persistQueuedMessage(input: {
     openTrackingEnabled = true;
   }
 
+  // Checked here because tracking makes the HTML longer.
+  const { bcc, cc, from, headers, replyTo, subject, tags, text, to } = email;
+  if (
+    contentBytes(html, text, subject, from, to, cc, bcc, replyTo, headers, tags) >
+    MAX_ROW_CONTENT_BYTES
+  ) {
+    throw new EmailError("VALIDATION_ERROR", [
+      {
+        field: html === null ? "text" : "html",
+        message: "The HTML, text, and headers of an email must not exceed 1.95 MB together.",
+      },
+    ]);
+  }
+
   const createdAt = new Date();
   const messageExists = sql`exists (select 1 from ${messages} where ${messages.id} = ${messageId})`;
+  const apiKeyCredentialValid = principal.apiKeyId
+    ? principal.actorUserId
+      ? and(
+          sql`exists (select 1 from ${orgMembers}
+            where ${orgMembers.orgId} = ${principal.orgId}
+              and ${orgMembers.userId} = ${principal.actorUserId}
+              and ${inArray(orgMembers.role, SEND_ROLES)})`,
+          sql`exists (select 1 from ${apiKeys}
+            where ${apiKeys.id} = ${principal.apiKeyId}
+              and ${apiKeys.orgId} = ${principal.orgId}
+              and ${apiKeys.revokedAt} is null
+              and ${apiKeys.deletedAt} is null
+              and (${apiKeys.expiresAt} is null or ${apiKeys.expiresAt} > ${createdAt.getTime()}))`,
+        )
+      : sql`0`
+    : undefined;
+  const actorSendGuard =
+    input.enforceActorSendPermission && !principal.apiKeyId
+      ? principal.actorUserId
+        ? sql`exists (select 1 from ${orgMembers}
+            where ${orgMembers.orgId} = ${principal.orgId}
+              and ${orgMembers.userId} = ${principal.actorUserId}
+              and ${inArray(orgMembers.role, SEND_ROLES)})`
+        : sql`0`
+      : undefined;
   const insertGuard = and(
     window.hasRoom,
+    apiKeyCredentialValid,
+    actorSendGuard,
     input.normalizedRecipients.length > 0
       ? sql`not exists (select 1 from ${emailSuppressions} where ${and(
           eq(emailSuppressions.orgId, principal.orgId),
-          inArray(emailSuppressions.email, input.normalizedRecipients),
+          inArray(emailSuppressions.email, jsonValues(input.normalizedRecipients)),
         )})`
       : undefined,
     input.broadcastRecipient
@@ -509,10 +655,19 @@ async function persistQueuedMessage(input: {
             eq(messages.apiKeyId, input.apiKeyId),
             eq(messages.idempotencyKey, input.idempotencyKey),
             lte(messages.createdAt, idempotencyCutoff(createdAt)),
+            apiKeyCredentialValid,
           ),
         ),
     );
   }
+  const queuedEvent = messageEventStatements({
+    createdAt,
+    data: {},
+    messageId,
+    type: "queued",
+  });
+  const eventIds = [queuedEvent.eventId];
+  const messageStatementIndex = statements.length;
   statements.push(
     guardedInsert(
       messages,
@@ -544,14 +699,9 @@ async function persistQueuedMessage(input: {
         updatedAt: createdAt,
       },
       insertGuard,
-    ),
+    ).returning(createdSelection),
     window.consume(messageExists),
-    ...messageEventStatements({
-      createdAt,
-      data: {},
-      messageId,
-      type: "queued",
-    }).statements,
+    ...queuedEvent.statements,
   );
   if (input.scheduledAt) {
     const scheduled = messageEventStatements({
@@ -560,6 +710,7 @@ async function persistQueuedMessage(input: {
       messageId,
       type: "scheduled",
     });
+    eventIds.push(scheduled.eventId);
     statements.push(
       ...scheduled.statements,
       // Both events share createdAt; order "scheduled" after "queued" the way
@@ -596,6 +747,7 @@ async function persistQueuedMessage(input: {
       db
         .update(broadcastRecipients)
         .set({
+          failureCode: null,
           messageId,
           // Commit completion too, so even deleting the message later cannot
           // turn an interrupted acknowledgement into another send.
@@ -612,20 +764,28 @@ async function persistQueuedMessage(input: {
     );
   }
 
-  await db.batch(statements as [BatchStatement, ...BatchStatement[]]);
-
-  const [inserted] = await db
-    .select(createdSelection)
-    .from(messages)
-    .where(eq(messages.id, messageId))
-    .limit(1);
-  if (inserted) return { ...inserted, replayed: false };
+  const [inserted] = await db.batch(statements as [BatchStatement, ...BatchStatement[]]).then(
+    (results) => results[messageStatementIndex] as QueuedMessageRow[],
+    async (error: unknown) => [
+      await writtenAfterAll(error, () =>
+        db.select(createdSelection).from(messages).where(eq(messages.id, messageId)),
+      ),
+    ],
+  );
+  if (inserted) return { ...inserted, eventIds, replayed: false };
 
   // The guarded insert skipped: a concurrent writer changed state between the
   // pre-checks and the batch. Re-run them to raise the matching error.
   if (input.broadcastRecipient) {
-    const lease = await readBroadcastLease(input.broadcastRecipient, principal);
-    if (lease.kind === "linked") return { ...lease.message, replayed: true };
+    const [recipient] = await broadcastLeaseQuery(input.broadcastRecipient, principal);
+    const lease = await broadcastLeaseState(input.broadcastRecipient, recipient);
+    if (lease.kind === "linked") {
+      return { ...lease.message, eventIds: [], replayed: true };
+    }
+  }
+  await requireApiKeyCreatorCanSend(principal, createdAt);
+  if (input.enforceActorSendPermission && !principal.apiKeyId) {
+    await requireActorCanSend(principal);
   }
   await window.precheck();
   requireRecipientsNotSuppressed(
@@ -650,6 +810,8 @@ export async function queueEmail(input: {
   attachmentStore?: AttachmentStore;
   /** Internal broadcast lease, never accepted from an email API payload. */
   broadcastRecipient?: BroadcastRecipientLease;
+  /** Enforce atomic actor `messages.send` role checks on console/test sends without an API key. */
+  enforceActorSendPermission?: boolean;
   idempotencyKey?: unknown;
   payload: unknown;
   principal: MessageQueuePrincipal;
@@ -657,7 +819,32 @@ export async function queueEmail(input: {
   providerSenderDomains?: typeof providerVerifiedSenderDomains;
   rateLimitNow?: Date;
 }): Promise<QueuedMessageRecord> {
-  await requireApiKeyCreatorCanSend(input.principal);
+  if (input.rateLimitNow && !Number.isFinite(input.rateLimitNow.getTime())) {
+    throw new RangeError("Rate limit timestamp must be a valid date.");
+  }
+  // Claiming a broadcast recipient just checked its sender, and the insert guard
+  // checks again, so a separate read per recipient would only add latency.
+  if (!input.broadcastRecipient) {
+    await requireApiKeyCreatorCanSend(input.principal);
+  }
+  if (input.enforceActorSendPermission && !input.principal.apiKeyId) {
+    await requireActorCanSend(input.principal);
+  }
+  return queueAuthorizedEmail(input);
+}
+
+async function queueAuthorizedEmail(input: {
+  allowAttachments?: boolean;
+  attachmentStore?: AttachmentStore;
+  broadcastRecipient?: BroadcastRecipientLease;
+  enforceActorSendPermission?: boolean;
+  idempotencyKey?: unknown;
+  payload: unknown;
+  principal: MessageQueuePrincipal;
+  providerEnvironment?: Readonly<Record<string, string | undefined>>;
+  providerSenderDomains?: typeof providerVerifiedSenderDomains;
+  rateLimitNow?: Date;
+}): Promise<QueuedMessageRecord> {
   const payload = await materializeTemplateSendPayload({
     orgId: input.principal.orgId,
     payload: input.payload,
@@ -672,9 +859,13 @@ export async function queueEmail(input: {
   }
   const requestHash = emailRequestHash(email);
   const scheduledAt = effectiveScheduledAt(email.scheduledAt);
-  const normalizedRecipients = [...email.to, ...email.cc, ...email.bcc].flatMap(
-    (recipient) => normalizeEmailAddress(recipient) ?? [],
-  );
+  const normalizedRecipients = [
+    ...new Set(
+      [...email.to, ...email.cc, ...email.bcc].flatMap(
+        (recipient) => normalizeEmailAddress(recipient) ?? [],
+      ),
+    ),
+  ];
 
   if (idempotencyKey && apiKeyId) {
     const existing = await findIdempotentMessage(
@@ -720,39 +911,53 @@ export async function queueEmail(input: {
   const storedKeys: string[] = [];
 
   try {
-    const preparedAttachments: Array<{
-      attachment: (typeof email.attachments)[number];
-      attachmentId: string;
-      position: number;
-      storageKey: string;
-    }> = [];
+    const uploadResults = await Promise.allSettled(
+      email.attachments.map(async (attachment, position) => {
+        const attachmentId = randomUUID();
+        const storageKey = attachmentStorageKey({
+          attachmentId,
+          messageId,
+          orgId: input.principal.orgId,
+        });
 
-    for (const [position, attachment] of email.attachments.entries()) {
-      const attachmentId = randomUUID();
-      const storageKey = attachmentStorageKey({
-        attachmentId,
-        messageId,
-        orgId: input.principal.orgId,
-      });
-
-      await attachmentStore.put({
-        content: attachment.content,
-        storageKey,
-      });
-      storedKeys.push(storageKey);
-      preparedAttachments.push({
-        attachment,
-        attachmentId,
-        position,
-        storageKey,
-      });
+        // First, as an upload that fails can have been stored all the same.
+        storedKeys.push(storageKey);
+        await attachmentStore.put({
+          content: attachment.content,
+          storageKey,
+        });
+        return {
+          attachment,
+          attachmentId,
+          position,
+          storageKey,
+        };
+      }),
+    );
+    const failedUpload = uploadResults.find(
+      (result): result is PromiseRejectedResult => result.status === "rejected",
+    );
+    if (failedUpload) {
+      throw failedUpload.reason;
     }
+    const preparedAttachments = uploadResults.map(
+      (result) =>
+        (
+          result as PromiseFulfilledResult<{
+            attachment: (typeof email.attachments)[number];
+            attachmentId: string;
+            position: number;
+            storageKey: string;
+          }>
+        ).value,
+    );
 
     const created = await persistQueuedMessage({
       apiKeyId,
       broadcastRecipient: input.broadcastRecipient,
       domain,
       email,
+      enforceActorSendPermission: input.enforceActorSendPermission,
       idempotencyKey,
       messageId,
       normalizedRecipients,
@@ -775,6 +980,7 @@ export async function queueEmail(input: {
         messageId: created.id,
         runAt: created.nextAttemptAt,
       });
+      requestEventWebhookJobs(created.eventIds);
     }
 
     return {
@@ -788,6 +994,8 @@ export async function queueEmail(input: {
       status: messageStatus(created.status),
     };
   } catch (error) {
+    // An email that may have been stored keeps its attachments.
+    if (error instanceof OutcomeUnknownError) throw error;
     await Promise.allSettled(
       storedKeys.map((storageKey) => attachmentStore.delete(storageKey)),
     );
@@ -799,7 +1007,16 @@ export async function queueEmail(input: {
       );
 
       if (existing) {
-        return replayMessage(existing, email);
+        const replay = replayMessage(existing, email);
+        const suppressions = await readRecipientSuppressions(
+          input.principal.orgId,
+          normalizedRecipients,
+        );
+        requireRecipientsNotSuppressed(
+          { bcc: email.bcc, cc: email.cc, to: email.to },
+          suppressions,
+        );
+        return replay;
       }
     }
 
@@ -807,18 +1024,30 @@ export async function queueEmail(input: {
   }
 }
 
+/**
+ * Queue up to 100 emails, each accepted or refused by itself. With an idempotency
+ * key, sending the same list again returns what was accepted the first time and
+ * queues only what was not: every place in the list has a key of its own, unless
+ * the email there carries one.
+ */
 export async function queueEmailBatch(input: {
+  idempotencyKey?: unknown;
   payloads: unknown[];
   principal: MessageQueuePrincipal;
   providerEnvironment?: Readonly<Record<string, string | undefined>>;
   rateLimitNow?: Date;
 }): Promise<QueuedMessageBatchItem[]> {
+  const batchKey = normalizeIdempotencyKey(input.idempotencyKey);
+  const batchHash = batchKey && createHash("sha256").update(batchKey).digest("hex");
+  await requireApiKeyCreatorCanSend(input.principal);
   return Promise.all(
-    input.payloads.map(async (payload) => {
+    input.payloads.map(async (item, index) => {
       try {
+        const { idempotencyKey, payload } = takeIdempotencyKey(item);
         return {
-          message: await queueEmail({
+          message: await queueAuthorizedEmail({
             allowAttachments: false,
+            idempotencyKey: idempotencyKey ?? (batchHash && `batch:${batchHash}:${index}`),
             payload,
             principal: input.principal,
             providerEnvironment: input.providerEnvironment,

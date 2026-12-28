@@ -50,6 +50,7 @@ func Resources() []Resource {
 				A("get", "Get one email", "GET", "/api/v1/emails/{emailId}", "email-id"),
 				A("reschedule", "Reschedule a queued email", "PATCH", "/api/v1/emails/{emailId}", "email-id").Body(),
 				A("cancel", "Cancel a queued email", "POST", "/api/v1/emails/{emailId}/cancel", "email-id"),
+				A("retry", "Send a failed email again", "POST", "/api/v1/emails/{emailId}/retry", "email-id"),
 				A("events", "List one email's events", "GET", "/api/v1/emails/{emailId}/events", "email-id"),
 				A("share", "Create an expiring share link", "POST", "/api/v1/emails/{emailId}/share", "email-id").Body(),
 				A("attachments", "List one email's attachments", "GET", "/api/v1/emails/{emailId}/attachments", "email-id"),
@@ -84,7 +85,7 @@ func Resources() []Resource {
 		{
 			Name: "audience-contacts", Desc: "Manage contacts inside an audience",
 			Actions: []Action{
-				A("list", "List audience contacts", "GET", "/api/v1/audiences/{audienceId}/contacts", "audience-id"),
+				A("list", "List audience contacts", "GET", "/api/v1/audiences/{audienceId}/contacts", "audience-id").Query(),
 				A("create", "Create one audience contact", "POST", "/api/v1/audiences/{audienceId}/contacts", "audience-id").Body(),
 				A("get", "Get one audience contact", "GET", "/api/v1/audiences/{audienceId}/contacts/{contactId}", "audience-id", "contact-id"),
 				A("update", "Update one audience contact", "PATCH", "/api/v1/audiences/{audienceId}/contacts/{contactId}", "audience-id", "contact-id").Body(),
@@ -171,12 +172,12 @@ func Resources() []Resource {
 			Name: "webhooks", Desc: "Manage outbound webhooks",
 			Actions: []Action{
 				A("list", "List webhooks", "GET", "/api/v1/webhooks"),
-				A("configure", "Create or replace the default webhook (legacy)", "PUT", "/api/v1/webhooks").Body(),
+				A("configure", "Create the only webhook, or change its address", "PUT", "/api/v1/webhooks").Body(),
 				A("create", "Create one webhook", "POST", "/api/v1/webhooks").Body(),
 				A("get", "Get one webhook", "GET", "/api/v1/webhooks/{webhookId}", "webhook-id"),
 				A("update", "Update one webhook", "PATCH", "/api/v1/webhooks/{webhookId}", "webhook-id").Body(),
 				A("delete", "Delete one webhook", "DELETE", "/api/v1/webhooks/{webhookId}", "webhook-id"),
-				A("events", "List one webhook's events", "GET", "/api/v1/webhooks/{webhookId}/events", "webhook-id"),
+				A("events", "List one webhook's events", "GET", "/api/v1/webhooks/{webhookId}/events", "webhook-id").Query(),
 				A("event", "Get one webhook event", "GET", "/api/v1/webhooks/{webhookId}/events/{eventId}", "webhook-id", "event-id"),
 				A("replay", "Replay one webhook event", "POST", "/api/v1/webhooks/{webhookId}/events/{eventId}/replay", "webhook-id", "event-id"),
 				A("attempts", "List one webhook event's attempts", "GET", "/api/v1/webhooks/{webhookId}/events/{eventId}/attempts", "webhook-id", "event-id"),
@@ -203,7 +204,7 @@ func Resources() []Resource {
 				A("delete", "Delete one automation", "DELETE", "/api/v1/automations/{automationId}", "automation-id"),
 				A("duplicate", "Duplicate one automation as disabled", "POST", "/api/v1/automations/{automationId}/duplicate", "automation-id"),
 				A("stop", "Stop one automation", "POST", "/api/v1/automations/{automationId}/stop", "automation-id"),
-				A("runs", "List one automation's runs", "GET", "/api/v1/automations/{automationId}/runs", "automation-id"),
+				A("runs", "List one automation's runs", "GET", "/api/v1/automations/{automationId}/runs", "automation-id").Query(),
 				A("run", "Get one automation run", "GET", "/api/v1/automations/{automationId}/runs/{runId}", "automation-id", "run-id"),
 			},
 		},
@@ -251,6 +252,7 @@ func Resources() []Resource {
 		{
 			Name: "received", Desc: "Receive and read inbound email",
 			Actions: []Action{
+				A("list", "List inbound emails, newest first", "GET", "/api/v1/received-emails").Query(),
 				A("receive", "Receive one inbound email", "POST", "/api/v1/received-emails").Body(),
 				A("get", "Get one inbound email", "GET", "/api/v1/received-emails/{emailId}", "email-id"),
 				A("attachments", "List one inbound email's attachments", "GET", "/api/v1/received-emails/{emailId}/attachments", "email-id"),

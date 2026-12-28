@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { installTestDatabase, type LocalDatabase } from "../src/db/local";
 import { domainDkimKeys, domains, orgMembers, orgs, users } from "../src/db/schema";
+import { AuthorizationError } from "../src/lib/authorization";
 import {
   getOutboundProviderSettings,
   testOutboundProviderConnection,
@@ -11,6 +12,7 @@ import {
 import {
   OutboundProviderConfigurationError,
   organizationAwsSesVariable,
+  providerAwsSesConfiguration,
 } from "../src/lib/outbound-provider-configuration";
 
 const { authorizeSendingDomain } = await import("../src/lib/domains");
@@ -221,5 +223,120 @@ test("cloudflare-email on the Workers binding authorizes onboarded sender domain
     expect(ready).toEqual(["onboarded.example.com", "other.example.org"]);
   } finally {
     delete (globalThis as { __PAPERBOY_ENV__?: unknown }).__PAPERBOY_ENV__;
+  }
+});
+
+test("updating >100 domain provider overrides works on D1 and explicit undefined env keys fall back", async () => {
+  const { orgId, userId } = await seed();
+  const bulkDomains: Array<{ id: string; name: string; orgId: string }> = [];
+  for (let i = 0; i < 105; i += 1) {
+    bulkDomains.push({
+      id: crypto.randomUUID(),
+      name: `bulk-${i}.example.com`,
+      orgId,
+    });
+  }
+  for (let i = 0; i < bulkDomains.length; i += 5) {
+    await local.db.insert(domains).values(bulkDomains.slice(i, i + 5));
+  }
+
+  const updated = await updateOutboundProviderSettings({
+    actorUserId: userId,
+    orgId,
+    payload: {
+      domain_overrides: bulkDomains.map((d) => ({
+        domain_id: d.id,
+        provider: "aws-ses",
+      })),
+    },
+  });
+  expect(
+    updated.domains.filter((d) => d.overrideProvider === "aws-ses").length,
+  ).toBe(105);
+
+  const sesConfig = providerAwsSesConfiguration({
+    environment: {
+      AWS_ACCESS_KEY_ID: "TESTSESACCESSKEY99",
+      AWS_REGION: "ap-southeast-2",
+      AWS_SECRET_ACCESS_KEY: "fixture-secret-access-key",
+      AWS_SES_REGION: undefined,
+    },
+    orgId,
+  });
+  expect(sesConfig?.region).toBe("ap-southeast-2");
+});
+
+test("outbound provider mutations enforce membership and role before payload validation", async () => {
+  const { memberId, orgId } = await seed();
+  await expect(
+    updateOutboundProviderSettings({
+      actorUserId: memberId,
+      orgId,
+      payload: {},
+    }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  await expect(
+    updateOutboundProviderSettings({
+      actorUserId: crypto.randomUUID(),
+      orgId,
+      payload: {},
+    }),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+  await expect(
+    testOutboundProviderConnection({
+      actorUserId: memberId,
+      orgId,
+      payload: {},
+      testConnection: async () => null,
+    }),
+  ).rejects.toBeInstanceOf(AuthorizationError);
+  await expect(
+    testOutboundProviderConnection({
+      actorUserId: crypto.randomUUID(),
+      orgId,
+      payload: {},
+      testConnection: async () => null,
+    }),
+  ).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+});
+
+test("updateOutboundProviderSettings commits membership, overrides, org default, and domain read in one D1 batch", async () => {
+  const { domainId, orgId, userId } = await seed();
+  let batchCalls = 0;
+  let standaloneStatements = 0;
+  let insideBatch = false;
+  const originalBatch = local.db.batch.bind(local.db);
+  const originalQuery = local.sqlite.query.bind(local.sqlite);
+  (local.db as unknown as { batch: typeof local.db.batch }).batch = (async (
+    statements: Parameters<typeof local.db.batch>[0],
+  ) => {
+    batchCalls += 1;
+    insideBatch = true;
+    try {
+      return await originalBatch(statements);
+    } finally {
+      insideBatch = false;
+    }
+  }) as unknown as typeof local.db.batch;
+  local.sqlite.query = ((...args: Parameters<typeof local.sqlite.query>) => {
+    if (!insideBatch) standaloneStatements += 1;
+    return originalQuery(...args);
+  }) as typeof local.sqlite.query;
+  try {
+    const updated = await updateOutboundProviderSettings({
+      actorUserId: userId,
+      orgId,
+      payload: {
+        default_provider: "aws-ses",
+        domain_overrides: [{ domain_id: domainId, provider: "cloudflare-email" }],
+      },
+    });
+    expect(updated.defaultProvider).toBe("aws-ses");
+    expect(updated.domains[0]?.overrideProvider).toBe("cloudflare-email");
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+  } finally {
+    (local.db as unknown as { batch: typeof local.db.batch }).batch = originalBatch;
+    local.sqlite.query = originalQuery;
   }
 });

@@ -1,7 +1,12 @@
+import { CSV_TOO_MANY_VALUES, CsvError, csvAddressList, csvRows } from "@/lib/csv";
 import { normalizeEmailAddress } from "@/lib/email-core";
 
 export const MAX_AUDIENCE_NAME_LENGTH = 120;
 export const MAX_CONTACT_NAME_LENGTH = 200;
+/** Contacts per page in the console. Each row holds two forms. */
+export const CONTACT_PAGE_SIZE = 100;
+/** The most contacts one API request can ask for by number. */
+export const MAX_CONTACT_LIST_LIMIT = 500;
 export const MAX_CONTACT_CSV_BYTES = 1024 * 1024;
 export const MAX_AUDIENCE_SEARCH_LENGTH = 254;
 
@@ -51,7 +56,8 @@ export type ContactRecord = {
 
 export type ContactCsvRow = {
   email: string;
-  name: string | null;
+  /** Undefined where the file says nothing about the name, so a stored one stays. */
+  name: string | null | undefined;
 };
 
 export type ContactCsvImport = {
@@ -71,33 +77,35 @@ function unsupportedFields(
 ): AudienceValidationIssue[] {
   return Object.keys(value)
     .filter((field) => !allowed.has(field))
+    .slice(0, 100)
     .map((field) => ({ field, message: "This field is not supported." }));
 }
 
 function audienceName(value: unknown): string | null {
-  if (typeof value !== "string") return null;
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
+    return null;
+  }
   const name = value.trim();
-  return name.length > 0 &&
-    name.length <= MAX_AUDIENCE_NAME_LENGTH &&
-    !/[\u0000-\u001f\u007f]/.test(name)
+  return name.length > 0 && name.length <= MAX_AUDIENCE_NAME_LENGTH
     ? name
     : null;
 }
 
 function contactEmail(value: unknown): string | null {
-  if (typeof value !== "string" || /[<>\r\n]/.test(value)) return null;
+  if (typeof value !== "string" || /[<>\u0000-\u001f\u007f]/.test(value)) {
+    return null;
+  }
   return normalizeEmailAddress(value.trim());
 }
 
 function contactName(value: unknown): string | null | undefined {
   if (value === null || value === "") return null;
-  if (typeof value !== "string") return undefined;
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
+    return undefined;
+  }
   const name = value.trim();
   if (!name) return null;
-  return name.length <= MAX_CONTACT_NAME_LENGTH &&
-    !/[\u0000-\u001f\u007f]/.test(name)
-    ? name
-    : undefined;
+  return name.length <= MAX_CONTACT_NAME_LENGTH ? name : undefined;
 }
 
 /**
@@ -107,9 +115,16 @@ function contactName(value: unknown): string | null | undefined {
  */
 export function parseAudienceSearch(value: unknown): string | null {
   if (typeof value !== "string") return null;
-  const term = value.trim();
+  const term = value
+    .toWellFormed()
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .trim();
   if (!term) return null;
-  return term.slice(0, MAX_AUDIENCE_SEARCH_LENGTH);
+  let bounded = term.slice(0, MAX_AUDIENCE_SEARCH_LENGTH);
+  if (/[\ud800-\udbff]$/.test(bounded)) {
+    bounded = bounded.slice(0, -1);
+  }
+  return bounded.trimEnd() || null;
 }
 
 export function parseCreateAudienceInput(value: unknown): { name: string } {
@@ -128,7 +143,7 @@ export function parseCreateAudienceInput(value: unknown): { name: string } {
     });
   }
   if (issues.length > 0 || !name) {
-    throw new AudienceError("VALIDATION_ERROR", issues);
+    throw new AudienceError("VALIDATION_ERROR", issues.slice(0, 100));
   }
   return { name };
 }
@@ -158,7 +173,7 @@ export function parseCreateContactInput(value: unknown): {
     });
   }
   if (issues.length > 0 || !email || name === undefined) {
-    throw new AudienceError("VALIDATION_ERROR", issues);
+    throw new AudienceError("VALIDATION_ERROR", issues.slice(0, 100));
   }
   return { email, name };
 }
@@ -193,121 +208,51 @@ export function parseUpdateContactInput(value: unknown): {
     }
   }
 
-  if (result.email === undefined && result.name === undefined) {
+  if (
+    issues.length === 0 &&
+    result.email === undefined &&
+    result.name === undefined
+  ) {
     issues.push({ field: "body", message: "Provide email or name to update." });
   }
-  if (issues.length > 0) throw new AudienceError("VALIDATION_ERROR", issues);
+  if (issues.length > 0) throw new AudienceError("VALIDATION_ERROR", issues.slice(0, 100));
   return result;
 }
 
-function parseCsvRows(csv: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = "";
-  let quoted = false;
-  let afterQuote = false;
-
-  const finishField = () => {
-    row.push(field);
-    field = "";
-    afterQuote = false;
-  };
-  const finishRow = () => {
-    finishField();
-    rows.push(row);
-    row = [];
-  };
-
-  for (let index = 0; index < csv.length; index += 1) {
-    const character = csv[index];
-    if (quoted) {
-      if (character === '"') {
-        if (csv[index + 1] === '"') {
-          field += '"';
-          index += 1;
-        } else {
-          quoted = false;
-          afterQuote = true;
-        }
-      } else field += character;
-      continue;
-    }
-
-    if (character === '"') {
-      if (field.length > 0 || afterQuote) {
-        throw new AudienceError("VALIDATION_ERROR", [
-          { field: "csv", message: "Contains an invalid quoted field." },
-        ]);
-      }
-      quoted = true;
-    } else if (afterQuote && ![",", "\r", "\n"].includes(character)) {
-      throw new AudienceError("VALIDATION_ERROR", [
-        { field: "csv", message: "Contains text after a closing quote." },
-      ]);
-    } else if (character === ",") finishField();
-    else if (character === "\n") finishRow();
-    else if (character === "\r") {
-      if (csv[index + 1] === "\n") index += 1;
-      finishRow();
-    } else field += character;
+/** Runs a CSV reader; what it refuses becomes an issue of the caller's input. */
+function readingCsv<T>(value: string, read: () => T): T {
+  if (Buffer.byteLength(value, "utf8") > MAX_CONTACT_CSV_BYTES) {
+    throw new AudienceError("CSV_TOO_LARGE");
   }
-
-  if (quoted) {
-    throw new AudienceError("VALIDATION_ERROR", [
-      { field: "csv", message: "Contains an unterminated quoted field." },
-    ]);
+  try {
+    return read();
+  } catch (error) {
+    if (!(error instanceof CsvError)) throw error;
+    throw new AudienceError("VALIDATION_ERROR", [{ field: error.field, message: error.message }]);
   }
-  if (field.length > 0 || row.length > 0 || afterQuote) finishRow();
-  return rows;
 }
 
 export function parseCsvTable(value: string): string[][] {
-  if (Buffer.byteLength(value, "utf8") > MAX_CONTACT_CSV_BYTES) {
-    throw new AudienceError("CSV_TOO_LARGE");
-  }
-
-  return parseCsvRows(value.replace(/^\uFEFF/, ""));
+  return readingCsv(value, () => csvRows(value));
 }
 
 export function parseContactCsv(value: string): ContactCsvImport {
-  if (Buffer.byteLength(value, "utf8") > MAX_CONTACT_CSV_BYTES) {
-    throw new AudienceError("CSV_TOO_LARGE");
-  }
-
-  const rows = parseCsvRows(value.replace(/^\uFEFF/, ""));
-  const header = rows.shift()?.map((cell) => cell.trim().toLowerCase()) ?? [];
-  if (
-    header.length < 1 ||
-    header.length > 2 ||
-    header[0] !== "email" ||
-    (header.length === 2 && header[1] !== "name")
-  ) {
-    throw new AudienceError("VALIDATION_ERROR", [
-      {
-        field: "csv.header",
-        message: "Use an email header with an optional name column.",
-      },
-    ]);
-  }
-
-  const dataRows = rows.filter(
-    (row) => !(row.length === 1 && row[0].trim().length === 0),
-  );
-  if (dataRows.length === 0) {
+  const rows = readingCsv(value, () => csvAddressList(value, "name"));
+  if (rows.length === 0) {
     throw new AudienceError("VALIDATION_ERROR", [
       { field: "csv", message: "Include at least one contact row." },
     ]);
   }
   const issues: AudienceValidationIssue[] = [];
   const deduplicated = new Map<string, ContactCsvRow>();
-  dataRows.forEach((row, index) => {
-    const field = `csv.rows.${index + 2}`;
-    if (row.length !== header.length) {
-      issues.push({ field, message: `Must contain exactly ${header.length} columns.` });
+  rows.forEach(({ cells, row }) => {
+    const field = `csv.rows.${row}`;
+    if (!cells) {
+      issues.push({ field, message: CSV_TOO_MANY_VALUES });
       return;
     }
-    const email = contactEmail(row[0]);
-    const name = header.length === 1 ? null : contactName(row[1]);
+    const email = contactEmail(cells.email);
+    const name = contactName(cells.extra ?? null);
     if (!email) issues.push({ field: `${field}.email`, message: "Must be one plain email address." });
     if (name === undefined) {
       issues.push({
@@ -315,11 +260,15 @@ export function parseContactCsv(value: string): ContactCsvImport {
         message: `Must not exceed ${MAX_CONTACT_NAME_LENGTH} characters or contain control characters.`,
       });
     }
-    if (email && name !== undefined) deduplicated.set(email, { email, name });
+    if (!email || name === undefined) return;
+    deduplicated.set(email, {
+      email,
+      name: cells.extra === undefined ? deduplicated.get(email)?.name : name,
+    });
   });
 
   if (issues.length > 0) {
     throw new AudienceError("VALIDATION_ERROR", issues.slice(0, 100));
   }
-  return { inputRows: dataRows.length, rows: [...deduplicated.values()] };
+  return { inputRows: rows.length, rows: [...deduplicated.values()] };
 }

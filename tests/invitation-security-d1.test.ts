@@ -1,9 +1,12 @@
 import "./support/d1-test-env";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { installTestDatabase, type LocalDatabase } from "../src/db/local";
 import * as schema from "../src/db/schema";
+import { AuthorizationError } from "../src/lib/authorization";
+import { createApiKey } from "../src/lib/api-keys";
+import { interleaveBeforeNextBatch } from "./d1-test-helpers";
 
 const organizations = await import("../src/lib/organizations");
 const invites = await import("../src/lib/organization-invites");
@@ -137,6 +140,40 @@ test("invitation IDs are not inbox proof; emailed tokens and verified legacy rec
   expect(members.find((row) => row.userId === memberId)!.role).toBe("member");
 });
 
+test("withdrawing an invitation stops its link until the person is invited again", async () => {
+  const { email, memberId, orgId, ownerId, recipientId } = await seed();
+  const issued = await organizations.inviteOrganizationMember({ actorUserId: ownerId, email, orgId, role: "member" });
+  const invitationId = issued.invitation.id;
+  const revoke = (actorUserId: string, id = invitationId, org = orgId) =>
+    organizations.revokeOrganizationInvitation({ actorUserId, invitationId: id, orgId: org });
+
+  // Only someone who may invite, in the same organisation, can withdraw it.
+  await expect(revoke(memberId)).rejects.toBeInstanceOf(AuthorizationError);
+  await expect(revoke(recipientId)).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" });
+  const otherOrgId = crypto.randomUUID();
+  await local.db.insert(schema.orgs).values({ id: otherOrgId, name: "Other" });
+  await local.db.insert(schema.orgMembers).values({ orgId: otherOrgId, role: "owner", userId: ownerId });
+  await expect(revoke(ownerId, invitationId, otherOrgId)).rejects.toMatchObject(notFound);
+  await expect(revoke(ownerId, "not-an-id")).rejects.toMatchObject(notFound);
+  expect(await organizations.listOrganizationInvitations(orgId)).toHaveLength(1);
+
+  await revoke(ownerId);
+  expect(await organizations.listOrganizationInvitations(orgId)).toEqual([]);
+  expect(await organizations.listPendingInvitationsForUser(email)).toEqual([]);
+  expect(await organizations.canCreateAccountForEmail(email, issued.invitationToken)).toBe(false);
+  await expect(organizations.acceptOrganizationInvitation({
+    email, invitationToken: issued.invitationToken, proof: "invite-link", userId: recipientId,
+  })).rejects.toMatchObject(notFound);
+  await expect(revoke(ownerId)).rejects.toMatchObject(notFound);
+
+  const again = await organizations.inviteOrganizationMember({ actorUserId: ownerId, email, orgId, role: "member" });
+  await organizations.acceptOrganizationInvitation({
+    email, invitationToken: again.invitationToken, proof: "invite-link", userId: recipientId,
+  });
+  // An accepted invitation is a membership now; withdrawing it does nothing.
+  await expect(revoke(ownerId, again.invitation.id)).rejects.toMatchObject(notFound);
+});
+
 test("a concurrent second accept of one invitation cannot double-apply", async () => {
   const { email, orgId, ownerId, recipientId } = await seed();
   const { invitationToken } = await organizations.inviteOrganizationMember({ actorUserId: ownerId, email, orgId, role: "member" });
@@ -170,4 +207,120 @@ test("default workspace provisioning is idempotent under concurrent first sign-i
   expect(context).toMatchObject({ id: org.id, role: "owner", userId });
   await expect(organizations.ensureDefaultOrganization({ ...seedUser, id: crypto.randomUUID() }))
     .rejects.toMatchObject({ code: "USER_NOT_FOUND" });
+});
+
+test("inviteOrganizationMember runs in one guarded batch and accept/remove guard against concurrent TOCTOU races", async () => {
+  const { db } = local;
+  const { email, memberId, orgId, ownerId, recipientId } = await seed();
+  const [memberMembership] = await db
+    .select({ id: schema.orgMembers.id })
+    .from(schema.orgMembers)
+    .where(and(eq(schema.orgMembers.orgId, orgId), eq(schema.orgMembers.userId, memberId)));
+
+  // 1. inviteOrganizationMember commits in 1 single D1 batch.
+  let batchCalls = 0;
+  let standaloneStatements = 0;
+  let insideBatch = false;
+  const originalBatch = db.batch.bind(db);
+  const originalQuery = local.sqlite.query.bind(local.sqlite);
+  (db as unknown as { batch: typeof db.batch }).batch = (async (
+    statements: Parameters<typeof db.batch>[0],
+  ) => {
+    batchCalls += 1;
+    insideBatch = true;
+    try {
+      return await originalBatch(statements);
+    } finally {
+      insideBatch = false;
+    }
+  }) as unknown as typeof db.batch;
+  local.sqlite.query = ((...args: Parameters<typeof local.sqlite.query>) => {
+    if (!insideBatch) standaloneStatements += 1;
+    return originalQuery(...args);
+  }) as typeof local.sqlite.query;
+  let invitationToken: string;
+  try {
+    const issued = await organizations.inviteOrganizationMember({
+      actorUserId: ownerId,
+      email,
+      orgId,
+      role: "member",
+    });
+    invitationToken = issued.invitationToken;
+    expect(batchCalls).toBe(1);
+    expect(standaloneStatements).toBe(0);
+  } finally {
+    (db as unknown as { batch: typeof db.batch }).batch = originalBatch;
+    local.sqlite.query = originalQuery;
+  }
+
+  // 2. acceptOrganizationInvitation writes nothing if the user's email changes before the accept batch.
+  const emailChangeRace = interleaveBeforeNextBatch(local, async () => {
+    await db
+      .update(schema.users)
+      .set({ email: `other-${recipientId}@example.test` })
+      .where(eq(schema.users.id, recipientId));
+  });
+  try {
+    await expect(
+      organizations.acceptOrganizationInvitation({
+        email,
+        invitationToken,
+        proof: "invite-link",
+        userId: recipientId,
+      }),
+    ).rejects.toMatchObject(notFound);
+    expect(emailChangeRace.fired()).toBe(true);
+  } finally {
+    emailChangeRace.restore();
+  }
+  const [unchangedRecipient] = await db
+    .select({ activeOrgId: schema.users.activeOrgId, emailVerified: schema.users.emailVerified })
+    .from(schema.users)
+    .where(eq(schema.users.id, recipientId));
+  expect(unchangedRecipient?.emailVerified).toBe(false);
+  expect(unchangedRecipient?.activeOrgId).toBeNull();
+  expect(
+    await db.select().from(schema.orgMembers).where(eq(schema.orgMembers.userId, recipientId)),
+  ).toHaveLength(0);
+
+  // 3. removeOrganizationMember writes nothing (and does not revoke keys) if actor is concurrently demoted.
+  const memberKey = await createApiKey({
+    actorUserId: ownerId,
+    environment: "test",
+    name: "Member key",
+    orgId,
+  });
+  await db
+    .update(schema.apiKeys)
+    .set({ createdByUserId: memberId })
+    .where(eq(schema.apiKeys.id, memberKey.id));
+  const demoteActorRace = interleaveBeforeNextBatch(local, async () => {
+    await db
+      .update(schema.orgMembers)
+      .set({ role: "member" })
+      .where(and(eq(schema.orgMembers.orgId, orgId), eq(schema.orgMembers.userId, ownerId)));
+  });
+  try {
+    await expect(
+      organizations.removeOrganizationMember({
+        actorUserId: ownerId,
+        membershipId: memberMembership!.id,
+        orgId,
+      }),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+    expect(demoteActorRace.fired()).toBe(true);
+  } finally {
+    demoteActorRace.restore();
+  }
+  const [stillMember] = await db
+    .select({ id: schema.orgMembers.id })
+    .from(schema.orgMembers)
+    .where(eq(schema.orgMembers.id, memberMembership!.id));
+  expect(stillMember?.id).toBe(memberMembership!.id);
+  const [unrevokedKey] = await db
+    .select({ revokedAt: schema.apiKeys.revokedAt })
+    .from(schema.apiKeys)
+    .where(eq(schema.apiKeys.id, memberKey.id));
+  expect(unrevokedKey?.revokedAt).toBeNull();
 });

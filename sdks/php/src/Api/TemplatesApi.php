@@ -156,7 +156,7 @@ class TemplatesApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return \PaperBoy\OpenApi\Model\Template|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     * @return \PaperBoy\OpenApi\Model\Template|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
     public function createTemplate($template_input, string $contentType = self::contentTypes['createTemplate'][0])
     {
@@ -174,7 +174,7 @@ class TemplatesApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return array of \PaperBoy\OpenApi\Model\Template|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     * @return array of \PaperBoy\OpenApi\Model\Template|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
     public function createTemplateWithHttpInfo($template_input, string $contentType = self::contentTypes['createTemplate'][0])
     {
@@ -229,6 +229,12 @@ class TemplatesApi
                         $response,
                     );
                 case 409:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 413:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -303,6 +309,14 @@ class TemplatesApi
                     $e->setResponseObject($data);
                     throw $e;
                 case 409:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 413:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
@@ -1804,7 +1818,7 @@ class TemplatesApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return \PaperBoy\OpenApi\Model\TemplatePreview|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     * @return \PaperBoy\OpenApi\Model\TemplatePreview|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
     public function previewTemplate($template_id, $template_preview_input, string $contentType = self::contentTypes['previewTemplate'][0])
     {
@@ -1823,7 +1837,7 @@ class TemplatesApi
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return array of \PaperBoy\OpenApi\Model\TemplatePreview|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     * @return array of \PaperBoy\OpenApi\Model\TemplatePreview|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
     public function previewTemplateWithHttpInfo($template_id, $template_preview_input, string $contentType = self::contentTypes['previewTemplate'][0])
     {
@@ -1878,6 +1892,12 @@ class TemplatesApi
                         $response,
                     );
                 case 404:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 413:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -1952,6 +1972,14 @@ class TemplatesApi
                     $e->setResponseObject($data);
                     throw $e;
                 case 404:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
+                case 413:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
@@ -2502,16 +2530,16 @@ class TemplatesApi
      * Update one template
      *
      * @param  string $template_id template_id (required)
-     * @param  \PaperBoy\OpenApi\Model\TemplateInput $template_input template_input (required)
+     * @param  \PaperBoy\OpenApi\Model\TemplateUpdateInput $template_update_input template_update_input (required)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['updateTemplate'] to see the possible values for this operation
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return \PaperBoy\OpenApi\Model\Template|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
+     * @return \PaperBoy\OpenApi\Model\Template|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope
      */
-    public function updateTemplate($template_id, $template_input, string $contentType = self::contentTypes['updateTemplate'][0])
+    public function updateTemplate($template_id, $template_update_input, string $contentType = self::contentTypes['updateTemplate'][0])
     {
-        list($response) = $this->updateTemplateWithHttpInfo($template_id, $template_input, $contentType);
+        list($response) = $this->updateTemplateWithHttpInfo($template_id, $template_update_input, $contentType);
         return $response;
     }
 
@@ -2521,16 +2549,16 @@ class TemplatesApi
      * Update one template
      *
      * @param  string $template_id (required)
-     * @param  \PaperBoy\OpenApi\Model\TemplateInput $template_input (required)
+     * @param  \PaperBoy\OpenApi\Model\TemplateUpdateInput $template_update_input (required)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['updateTemplate'] to see the possible values for this operation
      *
      * @throws \PaperBoy\OpenApi\ApiException on non-2xx response or if the response body is not in the expected format
      * @throws \InvalidArgumentException
-     * @return array of \PaperBoy\OpenApi\Model\Template|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
+     * @return array of \PaperBoy\OpenApi\Model\Template|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope|\PaperBoy\OpenApi\Model\ErrorEnvelope, HTTP status code, HTTP response headers (array of strings)
      */
-    public function updateTemplateWithHttpInfo($template_id, $template_input, string $contentType = self::contentTypes['updateTemplate'][0])
+    public function updateTemplateWithHttpInfo($template_id, $template_update_input, string $contentType = self::contentTypes['updateTemplate'][0])
     {
-        $request = $this->updateTemplateRequest($template_id, $template_input, $contentType);
+        $request = $this->updateTemplateRequest($template_id, $template_update_input, $contentType);
 
         try {
             $options = $this->createHttpClientOption();
@@ -2587,6 +2615,12 @@ class TemplatesApi
                         $response,
                     );
                 case 409:
+                    return $this->handleResponseWithDataType(
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $request,
+                        $response,
+                    );
+                case 413:
                     return $this->handleResponseWithDataType(
                         '\PaperBoy\OpenApi\Model\ErrorEnvelope',
                         $request,
@@ -2676,6 +2710,14 @@ class TemplatesApi
                     );
                     $e->setResponseObject($data);
                     throw $e;
+                case 413:
+                    $data = ObjectSerializer::deserialize(
+                        $e->getResponseBody(),
+                        '\PaperBoy\OpenApi\Model\ErrorEnvelope',
+                        $e->getResponseHeaders()
+                    );
+                    $e->setResponseObject($data);
+                    throw $e;
                 case 422:
                     $data = ObjectSerializer::deserialize(
                         $e->getResponseBody(),
@@ -2705,15 +2747,15 @@ class TemplatesApi
      * Update one template
      *
      * @param  string $template_id (required)
-     * @param  \PaperBoy\OpenApi\Model\TemplateInput $template_input (required)
+     * @param  \PaperBoy\OpenApi\Model\TemplateUpdateInput $template_update_input (required)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['updateTemplate'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Promise\PromiseInterface
      */
-    public function updateTemplateAsync($template_id, $template_input, string $contentType = self::contentTypes['updateTemplate'][0])
+    public function updateTemplateAsync($template_id, $template_update_input, string $contentType = self::contentTypes['updateTemplate'][0])
     {
-        return $this->updateTemplateAsyncWithHttpInfo($template_id, $template_input, $contentType)
+        return $this->updateTemplateAsyncWithHttpInfo($template_id, $template_update_input, $contentType)
             ->then(
                 function ($response) {
                     return $response[0];
@@ -2727,16 +2769,16 @@ class TemplatesApi
      * Update one template
      *
      * @param  string $template_id (required)
-     * @param  \PaperBoy\OpenApi\Model\TemplateInput $template_input (required)
+     * @param  \PaperBoy\OpenApi\Model\TemplateUpdateInput $template_update_input (required)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['updateTemplate'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Promise\PromiseInterface
      */
-    public function updateTemplateAsyncWithHttpInfo($template_id, $template_input, string $contentType = self::contentTypes['updateTemplate'][0])
+    public function updateTemplateAsyncWithHttpInfo($template_id, $template_update_input, string $contentType = self::contentTypes['updateTemplate'][0])
     {
         $returnType = '\PaperBoy\OpenApi\Model\Template';
-        $request = $this->updateTemplateRequest($template_id, $template_input, $contentType);
+        $request = $this->updateTemplateRequest($template_id, $template_update_input, $contentType);
 
         return $this->client
             ->sendAsync($request, $this->createHttpClientOption())
@@ -2778,13 +2820,13 @@ class TemplatesApi
      * Create request for operation 'updateTemplate'
      *
      * @param  string $template_id (required)
-     * @param  \PaperBoy\OpenApi\Model\TemplateInput $template_input (required)
+     * @param  \PaperBoy\OpenApi\Model\TemplateUpdateInput $template_update_input (required)
      * @param  string $contentType The value for the Content-Type header. Check self::contentTypes['updateTemplate'] to see the possible values for this operation
      *
      * @throws \InvalidArgumentException
      * @return \GuzzleHttp\Psr7\Request
      */
-    public function updateTemplateRequest($template_id, $template_input, string $contentType = self::contentTypes['updateTemplate'][0])
+    public function updateTemplateRequest($template_id, $template_update_input, string $contentType = self::contentTypes['updateTemplate'][0])
     {
 
         // verify the required parameter 'template_id' is set
@@ -2794,10 +2836,10 @@ class TemplatesApi
             );
         }
 
-        // verify the required parameter 'template_input' is set
-        if ($template_input === null || (is_array($template_input) && count($template_input) === 0)) {
+        // verify the required parameter 'template_update_input' is set
+        if ($template_update_input === null || (is_array($template_update_input) && count($template_update_input) === 0)) {
             throw new \InvalidArgumentException(
-                'Missing the required parameter $template_input when calling updateTemplate'
+                'Missing the required parameter $template_update_input when calling updateTemplate'
             );
         }
 
@@ -2828,12 +2870,12 @@ class TemplatesApi
         );
 
         // for model (json/xml)
-        if (isset($template_input)) {
+        if (isset($template_update_input)) {
             if (stripos($headers['Content-Type'], 'application/json') !== false) {
                 # if Content-Type contains "application/json", json_encode the body
-                $httpBody = \GuzzleHttp\Utils::jsonEncode(ObjectSerializer::sanitizeForSerialization($template_input));
+                $httpBody = \GuzzleHttp\Utils::jsonEncode(ObjectSerializer::sanitizeForSerialization($template_update_input));
             } else {
-                $httpBody = $template_input;
+                $httpBody = $template_update_input;
             }
         } elseif (count($formParams) > 0) {
             if ($multipart) {

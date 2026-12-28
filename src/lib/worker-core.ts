@@ -3,6 +3,7 @@ import {
   type DeliveryAttachment,
 } from "@/lib/email-delivery";
 import type { MessageDeliveryMode } from "@/lib/email-core";
+import { deliveredText } from "@/lib/html-to-text";
 import {
   defineOutboundProviderAdapter,
   type OutboundDeliveryMessage,
@@ -31,6 +32,9 @@ export type OutboundAdapter = {
   ) => Promise<OutboundSendResult | void>;
 };
 
+/** Why an email that was queued must not go out after all. */
+export type DeliveryRefusal = "broadcast-cancelled" | { suppressed: string };
+
 export type WorkerStore = {
   claim: (input: {
     deliveryModes: MessageDeliveryMode[];
@@ -38,8 +42,14 @@ export type WorkerStore = {
     messageId?: string;
     now: Date;
     workerId: string;
-  }) => Promise<Omit<WorkerClaim, "attachments"> | null>;
+  }) => Promise<(WorkerClaim & { refusal?: DeliveryRefusal | null }) | null>;
   loadAttachments: (messageId: string) => Promise<DeliveryAttachment[]>;
+  markCancelled: (input: {
+    attemptCount: number;
+    messageId: string;
+    now: Date;
+    workerId: string;
+  }) => Promise<boolean>;
   markFailed: (input: {
     attemptCount: number;
     code: string;
@@ -64,6 +74,8 @@ export type WorkerStore = {
     now: Date;
     providerMessageId: string | null;
     workerId: string;
+    /** Change the message alone. */
+    withoutEvent?: boolean;
   }) => Promise<boolean>;
 };
 
@@ -71,7 +83,7 @@ export type WorkerResult =
   | { state: "idle" }
   | {
       messageId: string;
-      state: "failed" | "lease-lost" | "retry" | "sent";
+      state: "cancelled" | "failed" | "lease-lost" | "retry" | "sent";
     };
 
 type DeliveryFailure = {
@@ -91,8 +103,31 @@ function safeCode(value: string): string {
 }
 
 function safeReason(value: string): string {
-  const normalized = value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
-  return (normalized || "Outbound adapter failed.").slice(0, 1000);
+  const normalized = value
+    .toWellFormed()
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .trim();
+  let truncated = (normalized || "Outbound adapter failed.").slice(0, 1000);
+  if (/[\ud800-\udbff]$/.test(truncated)) {
+    truncated = truncated.slice(0, -1);
+  }
+  return truncated.trimEnd() || "Outbound adapter failed.";
+}
+
+function safeProviderMessageId(
+  value: string | null | undefined,
+): string | null {
+  if (typeof value !== "string") return null;
+  const normalized = value
+    .toWellFormed()
+    .replace(/[\u0000-\u001f\u007f]+/g, "")
+    .trim();
+  if (!normalized) return null;
+  let truncated = normalized.slice(0, 512);
+  if (/[\ud800-\udbff]$/.test(truncated)) {
+    truncated = truncated.slice(0, -1);
+  }
+  return truncated || null;
 }
 
 export class OutboundDeliveryError extends Error {
@@ -128,7 +163,7 @@ export function httpDeliveryError(status: number): OutboundDeliveryError {
   return new OutboundDeliveryError({
     code: `http_${code}`,
     reason: `Outbound HTTP provider returned ${code}.`,
-    retryable: code >= 500,
+    retryable: code === 408 || code === 429 || code >= 500,
   });
 }
 
@@ -154,13 +189,21 @@ function deliveryFailure(error: unknown): DeliveryFailure {
   }
 
   if (error instanceof DeliveryProviderError) {
-    return {
-      code: "message_too_large",
-      consumeAttempt: true,
-      reason: "Outbound provider rejected the message size.",
-      retryAt: null,
-      retryable: false,
-    };
+    return error.code === "TOO_MANY_RECIPIENTS"
+      ? {
+          code: "too_many_recipients",
+          consumeAttempt: true,
+          reason: "Outbound provider rejected the recipient count.",
+          retryAt: null,
+          retryable: false,
+        }
+      : {
+          code: "message_too_large",
+          consumeAttempt: true,
+          reason: "Outbound provider rejected the message size.",
+          retryAt: null,
+          retryable: false,
+        };
   }
 
   return {
@@ -173,7 +216,16 @@ function deliveryFailure(error: unknown): DeliveryFailure {
 }
 
 export function nextRetryAt(attemptCount: number, now: Date): Date {
-  const index = Math.max(0, Math.min(attemptCount - 1, RETRY_DELAYS_MS.length - 1));
+  if (!Number.isFinite(now.getTime())) {
+    throw new RangeError("Retry base time must be a valid date.");
+  }
+  const safeAttempt = Number.isFinite(attemptCount)
+    ? Math.floor(attemptCount)
+    : 1;
+  const index = Math.max(
+    0,
+    Math.min(safeAttempt - 1, RETRY_DELAYS_MS.length - 1),
+  );
   return new Date(now.getTime() + RETRY_DELAYS_MS[index]);
 }
 
@@ -208,7 +260,9 @@ export function routeOutboundProviders(
   return {
     name: "outbound-provider-router",
     async send(message) {
-      const adapter = adapters[message.provider];
+      const adapter = Object.hasOwn(adapters, message.provider)
+        ? adapters[message.provider]
+        : undefined;
 
       if (!adapter) {
         throw new OutboundDeliveryError({
@@ -225,16 +279,65 @@ export function routeOutboundProviders(
 
 export const routeOutboundAdapters = routeOutboundProviders;
 
+const RECORD_DELAYS_MS = [200, 1_000, 3_000, 8_000];
+
+function wait(delayMs: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, delayMs));
+}
+
+/**
+ * Record that a remote server accepted a delivery. A database fault here must
+ * not reach the delivery failure path, which would deliver it again. `write`
+ * must be safe to repeat, such as one that applies only while this worker still
+ * holds the lease.
+ */
+export async function recordAccepted(input: {
+  sleep?: (delayMs: number) => Promise<void>;
+  what: string;
+  write: () => Promise<boolean>;
+  /**
+   * Record no more than that it was accepted. A full database refuses new rows,
+   * such as an event, but still changes the ones it has.
+   */
+  writeLess?: () => Promise<boolean>;
+}): Promise<boolean> {
+  const sleep = input.sleep ?? wait;
+  for (const delayMs of RECORD_DELAYS_MS) {
+    try {
+      return await input.write();
+    } catch {
+      await sleep(delayMs * (0.75 + Math.random() / 2));
+    }
+  }
+  try {
+    return await input.write();
+  } catch (error) {
+    const written = await input.writeLess?.().catch(() => undefined);
+    if (written !== undefined) {
+      console.error(`PaperBoy recorded ${input.what} as accepted, but not the event for it.`);
+      return written;
+    }
+    console.error(
+      `PaperBoy could not record ${input.what} as accepted. It may be sent again when its lease ends.`,
+    );
+    throw error;
+  }
+}
+
 export async function processNextMessage(input: {
   adapter: OutboundAdapter;
   deliveryModes: MessageDeliveryMode[];
   messageId?: string;
   now?: () => Date;
+  sleep?: (delayMs: number) => Promise<void>;
   store: WorkerStore;
   workerId: string;
 }): Promise<WorkerResult> {
   const now = input.now ?? (() => new Date());
   const claimedAt = now();
+  if (!Number.isFinite(claimedAt.getTime())) {
+    throw new RangeError("Worker clock must return a valid date.");
+  }
   const claim = await input.store.claim({
     deliveryModes: input.deliveryModes,
     leaseExpiresAt: new Date(claimedAt.getTime() + DELIVERY_LEASE_MS),
@@ -247,20 +350,40 @@ export async function processNextMessage(input: {
     return { state: "idle" };
   }
 
-  try {
-    const attachments = await input.store.loadAttachments(claim.id);
-    const delivery = await input.adapter.send({ ...claim, attachments });
-    const updated = await input.store.markSent({
+  if (claim.refusal === "broadcast-cancelled") {
+    const updated = await input.store.markCancelled({
       attemptCount: claim.attemptCount,
       messageId: claim.id,
       now: now(),
-      providerMessageId: delivery?.providerMessageId ?? null,
       workerId: input.workerId,
     });
-    return {
-      messageId: claim.id,
-      state: updated ? "sent" : "lease-lost",
-    };
+    return { messageId: claim.id, state: updated ? "cancelled" : "lease-lost" };
+  }
+
+  let delivery: Awaited<ReturnType<OutboundAdapter["send"]>>;
+  try {
+    // Only a worker that vanished leaves an email with this many attempts, and it
+    // may have sent it. Trying for ever would mail the same person for ever.
+    if (claim.attemptCount > MAX_DELIVERY_ATTEMPTS) {
+      throw new OutboundDeliveryError({
+        code: "delivery_unconfirmed",
+        reason: `Nothing confirmed this email in ${MAX_DELIVERY_ATTEMPTS} attempts. It may have been delivered, so check before you send it again.`,
+        retryable: false,
+      });
+    }
+    if (claim.refusal) {
+      throw new OutboundDeliveryError({
+        code: "recipient_suppressed",
+        reason: claim.refusal.suppressed,
+        retryable: false,
+      });
+    }
+    const attachments = await input.store.loadAttachments(claim.id);
+    delivery = await input.adapter.send({
+      ...claim,
+      attachments,
+      text: deliveredText(claim),
+    });
   } catch (error) {
     const failure = deliveryFailure(error);
     const failedAt = now();
@@ -305,4 +428,21 @@ export async function processNextMessage(input: {
       state: updated ? "failed" : "lease-lost",
     };
   }
+  const receipt = {
+    attemptCount: claim.attemptCount,
+    messageId: claim.id,
+    now: now(),
+    providerMessageId: safeProviderMessageId(delivery?.providerMessageId),
+    workerId: input.workerId,
+  };
+  const updated = await recordAccepted({
+    sleep: input.sleep,
+    what: `message ${claim.id}`,
+    write: () => input.store.markSent(receipt),
+    writeLess: () => input.store.markSent({ ...receipt, withoutEvent: true }),
+  });
+  return {
+    messageId: claim.id,
+    state: updated ? "sent" : "lease-lost",
+  };
 }

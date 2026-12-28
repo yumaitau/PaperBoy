@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { updateTimeZoneAction } from "./actions";
+import { ActionButton } from "@/components/ui/submit-button";
 import { canonicalTimeZone } from "@/lib/time";
 
 const subscribe = () => () => {};
@@ -23,9 +24,9 @@ export function DeviceTimeZone({ savedTimeZone }: { savedTimeZone: string }) {
       <p>
         This device uses <code>{deviceTimeZone}</code>.
       </p>
-      <button className="btn btn-compact" type="submit">
+      <ActionButton className="btn btn-compact">
         Use {deviceTimeZone}
-      </button>
+      </ActionButton>
     </form>
   );
 }

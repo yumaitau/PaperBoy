@@ -14,16 +14,31 @@ export function organizationInviteAcceptUrl(
   invitationToken: string,
   raw = process.env.PAPERBOY_PUBLIC_URL ?? process.env.BETTER_AUTH_URL,
 ): string {
-  if (!raw) {
+  if (!raw || raw !== raw.trim() || /[\u0000-\u001f\u007f]/.test(raw)) {
     throw new OrganizationInviteEmailError("ACCEPT_URL_UNAVAILABLE");
   }
 
   try {
-    return new URL(
-      organizationInvitePath(invitationToken),
-      raw.endsWith("/") ? raw : `${raw}/`,
-    ).href;
-  } catch {
+    const base = new URL(raw);
+    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(
+      base.hostname.toLowerCase(),
+    );
+    const insecureLoopback =
+      base.protocol === "http:" &&
+      loopback &&
+      process.env.NODE_ENV !== "production";
+    if (
+      (base.protocol !== "https:" && !insecureLoopback) ||
+      base.username ||
+      base.password ||
+      base.search ||
+      base.hash
+    ) {
+      throw new OrganizationInviteEmailError("ACCEPT_URL_UNAVAILABLE");
+    }
+    return new URL(organizationInvitePath(invitationToken), base.origin).href;
+  } catch (error) {
+    if (error instanceof OrganizationInviteEmailError) throw error;
     throw new OrganizationInviteEmailError("ACCEPT_URL_UNAVAILABLE");
   }
 }
@@ -33,7 +48,9 @@ export function selectInviteSendingDomain(
   recipientEmail: string,
 ): string | null {
   if (readyDomains.length === 0) return null;
-  const recipientDomain = recipientEmail.split("@")[1]?.toLowerCase();
+  const atIndex = recipientEmail.lastIndexOf("@");
+  const recipientDomain =
+    atIndex >= 0 ? recipientEmail.slice(atIndex + 1).toLowerCase() : undefined;
   return (
     readyDomains.find((domain) => domain === recipientDomain) ??
     readyDomains[0] ??
@@ -133,5 +150,6 @@ function escapeHtml(value: string): string {
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }

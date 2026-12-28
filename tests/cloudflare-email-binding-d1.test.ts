@@ -11,6 +11,7 @@ import {
 import {
   OutboundProviderConfigurationError,
   providerConfigurationErrorMessage,
+  startingProvider,
   providerRuntimeStatus,
   requireProviderConfigured,
 } from "../src/lib/outbound-provider-configuration";
@@ -87,7 +88,7 @@ test("binding adapter sends the structured builder with raw attachment bytes and
   expect(sent).toMatchObject({
     bcc: ["audit@example.org"],
     cc: ["manager@example.net"],
-    from: "PaperBoy <news@example.com>",
+    from: { email: "news@example.com", name: "PaperBoy" },
     headers: {
       "List-Unsubscribe": "<https://example.com/u>",
       "X-PaperBoy-Message-ID": "22222222-2222-4222-8222-222222222222",
@@ -104,6 +105,26 @@ test("binding adapter sends the structured builder with raw attachment bytes and
   ]);
   // Bytes are passed through, not Base64-encoded strings.
   expect(Buffer.isBuffer(sent.attachments![0].content)).toBe(true);
+
+  // Case-insensitive override prevents duplicate X-PaperBoy-Message-ID headers.
+  await adapter.send(message({
+    headers: {
+      "X-Custom": "keep",
+      "x-paperboy-message-id": "spoofed-id",
+    },
+  }));
+  expect(fake.calls[1]?.headers).toEqual({
+    "X-Custom": "keep",
+    "X-PaperBoy-Message-ID": "22222222-2222-4222-8222-222222222222",
+  });
+});
+
+test("a refused header is named as the cause", () => {
+  for (const code of ["E_HEADER_NOT_ALLOWED", "E_HEADER_USE_API_FIELD"]) {
+    const failure = cloudflareEmailDeliveryError(bindingError(code), new Date());
+    expect(failure).toMatchObject({ code: `cloudflare_${code.toLowerCase()}`, retryable: false });
+    expect(failure.reason).toContain("rejected a custom header");
+  }
 });
 
 test("binding adapter omits absent optional fields", async () => {
@@ -196,14 +217,12 @@ test("binding adapter keeps mapping Cloudflare email.sending events", async () =
   const adapter = createCloudflareEmailAdapter({ binding: fakeBinding().binding });
   const payload = JSON.parse(await readFile(new URL("fixtures/providers/cloudflare-email-event.json", import.meta.url), "utf8"));
   const receivedAt = new Date("2026-08-24T01:02:03.000Z");
-  expect(await adapter.mapEvent({ payload, receivedAt })).toEqual([{
-    data: { provider: "cloudflare-email", provider_event: "cf.email.sending.message.delivered" },
-    messageId: "cloudflare-message-1",
-    occurredAt: receivedAt,
-    type: "delivered",
-  }]);
-  const [bounced] = await adapter.mapEvent({ payload: { ...payload, type: "cf.email.sending.message.bounced" }, receivedAt });
-  expect(bounced.type).toBe("bounced");
+  expect(await adapter.mapEvent({ payload, receivedAt })).toEqual([]);
+  const [bounced] = await adapter.mapEvent({
+    payload: { ...payload, type: "cf.email.sending.message.bounced" },
+    receivedAt,
+  });
+  expect(bounced).toMatchObject({ providerMessageId: "cloudflare-message-1", type: "bounced" });
 });
 
 test("cloudflare-email is ready from the EMAIL binding alone and routes through it", async () => {
@@ -236,6 +255,21 @@ test("without the binding, cloudflare-email falls back to SMTP config off Worker
   adapter.close?.();
 });
 
+test("a new workspace starts on the first provider that can send here", () => {
+  const smtp = { SMTP_TLS_MODE: "disabled", SMTP_URL: "smtp://127.0.0.1:1025" };
+  const start = (environment: Record<string, string>, workers: boolean, bound: boolean) =>
+    startingProvider({
+      environment,
+      orgId,
+      runtime: { emailBinding: bound ? ({ send: async () => ({ messageId: "x" }) }) : null, workers },
+    });
+  expect(start(smtp, false, false)).toBe("smtp");
+  expect(start({}, true, true)).toBe("cloudflare-email");
+  expect(start(smtp, true, true)).toBe("cloudflare-email");
+  expect(start({}, true, false)).toBe("smtp");
+  expect(start({}, false, false)).toBe("smtp");
+});
+
 test("SMTP fails readiness on Workers with a clear configuration error", async () => {
   const runtime = { emailBinding: null, workers: true };
   const smtp = { SMTP_TLS_MODE: "disabled", SMTP_URL: "smtp://127.0.0.1:1025" };
@@ -263,6 +297,14 @@ test("SMTP fails readiness on Workers with a clear configuration error", async (
   expect(failure.code).toBe("provider_configuration_error");
   expect(failure.retryable).toBe(false);
   expect(failure.reason.includes("127.0.0.1")).toBe(false);
+
+  // Credentials that have gone missing may come back, so that email waits.
+  const unconfigured = createEnvironmentOutboundRouter({
+    environment: {},
+    runtime: { emailBinding: null, workers: false },
+  });
+  const waiting = await unconfigured.send(message({ provider: "aws-ses" })).catch((caught) => caught);
+  expect(waiting).toMatchObject({ code: "provider_configuration_error", retryable: true });
 
   // The operator-facing message names the Workers limitation when running there.
   const realNavigator = globalThis.navigator;

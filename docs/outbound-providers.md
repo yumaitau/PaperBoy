@@ -4,7 +4,7 @@ PaperBoy keeps the public `POST /api/v1/emails` payload Resend-shaped while maki
 
 ## Routing and queue snapshots
 
-Each organisation has one default live provider. A sending domain may inherit it or override it. PaperBoy resolves the effective provider only after validating the live key, tenant-owned verified domain, active DKIM state, suppressions, and provider readiness. The resolved provider is stored on the message in the same queue transaction.
+Each organisation has one default live provider. A sending domain may inherit it or override it. PaperBoy resolves the effective provider only after validating the live key, a sender domain verified by PaperBoy or by the provider, suppressions, and provider readiness. The resolved provider is stored on the message in the same queue transaction.
 
 Changing a default or domain override affects future messages only. Existing queued messages retain their provider, PaperBoy message ID, event names, retry state, and webhook contract. PaperBoy never silently falls back to SMTP when another provider is unavailable.
 
@@ -20,7 +20,7 @@ Amazon SES is a live SES v2 delivery and event adapter. Azure remains a selectab
 
 ## Secrets and readiness
 
-Provider selection is stored in PostgreSQL. Credentials are not. The web, MCP, and job processes resolve credentials only from operator-injected environment secrets or the AWS workload role. REST, console, MCP, delivery status, and logs expose readiness and credential scope (`organization` or `operator-default`), never a value or secret reference.
+Provider selection is stored in D1. Credentials are not. The web, MCP, and job invocations resolve credentials only from operator-injected environment secrets, Worker bindings, or the AWS workload role. REST, console, MCP, delivery status, and logs expose readiness and credential scope (`organization` or `operator-default`), never a value or secret reference.
 
 `SMTP_URL` remains the operator-default SMTP credential. A per-organisation SMTP secret overrides it with:
 
@@ -35,11 +35,33 @@ PAPERBOY_SMTP_TLS_MODE_<NORMALIZED_ORGANIZATION_UUID>
 PAPERBOY_BOUNCE_ADDRESS_<NORMALIZED_ORGANIZATION_UUID>
 ```
 
+### Who may use the operator's credentials
+
+> [!IMPORTANT]
+> Everybody who signs up or accepts an invitation also gets a workspace of their
+> own. Unless you say otherwise, **every workspace may use the operator's
+> credentials**: it can send as any domain in
+> `PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS` or in the operator's Amazon SES
+> account, and add such a domain to receive its mail. That includes somebody you
+> have removed from your organisation, who keeps their own workspace.
+
+If you do not trust all of them with your domains, list the organisations that
+may, by ID and separated by commas:
+
+```text
+PAPERBOY_OPERATOR_PROVIDER_ORGS=<organization UUID>,<organization UUID>
+```
+
+Set it as a Worker secret, so that a deployment leaves it alone. For every other
+organisation the operator's providers count as not configured, both for
+sending and for incoming mail. Credentials of its own still work. An organisation
+that has verified a domain in DNS gets the mail for it whatever others have added.
+
 Missing or malformed credentials fail before queue insertion with a clear 422. They do not consume a rate-limit slot. Removing credentials after queueing causes the job to fail the already-snapshotted message explicitly; it does not reroute it.
 
 ## Cloudflare Email Service
 
-Cloudflare Email Service is a first-class selectable provider over the hardened SMTP transport. Set its operator-default secret separately:
+Cloudflare Email Service is a first-class selectable provider. On Cloudflare Workers it uses the `EMAIL` `send_email` binding with structured payloads for sender domains listed in `PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS`; outside Workers it uses the hardened SMTP transport. Set its operator-default SMTP secret separately:
 
 ```text
 CLOUDFLARE_EMAIL_SMTP_URL=smtps://api_token:<URL-encoded-token>@smtp.mx.cloudflare.net:465
@@ -51,6 +73,22 @@ The per-organisation form is:
 PAPERBOY_CLOUDFLARE_EMAIL_SMTP_URL_<NORMALIZED_ORGANIZATION_UUID>
 ```
 
+### Bounces and complaints
+
+Cloudflare reports what happens after it accepts a message through a [Queues event subscription](https://developers.cloudflare.com/queues/event-subscriptions/). The Worker already consumes `paperboy-jobs` and understands these events, but nothing arrives until you subscribe each sending domain:
+
+```sh
+wrangler queues subscription create paperboy-jobs \
+  --source email.sending --zone-id <zone-id> --domain mail.example.com \
+  --events message.bounced,message.complained,message.deferred,message.failed,message.rejected
+```
+
+Without it, mail that bounces after acceptance stays `delivered`, no webhook reports it, and the address is not suppressed. With it, PaperBoy records a `bounced`, `complained`, or `deferred` event, sends it to your webhooks, and suppresses the address after a hard bounce or a complaint. `message.failed` and `message.rejected` become `bounced` with an undetermined type, as the message did not arrive. PaperBoy records `delivered` itself, so `message.delivered` is ignored and not worth subscribing to.
+
+Events are matched by the ID that Cloudflare returned for the message, and repeated or unrelated ones are ignored. Cloudflare does not document that the two IDs are the same, so send to an address that bounces after subscribing, and check that the message shows it.
+
+Two limits of the binding differ from the other providers. It takes a single Reply-To address, so only the first `reply_to` is used. It also refuses a whole message over one [custom header it does not allow](https://developers.cloudflare.com/email-service/reference/headers/): names that begin with `X-` and a fixed list of others are accepted. Such a message ends as `failed` with `cloudflare_e_header_not_allowed`.
+
 For compatibility, an `SMTP_URL` whose exact host is `smtp.mx.cloudflare.net` also satisfies Cloudflare readiness. Explicit Cloudflare selection enforces the literal `api_token` username, implicit TLS, port 465, and the provider host. PaperBoy does not apply its self-hosted bounce address to that route. Cloudflare remains the final DKIM, ARC, return-path, and provider-suppression authority.
 
 Cloudflare SMTP submissions are rejected locally if the complete MIME message exceeds Cloudflare's 5 MiB limit. The adapter also maps Cloudflare Email Sending's structured `message.delivered`, `message.bounced`, and `message.complained` subscription payloads into the stable PaperBoy event names without retaining recipient, subject, or raw SMTP-response fields.
@@ -61,7 +99,7 @@ Amazon SES uses the regional SES v2 API. `SendEmail` receives a complete raw MIM
 
 The provider adapter exposes the real `SendBulkEmail` operation for compatible groups of 1–50 messages. Entries may have different recipients, subjects, and body values, but must share one sender, body-part shape, and attachment set because SES bulk content has one common template and attachment collection. Each entry keeps its own PaperBoy ID in replacement headers and tags. A partial SES bulk result fails closed and is not automatically replayed, avoiding duplicate submissions for entries SES already accepted. Current message jobs claim one row at a time and therefore use recipient-specific `SendEmail`; callers that batch at the provider-contract layer receive each bulk entry's SES message ID in input order.
 
-Every SES request passes through a PostgreSQL quota guard shared by all PaperBoy job processes using the same database and credential scope. The adapter refreshes the regional `GetAccount` quota for at most 60 seconds, reserves recipients rather than API calls, schedules at 80% of `MaxSendRate`, and caps rolling 24-hour reservations at 90% of `Max24HourSend`. Capacity deferrals preserve the queue row and do not consume a delivery attempt. SES throttling is treated as a non-consuming transient deferral because SES can accept below its advertised maximum. This guard complements—not bypasses—SES account, identity, reputation, suppression, and recipient-level controls.
+Every SES request passes through a D1 compare-and-set quota guard shared by all PaperBoy job invocations using the same database and credential scope. The adapter refreshes the regional `GetAccount` quota for at most 60 seconds, reserves recipients rather than API calls, schedules at 80% of `MaxSendRate`, and caps rolling 24-hour reservations at 90% of `Max24HourSend`. Capacity deferrals preserve the queue row and do not consume a delivery attempt. SES throttling is treated as a non-consuming transient deferral because SES can accept below its advertised maximum. This guard complements—not bypasses—SES account, identity, reputation, suppression, and recipient-level controls.
 
 Set the operator defaults in the deployment secret store:
 

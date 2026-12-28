@@ -4,6 +4,7 @@ import test from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import * as jsxRuntime from "react/jsx-runtime";
 import ts from "typescript";
+import { byteSize } from "../src/lib/byte-size.ts";
 
 // Render the production JSX without loading the drawer's authenticated server action.
 const source = ts.createSourceFile(
@@ -17,11 +18,7 @@ const source = ts.createSourceFile(
   ts.ScriptKind.TSX,
 );
 let section;
-let byteSize;
 function visit(node) {
-  if (ts.isFunctionDeclaration(node) && node.name?.text === "byteSize") {
-    byteSize = node;
-  }
   if (
     ts.isJsxElement(node) &&
     node.openingElement.tagName.getText(source) === "section" &&
@@ -33,10 +30,8 @@ function visit(node) {
 }
 visit(source);
 assert.ok(section, "message drawer attachment section exists");
-assert.ok(byteSize, "attachment size formatter exists");
 const { outputText } = ts.transpileModule(
-  `${byteSize.getText(source)}
-   export function Attachments({ attachments }) {
+  `export function Attachments({ attachments, byteSize }) {
      const result = { message: { attachments } };
      return (${section.getText(source)});
    }`,
@@ -54,7 +49,7 @@ new Function("exports", "require", outputText)(exports, (name) => {
   return jsxRuntime;
 });
 function renderAttachments(attachments) {
-  return renderToStaticMarkup(jsxRuntime.jsx(exports.Attachments, { attachments }));
+  return renderToStaticMarkup(jsxRuntime.jsx(exports.Attachments, { attachments, byteSize }));
 }
 
 test("message details show inline CIDs and preserve ordinary attachment metadata", () => {

@@ -1,18 +1,25 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AuthForm } from "@/components/auth-form";
+import { ActionButton } from "@/components/ui/submit-button";
+import { firstSearchParam } from "@/lib/console-flash";
 import { findOrganizationInvitationForLink } from "@/lib/organizations";
 import { organizationInvitePath } from "@/lib/organization-invite-access";
 import { getSession } from "@/lib/session";
-import { acceptInvitationFromLinkAction } from "./actions";
+import {
+  acceptInvitationFromLinkAction,
+  switchInvitationAccountAction,
+} from "./actions";
 
 export const metadata: Metadata = {
+  robots: { follow: false, index: false },
   title: "Accept invitation · PaperBoy",
 };
 
 type InvitePageProps = {
   params: Promise<{ invitationId: string }>;
-  searchParams: Promise<{ error?: string; mode?: string }>;
+  searchParams: Promise<{ error?: string | string[]; mode?: string | string[] }>;
 };
 
 export default async function InvitePage({
@@ -24,6 +31,8 @@ export default async function InvitePage({
     searchParams,
     getSession(),
   ]);
+  const error = firstSearchParam(status.error);
+  const requestedMode = firstSearchParam(status.mode);
   const invitation = await findOrganizationInvitationForLink(invitationId);
 
   if (!invitation || invitation.revokedAt) {
@@ -53,7 +62,12 @@ export default async function InvitePage({
           verify your email address. If you already have a verified PaperBoy
           account, sign in with the invited address to accept it.
         </p>
-        <a href={`/sign-in?callbackURL=${encodeURIComponent(invitePath)}`}>Sign in</a>
+        <Link
+          className="btn btn-primary auth-submit"
+          href={`/sign-in?callbackURL=${encodeURIComponent(invitePath)}`}
+        >
+          Sign in
+        </Link>
       </section>
     );
   }
@@ -81,18 +95,22 @@ export default async function InvitePage({
         <h1>Join {invitation.orgName}</h1>
         <p className="auth-intro">
           You were invited as {invitation.role}. Accept to make this your
-          active organization.
+          active organisation.
         </p>
-        {status.error === "unavailable" ? (
+        {error === "unavailable" ? (
           <p className="form-error" role="alert">
             That invitation is no longer available.
+          </p>
+        ) : error === "failed" ? (
+          <p className="form-error" role="alert">
+            That invitation could not be accepted right now. Try again.
           </p>
         ) : null}
         <form action={acceptInvitationFromLinkAction}>
           <input name="invitationToken" type="hidden" value={invitationId} />
-          <button className="btn btn-primary auth-submit" type="submit">
+          <ActionButton className="btn btn-primary auth-submit">
             Accept invitation
-          </button>
+          </ActionButton>
         </form>
       </section>
     );
@@ -104,14 +122,20 @@ export default async function InvitePage({
         <p className="auth-kicker">Invitation</p>
         <h1>Wrong account</h1>
         <p className="auth-intro">
-          This invitation was sent to {invitedEmail}. Sign out, then open the
-          link again with that address.
+          You are signed in as {session.user.email}, but this invitation was
+          sent to {invitedEmail}.
         </p>
+        <form action={switchInvitationAccountAction}>
+          <input name="invitationToken" type="hidden" value={invitationId} />
+          <ActionButton className="btn btn-primary auth-submit">
+            Sign out and continue
+          </ActionButton>
+        </form>
       </section>
     );
   }
 
-  const mode = status.mode === "sign-in" ? "sign-in" : "sign-up";
+  const mode = requestedMode === "sign-in" ? "sign-in" : "sign-up";
 
   return (
     <AuthForm

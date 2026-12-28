@@ -29,7 +29,7 @@ function localPath(argv: string[]): string | null {
   const index = argv.indexOf("--local");
   if (index === -1) return null;
   const path = argv[index + 1];
-  if (!path || path.startsWith("--")) {
+  if (!path || !path.trim() || path.startsWith("--") || /[\u0000-\u001f\u007f]/.test(path)) {
     throw new Error("--local needs a SQLite file path.");
   }
   return resolve(path);

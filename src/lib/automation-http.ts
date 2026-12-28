@@ -1,6 +1,11 @@
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
 import {
+  MAX_WORKFLOW_JSON_BYTES,
+  readBoundedJson,
+  requestJsonErrorResponse,
+} from "@/lib/request-json";
+import {
   createAutomation,
   deleteAutomation,
   duplicateAutomation,
@@ -41,6 +46,7 @@ export type AutomationHttpServices = {
   listRuns: (
     principal: ApiKeyPrincipal,
     automationId: string,
+    page?: { after?: string; limit?: number },
   ) => Promise<AutomationRunRecord[]>;
   stop: (
     principal: ApiKeyPrincipal,
@@ -60,7 +66,11 @@ export type AutomationHttpDependencies = {
 
 function json(data: unknown, status: number, headers?: HeadersInit): Response {
   return Response.json(data, {
-    headers: { "Cache-Control": "no-store", ...headers },
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      ...headers,
+    },
     status,
   });
 }
@@ -232,8 +242,9 @@ export const automationApiServices: AutomationHttpServices = {
       orgId: principal.orgId,
       status: filter.status,
     }),
-  listRuns: (principal, automationId) =>
+  listRuns: (principal, automationId, page) =>
     listAutomationRuns({
+      ...page,
       actorUserId: scoped(principal, "automations.read"),
       automationId,
       orgId: principal.orgId,
@@ -261,23 +272,11 @@ async function authenticated(
 }
 
 async function requestBody(request: Request): Promise<unknown> {
-  try {
-    return await request.json();
-  } catch {
-    throw new SyntaxError("INVALID_JSON");
-  }
+  return readBoundedJson(request, { maxBytes: MAX_WORKFLOW_JSON_BYTES });
 }
 
-function invalidJson(): Response {
-  return json(
-    {
-      error: {
-        code: "invalid_json",
-        message: "Provide a valid JSON request body.",
-      },
-    },
-    400,
-  );
+function invalidJson(error?: unknown): Response {
+  return requestJsonErrorResponse(error);
 }
 
 export async function handleListAutomationsRequest(
@@ -287,6 +286,7 @@ export async function handleListAutomationsRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "automations.read");
     const status = new URL(request.url).searchParams.get("status") ?? undefined;
     const automations = await dependencies.services.list(principal, {
       ...(status ? { status } : {}),
@@ -302,12 +302,21 @@ export async function handleCreateAutomationRequest(
   dependencies: AutomationHttpDependencies,
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
+  try {
+    requireKeyScope(principal.scopes, "automations.manage");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return automationFailure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     const created = await dependencies.services.create(
@@ -328,6 +337,7 @@ export async function handleGetAutomationRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "automations.read");
     const automation = await dependencies.services.get(
       principal,
       automationId,
@@ -344,12 +354,21 @@ export async function handleUpdateAutomationRequest(
   dependencies: AutomationHttpDependencies,
 ): Promise<Response> {
   const principal = await authenticated(request, dependencies);
-  if (principal instanceof Response) return principal;
+  if (principal instanceof Response) {
+    await request.body?.cancel().catch(() => undefined);
+    return principal;
+  }
+  try {
+    requireKeyScope(principal.scopes, "automations.manage");
+  } catch (error) {
+    await request.body?.cancel().catch(() => undefined);
+    return automationFailure(error);
+  }
   let payload: unknown;
   try {
     payload = await requestBody(request);
-  } catch {
-    return invalidJson();
+  } catch (error) {
+    return invalidJson(error);
   }
   try {
     const updated = await dependencies.services.update(
@@ -371,6 +390,7 @@ export async function handleDeleteAutomationRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "automations.delete");
     await dependencies.services.delete(principal, automationId);
     return json({ deleted: true, id: automationId }, 200);
   } catch (error) {
@@ -386,6 +406,7 @@ export async function handleDuplicateAutomationRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "automations.manage");
     const duplicated = await dependencies.services.duplicate(
       principal,
       automationId,
@@ -404,6 +425,7 @@ export async function handleStopAutomationRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "automations.manage");
     const stopped = await dependencies.services.stop(
       principal,
       automationId,
@@ -422,10 +444,14 @@ export async function handleListAutomationRunsRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
-    const runs = await dependencies.services.listRuns(
-      principal,
-      automationId,
-    );
+    requireKeyScope(principal.scopes, "automations.read");
+    const query = new URL(request.url).searchParams;
+    const after = query.get("after");
+    const limit = query.get("limit");
+    const runs = await dependencies.services.listRuns(principal, automationId, {
+      ...(after ? { after } : {}),
+      ...(limit ? { limit: /^\d+$/.test(limit) ? Number(limit) : Number.NaN } : {}),
+    });
     return json({ data: runs.map(serializeRun) }, 200);
   } catch (error) {
     return automationFailure(error);
@@ -441,6 +467,7 @@ export async function handleGetAutomationRunRequest(
   const principal = await authenticated(request, dependencies);
   if (principal instanceof Response) return principal;
   try {
+    requireKeyScope(principal.scopes, "automations.read");
     const run = await dependencies.services.getRun(
       principal,
       automationId,

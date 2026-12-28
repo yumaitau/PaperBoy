@@ -85,13 +85,13 @@ export type ApiKeyEnvironmentEnum = typeof ApiKeyEnvironmentEnum[keyof typeof Ap
  */
 export interface ApiKeyInput {
     /**
-     * 
+     * The same as that of the key making the request, which is also the default.
      * @type {ApiKeyInputEnvironmentEnum}
      * @memberof ApiKeyInput
      */
     environment?: ApiKeyInputEnvironmentEnum;
     /**
-     * Future time after which the key stops working. Omit or null for a key that never expires. Expiry cannot be changed after creation.
+     * Future time after which the key stops working. Omit or null for a key that never expires. Required, and no later than its own, if the key making the request expires. Expiry cannot be changed after creation.
      * @type {string}
      * @memberof ApiKeyInput
      */
@@ -103,7 +103,7 @@ export interface ApiKeyInput {
      */
     name: string;
     /**
-     * Subset of the creator role's permissions. Omit for full role access.
+     * Permissions that the creator's role and the key making the request both have. Omit for all of them.
      * @type {Array<string>}
      * @memberof ApiKeyInput
      */
@@ -555,7 +555,7 @@ export interface AutomationRun {
      */
     occurrence_id: string | null;
     /**
-     * 
+     * `completed` means the trigger was recorded, not that any step was carried out.
      * @type {AutomationRunStatusEnum}
      * @memberof AutomationRun
      */
@@ -759,6 +759,12 @@ export interface Broadcast {
      */
     name: string;
     /**
+     * Why PaperBoy itself is holding the broadcast back, or null. It pauses when the sender's domain is no longer accepted (`domain_not_verified`) or the member or key that created it may no longer send (`sender_not_allowed`); put that right, then resume. While the provider or PaperBoy's own settings prevent sending (`sending_unavailable`) it tries again every five minutes. Nobody still pending is skipped.
+     * @type {BroadcastHoldReasonEnum}
+     * @memberof Broadcast
+     */
+    hold_reason: BroadcastHoldReasonEnum | null;
+    /**
      * 
      * @type {any}
      * @memberof Broadcast
@@ -789,7 +795,7 @@ export interface Broadcast {
      */
     source_template_id: string | null;
     /**
-     * 
+     * A broadcast that has begun is `scheduled` again while it waits for the send rate limit; `progress` shows who it has reached.
      * @type {BroadcastStatusEnum}
      * @memberof Broadcast
      */
@@ -823,6 +829,16 @@ export const BroadcastEnvironmentEnum = {
     test: 'test'
 } as const;
 export type BroadcastEnvironmentEnum = typeof BroadcastEnvironmentEnum[keyof typeof BroadcastEnvironmentEnum];
+
+/**
+ * @export
+ */
+export const BroadcastHoldReasonEnum = {
+    domain_not_verified: 'domain_not_verified',
+    sender_not_allowed: 'sender_not_allowed',
+    sending_unavailable: 'sending_unavailable'
+} as const;
+export type BroadcastHoldReasonEnum = typeof BroadcastHoldReasonEnum[keyof typeof BroadcastHoldReasonEnum];
 
 /**
  * @export
@@ -1294,7 +1310,7 @@ export interface ContactImportInput {
      */
     file_name?: string | null;
     /**
-     * 
+     * What to do with contacts you already have: leave them as they are, or update them. An opt-out in the file always counts.
      * @type {ContactImportInputOnConflictEnum}
      * @memberof ContactImportInput
      */
@@ -1602,6 +1618,25 @@ export interface ContactTopicsUpdateInput {
     topics: Array<OrgContactInputTopicsInner>;
 }
 /**
+ * The fields to change. Those left out stay as they are.
+ * @export
+ * @interface ContactUpdateInput
+ */
+export interface ContactUpdateInput {
+    /**
+     * 
+     * @type {string}
+     * @memberof ContactUpdateInput
+     */
+    email?: string;
+    /**
+     * 
+     * @type {string}
+     * @memberof ContactUpdateInput
+     */
+    name?: string | null;
+}
+/**
  * 
  * @export
  * @interface CustomEvent
@@ -1708,6 +1743,19 @@ export interface CustomEventUpdateInput {
 /**
  * 
  * @export
+ * @interface DeletedBroadcastEnvelope
+ */
+export interface DeletedBroadcastEnvelope {
+    /**
+     * 
+     * @type {DeletedResource}
+     * @memberof DeletedBroadcastEnvelope
+     */
+    data: DeletedResource;
+}
+/**
+ * 
+ * @export
  * @interface DeletedResource
  */
 export interface DeletedResource {
@@ -1783,7 +1831,7 @@ export interface Email {
      */
     bcc: Array<string>;
     /**
-     * Custom MIME headers. Names use RFC 5322 field-name characters (printable ASCII except colon, including parentheses), with at most 128 characters. Reserved names are case-insensitive: Bcc, Cc, Content-Transfer-Encoding, Content-Type, Date, DKIM-Signature, DomainKey-Signature, From, Message-ID, MIME-Version, Received, Reply-To, Return-Path, Return-Receipt-To, Sender, Subject, To, and every name beginning with X-PaperBoy-.
+     * Custom MIME headers. Names use RFC 5322 field-name characters (printable ASCII except colon, including parentheses), with at most 128 characters. Reserved names are case-insensitive: Bcc, Cc, Content-Transfer-Encoding, Content-Type, Date, DKIM-Signature, DomainKey-Signature, From, Message-ID, MIME-Version, Received, Reply-To, Return-Path, Return-Receipt-To, Sender, Subject, To, and every name beginning with X-PaperBoy-. Cloudflare Email Service delivers names that begin with X- and a fixed list of others, such as List-Unsubscribe, In-Reply-To, and References; it rejects a message with any other header, which then ends as failed.
      * @type {{ [key: string]: string; }}
      * @memberof Email
      */
@@ -1813,7 +1861,7 @@ export interface Email {
      */
     from: string;
     /**
-     * 
+     * Null when there is none, or once the operator has had old bodies removed.
      * @type {string}
      * @memberof Email
      */
@@ -1909,7 +1957,7 @@ export interface Email {
      */
     tags: Array<EmailTag>;
     /**
-     * 
+     * Null when there is none; empty, with `html` null, once the operator has had old bodies removed.
      * @type {string}
      * @memberof Email
      */
@@ -1992,11 +2040,11 @@ export interface EmailAttachment {
      */
     filename: string;
     /**
-     * 
+     * Derived from the filename extension when omitted, or application/octet-stream if the extension is unknown.
      * @type {string}
      * @memberof EmailAttachment
      */
-    content_type: string;
+    content_type?: string;
 }
 /**
  * 
@@ -2340,6 +2388,12 @@ export interface ErrorEnvelopeError {
     limit?: number;
     /**
      * 
+     * @type {OutboundProvider}
+     * @memberof ErrorEnvelopeError
+     */
+    provider?: OutboundProvider;
+    /**
+     * 
      * @type {number}
      * @memberof ErrorEnvelopeError
      */
@@ -2413,7 +2467,7 @@ export interface EventOccurrenceEnvelope {
     data: EventOccurrence;
 }
 /**
- * Provide at most 50 recipients across to, cc, and bcc combined. A single address counts as one recipient; reply_to addresses are excluded.
+ * Provide at most 50 recipients across to, cc, and bcc combined. A single address counts as one recipient; reply_to addresses are excluded. The HTML, text, and headers may take at most 1.95 MB together.
  * @export
  * @interface InlineEmailInput
  */
@@ -2467,7 +2521,7 @@ export interface InlineEmailInput {
      */
     attachments?: Array<EmailAttachment>;
     /**
-     * 
+     * Cloudflare Email Service uses only the first address.
      * @type {Recipients}
      * @memberof InlineEmailInput
      */
@@ -2485,7 +2539,7 @@ export interface InlineEmailInput {
      */
     bcc?: Recipients;
     /**
-     * Custom MIME headers. Names use RFC 5322 field-name characters (printable ASCII except colon, including parentheses), with at most 128 characters. Reserved names are case-insensitive: Bcc, Cc, Content-Transfer-Encoding, Content-Type, Date, DKIM-Signature, DomainKey-Signature, From, Message-ID, MIME-Version, Received, Reply-To, Return-Path, Return-Receipt-To, Sender, Subject, To, and every name beginning with X-PaperBoy-.
+     * Custom MIME headers. Names use RFC 5322 field-name characters (printable ASCII except colon, including parentheses), with at most 128 characters. Reserved names are case-insensitive: Bcc, Cc, Content-Transfer-Encoding, Content-Type, Date, DKIM-Signature, DomainKey-Signature, From, Message-ID, MIME-Version, Received, Reply-To, Return-Path, Return-Receipt-To, Sender, Subject, To, and every name beginning with X-PaperBoy-. Cloudflare Email Service delivers names that begin with X- and a fixed list of others, such as List-Unsubscribe, In-Reply-To, and References; it rejects a message with any other header, which then ends as failed.
      * @type {{ [key: string]: string; }}
      * @memberof InlineEmailInput
      */
@@ -2925,7 +2979,7 @@ export interface OutboundProviderConnectionDetails {
      */
     account_mode: OutboundProviderConnectionDetailsAccountModeEnum;
     /**
-     * 
+     * AWS region, or `global` for a provider without regions.
      * @type {string}
      * @memberof OutboundProviderConnectionDetails
      */
@@ -3715,6 +3769,106 @@ export const ReceivedEmailDiscardedReasonEnum = {
 export type ReceivedEmailDiscardedReasonEnum = typeof ReceivedEmailDiscardedReasonEnum[keyof typeof ReceivedEmailDiscardedReasonEnum];
 
 /**
+ * 
+ * @export
+ * @interface ReceivedEmailListEnvelope
+ */
+export interface ReceivedEmailListEnvelope {
+    /**
+     * 
+     * @type {Array<ReceivedEmailSummary>}
+     * @memberof ReceivedEmailListEnvelope
+     */
+    data: Array<ReceivedEmailSummary>;
+    /**
+     * 
+     * @type {ReceivedEmailListEnvelopeObjectEnum}
+     * @memberof ReceivedEmailListEnvelope
+     */
+    object: ReceivedEmailListEnvelopeObjectEnum;
+}
+
+
+/**
+ * @export
+ */
+export const ReceivedEmailListEnvelopeObjectEnum = {
+    list: 'list'
+} as const;
+export type ReceivedEmailListEnvelopeObjectEnum = typeof ReceivedEmailListEnvelopeObjectEnum[keyof typeof ReceivedEmailListEnvelopeObjectEnum];
+
+/**
+ * 
+ * @export
+ * @interface ReceivedEmailSummary
+ */
+export interface ReceivedEmailSummary {
+    /**
+     * 
+     * @type {number}
+     * @memberof ReceivedEmailSummary
+     */
+    attachment_count: number;
+    /**
+     * 
+     * @type {Array<string>}
+     * @memberof ReceivedEmailSummary
+     */
+    cc: Array<string>;
+    /**
+     * RFC 3339 UTC instant. PaperBoy serializes this with a trailing `Z`.
+     * @type {string}
+     * @memberof ReceivedEmailSummary
+     */
+    created_at: string;
+    /**
+     * 
+     * @type {string}
+     * @memberof ReceivedEmailSummary
+     */
+    from: string;
+    /**
+     * 
+     * @type {string}
+     * @memberof ReceivedEmailSummary
+     */
+    id: string;
+    /**
+     * 
+     * @type {string}
+     * @memberof ReceivedEmailSummary
+     */
+    message_id: string | null;
+    /**
+     * 
+     * @type {ReceivedEmailSummaryObjectEnum}
+     * @memberof ReceivedEmailSummary
+     */
+    object: ReceivedEmailSummaryObjectEnum;
+    /**
+     * 
+     * @type {string}
+     * @memberof ReceivedEmailSummary
+     */
+    subject: string;
+    /**
+     * 
+     * @type {Array<string>}
+     * @memberof ReceivedEmailSummary
+     */
+    to: Array<string>;
+}
+
+
+/**
+ * @export
+ */
+export const ReceivedEmailSummaryObjectEnum = {
+    email: 'email'
+} as const;
+export type ReceivedEmailSummaryObjectEnum = typeof ReceivedEmailSummaryObjectEnum[keyof typeof ReceivedEmailSummaryObjectEnum];
+
+/**
  * @type Recipients
  * 
  * @export
@@ -3989,6 +4143,19 @@ export interface SharedEmailContent {
 /**
  * 
  * @export
+ * @interface SnsReceipt
+ */
+export interface SnsReceipt {
+    /**
+     * 
+     * @type {boolean}
+     * @memberof SnsReceipt
+     */
+    accepted: boolean;
+}
+/**
+ * 
+ * @export
  * @interface StoredAttachment
  */
 export interface StoredAttachment {
@@ -4075,11 +4242,11 @@ export interface SuppressionInput {
      */
     email: string;
     /**
-     * 
+     * `manual` if left out.
      * @type {SuppressionReason}
      * @memberof SuppressionInput
      */
-    reason: SuppressionReason;
+    reason?: SuppressionReason;
 }
 
 
@@ -4243,7 +4410,7 @@ export const TemplateStatusEnum = {
 export type TemplateStatusEnum = typeof TemplateStatusEnum[keyof typeof TemplateStatusEnum];
 
 /**
- * Provide at most 50 recipients across to, cc, and bcc combined. A single address counts as one recipient; reply_to addresses are excluded.
+ * Provide at most 50 recipients across to, cc, and bcc combined. A single address counts as one recipient; reply_to addresses are excluded. The HTML, text, and headers may take at most 1.95 MB together.
  * @export
  * @interface TemplateEmailInput
  */
@@ -4291,7 +4458,7 @@ export interface TemplateEmailInput {
      */
     attachments?: Array<EmailAttachment>;
     /**
-     * 
+     * Cloudflare Email Service uses only the first address.
      * @type {Recipients}
      * @memberof TemplateEmailInput
      */
@@ -4309,7 +4476,7 @@ export interface TemplateEmailInput {
      */
     bcc?: Recipients;
     /**
-     * Custom MIME headers. Names use RFC 5322 field-name characters (printable ASCII except colon, including parentheses), with at most 128 characters. Reserved names are case-insensitive: Bcc, Cc, Content-Transfer-Encoding, Content-Type, Date, DKIM-Signature, DomainKey-Signature, From, Message-ID, MIME-Version, Received, Reply-To, Return-Path, Return-Receipt-To, Sender, Subject, To, and every name beginning with X-PaperBoy-.
+     * Custom MIME headers. Names use RFC 5322 field-name characters (printable ASCII except colon, including parentheses), with at most 128 characters. Reserved names are case-insensitive: Bcc, Cc, Content-Transfer-Encoding, Content-Type, Date, DKIM-Signature, DomainKey-Signature, From, Message-ID, MIME-Version, Received, Reply-To, Return-Path, Return-Receipt-To, Sender, Subject, To, and every name beginning with X-PaperBoy-. Cloudflare Email Service delivers names that begin with X- and a fixed list of others, such as List-Unsubscribe, In-Reply-To, and References; it rejects a message with any other header, which then ends as failed.
      * @type {{ [key: string]: string; }}
      * @memberof TemplateEmailInput
      */
@@ -4426,6 +4593,49 @@ export interface TemplatePreviewInput {
      * @memberof TemplatePreviewInput
      */
     data?: { [key: string]: any; };
+}
+/**
+ * The fields to change. Those left out stay as they are.
+ * @export
+ * @interface TemplateUpdateInput
+ */
+export interface TemplateUpdateInput {
+    /**
+     * 
+     * @type {string}
+     * @memberof TemplateUpdateInput
+     */
+    html?: string | null;
+    /**
+     * 
+     * @type {string}
+     * @memberof TemplateUpdateInput
+     */
+    name?: string;
+    /**
+     * 
+     * @type {string}
+     * @memberof TemplateUpdateInput
+     */
+    react?: string | null;
+    /**
+     * 
+     * @type {Array<string>}
+     * @memberof TemplateUpdateInput
+     */
+    required_variables?: Array<string>;
+    /**
+     * 
+     * @type {string}
+     * @memberof TemplateUpdateInput
+     */
+    subject?: string;
+    /**
+     * 
+     * @type {string}
+     * @memberof TemplateUpdateInput
+     */
+    text?: string | null;
 }
 /**
  * 
@@ -4690,6 +4900,12 @@ export interface WebhookConfiguredEndpoint {
      * @memberof WebhookConfiguredEndpoint
      */
     created_at: string;
+    /**
+     * 
+     * @type {boolean}
+     * @memberof WebhookConfiguredEndpoint
+     */
+    enabled: boolean;
     /**
      * 
      * @type {string}
@@ -5072,6 +5288,49 @@ export interface WebhookReadEnvelope {
      * @memberof WebhookReadEnvelope
      */
     data: WebhookEndpoint | null;
+}
+/**
+ * 
+ * @export
+ * @interface WebhookUpdateEnvelope
+ */
+export interface WebhookUpdateEnvelope {
+    /**
+     * RFC 3339 UTC instant. PaperBoy serializes this with a trailing `Z`.
+     * @type {string}
+     * @memberof WebhookUpdateEnvelope
+     */
+    created_at: string;
+    /**
+     * 
+     * @type {boolean}
+     * @memberof WebhookUpdateEnvelope
+     */
+    enabled: boolean;
+    /**
+     * 
+     * @type {string}
+     * @memberof WebhookUpdateEnvelope
+     */
+    id: string;
+    /**
+     * Null on every update. The secret is returned only on creation.
+     * @type {string}
+     * @memberof WebhookUpdateEnvelope
+     */
+    signing_secret: string | null;
+    /**
+     * RFC 3339 UTC instant. PaperBoy serializes this with a trailing `Z`.
+     * @type {string}
+     * @memberof WebhookUpdateEnvelope
+     */
+    updated_at: string;
+    /**
+     * 
+     * @type {string}
+     * @memberof WebhookUpdateEnvelope
+     */
+    url: string;
 }
 /**
  * 

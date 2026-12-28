@@ -58,11 +58,14 @@ export function EmailActivityPanel({
         <h2>Email activity</h2>
         {bucket === "day" ? (
           <Select
-            onValueChange={(value) => setGranularity(value as "daily" | "weekly")}
+            onValueChange={(value) =>
+              setGranularity(value === "weekly" ? "weekly" : "daily")
+            }
             value={granularity}
           >
             <SelectTrigger aria-label="Chart granularity" className="paper-select-label">
-              <SelectValue />
+              {/* Said here as well, or the control is blank until the scripts run. */}
+              <SelectValue>{granularity === "weekly" ? "Weekly" : "Daily"}</SelectValue>
             </SelectTrigger>
             <SelectContent align="end">
               <SelectItem value="daily">Daily</SelectItem>

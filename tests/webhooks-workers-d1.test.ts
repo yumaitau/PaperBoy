@@ -1,10 +1,15 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { installTestDatabase, type LocalDatabase } from "../src/db/local";
 import { webhookDeliveries, webhookEndpoints } from "../src/db/schema";
 import {
   AttachmentStorageError,
+  attachmentObjectKey,
   attachmentStorageKey,
+  createLocalAttachmentStore,
   createR2AttachmentStore,
   type R2BucketLike,
 } from "../src/lib/attachment-storage";
@@ -84,6 +89,52 @@ test("DoH resolver fails on NXDOMAIN-only and resolver errors", async () => {
   const resolve = createDohResolver({ fetch: fetcher });
   await expect(resolve("missing.example.com")).rejects.toThrow();
   await expect(resolve("broken.example.com")).rejects.toThrow();
+});
+
+test("DoH resolver refuses redirects and enforces 256 KiB response cap", async () => {
+  const redirectModes: Array<RequestRedirect | undefined> = [];
+  let cancelled = false;
+  const resolveHeaderCap = createDohResolver({
+    fetch: (async (_input: string | URL | Request, init?: RequestInit) => {
+      redirectModes.push(init?.redirect);
+      return new Response(
+        new ReadableStream({
+          cancel() {
+            cancelled = true;
+          },
+          start(controller) {
+            controller.enqueue(new Uint8Array(32));
+          },
+        }),
+        { headers: { "content-length": String(300 * 1024) }, status: 200 },
+      );
+    }) as unknown as typeof fetch,
+  });
+  await expect(resolveHeaderCap("hooks.example.com")).rejects.toThrow(/size limit/);
+  expect(redirectModes).toEqual(["manual", "manual"]);
+  expect(cancelled).toBe(true);
+
+  const resolveRedirect = createDohResolver({
+    fetch: (async () =>
+      new Response(null, {
+        headers: { location: "https://attacker.example" },
+        status: 302,
+      })) as unknown as typeof fetch,
+  });
+  await expect(resolveRedirect("hooks.example.com")).rejects.toThrow(/HTTP 302/);
+
+  const resolveStreamCap = createDohResolver({
+    fetch: (async () =>
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            controller.enqueue(new Uint8Array(64 * 1024));
+          },
+        }),
+        { status: 200 },
+      )) as unknown as typeof fetch,
+  });
+  await expect(resolveStreamCap("hooks.example.com")).rejects.toThrow(/size limit/);
 });
 
 const encryptionKey = Buffer.alloc(32, 9);
@@ -244,6 +295,60 @@ test("R2 driver without a binding reports a configuration error", async () => {
   await expect(store.read(storageKey)).rejects.toMatchObject({
     code: "CONFIGURATION_INVALID",
   });
+});
+
+test("R2 and local attachment stores reject oversized read payloads and non-file paths", async () => {
+  const storageKey = attachmentStorageKey({
+    attachmentId: crypto.randomUUID(),
+    messageId: crypto.randomUUID(),
+    orgId: crypto.randomUUID(),
+  });
+  const oversized = new Uint8Array(10 * 1024 * 1024 + 1);
+  const deceptiveBucket: R2BucketLike = {
+    delete: async () => undefined,
+    get: async () => ({
+      arrayBuffer: async () => oversized.buffer,
+      body: null,
+      size: 16,
+    }),
+    put: async () => ({ key: storageKey }),
+  };
+  const r2Store = createR2AttachmentStore({ bucket: deceptiveBucket });
+  await expect(r2Store.read(storageKey)).rejects.toMatchObject({
+    code: "INTEGRITY_FAILED",
+  });
+
+  const root = await mkdtemp(join(tmpdir(), "paperboy-att-dir-"));
+  try {
+    const dirTarget = join(root, storageKey);
+    await mkdir(dirname(dirTarget), { recursive: true });
+    await mkdir(dirTarget);
+    const localStore = createLocalAttachmentStore(root);
+    await expect(localStore.read(storageKey)).rejects.toMatchObject({
+      code: "READ_FAILED",
+    });
+
+    // Reject symlinks even when they point to a valid regular file.
+    const symlinkKey = attachmentStorageKey({
+      attachmentId: crypto.randomUUID(),
+      messageId: crypto.randomUUID(),
+      orgId: crypto.randomUUID(),
+    });
+    const outsideFile = join(root, "outside.txt");
+    await writeFile(outsideFile, "secret");
+    const symlinkTarget = join(root, symlinkKey);
+    await mkdir(dirname(symlinkTarget), { recursive: true });
+    await symlink(outsideFile, symlinkTarget);
+    await expect(localStore.read(symlinkKey)).rejects.toMatchObject({
+      code: "READ_FAILED",
+    });
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+
+  expect(() => attachmentObjectKey("../escape", storageKey)).toThrow(
+    AttachmentStorageError,
+  );
 });
 
 // --- Webhook delivery claim ----------------------------------------------------

@@ -265,3 +265,79 @@ test("Cloudflare Email Sending receives required, rendered provider-neutral cont
   assert.equal("date" in payload, false);
   assert.equal("dkim" in payload, false);
 });
+
+test("rejects control characters in template subjects and rendered subject variables", () => {
+  assert.throws(
+    () =>
+      parseCreateTemplateInput({
+        name: "Null subject",
+        subject: "Hello\u0000world",
+        text: "Body",
+      }),
+    (error) =>
+      error instanceof TemplateError &&
+      error.code === "VALIDATION_ERROR" &&
+      error.issues.some((issue) => issue.field === "subject"),
+  );
+
+  assert.throws(
+    () =>
+      renderTemplateForSend(definition, {
+        reader: { name: "Ada\r\nBcc: spy@example.net" },
+      }),
+    (error) =>
+      error instanceof TemplateError &&
+      error.code === "VALIDATION_ERROR" &&
+      error.issues.some((issue) => issue.field === "subject"),
+  );
+
+  assert.throws(
+    () =>
+      parseCreateTemplateInput({
+        name: "Control var",
+        required_variables: ["reader.name\r\n"],
+        subject: "Hello {{reader.name}}",
+        text: "Body",
+      }),
+    (error) =>
+      error instanceof TemplateError &&
+      error.code === "VALIDATION_ERROR" &&
+      error.issues.some((issue) => issue.field === "required_variables.0"),
+  );
+});
+
+test("template syntax validation rejects stray braces and runs in linear time on pathological unclosed tokens", () => {
+  for (const bad of ["Hello }} world", "{{reader.name}} }}", "{{a {{b}}"]) {
+    assert.throws(
+      () =>
+        parseCreateTemplateInput({
+          name: "Stray braces",
+          subject: "Hi",
+          text: bad,
+        }),
+      (error) =>
+        error instanceof TemplateError &&
+        error.code === "VALIDATION_ERROR" &&
+        error.issues.some((issue) => issue.field === "text"),
+    );
+  }
+
+  const pathological = "{{".repeat(100_000);
+  const startedAt = performance.now();
+  assert.throws(
+    () =>
+      parseCreateTemplateInput({
+        name: "Pathological braces",
+        subject: "Hi",
+        text: pathological,
+      }),
+    (error) =>
+      error instanceof TemplateError &&
+      error.code === "VALIDATION_ERROR" &&
+      error.issues.some((issue) => issue.field === "text"),
+  );
+  assert.ok(
+    performance.now() - startedAt < 500,
+    "validTemplateSyntax must stay linear on repeated unclosed tokens",
+  );
+});

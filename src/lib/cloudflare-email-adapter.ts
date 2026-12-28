@@ -3,7 +3,8 @@ import {
   DeliveryProviderError,
   type DeliveryMessage,
 } from "@/lib/email-delivery";
-import { cloudflareProviderEvent } from "@/lib/smtp-adapter";
+import { parseMailbox } from "@/lib/email-core";
+import { mapCloudflareEmailEvent } from "@/lib/cloudflare-email-event-core";
 import {
   defineOutboundProviderAdapter,
   OUTBOUND_PROVIDER_CATALOG,
@@ -11,6 +12,7 @@ import {
 } from "@/lib/outbound-provider-core";
 import { OutboundDeliveryError } from "@/lib/worker-core";
 import type {
+  BindingAddress,
   BindingAttachment,
   CloudflareEmailBinding,
   CloudflareEmailBuilder,
@@ -89,9 +91,19 @@ export function cloudflareEmailDeliveryError(
             code === "E_SENDER_NOT_VERIFIED" ||
             code === "E_SENDER_DOMAIN_NOT_AVAILABLE"
           ? "Cloudflare Email Service is not configured to send from this domain."
-          : "Cloudflare Email Service rejected the message.",
+          : code.startsWith("E_HEADER")
+            ? "Cloudflare Email Service rejected a custom header. It takes X- headers and a fixed list of others, such as List-Unsubscribe and In-Reply-To."
+            : "Cloudflare Email Service rejected the message.",
     retryable: false,
   });
+}
+
+function bindingAddress(value: string): BindingAddress {
+  const mailbox = parseMailbox(value);
+  if (!mailbox) return value;
+  return mailbox.name === null
+    ? mailbox.address
+    : { email: mailbox.address, name: mailbox.name };
 }
 
 /**
@@ -102,7 +114,28 @@ export function cloudflareEmailBuilder(
   message: DeliveryMessage,
   extraHeaders: Record<string, string> = {},
 ): CloudflareEmailBuilder {
-  const headers = { ...message.headers, ...extraHeaders };
+  const extraHeaderNames = new Set(
+    Object.keys(extraHeaders).map((name) => name.toLowerCase()),
+  );
+  const headers: Record<string, string> = {};
+  for (const [name, value] of Object.entries(message.headers ?? {})) {
+    if (!extraHeaderNames.has(name.toLowerCase())) {
+      Object.defineProperty(headers, name, {
+        configurable: true,
+        enumerable: true,
+        value,
+        writable: true,
+      });
+    }
+  }
+  for (const [name, value] of Object.entries(extraHeaders)) {
+    Object.defineProperty(headers, name, {
+      configurable: true,
+      enumerable: true,
+      value,
+      writable: true,
+    });
+  }
   return {
     ...(message.attachments.length > 0
       ? {
@@ -124,18 +157,18 @@ export function cloudflareEmailBuilder(
           ),
         }
       : {}),
-    ...(message.bcc && message.bcc.length > 0 ? { bcc: message.bcc } : {}),
-    ...(message.cc && message.cc.length > 0 ? { cc: message.cc } : {}),
-    from: message.from,
+    ...(message.bcc && message.bcc.length > 0 ? { bcc: message.bcc.map(bindingAddress) } : {}),
+    ...(message.cc && message.cc.length > 0 ? { cc: message.cc.map(bindingAddress) } : {}),
+    from: bindingAddress(message.from),
     ...(Object.keys(headers).length > 0 ? { headers } : {}),
     ...(message.html === null ? {} : { html: message.html }),
     // The binding takes a single Reply-To address.
     ...(message.replyTo && message.replyTo.length > 0
-      ? { replyTo: message.replyTo[0] }
+      ? { replyTo: bindingAddress(message.replyTo[0]) }
       : {}),
     subject: message.subject,
     ...(message.text === null ? {} : { text: message.text }),
-    to: message.to,
+    to: message.to.map(bindingAddress),
   };
 }
 
@@ -156,7 +189,7 @@ export function createCloudflareEmailAdapter(input: {
   return defineOutboundProviderAdapter({
     capabilities: OUTBOUND_PROVIDER_CATALOG["cloudflare-email"].capabilities,
     async mapEvent({ payload, receivedAt }) {
-      return cloudflareProviderEvent({ payload, receivedAt });
+      return mapCloudflareEmailEvent({ payload, receivedAt });
     },
     provider: "cloudflare-email",
     async send(message) {

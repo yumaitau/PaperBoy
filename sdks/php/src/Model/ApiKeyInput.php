@@ -277,7 +277,7 @@ class ApiKeyInput implements ModelInterface, ArrayAccess, \JsonSerializable
      */
     public function __construct(?array $data = null)
     {
-        $this->setIfExists('environment', $data ?? [], 'live');
+        $this->setIfExists('environment', $data ?? [], null);
         $this->setIfExists('expires_at', $data ?? [], null);
         $this->setIfExists('name', $data ?? [], null);
         $this->setIfExists('scopes', $data ?? [], null);
@@ -358,7 +358,7 @@ class ApiKeyInput implements ModelInterface, ArrayAccess, \JsonSerializable
     /**
      * Sets environment
      *
-     * @param string|null $environment environment
+     * @param string|null $environment The same as that of the key making the request, which is also the default.
      *
      * @return self
      */
@@ -395,7 +395,7 @@ class ApiKeyInput implements ModelInterface, ArrayAccess, \JsonSerializable
     /**
      * Sets expires_at
      *
-     * @param \DateTime|null $expires_at Future time after which the key stops working. Omit or null for a key that never expires. Expiry cannot be changed after creation.
+     * @param \DateTime|null $expires_at Future time after which the key stops working. Omit or null for a key that never expires. Required, and no later than its own, if the key making the request expires. Expiry cannot be changed after creation.
      *
      * @return self
      */
@@ -463,7 +463,7 @@ class ApiKeyInput implements ModelInterface, ArrayAccess, \JsonSerializable
     /**
      * Sets scopes
      *
-     * @param string[]|null $scopes Subset of the creator role's permissions. Omit for full role access.
+     * @param string[]|null $scopes Permissions that the creator's role and the key making the request both have. Omit for all of them.
      *
      * @return self
      */

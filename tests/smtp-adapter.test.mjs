@@ -156,37 +156,39 @@ test("Cloudflare Email maps structured lifecycle events without leaking message 
     ),
   );
   const receivedAt = new Date("2026-08-24T01:02:03.000Z");
-  const events = await adapter.mapEvent({ payload: providerEvent, receivedAt });
+  const bounce = {
+    ...providerEvent,
+    payload: {
+      ...providerEvent.payload,
+      bounce: { classification: "permanent_failure", reason: "550 private reply", type: "hard" },
+      delivery: { smtpEnhancedStatusCode: "5.1.1", smtpResponse: "550 private reply" },
+    },
+    type: "cf.email.sending.message.bounced",
+  };
+  const events = await adapter.mapEvent({ payload: bounce, receivedAt });
 
   assert.deepEqual(events, [
     {
       data: {
+        bounce_subtype: "permanent_failure",
+        bounce_type: "Permanent",
         provider: "cloudflare-email",
-        provider_event: "cf.email.sending.message.delivered",
+        provider_event: "cf.email.sending.message.bounced",
+        status: "5.1.1",
       },
-      messageId: "cloudflare-message-1",
-      occurredAt: receivedAt,
-      type: "delivered",
+      messageId: null,
+      occurredAt: new Date(providerEvent.metadata.eventTimestamp),
+      providerEventId: providerEvent.payload.eventId,
+      providerMessageId: "cloudflare-message-1",
+      suppressions: [{ email: "reader@example.net", reason: "bounced" }],
+      type: "bounced",
     },
   ]);
-  assert.equal(JSON.stringify(events).includes("reader@example.net"), false);
-  assert.equal(JSON.stringify(events).includes("Private subject"), false);
-  assert.deepEqual(
-    await adapter.mapEvent({
-      payload: { ...providerEvent, type: "toString" },
-      receivedAt,
-    }),
-    [],
-  );
-  for (const [providerType, expectedType] of [
-    ["cf.email.sending.message.bounced", "bounced"],
-    ["cf.email.sending.message.complained", "complained"],
-  ]) {
-    const [mapped] = await adapter.mapEvent({
-      payload: { ...providerEvent, type: providerType },
-      receivedAt,
-    });
-    assert.equal(mapped.type, expectedType);
+  const { data } = events[0];
+  assert.doesNotMatch(JSON.stringify(data), /reader@example\.net|Private subject|private reply/);
+  // PaperBoy records delivery itself, and later additions must not break the queue.
+  for (const type of [providerEvent.type, "toString", "cf.email.sending.message.opened"]) {
+    assert.deepEqual(await adapter.mapEvent({ payload: { ...providerEvent, type }, receivedAt }), []);
   }
 });
 
@@ -256,6 +258,13 @@ test("a dedicated bounce address is explicit and normalized", async () => {
       }),
     /one plain email address/,
   );
+  assert.throws(
+    () =>
+      configuredBounceAddress({
+        PAPERBOY_BOUNCE_ADDRESS: "bounce\u0000@example.com",
+      }),
+    /one plain email address/,
+  );
 
   const fake = fakeTransport();
   const adapter = createSmtpAdapter({
@@ -278,6 +287,8 @@ test("SMTP configuration rejects ambiguous or unsafe URLs", () => {
     { SMTP_URL: "http://mail.example.com" },
     { SMTP_URL: "smtp://mail.example.com/private" },
     { SMTP_URL: "smtp://mail.example.com?requireTLS=false" },
+    { SMTP_URL: "smtp://mail\t.example.com:587" },
+    { SMTP_URL: "smtp://mail.example.com:587/\r\n" },
     { SMTP_URL: "smtp://worker@mail.example.com" },
     {
       SMTP_TLS_MODE: "disabled",
@@ -315,7 +326,7 @@ test("SMTP adapter hands one complete MIME message to the configured MTA", async
   await adapter.verify();
   await adapter.send(
     message({
-      replyTo: ["Acme Corp <reply+abc123@mail.snagspot.test>"],
+      replyTo: ["Acme Corp <reply+abc123@mail.desk.test>"],
     }),
   );
   adapter.close();
@@ -338,7 +349,7 @@ test("SMTP adapter hands one complete MIME message to the configured MTA", async
   assert.equal(parsed.subject, "Morning edition");
   assert.equal(
     parsed.replyTo?.value[0].address,
-    "reply+abc123@mail.snagspot.test",
+    "reply+abc123@mail.desk.test",
   );
   assert.equal(parsed.messageId, "<11111111-1111-4111-8111-111111111111@example.com>");
   assert.equal(
@@ -367,8 +378,23 @@ test("SMTP response classes become safe retry decisions", async () => {
       retryable: false,
     },
     {
-      expectedCode: "smtp_configuration_error",
+      expectedCode: "smtp_credentials_rejected",
       failure: { code: "EAUTH", response: "private credential response" },
+      retryable: true,
+    },
+    {
+      expectedCode: "smtp_credentials_rejected",
+      failure: { code: "EAUTH", response: "private credential response", responseCode: 535 },
+      retryable: true,
+    },
+    {
+      expectedCode: "smtp_credentials_rejected",
+      failure: { code: "EENVELOPE", response: "private: log in first", responseCode: 530 },
+      retryable: true,
+    },
+    {
+      expectedCode: "smtp_configuration_error",
+      failure: { code: "EENVELOPE", response: "private envelope response" },
       retryable: false,
     },
     {
@@ -534,5 +560,85 @@ test("SMTP adapter rejects test-sink messages", async () => {
       error.code === "adapter_mode_mismatch" &&
       error.retryable === false,
   );
+  await assert.rejects(
+    adapter.send(message({ bcc: [], cc: [], to: [] })),
+    (error) =>
+      error instanceof OutboundDeliveryError &&
+      error.code === "invalid_envelope" &&
+      error.retryable === false,
+  );
   assert.equal(fake.calls.length, 0);
+});
+
+test("SMTP adapter validates From even with bounce address and guards malformed transport results", async () => {
+  const fake = fakeTransport();
+  const bounceAdapter = createSmtpAdapter({
+    environment: {
+      PAPERBOY_BOUNCE_ADDRESS: "bounce@bounces.example",
+      SMTP_TLS_MODE: "disabled",
+      SMTP_URL: "smtp://127.0.0.1:1025",
+    },
+    transportFactory: () => fake.client,
+  });
+
+  await assert.rejects(
+    bounceAdapter.send(message({ from: "not-a-valid-sender" })),
+    (error) =>
+      error instanceof OutboundDeliveryError &&
+      error.code === "invalid_envelope" &&
+      error.retryable === false,
+  );
+  assert.equal(fake.calls.length, 0);
+
+  const malformedResultFake = fakeTransport({
+    async sendMail() {
+      return { messageId: "mid-1" };
+    },
+  });
+  const malformedAdapter = createSmtpAdapter({
+    environment: {
+      SMTP_TLS_MODE: "disabled",
+      SMTP_URL: "smtp://127.0.0.1:1025",
+    },
+    transportFactory: () => malformedResultFake.client,
+  });
+
+  await assert.rejects(
+    malformedAdapter.send(message()),
+    (error) =>
+      error instanceof OutboundDeliveryError &&
+      error.code === "smtp_recipient_rejected" &&
+      error.retryable === false,
+  );
+
+  // Percent-encoded control characters in SMTP_URL credentials must be rejected
+  assert.throws(
+    () =>
+      smtpTransportOptions({
+        SMTP_TLS_MODE: "disabled",
+        SMTP_URL: "smtp://user%0d%0a:secret@127.0.0.1:1025",
+      }),
+    /SMTP_URL contains invalid credentials/,
+  );
+
+  // Null transport sendMail return must fail permanently as smtp_recipient_rejected, not retry
+  const nullResultFake = fakeTransport({
+    async sendMail() {
+      return null;
+    },
+  });
+  const nullResultAdapter = createSmtpAdapter({
+    environment: {
+      SMTP_TLS_MODE: "disabled",
+      SMTP_URL: "smtp://127.0.0.1:1025",
+    },
+    transportFactory: () => nullResultFake.client,
+  });
+  await assert.rejects(
+    nullResultAdapter.send(message()),
+    (error) =>
+      error instanceof OutboundDeliveryError &&
+      error.code === "smtp_recipient_rejected" &&
+      error.retryable === false,
+  );
 });

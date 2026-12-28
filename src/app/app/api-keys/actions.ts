@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { ApiKeyError, createApiKey, deleteApiKey, revokeApiKey } from "@/lib/api-keys";
 import { isApiKeyTtl, apiKeyExpiryForTtl } from "@/lib/api-key-ttl";
-import { AuthorizationError } from "@/lib/authorization";
+import { AuthorizationError, can } from "@/lib/authorization";
 import { requireOrganization } from "@/lib/session";
 
 export type CreateApiKeyState = {
@@ -19,6 +19,10 @@ function apiKeyErrorMessage(error: unknown): string {
   }
 
   if (error instanceof ApiKeyError) {
+    if (error.code === "MEMBERSHIP_REQUIRED") {
+      return "Your organisation membership is no longer available.";
+    }
+
     if (error.code === "INVALID_NAME") {
       return "Enter a key name between 1 and 80 characters.";
     }
@@ -38,7 +42,13 @@ function apiKeyErrorMessage(error: unknown): string {
     return "That API key action is no longer available.";
   }
 
-  throw error;
+  console.error("PaperBoy console API key action failed.");
+  return "That API key action could not be completed. Try again.";
+}
+
+function formString(formData: FormData, key: string): string {
+  const value = formData.get(key);
+  return typeof value === "string" ? value : "";
 }
 
 export async function createApiKeyAction(
@@ -46,7 +56,15 @@ export async function createApiKeyAction(
   formData: FormData,
 ): Promise<CreateApiKeyState> {
   const { organization, session } = await requireOrganization();
-  const ttl = formData.get("ttl") ?? "never";
+  if (!can(organization.role, "apiKeys.create")) {
+    return {
+      display: null,
+      error: "Your role does not allow API key changes.",
+      rawKey: null,
+    };
+  }
+  const rawTtl = formData.get("ttl");
+  const ttl = rawTtl === null || rawTtl === "" ? "never" : rawTtl;
 
   if (!isApiKeyTtl(ttl)) {
     return { display: null, error: "Choose an expiry from the list.", rawKey: null };
@@ -83,7 +101,7 @@ export async function revokeApiKeyAction(formData: FormData) {
   try {
     await revokeApiKey({
       actorUserId: session.user.id,
-      apiKeyId: String(formData.get("apiKeyId")),
+      apiKeyId: formString(formData, "apiKeyId"),
       orgId: organization.id,
     });
   } catch (error) {
@@ -102,7 +120,7 @@ export async function deleteApiKeyAction(formData: FormData) {
   try {
     await deleteApiKey({
       actorUserId: session.user.id,
-      apiKeyId: String(formData.get("apiKeyId")),
+      apiKeyId: formString(formData, "apiKeyId"),
       orgId: organization.id,
     });
   } catch (error) {

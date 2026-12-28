@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { domainDkimKeys, domains, orgMembers, orgs } from "@/db/schema";
+import { jsonValues } from "@/lib/d1-bulk";
 import type { ApiKeyEnvironment } from "@/lib/api-key-crypto";
 import {
   DEFAULT_SPF_RECORD,
@@ -25,12 +26,13 @@ import {
   prepareEncryptedDkimKey,
 } from "@/lib/dkim-core";
 import {
-  dkimKeysByDomainIds,
+  normalizeDkimKeyRow,
   type DkimKeyRecord,
 } from "@/lib/dkim";
 import {
   isOrgRole,
   requirePermission,
+  rolesWithPermission,
   type OrgPermission,
   type OrgRole,
 } from "@/lib/authorization";
@@ -62,20 +64,38 @@ export type SendingDomainRecord = {
   verifiedAt: Date | null;
 };
 
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 type DomainAccess = SendingDomainRecord & { role: OrgRole };
 
 function isUniqueViolation(error: unknown): boolean {
   return isPostgresErrorCode(error, "23505");
 }
 
+const MAX_SPF_RECORD_LENGTH = 2048;
+
 export function configuredSpfRecord(): string {
-  const configured = process.env.PAPERBOY_SPF_RECORD?.trim();
+  const raw = process.env.PAPERBOY_SPF_RECORD;
+
+  if (raw === undefined) {
+    return DEFAULT_SPF_RECORD;
+  }
+
+  if (/[\u0000-\u001f\u007f]/.test(raw)) {
+    throw new DomainError("DNS_CONFIGURATION_INVALID");
+  }
+
+  const configured = raw.trim();
 
   if (!configured) {
     return DEFAULT_SPF_RECORD;
   }
 
-  if (!/^v=spf1(?:\s|$)/i.test(configured)) {
+  if (
+    configured.length > MAX_SPF_RECORD_LENGTH ||
+    !/^v=spf1(?:\s|$)/i.test(configured)
+  ) {
     throw new DomainError("DNS_CONFIGURATION_INVALID");
   }
 
@@ -108,12 +128,36 @@ function normalizeDomainRow(
   };
 }
 
-async function requireOrganizationRole(input: {
-  actorUserId: string;
-  orgId: string;
-  permission: OrgPermission;
-}): Promise<OrgRole> {
-  const [membership] = await db
+const domainSelection = {
+  clickTrackingEnabled: domains.clickTrackingEnabled,
+  clickTrackingSubdomain: domains.clickTrackingSubdomain,
+  createdAt: domains.createdAt,
+  dnsChecks: domains.dnsChecks,
+  id: domains.id,
+  lastCheckedAt: domains.lastCheckedAt,
+  name: domains.name,
+  status: domains.status,
+  updatedAt: domains.updatedAt,
+  verificationToken: domains.verificationToken,
+  verifiedAt: domains.verifiedAt,
+};
+
+const dkimKeySelection = {
+  activatedAt: domainDkimKeys.activatedAt,
+  createdAt: domainDkimKeys.createdAt,
+  dnsStatus: domainDkimKeys.dnsStatus,
+  domainId: domainDkimKeys.domainId,
+  id: domainDkimKeys.id,
+  lastCheckedAt: domainDkimKeys.lastCheckedAt,
+  publicKey: domainDkimKeys.publicKey,
+  retiredAt: domainDkimKeys.retiredAt,
+  selector: domainDkimKeys.selector,
+  status: domainDkimKeys.status,
+  updatedAt: domainDkimKeys.updatedAt,
+};
+
+function membershipQuery(input: { actorUserId: string; orgId: string }) {
+  return db
     .select({ role: orgMembers.role })
     .from(orgMembers)
     .where(
@@ -123,13 +167,27 @@ async function requireOrganizationRole(input: {
       ),
     )
     .limit(1);
+}
 
+function assertOrganizationRole(
+  membership: { role: string } | undefined,
+  permission: OrgPermission,
+): OrgRole {
   if (!membership || !isOrgRole(membership.role)) {
     throw new DomainError("MEMBERSHIP_REQUIRED");
   }
 
-  requirePermission(membership.role, input.permission);
+  requirePermission(membership.role, permission);
   return membership.role;
+}
+
+async function requireOrganizationRole(input: {
+  actorUserId: string;
+  orgId: string;
+  permission: OrgPermission;
+}): Promise<OrgRole> {
+  const [membership] = await membershipQuery(input);
+  return assertOrganizationRole(membership, input.permission);
 }
 
 async function getDomainAccess(input: {
@@ -138,43 +196,38 @@ async function getDomainAccess(input: {
   orgId: string;
   permission: OrgPermission;
 }): Promise<DomainAccess> {
-  const [row] = await db
-    .select({
-      clickTrackingEnabled: domains.clickTrackingEnabled,
-      clickTrackingSubdomain: domains.clickTrackingSubdomain,
-      createdAt: domains.createdAt,
-      dnsChecks: domains.dnsChecks,
-      id: domains.id,
-      lastCheckedAt: domains.lastCheckedAt,
-      name: domains.name,
-      role: orgMembers.role,
-      status: domains.status,
-      updatedAt: domains.updatedAt,
-      verificationToken: domains.verificationToken,
-      verifiedAt: domains.verifiedAt,
-    })
-    .from(domains)
-    .innerJoin(
-      orgMembers,
-      and(
-        eq(orgMembers.orgId, domains.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
-    .where(and(eq(domains.id, input.domainId), eq(domains.orgId, input.orgId)))
-    .limit(1);
-
-  if (!row || !isOrgRole(row.role)) {
+  if (!UUID_PATTERN.test(input.domainId)) {
+    await requireOrganizationRole({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: input.permission,
+    });
     throw new DomainError("DOMAIN_NOT_FOUND");
   }
 
-  requirePermission(row.role, input.permission);
+  const [[membership], [row], keyRows] = await db.batch([
+    membershipQuery(input),
+    db
+      .select(domainSelection)
+      .from(domains)
+      .where(and(eq(domains.id, input.domainId), eq(domains.orgId, input.orgId)))
+      .limit(1),
+    db
+      .select(dkimKeySelection)
+      .from(domainDkimKeys)
+      .where(eq(domainDkimKeys.domainId, input.domainId))
+      .orderBy(asc(domainDkimKeys.createdAt), asc(domainDkimKeys.id)),
+  ]);
 
-  const keys = await dkimKeysByDomainIds([row.id]);
+  const role = assertOrganizationRole(membership, input.permission);
+
+  if (!row) {
+    throw new DomainError("DOMAIN_NOT_FOUND");
+  }
 
   return {
-    ...normalizeDomainRow(row, keys.get(row.id) ?? []),
-    role: row.role,
+    ...normalizeDomainRow(row, keyRows.map(normalizeDkimKeyRow)),
+    role,
   };
 }
 
@@ -221,7 +274,7 @@ export function domainDnsRecords(domain: SendingDomainRecord): DomainDnsRecord[]
       buildDkimDnsRecord({
         description:
           key.status === "pending"
-            ? "Publish this next selector. PaperBoy keeps signing with the active key until it matches."
+            ? "Publish this next selector. The active key stays in place until it matches."
             : "Keep this retiring selector published until rotation is finalised.",
         domain: domain.name,
         lifecycle: key.status,
@@ -232,7 +285,7 @@ export function domainDnsRecords(domain: SendingDomainRecord): DomainDnsRecord[]
       }),
     );
   const dmarcIndex = records.findIndex((record) => record.key === "dmarc");
-  records.splice(dmarcIndex, 0, ...extraRecords);
+  records.splice(dmarcIndex >= 0 ? dmarcIndex : records.length, 0, ...extraRecords);
 
   return records;
 }
@@ -242,56 +295,70 @@ export async function createDomain(input: {
   name: unknown;
   orgId: string;
 }): Promise<SendingDomainRecord> {
+  await requireOrganizationRole({
+    actorUserId: input.actorUserId,
+    orgId: input.orgId,
+    permission: "domains.create",
+  });
+
   const name = normalizeSendingDomain(input.name);
 
   if (!name) {
     throw new DomainError("INVALID_DOMAIN");
   }
 
-  await requireOrganizationRole({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "domains.create",
-  });
   const domainId = randomUUID();
+  const verificationToken = randomUUID();
   const preparedKey = await prepareEncryptedDkimKey({ domainId });
+  const now = new Date();
+  const actorCanCreate = sql`exists (select 1 from ${orgMembers}
+    where ${orgMembers.orgId} = ${input.orgId}
+      and ${orgMembers.userId} = ${input.actorUserId}
+      and ${inArray(orgMembers.role, rolesWithPermission("domains.create"))})`;
 
   try {
-    // The domain and its first (pending) DKIM key commit together. The
-    // permission was checked just above; a membership revoked in between is
-    // an accepted race (see docs/d1-port-guide.md).
-    const [[created]] = await db.batch([
+    // Re-check actor permission atomically with both inserts so a membership
+    // change during RSA key generation cannot create an unauthorised domain.
+    const [[membership], , , [created], [createdKey]] = await db.batch([
+      membershipQuery(input),
+      db.run(sql`
+        insert into ${domains}
+          (id, org_id, name, status, verification_token, click_tracking_enabled, created_at, updated_at)
+        select ${domainId}, ${input.orgId}, ${name}, 'pending', ${verificationToken}, 0,
+               ${now.getTime()}, ${now.getTime()}
+        where ${actorCanCreate}
+      `),
+      db.run(sql`
+        insert into ${domainDkimKeys}
+          (id, domain_id, selector, public_key, encrypted_private_key, status, dns_status, created_at, updated_at)
+        select ${preparedKey.id}, ${domains.id}, ${preparedKey.selector}, ${preparedKey.publicKey},
+               ${preparedKey.encryptedPrivateKey}, 'pending', 'unchecked',
+               ${now.getTime()}, ${now.getTime()}
+        from ${domains}
+        where ${domains.id} = ${domainId}
+          and ${domains.orgId} = ${input.orgId}
+          and ${actorCanCreate}
+      `),
       db
-        .insert(domains)
-        .values({ id: domainId, name, orgId: input.orgId })
-        .returning({
-          clickTrackingEnabled: domains.clickTrackingEnabled,
-          clickTrackingSubdomain: domains.clickTrackingSubdomain,
-          createdAt: domains.createdAt,
-          dnsChecks: domains.dnsChecks,
-          id: domains.id,
-          lastCheckedAt: domains.lastCheckedAt,
-          name: domains.name,
-          status: domains.status,
-          updatedAt: domains.updatedAt,
-          verificationToken: domains.verificationToken,
-          verifiedAt: domains.verifiedAt,
-        }),
-      db.insert(domainDkimKeys).values({
-        domainId,
-        encryptedPrivateKey: preparedKey.encryptedPrivateKey,
-        id: preparedKey.id,
-        publicKey: preparedKey.publicKey,
-        selector: preparedKey.selector,
-        status: "pending",
-      }),
+        .select(domainSelection)
+        .from(domains)
+        .where(eq(domains.id, domainId))
+        .limit(1),
+      db
+        .select(dkimKeySelection)
+        .from(domainDkimKeys)
+        .where(eq(domainDkimKeys.id, preparedKey.id))
+        .limit(1),
     ]);
+    assertOrganizationRole(membership, "domains.create");
 
     if (!created) {
       throw new DomainError("DOMAIN_NOT_FOUND");
     }
-    const keys = await dkimKeysByDomainIds([created.id]);
-    return normalizeDomainRow(created, keys.get(created.id) ?? []);
+    return normalizeDomainRow(
+      created,
+      createdKey ? [normalizeDkimKeyRow(createdKey)] : [],
+    );
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw new DomainError("DOMAIN_EXISTS");
@@ -305,31 +372,29 @@ export async function listDomains(input: {
   actorUserId: string;
   orgId: string;
 }): Promise<SendingDomainRecord[]> {
-  await requireOrganizationRole({
-    actorUserId: input.actorUserId,
-    orgId: input.orgId,
-    permission: "domains.read",
-  });
+  const [[membership], rows, keyRows] = await db.batch([
+    membershipQuery(input),
+    db
+      .select(domainSelection)
+      .from(domains)
+      .where(eq(domains.orgId, input.orgId))
+      .orderBy(asc(domains.name), asc(domains.id)),
+    db
+      .select(dkimKeySelection)
+      .from(domainDkimKeys)
+      .innerJoin(domains, eq(domains.id, domainDkimKeys.domainId))
+      .where(eq(domains.orgId, input.orgId))
+      .orderBy(asc(domainDkimKeys.createdAt), asc(domainDkimKeys.id)),
+  ]);
+  assertOrganizationRole(membership, "domains.read");
 
-  const rows = await db
-    .select({
-      clickTrackingEnabled: domains.clickTrackingEnabled,
-      clickTrackingSubdomain: domains.clickTrackingSubdomain,
-      createdAt: domains.createdAt,
-      dnsChecks: domains.dnsChecks,
-      id: domains.id,
-      lastCheckedAt: domains.lastCheckedAt,
-      name: domains.name,
-      status: domains.status,
-      updatedAt: domains.updatedAt,
-      verificationToken: domains.verificationToken,
-      verifiedAt: domains.verifiedAt,
-    })
-    .from(domains)
-    .where(eq(domains.orgId, input.orgId))
-    .orderBy(asc(domains.name));
-
-  const keys = await dkimKeysByDomainIds(rows.map((row) => row.id));
+  const keys = new Map<string, DkimKeyRecord[]>();
+  for (const keyRow of keyRows) {
+    const normalized = normalizeDkimKeyRow(keyRow);
+    const list = keys.get(keyRow.domainId) ?? [];
+    list.push(normalized);
+    keys.set(keyRow.domainId, list);
+  }
   return rows.map((row) => normalizeDomainRow(row, keys.get(row.id) ?? []));
 }
 
@@ -390,36 +455,21 @@ export async function verifyDomain(input: {
   });
   const checkedAt = new Date();
   const status: DomainStatus = verified ? "verified" : "pending";
-  const [current] = await db
-    .select({ role: orgMembers.role, verifiedAt: domains.verifiedAt })
-    .from(domains)
-    .innerJoin(
-      orgMembers,
-      and(
-        eq(orgMembers.orgId, domains.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
-    .where(
-      and(eq(domains.id, input.domainId), eq(domains.orgId, input.orgId)),
-    )
-    .limit(1);
+  const actorCanVerify = sql`exists (select 1 from ${orgMembers}
+    where ${orgMembers.orgId} = ${input.orgId}
+      and ${orgMembers.userId} = ${input.actorUserId}
+      and ${inArray(orgMembers.role, rolesWithPermission("domains.verify"))})`;
 
-  if (!current || !isOrgRole(current.role)) {
-    throw new DomainError("DOMAIN_NOT_FOUND");
-  }
-
-  requirePermission(current.role, "domains.verify");
-
-  // The DNS checks ran against `currentKeys`. Every write is guarded on the
-  // domain's non-retired key set still being exactly that set (same IDs and
-  // states), replacing the old row locks: if a rotation or finalisation raced
-  // the lookup, no write applies and the caller sees DOMAIN_NOT_FOUND, as before.
+  // The DNS checks ran against `currentKeys`. Re-check actor permission and
+  // apply every write in one atomic D1 batch, guarded on both `actorCanVerify`
+  // and the domain's non-retired key set still being exactly that set (same
+  // IDs and states): if access was revoked or a rotation/finalisation raced
+  // the lookup, no write applies.
   const keySetUnchanged = sql`(select count(*) from ${domainDkimKeys}
-      where ${domainDkimKeys.domainId} = ${input.domainId}
+      where ${eq(domainDkimKeys.domainId, input.domainId)}
         and ${domainDkimKeys.status} <> 'retired') = ${currentKeys.length}
     and (select count(*) from ${domainDkimKeys}
-      where ${domainDkimKeys.domainId} = ${input.domainId}
+      where ${eq(domainDkimKeys.domainId, input.domainId)}
         and ${domainDkimKeys.status} <> 'retired'
         and ${currentKeys.length > 0
           ? sql`(${domainDkimKeys.id} || ':' || ${domainDkimKeys.status}) in (${sql.join(
@@ -428,7 +478,12 @@ export async function verifyDomain(input: {
             )})`
           : sql`0`}) = ${currentKeys.length}`;
 
-  const statements: Parameters<typeof db.batch>[0][number][] = [];
+  const statements: Parameters<typeof db.batch>[0][number][] = [
+    membershipQuery({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+    }),
+  ];
   for (const [keyId, dnsStatus] of keyChecks) {
     statements.push(
       db
@@ -438,6 +493,7 @@ export async function verifyDomain(input: {
           and(
             eq(domainDkimKeys.id, keyId),
             eq(domainDkimKeys.domainId, input.domainId),
+            actorCanVerify,
             keySetUnchanged,
           ),
         ),
@@ -447,9 +503,9 @@ export async function verifyDomain(input: {
   if (activatePending && pending) {
     // Promote pending -> active and demote active -> retiring together. The
     // demotion runs first so the partial unique index on active keys holds.
-    // Both are guarded on the pre-promotion key set; the promotion re-checks
-    // the demotion happened (or no active key existed) instead of reusing the
-    // set guard, which the demotion itself just invalidated.
+    // Both are guarded on actor permission and the pre-promotion key set; the
+    // promotion re-checks the demotion happened (or no active key existed)
+    // instead of reusing the set guard, which the demotion itself just invalidated.
     if (active) {
       statements.push(
         db
@@ -460,6 +516,7 @@ export async function verifyDomain(input: {
               eq(domainDkimKeys.id, active.id),
               eq(domainDkimKeys.domainId, input.domainId),
               eq(domainDkimKeys.status, "active"),
+              actorCanVerify,
               keySetUnchanged,
             ),
           ),
@@ -479,6 +536,7 @@ export async function verifyDomain(input: {
             eq(domainDkimKeys.id, pending.id),
             eq(domainDkimKeys.domainId, input.domainId),
             eq(domainDkimKeys.status, "pending"),
+            actorCanVerify,
             active
               ? sql`exists (select 1 from ${domainDkimKeys} as demoted
                   where demoted.id = ${active.id}
@@ -505,10 +563,10 @@ export async function verifyDomain(input: {
         : key.status,
   }));
   const keySetAsIntended = sql`(select count(*) from ${domainDkimKeys}
-      where ${domainDkimKeys.domainId} = ${input.domainId}
+      where ${eq(domainDkimKeys.domainId, input.domainId)}
         and ${domainDkimKeys.status} <> 'retired') = ${expectedAfter.length}
     and (select count(*) from ${domainDkimKeys}
-      where ${domainDkimKeys.domainId} = ${input.domainId}
+      where ${eq(domainDkimKeys.domainId, input.domainId)}
         and ${domainDkimKeys.status} <> 'retired'
         and ${expectedAfter.length > 0
           ? sql`(${domainDkimKeys.id} || ':' || ${domainDkimKeys.status}) in (${sql.join(
@@ -518,7 +576,7 @@ export async function verifyDomain(input: {
           : sql`0`}) = ${expectedAfter.length}
     ${keyChecks.size > 0
       ? sql`and (select count(*) from ${domainDkimKeys}
-          where ${inArray(domainDkimKeys.id, [...keyChecks.keys()])}
+          where ${domainDkimKeys.id} in ${jsonValues([...keyChecks.keys()])}
             and ${domainDkimKeys.lastCheckedAt} = ${checkedAt.getTime()}) = ${keyChecks.size}`
       : sql``}`;
 
@@ -530,28 +588,24 @@ export async function verifyDomain(input: {
         lastCheckedAt: checkedAt,
         status,
         updatedAt: checkedAt,
-        verifiedAt: verified ? current.verifiedAt ?? checkedAt : null,
+        verifiedAt: verified
+          ? sql`coalesce(${domains.verifiedAt}, ${checkedAt.getTime()})`
+          : null,
       })
       .where(
         and(
           eq(domains.id, input.domainId),
           eq(domains.orgId, input.orgId),
+          actorCanVerify,
           keySetAsIntended,
         ),
       )
-      .returning({
-        clickTrackingEnabled: domains.clickTrackingEnabled,
-        clickTrackingSubdomain: domains.clickTrackingSubdomain,
-        createdAt: domains.createdAt,
-        dnsChecks: domains.dnsChecks,
-        id: domains.id,
-        lastCheckedAt: domains.lastCheckedAt,
-        name: domains.name,
-        status: domains.status,
-        updatedAt: domains.updatedAt,
-        verificationToken: domains.verificationToken,
-        verifiedAt: domains.verifiedAt,
-      }),
+      .returning(domainSelection),
+    db
+      .select(dkimKeySelection)
+      .from(domainDkimKeys)
+      .where(eq(domainDkimKeys.domainId, input.domainId))
+      .orderBy(asc(domainDkimKeys.createdAt), asc(domainDkimKeys.id)),
   );
 
   const results = await db.batch(
@@ -560,7 +614,10 @@ export async function verifyDomain(input: {
       ...Parameters<typeof db.batch>[0][number][],
     ],
   );
-  const [updated] = results[results.length - 1] as Array<{
+  const [membership] = results[0] as Array<{ role: string }>;
+  assertOrganizationRole(membership, "domains.verify");
+
+  const [updated] = results[results.length - 2] as Array<{
     clickTrackingEnabled: boolean;
     clickTrackingSubdomain: string | null;
     createdAt: Date;
@@ -578,8 +635,13 @@ export async function verifyDomain(input: {
     throw new DomainError("DOMAIN_NOT_FOUND");
   }
 
-  const keys = await dkimKeysByDomainIds([updated.id]);
-  const savedDomain = normalizeDomainRow(updated, keys.get(updated.id) ?? []);
+  const keyRows = results[results.length - 1] as Array<
+    Parameters<typeof normalizeDkimKeyRow>[0]
+  >;
+  const savedDomain = normalizeDomainRow(
+    updated,
+    keyRows.map(normalizeDkimKeyRow),
+  );
   return { domain: savedDomain, records: domainDnsRecords(savedDomain) };
 }
 
@@ -588,33 +650,32 @@ export async function deleteDomain(input: {
   domainId: string;
   orgId: string;
 }): Promise<void> {
-  const [access] = await db
-    .select({ role: orgMembers.role })
-    .from(domains)
-    .innerJoin(
-      orgMembers,
-      and(
-        eq(orgMembers.orgId, domains.orgId),
-        eq(orgMembers.userId, input.actorUserId),
-      ),
-    )
-    .where(
-      and(eq(domains.id, input.domainId), eq(domains.orgId, input.orgId)),
-    )
-    .limit(1);
-
-  if (!access || !isOrgRole(access.role)) {
+  if (!UUID_PATTERN.test(input.domainId)) {
+    await requireOrganizationRole({
+      actorUserId: input.actorUserId,
+      orgId: input.orgId,
+      permission: "domains.delete",
+    });
     throw new DomainError("DOMAIN_NOT_FOUND");
   }
 
-  requirePermission(access.role, "domains.delete");
-
-  const [deleted] = await db
-    .delete(domains)
-    .where(
-      and(eq(domains.id, input.domainId), eq(domains.orgId, input.orgId)),
-    )
-    .returning({ id: domains.id });
+  const [[membership], [deleted]] = await db.batch([
+    membershipQuery(input),
+    db
+      .delete(domains)
+      .where(
+        and(
+          eq(domains.id, input.domainId),
+          eq(domains.orgId, input.orgId),
+          sql`exists (select 1 from ${orgMembers}
+            where ${orgMembers.orgId} = ${input.orgId}
+              and ${orgMembers.userId} = ${input.actorUserId}
+              and ${inArray(orgMembers.role, rolesWithPermission("domains.delete"))})`,
+        ),
+      )
+      .returning({ id: domains.id }),
+  ]);
+  assertOrganizationRole(membership, "domains.delete");
 
   if (!deleted) {
     throw new DomainError("DOMAIN_NOT_FOUND");
@@ -649,7 +710,7 @@ export async function authorizeSendingDomain(
     };
   }
 
-  const [[organization], [domain]] = await Promise.all([
+  const [[organization], [domain]] = await db.batch([
     db
       .select({ provider: orgs.outboundProvider })
       .from(orgs)
@@ -657,7 +718,9 @@ export async function authorizeSendingDomain(
       .limit(1),
     db
       .select({
-        dkimKeyId: domainDkimKeys.id,
+        // Aliased: D1 batch rows are keyed by column name, so two "id" columns
+        // would collapse and shift every field after them.
+        dkimKeyId: sql<string | null>`${domainDkimKeys.id}`.as("dkim_key_id"),
         id: domains.id,
         overrideProvider: domains.outboundProvider,
         status: domains.status,

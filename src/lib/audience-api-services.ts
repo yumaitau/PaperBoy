@@ -21,8 +21,8 @@ function actorUserId(
   principal: ApiKeyPrincipal,
   permission: OrgPermission,
 ): string {
-  if (!principal.actorUserId) throw new AudienceError("MEMBERSHIP_REQUIRED");
   requireKeyScope(principal.scopes, permission);
+  if (!principal.actorUserId) throw new AudienceError("MEMBERSHIP_REQUIRED");
   return principal.actorUserId;
 }
 
@@ -43,7 +43,7 @@ export const audienceApiServices = {
   getContact: (principal, audienceId, contactId) => getContact({ ...base(principal, "audiences.read"), audienceId, contactId }),
   importContacts: (principal, audienceId, csv) => importContacts({ ...base(principal, "audiences.manage"), audienceId, csv }),
   listAudiences: (principal) => listAudiences(base(principal, "audiences.read")),
-  listContacts: (principal, audienceId) => listContacts({ ...base(principal, "audiences.read"), audienceId }),
+  listContacts: (principal, audienceId, filter) => listContacts({ ...base(principal, "audiences.read"), ...filter, audienceId }),
   updateAudience: (principal, audienceId, payload) => updateAudience({ ...base(principal, "audiences.manage"), audienceId, payload }),
   updateContact: (principal, audienceId, contactId, payload) => updateContact({ ...base(principal, "audiences.manage"), audienceId, contactId, payload }),
 } satisfies AudienceHttpServices & {

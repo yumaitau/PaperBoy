@@ -6,6 +6,7 @@ import { RequestLogError } from "@/lib/request-logs";
 import type { RequestLogRecord } from "@/lib/request-logs";
 import { protocolTimestamp } from "@/lib/time";
 import { PAPERBOY_MCP_SCHEMA_VERSION } from "@/mcp/contract";
+import { issueText } from "@/mcp/issue-text";
 
 export const PAPERBOY_LOG_MCP_TOOL_NAMES = [
   "paperboy_list_logs",
@@ -98,7 +99,7 @@ function errorResult(error: unknown) {
         message = "No log with that ID exists in this organization.";
         break;
       default:
-        message = error.issues[0]?.message ?? "Check the log fields.";
+        message = issueText(error.issues, "Check the log fields.");
     }
   } else {
     console.error("PaperBoy MCP log operation failed.");
@@ -143,16 +144,19 @@ export function registerPaperBoyLogTools(input: {
           before: z.string().uuid().optional(),
           limit: z.number().int().min(1).max(100).optional(),
         })
-        .strict(),
+        .strict()
+        .refine((value) => !(value.after && value.before), {
+          message: "Use either after or before, not both.",
+          path: ["before"],
+        }),
       outputSchema: listOutput,
       title: "List PaperBoy logs",
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async (filter: { after?: string; before?: string; limit?: number }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const logs = await input.services.list(principal, filter);
         return successResult({
           ...metadata(),
@@ -180,10 +184,9 @@ export function registerPaperBoyLogTools(input: {
       _meta: { "paperboy/schemaVersion": PAPERBOY_MCP_SCHEMA_VERSION },
     },
     async ({ logId }: { logId: string }) => {
-      const principal = await input.authorize();
-      if (!principal) return unauthorizedResult();
-
       try {
+        const principal = await input.authorize();
+        if (!principal) return unauthorizedResult();
         const log = await input.services.get(principal, logId);
         return successResult({ ...metadata(), log: serialize(log) });
       } catch (error) {

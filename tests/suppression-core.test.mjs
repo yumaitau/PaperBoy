@@ -63,6 +63,30 @@ test("suppression CRUD rejects display names, unknown fields, and empty updates"
         error instanceof SuppressionError && error.code === "VALIDATION_ERROR",
     );
   }
+
+  // Invalid field updates report only the field issue without a misleading body error.
+  assert.throws(
+    () => parseUpdateSuppressionInput({ reason: "temporary" }),
+    (error) =>
+      error instanceof SuppressionError &&
+      error.code === "VALIDATION_ERROR" &&
+      error.issues.length === 1 &&
+      error.issues[0].field === "reason",
+  );
+
+  // Control characters are rejected before trimming on email and search filters.
+  for (const operation of [
+    () => parseCreateSuppressionInput({ email: "reader\u0000@example.net" }),
+    () => parseCreateSuppressionInput({ email: "reader@example.net\t" }),
+    () => parseSuppressionListInput({ query: "example.net\n" }),
+    () => parseSuppressionListInput({ query: "bad\u0000query" }),
+  ]) {
+    assert.throws(
+      operation,
+      (error) =>
+        error instanceof SuppressionError && error.code === "VALIDATION_ERROR",
+    );
+  }
 });
 
 test("CSV import supports BOM, CRLF, quotes, defaults, and strongest deduplication", () => {

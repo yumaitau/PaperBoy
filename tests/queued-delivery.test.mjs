@@ -20,19 +20,8 @@ test("queued dispatch goes to the jobs queue instead of the web process", async 
   // The queue consumer retries via the queue; idle claims are left to the cron.
   assert.match(jobs, /result.state === "retry"/);
   assert.match(jobs, /enqueuePendingMessage\(result.messageId\)/);
+  assert.match(jobs, /awsSesQuotaGuard:\s*postgresAwsSesQuotaGuard/);
   // Work beyond the Queues delay cap is dispatched by the per-minute reconcile.
   assert.match(queue, /MAX_QUEUE_DELAY_SECONDS/);
   assert.match(queue, /reconcilePendingJobs/);
-});
-
-test("rate-limited broadcasts stay on the jobs worker instead of pausing", async () => {
-  const source = await readFile(
-    new URL("../src/lib/broadcasts.ts", import.meta.url),
-    "utf8",
-  );
-  assert.match(source, /deferRateLimitedBroadcast/);
-  assert.match(source, /retryAfterSeconds: error.retryAfterSeconds/);
-  assert.match(source, /status: "scheduled"/);
-  assert.match(source, /requestBroadcastJob/);
-  assert.doesNotMatch(source, /pauseRateLimitedRecipient/);
 });

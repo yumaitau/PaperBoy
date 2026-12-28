@@ -1,13 +1,17 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { AuthorizationError, can } from "@/lib/authorization";
-import {
-  getMessageDetail,
-  listMessageEvents,
-} from "@/lib/message-events";
+import { DomainError } from "@/lib/domain-core";
+import { EmailError } from "@/lib/email-core";
+import { getMessageDetailWithEvents } from "@/lib/message-events";
+import { MessageLifecycleError, retryEmail } from "@/lib/message-lifecycle";
 import { MessageStatusError } from "@/lib/message-status-core";
-import { getMessageDeliveryStatus } from "@/lib/message-statuses";
+import {
+  OutboundProviderConfigurationError,
+  providerConfigurationErrorMessage,
+} from "@/lib/outbound-provider-configuration";
 import { dispatchQueuedOrganizationMessages } from "@/lib/queued-delivery";
 import { requireOrganization } from "@/lib/session";
 import { formatDateTime } from "@/lib/time";
@@ -86,23 +90,22 @@ export async function getMessageDrawerAction(
   messageId: string,
 ): Promise<MessageDrawerResult> {
   const { organization, session } = await requireOrganization();
+  if (!can(organization.role, "messages.read")) {
+    return { error: "Your role cannot read this message.", ok: false };
+  }
+  if (typeof messageId !== "string") {
+    return {
+      error: "That message is no longer available in this organisation.",
+      ok: false,
+    };
+  }
 
   try {
-    const delivery = await getMessageDeliveryStatus({
+    const { events, message } = await getMessageDetailWithEvents({
       actorUserId: session.user.id,
       messageId,
       orgId: organization.id,
     });
-    const context = {
-      actorUserId: session.user.id,
-      environment: delivery.environment,
-      messageId,
-      orgId: organization.id,
-    } as const;
-    const [message, events] = await Promise.all([
-      getMessageDetail(context),
-      listMessageEvents(context),
-    ]);
     const timestamp = (value: Date | null) =>
       value ? formatDateTime(value, session.user.timezone) : null;
 
@@ -151,6 +154,56 @@ export async function getMessageDrawerAction(
   }
 }
 
+function retryErrorMessage(error: unknown): string {
+  if (error instanceof AuthorizationError) return "Your role cannot send email.";
+  if (error instanceof MessageLifecycleError) {
+    if (error.code === "MESSAGE_NOT_FOUND") {
+      return "That message is no longer available in this organisation.";
+    }
+    if (error.code === "MEMBERSHIP_REQUIRED") {
+      return "Your organisation membership is no longer available.";
+    }
+    return "This email has changed since you opened it. Close it and open it again.";
+  }
+  if (error instanceof EmailError && error.code === "RECIPIENT_SUPPRESSED") {
+    return "A recipient is on the suppression list after a bounce, a complaint, or an unsubscribe, so this email cannot be sent again.";
+  }
+  if (error instanceof DomainError) {
+    return "The sender's domain is not ready for live sending. Check its DNS and DKIM status under Domains.";
+  }
+  if (error instanceof OutboundProviderConfigurationError) {
+    return providerConfigurationErrorMessage(error);
+  }
+  console.error("PaperBoy console message retry failed.");
+  return "The email could not be queued. Try again.";
+}
+
+/** Queue a failed email again, then load the drawer as it now stands. */
+export async function retryMessageAction(
+  messageId: string,
+): Promise<MessageDrawerResult> {
+  const { organization, session } = await requireOrganization();
+  if (typeof messageId !== "string") {
+    return {
+      error: "That message is no longer available in this organisation.",
+      ok: false,
+    };
+  }
+
+  try {
+    await retryEmail({
+      messageId,
+      principal: { actorUserId: session.user.id, orgId: organization.id },
+    });
+  } catch (error) {
+    return { error: retryErrorMessage(error), ok: false };
+  }
+
+  revalidatePath("/app");
+  revalidatePath("/app/logs");
+  return getMessageDrawerAction(messageId);
+}
+
 export async function sendQueuedMessagesAction(): Promise<void> {
   const { organization, session } = await requireOrganization();
   if (!can(organization.role, "messages.send")) {
@@ -160,13 +213,19 @@ export async function sendQueuedMessagesAction(): Promise<void> {
   let result;
   try {
     result = await dispatchQueuedOrganizationMessages({
+      actorUserId: session.user.id,
       orgId: organization.id,
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof AuthorizationError) {
+      redirect("/app/logs?status=queued&error=forbidden");
+    }
     console.error("PaperBoy console queued dispatch failed.");
     redirect("/app/logs?status=queued&error=send");
   }
 
+  revalidatePath("/app");
+  revalidatePath("/app/logs");
   const query = new URLSearchParams({
     dispatched: String(result.dispatched),
     remaining: String(result.remaining),

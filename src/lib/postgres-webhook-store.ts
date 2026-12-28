@@ -82,6 +82,9 @@ export const postgresWebhookStore: WebhookStore = {
         leaseExpiresAt: input.leaseExpiresAt,
         status: "sending",
         updatedAt: input.now,
+        // The address now, not when the event happened: a corrected one is what
+        // a retry is for, and an old receiver should get nothing more.
+        url: sql`(select ${webhookEndpoints.url} from ${webhookEndpoints} where ${webhookEndpoints.id} = ${webhookDeliveries.endpointId})`,
         workerId: input.workerId,
       })
       .where(and(inArray(webhookDeliveries.id, candidate), eligible))

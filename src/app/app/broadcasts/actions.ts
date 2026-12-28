@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { AuthorizationError } from "@/lib/authorization";
+import { AuthorizationError, can } from "@/lib/authorization";
 import { AudienceError } from "@/lib/audience-core";
 import { BroadcastError } from "@/lib/broadcast-core";
 import {
@@ -26,7 +26,10 @@ import {
   OutboundProviderConfigurationError,
   providerConfigurationErrorMessage,
 } from "@/lib/outbound-provider-configuration";
-import { parseNaturalLanguageSchedule } from "@/lib/natural-language-schedule";
+import {
+  parseNaturalLanguageSchedule,
+  scheduleReference,
+} from "@/lib/natural-language-schedule";
 import {
   RateLimitConfigurationError,
   RateLimitError,
@@ -43,13 +46,23 @@ function errorCode(error: unknown): string {
   }
 
   if (error instanceof AudienceError) {
+    if (error.code === "MEMBERSHIP_REQUIRED") {
+      return "forbidden";
+    }
     return error.code === "AUDIENCE_EMPTY" ? "audience-empty" : "audience-not-found";
   }
 
   if (error instanceof TemplateError) {
-    return error.code === "TEMPLATE_NOT_FOUND"
-      ? "template-not-found"
-      : "validation";
+    if (error.code === "MEMBERSHIP_REQUIRED") {
+      return "forbidden";
+    }
+    if (error.code === "TEMPLATE_NOT_FOUND") {
+      return "template-not-found";
+    }
+    if (error.code === "TEMPLATE_NOT_PUBLISHED") {
+      return "template-not-published";
+    }
+    return "validation";
   }
 
   if (error instanceof UnsubscribeConfigurationError) {
@@ -65,14 +78,31 @@ function errorCode(error: unknown): string {
       return "invalid-transition";
     }
 
+    if (error.issues.some(({ field }) => field === "version")) {
+      return "changed-elsewhere";
+    }
+
+    if (error.issues.some(({ field }) => field === "variables")) {
+      return "template-variables";
+    }
+
     return error.code === "VALIDATION_ERROR" ? "validation" : "forbidden";
   }
 
-  throw error;
+  console.error("PaperBoy console broadcast action failed.");
+  return "unexpected";
+}
+
+function formString(formData: FormData, key: string): string {
+  const value = formData.get(key);
+  return typeof value === "string" ? value : "";
 }
 
 export async function createBroadcastAction(formData: FormData) {
   const { organization, session } = await requireOrganization();
+  if (!can(organization.role, "broadcasts.create")) {
+    redirect("/app/broadcasts?error=forbidden");
+  }
   if (formData.get("consentConfirmed") !== "yes") {
     redirect("/app/broadcasts?error=consent-required");
   }
@@ -87,6 +117,9 @@ export async function createBroadcastAction(formData: FormData) {
     if (!scheduledFor) redirect("/app/broadcasts?error=invalid-schedule");
   } else if (delivery !== "now") {
     redirect("/app/broadcasts?error=invalid-schedule");
+  } else if (formString(formData, "scheduledLocal")) {
+    // It cannot be taken back once it goes out, so ask.
+    redirect("/app/broadcasts?error=now-or-later");
   }
 
   try {
@@ -105,11 +138,13 @@ export async function createBroadcastAction(formData: FormData) {
         orgId: organization.id,
         scopes: null,
       },
+      refuseBlankVariables: true,
     });
   } catch (error) {
     redirect(`/app/broadcasts?error=${errorCode(error)}`);
   }
 
+  revalidatePath("/app");
   revalidatePath("/app/broadcasts");
   redirect(`/app/broadcasts?success=${scheduledFor ? "scheduled" : "created"}`);
 }
@@ -117,12 +152,16 @@ export async function createBroadcastAction(formData: FormData) {
 async function control(
   broadcastId: string,
   operation: "cancel" | "delete" | "pause" | "resume",
+  actor?: { actorUserId: string; orgId: string },
 ): Promise<never> {
-  const { organization, session } = await requireOrganization();
+  const context = actor ?? (await (async () => {
+    const { organization, session } = await requireOrganization();
+    return { actorUserId: session.user.id, orgId: organization.id };
+  })());
   const input = {
-    actorUserId: session.user.id,
+    actorUserId: context.actorUserId,
     broadcastId,
-    orgId: organization.id,
+    orgId: context.orgId,
   };
 
   try {
@@ -139,36 +178,61 @@ async function control(
     redirect(`/app/broadcasts?error=${errorCode(error)}`);
   }
 
+  revalidatePath("/app");
   revalidatePath("/app/broadcasts");
   redirect(`/app/broadcasts?success=${operation}`);
 }
 
 export async function pauseBroadcastAction(formData: FormData) {
-  return control(String(formData.get("broadcastId") ?? ""), "pause");
+  return control(formString(formData, "broadcastId"), "pause");
 }
 
 export async function resumeBroadcastAction(formData: FormData) {
-  return control(String(formData.get("broadcastId") ?? ""), "resume");
+  return control(formString(formData, "broadcastId"), "resume");
 }
 
 export async function cancelBroadcastAction(formData: FormData) {
-  return control(String(formData.get("broadcastId") ?? ""), "cancel");
+  return control(formString(formData, "broadcastId"), "cancel");
 }
 
 export async function deleteBroadcastAction(formData: FormData) {
+  const { organization, session } = await requireOrganization();
+  if (!can(organization.role, "broadcasts.delete")) {
+    redirect("/app/broadcasts?error=forbidden");
+  }
   if (formData.get("confirm") !== "yes") {
     redirect("/app/broadcasts?error=confirm-delete");
   }
-  return control(String(formData.get("broadcastId") ?? ""), "delete");
+  return control(formString(formData, "broadcastId"), "delete", {
+    actorUserId: session.user.id,
+    orgId: organization.id,
+  });
 }
 
 export async function updateBroadcastAction(formData: FormData) {
   const { organization, session } = await requireOrganization();
-  const broadcastId = String(formData.get("broadcastId") ?? "");
+  if (!can(organization.role, "broadcasts.control")) {
+    redirect("/app/broadcasts?error=forbidden");
+  }
+  const rawBroadcastId = formData.get("broadcastId");
+  const broadcastId = typeof rawBroadcastId === "string" ? rawBroadcastId : "";
+  if (
+    !broadcastId ||
+    broadcastId.length > 128 ||
+    broadcastId === "." ||
+    broadcastId === ".." ||
+    /[/\\]/.test(broadcastId) ||
+    /[\u0000-\u001f\u007f]/.test(broadcastId) ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      broadcastId,
+    )
+  ) {
+    redirect("/app/broadcasts?error=not-found");
+  }
   const audienceId = formData.get("audienceId");
   const schedule = parseNaturalLanguageSchedule(
     formData.get("scheduleText"),
-    new Date(),
+    scheduleReference(formData.get("scheduleReference")),
     session.user.timezone,
   );
   if (!schedule.date) {
@@ -177,10 +241,12 @@ export async function updateBroadcastAction(formData: FormData) {
     );
   }
 
+  const version = Number(formData.get("version"));
   try {
     await updateScheduledBroadcast({
       actorUserId: session.user.id,
       broadcastId,
+      ...(version > 0 ? { expectedUpdatedAt: version } : {}),
       orgId: organization.id,
       payload: {
         ...(typeof audienceId === "string" && audienceId ? { audience_id: audienceId } : {}),
@@ -191,6 +257,7 @@ export async function updateBroadcastAction(formData: FormData) {
         scheduled_for: schedule.date.toISOString(),
         subject: formData.get("subject"),
       },
+      refuseBlankVariables: true,
     });
   } catch (error) {
     redirect(
@@ -224,16 +291,25 @@ function testSendErrorMessage(error: unknown): string {
   }
 
   if (error instanceof EmailError) {
+    if (error.code === "RECIPIENT_SUPPRESSED") {
+      return "That recipient is on the organisation's suppression list.";
+    }
     return error.issues[0]?.message ?? "Check the recipient and message fields.";
   }
 
   if (error instanceof BroadcastError) {
+    if (error.code === "MEMBERSHIP_REQUIRED") {
+      return "Your organisation membership is no longer available.";
+    }
     return error.code === "BROADCAST_NOT_FOUND"
       ? "No broadcast with that ID exists in this organisation."
       : error.issues[0]?.message ?? "This broadcast cannot be tested.";
   }
 
   if (error instanceof TemplateError) {
+    if (error.code === "MEMBERSHIP_REQUIRED") {
+      return "Your organisation membership is no longer available.";
+    }
     return (
       error.issues[0]?.message ??
       "Broadcast HTML could not be rendered for this test."
@@ -256,7 +332,8 @@ function testSendErrorMessage(error: unknown): string {
     return providerConfigurationErrorMessage(error);
   }
 
-  throw error;
+  console.error("PaperBoy console broadcast test send failed.");
+  return "The test email could not be queued. Try again.";
 }
 
 export async function sendBroadcastTestEmailAction(
@@ -264,7 +341,7 @@ export async function sendBroadcastTestEmailAction(
   formData: FormData,
 ): Promise<BroadcastTestSendState> {
   const { organization, session } = await requireOrganization();
-  const broadcastId = String(formData.get("broadcastId") ?? "");
+  const broadcastId = formString(formData, "broadcastId");
 
   try {
     const message = await queueBroadcastTestEmail(
@@ -275,7 +352,6 @@ export async function sendBroadcastTestEmailAction(
         html: formData.get("html"),
         orgId: organization.id,
         subject: formData.get("subject"),
-        text: formData.get("text"),
         to: formData.get("to"),
       },
       {
@@ -284,6 +360,7 @@ export async function sendBroadcastTestEmailAction(
         queue: queueEmail,
       },
     );
+    revalidatePath("/app");
     revalidatePath("/app/logs");
     return { error: null, queuedId: message.id };
   } catch (error) {

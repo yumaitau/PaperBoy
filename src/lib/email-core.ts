@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { contentTypeForFilename } from "@/lib/attachment-content-type";
 import { normalizeSendingDomain } from "@/lib/domain-core";
 
 export const MESSAGE_STATUSES = [
@@ -124,17 +125,19 @@ const MAX_ATTACHMENT_BASE64_LENGTH =
   Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
 }
 
 function parseAddress(value: unknown) {
-  if (typeof value !== "string") {
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
     return null;
   }
 
   const input = value.trim();
 
-  if (!input || input.length > 320 || /[\u0000-\u001f\u007f]/.test(input)) {
+  if (!input || input.length > 320) {
     return null;
   }
 
@@ -188,6 +191,30 @@ export function normalizeEmailAddress(value: unknown): string | null {
 
 export function parseEmailAddressField(value: unknown) {
   return parseAddress(value);
+}
+
+/**
+ * Split `Name <address>` into its parts, with any quoting around the name
+ * removed. Mail libraries and providers read the combined form differently:
+ * some drop "(Support)" from the name as a comment, others reject accents.
+ */
+export function parseMailbox(
+  value: string,
+): { address: string; name: string | null } | null {
+  const parsed = parseAddress(value);
+  if (!parsed) return null;
+  const displayName = parsed.formatted.slice(0, -(parsed.address.length + 2)).trim();
+  const quoted = /^"((?:[^"\\]|\\.)*)"$/.exec(displayName);
+  const name = (quoted ? quoted[1].replace(/\\(.)/g, "$1") : displayName).trim();
+  return { address: parsed.address, name: name || null };
+}
+
+/**
+ * The bare address of a stored `Name <address>`. Received mail may come from an
+ * address that the rules for sending refuse, so this never fails.
+ */
+export function mailboxAddress(value: string): string {
+  return parseAddress(value)?.address ?? /<([^<>]+)>$/.exec(value)?.[1] ?? value;
 }
 
 function parseAddressList(
@@ -322,11 +349,14 @@ function parseScheduledAt(
   now: Date,
   issues: EmailValidationIssue[],
 ): Date | null {
+  if (!Number.isFinite(now.getTime())) {
+    throw new RangeError("Validation clock must be a valid date.");
+  }
   if (value === undefined || value === null || value === "") {
     return null;
   }
 
-  if (typeof value !== "string") {
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
     issues.push({
       field: "scheduled_at",
       message: "Use an ISO 8601 UTC instant such as 2026-09-06T01:30:00Z.",
@@ -335,14 +365,44 @@ function parseScheduledAt(
   }
 
   const trimmed = value.trim();
+  const match =
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(Z|[+-](\d{2}):?(\d{2}))$/.exec(
+      trimmed,
+    );
   const parsed = new Date(trimmed);
 
-  if (
-    Number.isNaN(parsed.getTime()) ||
-    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})$/.test(
-      trimmed,
-    )
-  ) {
+  const validCalendarDate = (() => {
+    if (!match || Number.isNaN(parsed.getTime())) return false;
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const hour = Number(match[4]);
+    const minute = Number(match[5]);
+    const second = match[6] === undefined ? 0 : Number(match[6]);
+    const offsetHour = match[8] === undefined ? 0 : Number(match[8]);
+    const offsetMinute = match[9] === undefined ? 0 : Number(match[9]);
+    if (
+      month < 1 ||
+      month > 12 ||
+      day < 1 ||
+      day > 31 ||
+      hour > 23 ||
+      minute > 59 ||
+      second > 59 ||
+      offsetHour > 23 ||
+      offsetMinute > 59
+    ) {
+      return false;
+    }
+    const calendar = new Date(Date.UTC(year, month - 1, day));
+    return (
+      calendar.getUTCFullYear() === year &&
+      calendar.getUTCMonth() === month - 1 &&
+      calendar.getUTCDate() === day
+    );
+  })();
+
+  if (!validCalendarDate) {
     issues.push({
       field: "scheduled_at",
       message: "Use an ISO 8601 UTC instant such as 2026-09-06T01:30:00Z.",
@@ -367,6 +427,9 @@ export function effectiveScheduledAt(
   scheduledAt: Date | null,
   now = new Date(),
 ): Date | null {
+  if (!Number.isFinite(now.getTime())) {
+    throw new RangeError("Validation clock must be a valid date.");
+  }
   return scheduledAt && scheduledAt.getTime() > now.getTime() + SCHEDULE_GRACE_MS
     ? scheduledAt
     : null;
@@ -384,6 +447,7 @@ export function parseRescheduledAt(value: unknown, now = new Date()): Date | nul
   for (const field of Object.keys(value)) {
     if (field !== "scheduled_at") {
       issues.push({ field, message: "This field is not supported." });
+      if (issues.length >= 100) break;
     }
   }
 
@@ -400,7 +464,7 @@ export function parseRescheduledAt(value: unknown, now = new Date()): Date | nul
       : parseScheduledAt(value.scheduled_at, now, issues);
 
   if (issues.length > 0) {
-    throw new EmailError("VALIDATION_ERROR", issues);
+    throw new EmailError("VALIDATION_ERROR", issues.slice(0, 100));
   }
 
   return effectiveScheduledAt(scheduledAt, now);
@@ -456,7 +520,7 @@ function parseHeaders(
       headerValue.length === 0 ||
       // Match JSON Schema maxLength: supplementary characters count once.
       [...headerValue].length > MAX_HEADER_VALUE_LENGTH ||
-      /[\r\n]/.test(headerValue)
+      /[\u0000-\u0008\u000a-\u001f\u007f]/.test(headerValue)
     ) {
       issues.push({
         field: `headers.${name}`,
@@ -521,8 +585,11 @@ function parseAttachments(
 
     const content = candidate.content;
     const contentId = candidate.content_id;
-    const contentType = candidate.content_type;
     const filename = candidate.filename;
+    // Optional, as in Resend: derived from the filename when absent.
+    const contentType =
+      candidate.content_type ??
+      contentTypeForFilename(typeof filename === "string" ? filename : "");
     let decoded: Buffer | null = null;
 
     if (typeof content !== "string" || content.length === 0) {
@@ -532,6 +599,11 @@ function parseAttachments(
       });
     } else if (content.length > MAX_ATTACHMENT_BASE64_LENGTH) {
       throw new EmailError("ATTACHMENTS_TOO_LARGE");
+    } else if (content.length % 4 !== 0) {
+      issues.push({
+        field: `attachments.${index}.content`,
+        message: "Provide canonical Base64 file content.",
+      });
     } else {
       decoded = Buffer.from(content, "base64");
 
@@ -544,6 +616,11 @@ function parseAttachments(
           message: "Provide canonical Base64 file content.",
         });
         decoded = null;
+      } else {
+        totalBytes += decoded.length;
+        if (totalBytes > MAX_ATTACHMENT_BYTES) {
+          throw new EmailError("ATTACHMENTS_TOO_LARGE");
+        }
       }
     }
 
@@ -597,12 +674,6 @@ function parseAttachments(
       typeof filename === "string" &&
       typeof contentType === "string"
     ) {
-      totalBytes += decoded.length;
-
-      if (totalBytes > MAX_ATTACHMENT_BYTES) {
-        throw new EmailError("ATTACHMENTS_TOO_LARGE");
-      }
-
       attachments.push({
         content: decoded,
         contentId: normalizedContentId,
@@ -639,6 +710,7 @@ export function parseSendEmailInput(
   for (const field of Object.keys(value)) {
     if (!SEND_FIELDS.has(field)) {
       issues.push({ field, message: "This field is not supported." });
+      if (issues.length >= 100) break;
     }
   }
 
@@ -679,7 +751,7 @@ export function parseSendEmailInput(
     issues.push({ field: "to", message: "Provide at most 50 recipients." });
   }
 
-  const recipients = recipientValues.flatMap((recipient, index) => {
+  const recipients = recipientValues.slice(0, MAX_RECIPIENTS).flatMap((recipient, index) => {
     const parsed = parseAddress(recipient);
 
     if (!parsed) {
@@ -736,7 +808,7 @@ export function parseSendEmailInput(
   }
 
   if (issues.length > 0 || !parsedFrom || typeof subject !== "string") {
-    throw new EmailError("VALIDATION_ERROR", issues);
+    throw new EmailError("VALIDATION_ERROR", issues.slice(0, 100));
   }
 
   return {
@@ -780,6 +852,20 @@ export function normalizeIdempotencyKey(
   }
 
   return value;
+}
+
+/** Separate the `idempotency_key` that a send may carry in JSON from the email. */
+export function takeIdempotencyKey(payload: unknown): {
+  idempotencyKey: string | null;
+  payload: unknown;
+} {
+  if (!isRecord(payload) || !Object.hasOwn(payload, "idempotency_key")) {
+    return { idempotencyKey: null, payload };
+  }
+  const { idempotency_key: raw, ...email } = payload;
+  // Null here is a mistake in the caller's code, not a wish to go without.
+  const idempotencyKey = normalizeIdempotencyKey(raw ?? "", "idempotency_key");
+  return { idempotencyKey, payload: email };
 }
 
 function canonicalEmailRequest(input: SendEmailInput): string {

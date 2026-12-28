@@ -1,7 +1,8 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { useRestoredInput } from "@/components/ui/keep-form-input";
 import { templateBrowserPreviewDocument } from "@/lib/template-browser-preview";
 import type { VisualEmailContent } from "./visual-email-editor";
 
@@ -38,6 +39,16 @@ export function TemplateHtmlEditor({
   // editor document while the HTML is still exactly what the editor produced.
   const lastVisual = useRef<{ html: string; json: VisualEmailContent } | null>(null);
 
+  const previewDocument = useMemo(
+    () => templateBrowserPreviewDocument(html, { showEmptyState: true }),
+    [html],
+  );
+
+  const field = useRestoredInput((value) => {
+    setHtml(value);
+    if (value) setMode("html");
+  });
+
   function switchMode(next: EditorMode) {
     if (next === mode) return;
     if (next === "visual") {
@@ -53,7 +64,7 @@ export function TemplateHtmlEditor({
   }
 
   return (
-    <section className="template-html-workbench" aria-label={`${label} editor and live preview`}>
+    <div className="template-html-workbench">
       <div className="field template-html-source">
         <div className="template-html-mode">
           <label htmlFor={mode === "html" ? id : undefined}>{label}</label>
@@ -76,7 +87,7 @@ export function TemplateHtmlEditor({
             </button>
           </div>
         </div>
-        <input name="html" type="hidden" value={html} />
+        <input data-keep-input name="html" ref={field} type="hidden" value={html} />
         {mode === "visual" ? (
           <>
             <VisualEmailEditor
@@ -121,10 +132,10 @@ export function TemplateHtmlEditor({
         <iframe
           referrerPolicy="no-referrer"
           sandbox=""
-          srcDoc={templateBrowserPreviewDocument(html, { showEmptyState: true })}
+          srcDoc={previewDocument}
           title={`${label} browser preview`}
         />
       </div>
-    </section>
+    </div>
   );
 }
