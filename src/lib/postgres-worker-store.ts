@@ -12,6 +12,7 @@ import { jsonValues } from "@/lib/d1-bulk";
 import { normalizeEmailAddress, type MessageDeliveryMode } from "@/lib/email-core";
 import { requestEventWebhookJobs } from "@/lib/job-queue";
 import { messageEventStatements } from "@/lib/message-events";
+import { BROADCAST_DELETED } from "@/lib/message-status-core";
 import { isOutboundProvider } from "@/lib/outbound-provider-core";
 import { loadMessageAttachments } from "@/lib/stored-message-attachments";
 import { suppressionMessage, type SuppressionReason } from "@/lib/suppression-core";
@@ -47,9 +48,11 @@ async function deliveryRefusal(message: {
   bcc: string[];
   cc: string[];
   id: string;
+  lastErrorCode: string | null;
   orgId: string;
   to: string[];
 }): Promise<DeliveryRefusal | null> {
+  if (message.lastErrorCode === BROADCAST_DELETED) return "broadcast-cancelled";
   const recipients = jsonValues(
     [...message.to, ...message.cc, ...message.bcc].flatMap(
       (recipient) => normalizeEmailAddress(recipient) ?? [],
@@ -154,6 +157,7 @@ export const postgresWorkerStore: WorkerStore = {
         headers: messages.headers,
         html: messages.html,
         id: messages.id,
+        lastErrorCode: messages.lastErrorCode,
         replyTo: messages.replyTo,
         orgId: messages.orgId,
         provider: messages.outboundProvider,
@@ -256,7 +260,7 @@ export const postgresWorkerStore: WorkerStore = {
           ? {}
           : { attemptCount: sql`max(0, ${messages.attemptCount} - 1)` }),
         failureReason: input.reason,
-        lastErrorCode: input.code,
+        lastErrorCode: sql`iif(${messages.lastErrorCode} = ${BROADCAST_DELETED}, ${BROADCAST_DELETED}, ${input.code})`,
         leaseExpiresAt: null,
         nextAttemptAt: input.nextAttemptAt,
         status: "queued",

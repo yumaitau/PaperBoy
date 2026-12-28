@@ -68,7 +68,8 @@ import { OutboundProviderConfigurationError } from "@/lib/outbound-provider-conf
 import { RateLimitConfigurationError, RateLimitError } from "@/lib/rate-limit-core";
 import { contentBytes, MAX_ROW_CONTENT_BYTES } from "@/lib/row-size";
 import { requestBroadcastJob } from "@/lib/job-queue";
-import { TemplateError, renderTemplateForSend } from "@/lib/template-core";
+import { BROADCAST_DELETED } from "@/lib/message-status-core";
+import { TemplateError, renderTemplateForSend, templateVariablePaths } from "@/lib/template-core";
 import { getTemplate, requirePublishedTemplate } from "@/lib/templates";
 import {
   createUnsubscribeUrl,
@@ -1322,15 +1323,18 @@ async function updateScheduledBroadcastOnce(
     const nextTemplateText =
       nextTemplateHtml !== null && !sameLines(nextTemplateHtml, before.html) ? null : before.text;
 
-    requireBroadcastVariables(
-      {
-        html: nextTemplateHtml,
-        requiredVariables: template?.requiredVariables ?? current.templateRequiredVariables,
-        subject: definition.subject ?? template?.subject ?? current.templateSubject,
-        text: nextTemplateText,
-      },
-      { refuseBlank: input.refuseBlankVariables },
-    );
+    const next = {
+      html: nextTemplateHtml,
+      requiredVariables: template?.requiredVariables ?? current.templateRequiredVariables,
+      subject: definition.subject ?? template?.subject ?? current.templateSubject,
+      text: nextTemplateText,
+    };
+    requireBroadcastVariables(next, { refuseBlank: input.refuseBlankVariables });
+
+    // A variable that has been edited out is no longer required. It would fail for
+    // every recipient, since one that nothing refers to counts as missing.
+    const variables = templateVariablePaths(next);
+    const requiredVariables = next.requiredVariables.filter((path) => variables.includes(path));
 
     if (nextTemplateHtml === null && nextTemplateText === null) {
       throw new BroadcastError("VALIDATION_ERROR", [
@@ -1371,11 +1375,11 @@ async function updateScheduledBroadcastOnce(
                 sourceTemplateId: template.id,
                 templateHtml: templateBodies.html,
                 templateName: template.name,
-                templateRequiredVariables: template.requiredVariables,
                 templateSubject: template.subject,
                 templateText: templateBodies.text,
               }
             : {}),
+          templateRequiredVariables: requiredVariables,
           ...(definition.subject ? { templateSubject: definition.subject } : {}),
           ...(definition.html !== undefined
             ? { templateHtml: nextTemplateHtml, templateText: nextTemplateText }
@@ -1868,7 +1872,7 @@ export async function deleteBroadcast(input: {
     ),
   );
   const now = new Date();
-  const [[membership], , deleted, [remaining]] = await db.batch([
+  const [[membership], , , deleted, [remaining]] = await db.batch([
     broadcastMembershipQuery({
       actorUserId: input.actorUserId,
       orgId: input.orgId,
@@ -1882,6 +1886,24 @@ export async function deleteBroadcast(input: {
         and(
           eq(messages.orgId, input.orgId),
           eq(messages.status, "queued"),
+          inArray(
+            messages.id,
+            db
+              .select({ id: broadcastRecipients.messageId })
+              .from(broadcastRecipients)
+              .innerJoin(broadcasts, eq(broadcasts.id, broadcastRecipients.broadcastId))
+              .where(deletable),
+          ),
+        ),
+      ),
+    // One that is with the provider this moment may be put off, and must not go then.
+    db
+      .update(messages)
+      .set({ lastErrorCode: BROADCAST_DELETED })
+      .where(
+        and(
+          eq(messages.orgId, input.orgId),
+          eq(messages.status, "sending"),
           inArray(
             messages.id,
             db

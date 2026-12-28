@@ -103,10 +103,15 @@ const DATE_THEN_CLOCK = new RegExp(`(${DAY}(?:\\s+of)?\\s+${MONTH}|${NUMERIC_DAT
  */
 function clearlyWritten(text: string): string {
   return text
+    // Without the article it is read as tomorrow.
+    .replace(/(?:\bthe\s+)?\bday after tomorrow\b/gi, "the day after tomorrow")
     .replace(CLOCK_THEN_DATE, (_, clock: string) => `${clock.replace(/^(\d+)\./, "$1:")} on `)
     .replace(MONTH_THEN_DAY, (all, dayAlready, month, day) => (dayAlready ? all : `${day} ${month}`))
     .replace(DATE_THEN_CLOCK, (_, date: string, clock: string) => `${date} at ${clock.replace(".", ":")}`);
 }
+
+/** Words and marks around a date and time that change nothing about it. */
+const FILLER = /\b(?:at|on|the|by|please|send|sent|schedule|scheduled|it|this|for|sharp|exactly|later|local|time|and|of|in)\b|[\s,.;:!?()"'@–—-]+/gi;
 
 /** How far ahead of UTC the wall clock in `timeZone` is at `instant`. */
 function minutesAhead(instant: number, timeZone: string): number {
@@ -165,7 +170,8 @@ export function parseNaturalLanguageSchedule(
   const referenceOffset = minutesAhead(reference.getTime(), zone);
   // No `forwardDate`: Chrono decides what is past with the machine's own zone,
   // so a browser and a UTC server disagreed by a week or a whole year.
-  const results = chrono.en.GB.parse(clearlyWritten(text), {
+  const written = clearlyWritten(text);
+  const results = chrono.en.GB.parse(written, {
     instant: reference,
     timezone: referenceOffset,
   });
@@ -173,6 +179,18 @@ export function parseNaturalLanguageSchedule(
     return {
       date: null,
       error: "Type one unambiguous future date and time.",
+      label: null,
+    };
+  }
+
+  // Chrono skips what it does not know, and reads "a week from Friday" as Friday.
+  const { index, text: understood } = results[0];
+  const rest = `${written.slice(0, index)} ${written.slice(index + understood.length)}`;
+  const unknown = rest.replace(FILLER, " ").trim().replace(/\s+/g, " ");
+  if (unknown) {
+    return {
+      date: null,
+      error: `"${unknown}" was not understood. Type one date and time, such as "${naturalLanguageScheduleInput(new Date(reference.getTime() + 7 * 24 * 60 * 60_000), zone)}".`,
       label: null,
     };
   }

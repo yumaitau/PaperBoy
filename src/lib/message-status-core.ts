@@ -4,6 +4,9 @@ import type {
 } from "@/lib/email-core";
 import type { OutboundProvider } from "@/lib/outbound-provider-core";
 
+/** Marks an email that was with the provider when its broadcast was deleted. */
+export const BROADCAST_DELETED = "broadcast_deleted";
+
 export type MessageDeliveryStatusRecord = {
   attemptCount: number;
   cancelledAt: Date | null;

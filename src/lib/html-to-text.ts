@@ -112,6 +112,12 @@ class TextWriter {
   }
 }
 
+/** A number that a list was given, or null. */
+function wholeNumber(node: Node | null, name: string): number | null {
+  const value = node && "tagName" in node ? attribute(node, name).trim() : "";
+  return /^-?\d{1,9}$/.test(value) ? Number(value) : null;
+}
+
 /** The readable address of a link, or null when showing it adds nothing. */
 function linkTarget(element: Element, text: string): string | null {
   const href = attribute(element, "href").trim();
@@ -168,7 +174,9 @@ export function htmlToText(html: string): string | null {
         stack.push(() => writer.separate());
       } else if (tagName === "li") {
         const list = item.parentNode;
-        const position = (listCounts.get(list) ?? 0) + 1;
+        const position =
+          wholeNumber(item, "value") ??
+          (listCounts.get(list) ?? (wholeNumber(list, "start") ?? 1) - 1) + 1;
         listCounts.set(list, position);
         writer.startItem(list?.nodeName === "ol" ? `${position}.` : "-");
         stack.push(() => writer.endItem());

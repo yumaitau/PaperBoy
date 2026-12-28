@@ -216,3 +216,27 @@ test("a day and a time are not mixed up, in whatever order they are written", ()
     assert.equal(parseNaturalLanguageSchedule(text, reference, "UTC").date, null, text);
   }
 });
+
+test("words that would change the date are never skipped", () => {
+  // Monday noon in Sydney.
+  const reference = new Date("2026-12-28T01:00:00Z");
+  const read = (text) => parseNaturalLanguageSchedule(text, reference, "Australia/Sydney");
+  for (const text of ["the day after tomorrow at 9am", "day after tomorrow 9am", "9am day after tomorrow"]) {
+    assert.equal(read(text).date?.toISOString(), "2026-12-29T22:00:00.000Z", text);
+  }
+  for (const [text, word] of [
+    ["a week from friday at 9am", "a week from"],
+    ["every friday at 9am", "every"],
+    ["not friday 9am", "not"],
+    ["9am tomorrow (Perth time)", "Perth"],
+  ]) {
+    const { date, error } = read(text);
+    assert.equal(date, null, text);
+    assert.ok(error.startsWith(`"${word}" was not understood.`), error);
+    // What it suggests instead can be typed.
+    assert.ok(read(/such as "(.*)"\.$/.exec(error)[1]).date > reference);
+  }
+  for (const text of ["please send it on Friday, at 9am sharp.", "at 9am on Friday", "(Friday) 9am local time"]) {
+    assert.equal(read(text).date?.toISOString(), "2026-12-31T22:00:00.000Z", text);
+  }
+});

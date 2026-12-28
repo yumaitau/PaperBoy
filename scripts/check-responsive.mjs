@@ -377,6 +377,17 @@ try {
     )
     .bind(planned, orgId, audienceId, templateId, `<p>News <a href="${long}">${long}</a></p>`, Date.UTC(2090, 2, 1))
     .run();
+  // Click tracking is a form in a table, which only a sending domain brings up.
+  await db
+    .prepare("insert into domains (id, org_id, name, status, verification_token) values (?, ?, ?, 'verified', ?)")
+    .bind(randomUUID(), orgId, "newsletters-and-receipts.mail.example.com", randomUUID())
+    .run();
+  await page.goto(`${baseURL}/app/organization`, { waitUntil: "networkidle" });
+  const clicks = page.getByRole("row", { name: /newsletters-and-receipts/ });
+  await clicks.getByLabel("Track clicks").check();
+  await clicks.getByRole("textbox").fill("click.newsletters-and-receipts.mail.example.com");
+  await clicks.getByRole("button", { name: "Save" }).click();
+  await clicks.getByText("On · click.newsletters-and-receipts.mail.example.com").waitFor();
   const details = [
     `/app/audiences?audience=${audienceId}`,
     `/app/broadcasts/${planned}/preview`,

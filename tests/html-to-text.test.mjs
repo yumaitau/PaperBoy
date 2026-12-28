@@ -90,3 +90,10 @@ test("deeply nested HTML does not overflow the stack", () => {
   const depth = 20_000;
   assert.equal(htmlToText(`${"<div>".repeat(depth)}deep${"</div>".repeat(depth)}`), "deep");
 });
+
+test("a numbered list keeps the numbers that a browser shows", () => {
+  assert.equal(htmlToText('<ol start="3"><li>C</li><li>D</li></ol>'), "3. C\n4. D");
+  assert.equal(htmlToText('<ol><li>A</li><li value="7">G</li><li>H</li></ol>'), "1. A\n7. G\n8. H");
+  assert.equal(htmlToText('<ol start="x"><li value="">A</li><li>B</li></ol>'), "1. A\n2. B");
+  assert.equal(htmlToText('<ul><li value="3">A</li></ul>'), "- A");
+});

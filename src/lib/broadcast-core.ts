@@ -431,7 +431,8 @@ export function requireBroadcastVariables(
   const missing = templateVariablePaths(template).filter(
     (path) =>
       !BROADCAST_VARIABLES.includes(path) &&
-      (refuseBlank || template.requiredVariables.includes(path)),
+      // The whole contact is not a text, so it fails also when it is optional.
+      (refuseBlank || path === "contact" || template.requiredVariables.includes(path)),
   );
   if (missing.length === 0) return;
   throw new BroadcastError("VALIDATION_ERROR", [

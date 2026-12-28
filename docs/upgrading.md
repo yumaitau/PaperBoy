@@ -62,8 +62,8 @@ Beyond that:
   While it waits for the rate limit its status is `running`, not `scheduled`,
   and `hold_reason` says why one is stuck. `Idempotency-Key` used to be ignored
   and now prevents a second broadcast; batches of emails accept it too. A
-  template that requires a variable no broadcast has, such as `first_name`, is
-  refused (`422`); every recipient used to fail.
+  template that requires a variable no broadcast has, such as `first_name`, or that
+  shows the whole `contact`, is refused (`422`); every recipient used to fail.
 - **Waiting mail.** An email that waits for its schedule or a provider limit is
   checked against the suppression list again when it is due. If a recipient has
   been added since, it ends as `failed` with the code `recipient_suppressed`.
