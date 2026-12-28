@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import config from "../cloudflare.config";
 import { deploymentSettings } from "../scripts/deployment-settings";
+import { cloudflareEmailSenderDomains } from "../src/lib/outbound-provider-configuration";
 
 const D1_ID = "0b7e1c52-3a54-4c1e-9d2f-6a1f0c9e8d7b";
 const production = {
@@ -61,4 +62,27 @@ test("a bounce or complaint is tried again for hours, not three times in a row",
   }>)({ mode: "production" });
   // The consumer waits up to five minutes between tries. See worker/index.ts.
   expect(worker.triggers.find(({ type }) => type === "queue")?.maxRetries).toBeGreaterThanOrEqual(50);
+});
+
+test("a sender domain that the Worker would skip stops the build", () => {
+  const settings = (senderDomains: string) =>
+    deploymentSettings("production", { ...production, PAPERBOY_PRODUCTION_SENDER_DOMAINS: senderDomains }).senderDomains;
+  /** What the running Worker makes of the same list. */
+  const read = (list: string) => cloudflareEmailSenderDomains({ PAPERBOY_CLOUDFLARE_EMAIL_SENDER_DOMAINS: list });
+  for (const list of ["mail.example.com", " Mail.Example.com , news.example.com ", "post.bücher.example", "a-b.example.co.uk"]) {
+    expect(read(settings(list)), list).toHaveLength(list.split(",").length);
+  }
+  for (const list of [
+    "a.example.com;b.example.com",
+    "a.example.com b.example.com",
+    "https://a.example.com",
+    "@a.example.com",
+    "a.example.com,b_example",
+    "a.example.com,,b.example.com",
+    "a.example.com,",
+    "*.example.com",
+    "localhost",
+  ]) {
+    expect(() => settings(list), list).toThrow("PAPERBOY_PRODUCTION_SENDER_DOMAINS must be domains");
+  }
 });

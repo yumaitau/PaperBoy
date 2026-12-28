@@ -55,7 +55,7 @@ export const PAPERBOY_EMAIL_MCP_TOOL_DEFINITIONS = [
   },
   {
     description:
-      "Validate and queue up to 100 transactional emails, preserving input order and reporting failures per item.",
+      "Validate and queue up to 100 transactional emails, preserving input order. One malformed email, such as without a subject or with too many recipients, refuses the whole call before anything is queued. What only shows when queueing, such as an invalid or suppressed address or a rate limit, is reported per item.",
     mutating: true,
     name: PAPERBOY_EMAIL_MCP_TOOL_NAMES[1],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,

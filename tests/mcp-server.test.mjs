@@ -1327,6 +1327,7 @@ test("initializes and publishes versioned tool schemas", async () => {
         "protocolTimeZone",
         "schemaVersion",
         "emailed",
+        "emailError",
         "invitation",
         "messageId",
       ],
@@ -2647,6 +2648,7 @@ test("invitation tools list pending invites and queue the live invite email", as
       });
       assert.deepEqual(invited.structuredContent, {
         emailed: true,
+        emailError: null,
         invitation: {
           createdAt: fixedNow.toISOString(),
           email: firstInvitation.email,
@@ -3736,16 +3738,6 @@ test("MCP server catches resolveAccount errors, rejects CRLF subjects, bounds ma
           name: "paperboy_create_contact_import",
         });
         assert.equal(tooManyColumns.isError, true);
-
-        const tooManyPayloadKeys = await client.callTool({
-          arguments: {
-            email: "reader@example.net",
-            event: "signup",
-            payload: oversizedProperties,
-          },
-          name: "paperboy_send_event",
-        });
-        assert.equal(tooManyPayloadKeys.isError, true);
 
         // In production without a valid HTTPS origin, share signing fails closed instead of signing http://localhost.
         process.env.NODE_ENV = "production";

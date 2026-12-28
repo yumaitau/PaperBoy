@@ -15,8 +15,8 @@
 ## Automations
 
 Automations store a workflow definition: `name`, `status` (`enabled` or
-`disabled`, default `disabled`), `steps` (1–150 entries including at
-least one `{type: "trigger", event}` step), and `connections`. Steps
+`disabled`, default `disabled`), `steps` (1–150 entries including exactly
+one `{type: "trigger", event}` step), and `connections`. Steps
 after the trigger are stored verbatim so editors round-trip; PaperBoy
 does not execute step actions. Each matching `events/send` call records
 one `completed` run per enabled automation.

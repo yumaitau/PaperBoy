@@ -95,6 +95,9 @@ function parseSteps(value: unknown): { steps: unknown[]; triggerEvent: string } 
     return "Provide a list of 1-150 steps.";
   }
   if (!withinGraphByteLimit(value)) return "The steps must not exceed 256 KiB together.";
+  if (value.filter((step) => isRecord(step) && step["type"] === "trigger").length > 1) {
+    return "Include only one trigger step. Make another automation for another event.";
+  }
 
   const triggerEvent = triggerEventFromSteps(value);
   return triggerEvent

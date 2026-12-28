@@ -264,22 +264,19 @@ function awsSesCredentialEntries(input: {
     return { entries: scoped, scope: "organization" as const };
   }
 
+  // One key, from one place. Half of it with the session token of another is refused.
+  const family = ["ACCESS_KEY_ID", "SECRET_ACCESS_KEY", "SESSION_TOKEN"].some((suffix) =>
+    firstDefined(input.environment, [`AWS_SES_${suffix}`]),
+  )
+    ? "AWS_SES_"
+    : "AWS_";
   return {
     entries: {
-      ACCESS_KEY_ID: firstDefined(input.environment, [
-        "AWS_SES_ACCESS_KEY_ID",
-        "AWS_ACCESS_KEY_ID",
-      ]),
+      ACCESS_KEY_ID: firstDefined(input.environment, [`${family}ACCESS_KEY_ID`]),
       EXTERNAL_ID: firstDefined(input.environment, ["AWS_SES_EXTERNAL_ID"]),
       ROLE_ARN: firstDefined(input.environment, ["AWS_SES_ROLE_ARN"]),
-      SECRET_ACCESS_KEY: firstDefined(input.environment, [
-        "AWS_SES_SECRET_ACCESS_KEY",
-        "AWS_SECRET_ACCESS_KEY",
-      ]),
-      SESSION_TOKEN: firstDefined(input.environment, [
-        "AWS_SES_SESSION_TOKEN",
-        "AWS_SESSION_TOKEN",
-      ]),
+      SECRET_ACCESS_KEY: firstDefined(input.environment, [`${family}SECRET_ACCESS_KEY`]),
+      SESSION_TOKEN: firstDefined(input.environment, [`${family}SESSION_TOKEN`]),
     },
     scope: "operator-default" as const,
   };

@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { domainToASCII } from "node:url";
 import { parseEnv } from "node:util";
 
 /**
@@ -22,6 +23,7 @@ type Environment = Readonly<Record<string, string | undefined>>;
 
 const NAMES = { preview: "paperboy-preview", production: "paperboy" } as const;
 const DEPLOY_FILE = ".env.deploy";
+const DOMAIN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 export function readDeploymentEnvironment(): Environment {
   const file = existsSync(DEPLOY_FILE) ? parseEnv(readFileSync(DEPLOY_FILE, "utf8")) : {};
@@ -64,6 +66,13 @@ export function deploymentSettings(
   }
   if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(d1Id.value)) {
     throw new Error(`${d1Id.key} must be the ID of a D1 database.`);
+  }
+  // The Worker skips what it cannot read, and mail from that domain would stop.
+  const unreadable = senderDomains.value.split(",").filter((part) => !DOMAIN.test(domainToASCII(part.trim())));
+  if (unreadable.length > 0) {
+    throw new Error(
+      `${senderDomains.key} must be domains with commas between them, such as mail.example.com,news.example.com. This is not one: "${unreadable[0]!.trim()}".`,
+    );
   }
   return {
     d1Id: d1Id.value,

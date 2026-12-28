@@ -88,6 +88,8 @@ const listOutputSchema = z.object({
 const inviteOutputSchema = z.object({
   ...metadataSchema,
   emailed: z.boolean(),
+  /** Why no email went out, though the invitation is stored. */
+  emailError: z.string().nullable(),
   invitation: invitationSchema,
   messageId: z.string().uuid().nullable(),
 });
@@ -97,6 +99,12 @@ const revokeOutputSchema = z.object({
   invitationId: z.string().uuid(),
   revoked: z.literal(true),
 });
+
+const EMAIL_ERRORS: Record<NonNullable<OrganizationInviteResult["emailError"]>, string> = {
+  ACCEPT_URL_UNAVAILABLE: "PaperBoy has no public URL to put in the email. The operator sets PAPERBOY_PUBLIC_URL.",
+  INVITE_EMAIL: "The email could not be queued. Invite the same address again to retry.",
+  SENDER_UNAVAILABLE: "No verified sending domain is ready. Verify one, then invite the same address again.",
+};
 
 function organizationErrorCode(error: unknown): string | null {
   if (
@@ -150,6 +158,9 @@ function errorResult(error: unknown) {
         break;
       case "INVALID_ROLE":
         message = "Choose the admin, agency, or member role.";
+        break;
+      case "LIVE_KEY_REQUIRED":
+        message = "Invitations send real mail, so they need a live API key.";
         break;
       case "MEMBERSHIP_REQUIRED":
         message = "Create a new API key from a current organization owner or admin.";
@@ -245,6 +256,7 @@ export function registerPaperBoyInvitationTools(input: {
         return successResult({
           ...metadata(),
           emailed: invited.queuedId !== null,
+          emailError: invited.emailError ? EMAIL_ERRORS[invited.emailError] : null,
           invitation: serialize(invited.invitation),
           messageId: invited.queuedId,
         });

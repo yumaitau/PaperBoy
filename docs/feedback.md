@@ -66,7 +66,7 @@ Cloudflare Email Sending replaces `Return-Path` with its provider-managed `cf-bo
 
 ## Amazon SES
 
-Amazon SES feedback uses configuration-set event publishing, not the Postfix pipe. Add delivery, delivery-delay, bounce, and complaint event types to an SNS or EventBridge destination. `SendEmail` and `SendBulkEmail` attach the stable `paperboy_message_id` tag, and PaperBoy also verifies the returned SES message ID before accepting an event for one organization message.
+Amazon SES feedback uses configuration-set event publishing, not the Postfix pipe. Add delivery, delivery-delay, bounce, and complaint event types to an SNS or EventBridge destination. `SendEmail` and `SendBulkEmail` attach the stable `paperboy_message_id` tag, which names the message an event is about. An event without it is matched by the SES message ID. Either way, the message has to belong to the organization that the event was sent for.
 
 Use the signed public SNS callback only with the exact per-organization topic ARN and SNS signature version 2. EventBridge API Destinations use the authenticated SES event REST endpoint; an owner/admin can use the first-class `paperboy_ingest_outbound_provider_event` MCP peer for the same bounded service. Raw AWS payloads are never stored. Permanent bounces and complaints add suppressions, while transient bounces and delivery delays record content-free events without suppression. Exact provider-event replays are idempotent.
 

@@ -57,7 +57,7 @@ organisation the operator's providers count as not configured, both for
 sending and for incoming mail. Credentials of its own still work. An organisation
 that has verified a domain in DNS gets the mail for it whatever others have added.
 
-Missing or malformed credentials fail before queue insertion with a clear 422. They do not consume a rate-limit slot. Removing credentials after queueing causes the job to fail the already-snapshotted message explicitly; it does not reroute it.
+Missing or malformed credentials fail before queue insertion with a clear 422. They do not consume a rate-limit slot. If credentials are removed after queueing, the job tries the message again for as long as any other temporary fault and then fails it, saying why; it does not reroute it.
 
 ## Cloudflare Email Service
 
@@ -75,10 +75,10 @@ PAPERBOY_CLOUDFLARE_EMAIL_SMTP_URL_<NORMALIZED_ORGANIZATION_UUID>
 
 ### Bounces and complaints
 
-Cloudflare reports what happens after it accepts a message through a [Queues event subscription](https://developers.cloudflare.com/queues/event-subscriptions/). The Worker already consumes `paperboy-jobs` and understands these events, but nothing arrives until you subscribe each sending domain:
+Cloudflare reports what happens after it accepts a message through a [Queues event subscription](https://developers.cloudflare.com/queues/event-subscriptions/). The Worker already consumes `paperboy-jobs` and understands these events, but nothing arrives until you subscribe each sending domain. This needs Wrangler, since `cf` cannot subscribe to email events yet:
 
 ```sh
-wrangler queues subscription create paperboy-jobs \
+bunx wrangler queues subscription create paperboy-jobs \
   --source email.sending --zone-id <zone-id> --domain mail.example.com \
   --events message.bounced,message.complained,message.deferred,message.failed,message.rejected
 ```
@@ -91,7 +91,7 @@ Two limits of the binding differ from the other providers. It takes a single Rep
 
 For compatibility, an `SMTP_URL` whose exact host is `smtp.mx.cloudflare.net` also satisfies Cloudflare readiness. Explicit Cloudflare selection enforces the literal `api_token` username, implicit TLS, port 465, and the provider host. PaperBoy does not apply its self-hosted bounce address to that route. Cloudflare remains the final DKIM, ARC, return-path, and provider-suppression authority.
 
-Cloudflare SMTP submissions are rejected locally if the complete MIME message exceeds Cloudflare's 5 MiB limit. The adapter also maps Cloudflare Email Sending's structured `message.delivered`, `message.bounced`, and `message.complained` subscription payloads into the stable PaperBoy event names without retaining recipient, subject, or raw SMTP-response fields.
+Cloudflare SMTP submissions are rejected locally if the complete MIME message exceeds Cloudflare's 5 MiB limit. The adapter also maps Cloudflare Email Sending's structured `message.bounced`, `message.complained`, and `message.deferred` subscription payloads into the stable PaperBoy event names without retaining recipient, subject, or raw SMTP-response fields.
 
 ## Amazon SES
 
@@ -129,7 +129,7 @@ PAPERBOY_AWS_SES_EXTERNAL_ID_<ORG>=operator-generated-external-id
 # PAPERBOY_AWS_SES_SECRET_ACCESS_KEY_<ORG>, and optional PAPERBOY_AWS_SES_SESSION_TOKEN_<ORG>.
 ```
 
-When any organisation-scoped credential field exists, PaperBoy resolves the complete credential set only from that scope; it never fills a partial tenant key from operator defaults. A role may use an accompanying access-key pair as its source credentials or the workload's default chain. Without a role or static pair, the default chain is accepted only when `AWS_SES_USE_DEFAULT_CREDENTIAL_CHAIN=true` explicitly opts in. Region, role ARN, configuration-set name, topic ARN, and key completeness are validated before a live queue row is inserted.
+When any organisation-scoped credential field exists, PaperBoy resolves the complete credential set only from that scope; it never fills a partial tenant key from operator defaults. The operator's configuration set and topic still apply unless the organisation has its own, so set both for an organisation with an AWS account of its own: a configuration set that its account does not have keeps its mail waiting, and the message says so. If any of `AWS_SES_ACCESS_KEY_ID`, `AWS_SES_SECRET_ACCESS_KEY`, and `AWS_SES_SESSION_TOKEN` is set, the general `AWS_` ones are not looked at. A role may use an accompanying access-key pair as its source credentials or the workload's default chain. Without a role or static pair, the default chain is accepted only when `AWS_SES_USE_DEFAULT_CREDENTIAL_CHAIN=true` explicitly opts in. Region, role ARN, configuration-set name, topic ARN, and key completeness are validated before a live queue row is inserted.
 
 `POST /api/v1/providers/test` and `paperboy_test_outbound_provider` call SES `GetAccount` and paginate `ListEmailIdentities`. Their safe result reports only region, `sandbox` or `production`, whether sending is enabled, and normalized domain identities whose verification is `SUCCESS` and sending is enabled. The console shows the same verified-domain list in the signed-in user's flow; AWS keys, account identifiers, quota values, unverified identities, individual email identities, and raw provider responses remain hidden. The IAM principal therefore needs `ses:ListEmailIdentities` in addition to its send and `ses:GetAccount` permissions.
 
@@ -142,7 +142,7 @@ Create an SES configuration-set event destination for delivery, delivery delay, 
 
 Configure SNS signature version 2. The public endpoint accepts only the configured topic, validates the AWS-hosted certificate URL and cryptographic signature before parsing the embedded SES message, and handles a valid subscription confirmation automatically. The authenticated REST and `paperboy_ingest_outbound_provider_event` MCP peers use the API key's tenant and current owner/admin role instead. Provider payloads are bounded to 512 KiB and are never stored.
 
-PaperBoy correlates the message tag and SES message ID to exactly one queued organisation message. Provider event replays are idempotent. Delivery creates `delivered`; delivery delay creates `deferred`; a permanent bounce creates `bounced` plus a `bounced` suppression; a complaint creates `complained` plus a `complained` suppression. Transient bounces and delays do not suppress. Persisted event data contains safe classifications and counts, never addresses, diagnostics, SMTP responses, subjects, bodies, credentials, or the raw AWS payload.
+PaperBoy correlates the message tag and SES message ID to exactly one queued organisation message. Provider event replays are idempotent. Delivery creates `delivered`; delivery delay creates `deferred`; a permanent bounce creates `bounced` plus a `bounced` suppression; a complaint creates `complained` plus a `complained` suppression, unless it says `not-spam`, which is the opposite of one. If the address that bounced is not one the message went to, as after forwarding, and the message had a single recipient, that recipient is suppressed. Transient bounces and delays do not suppress. Persisted event data contains safe classifications and counts, never addresses, diagnostics, SMTP responses, subjects, bodies, credentials, or the raw AWS payload.
 
 ## Console, REST, and MCP
 

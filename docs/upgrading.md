@@ -16,18 +16,25 @@ running PaperBoy to a newer version. Newest first.
 
 ### Before you deploy
 
+These steps are for a PaperBoy that runs on Cloudflare Workers already. If yours
+still runs on Postgres, [move it](cloudflare-cutover.md) instead: here you would
+put an empty one in its place.
+
 1. **Deployment settings moved.** `cloudflare.config.ts` no longer holds your
-   address, database, or sender domains. Put them in the environment or in
-   `.env.deploy` (see [Deployment](../README.md#deployment)). A build without
-   them makes a Worker called `paperboy-unconfigured`, so it cannot replace
-   yours by mistake.
+   address, database, or sender domains. Copy all three from your present file
+   before you update it, into the environment or `.env.deploy` (see
+   [Deployment](../README.md#deployment)). A build without them makes a Worker
+   called `paperboy-unconfigured`, so it cannot replace yours by mistake. Then
+   run `bun install --frozen-lockfile`: the security fixes are in the libraries.
 2. **Apply migrations `0001` to `0003`:**
    `cf d1 migrations apply <database id> --dir migrations`. They replace some
    indexes, add one small table, and change no data. The earlier version keeps working on the
    migrated database, so you can migrate first and go back if you need to. Mail and
-   broadcasts that one version has begun, the other finishes. Only opt-out links do not
+   broadcasts that one version has begun, the other finishes. Opt-out links do not
    survive going back: the earlier version refuses those in mail that the newer one has
    sent, until you upgrade again. Upgrade again soon, or record such requests yourself.
+   If you have done step 4, remove the subscription before you go back: the earlier
+   version throws those bounces and complaints away.
 3. **Build and deploy** as usual. No new secret is needed, and API keys,
    sessions, webhook secrets, and links in mail already sent all keep working.
 4. **Optional: subscribe to Cloudflare's bounces and complaints.** Without it
@@ -37,7 +44,7 @@ running PaperBoy to a newer version. Newest first.
 5. **Decide who may send as your domains.** Everybody with an account has a
    workspace of their own, and all workspaces may use your sender domains and
    receive their mail, also those of people you have removed. This is not new. To
-   limit it, set `PAPERBOY_OPERATOR_PROVIDER_ORGS` to the IDs of your own
+   limit it, set the Worker secret `PAPERBOY_OPERATOR_PROVIDER_ORGS` to the IDs of your own
    organisations. See the
    [provider guide](outbound-providers.md#who-may-use-the-operators-credentials).
 
@@ -100,6 +107,8 @@ Beyond that:
   has accepted stop working when you upgrade; invite the person again.
 - **The overview and its export** count live mail only. Mail sent with test keys used
   to be in the numbers.
+- **Automations** take exactly one trigger step (`422` for more). The others never did
+  anything. Those you have keep working.
 - **`limit` above 100** for contacts or a broadcast's recipients gets `422`. It used
   to give 100, so a client that asked for 200 took the first page for the last.
 - **Changing the address of an opted-out contact** keeps the old address opted out in
@@ -146,7 +155,8 @@ Beyond that:
 
 ### New settings
 
-All are off unless set.
+All are off unless set. Make each a Worker secret, also those that are no secret: a
+plain variable that you add in Cloudflare's dashboard is gone after the next deploy.
 
 | Setting | Effect |
 |---|---|

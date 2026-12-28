@@ -82,6 +82,7 @@ const TRANSIENT_ERROR_NAMES = new Set([
 ]);
 // SES refused PaperBoy's account, not the email, so the email waits for a fix.
 const ACCOUNT_ERROR_REASONS = new Map([
+  ["NotFoundException", "The Amazon SES configuration set does not exist in this AWS account and region."],
   ["AccountSuspendedException", "Amazon SES has suspended sending for this AWS account."],
   ["SendingPausedException", "Sending is paused for this Amazon SES account or configuration set."],
 ]);
@@ -353,6 +354,9 @@ function clientFor(configuration: ProviderAwsSesConfiguration): AwsSesClient {
         : undefined;
   return new SESv2Client({
     ...(credentials ? { credentials } : {}),
+    // The job tries again, with the quota in mind. The SDK would send another copy
+    // straight away when only the answer was lost.
+    maxAttempts: 1,
     region: configuration.region,
   }) as AwsSesClient;
 }
@@ -516,6 +520,8 @@ export function mapAwsSesEvent(input: {
           ? "delivery"
           : "deliveryDelay";
   const detail = isRecord(event[detailName]) ? event[detailName] : null;
+  // Somebody took the message out of their spam folder: the opposite of a complaint.
+  if (eventType === "Complaint" && detail?.complaintFeedbackType === "not-spam") return [];
   const occurredAt = parseOccurredAt(
     detail?.timestamp ?? mail.timestamp,
     input.receivedAt,

@@ -88,7 +88,7 @@ test("invitation IDs are not inbox proof; emailed tokens and verified legacy rec
   expect(() => services.invite(
     { actorUserId: ownerId, apiKeyId: crypto.randomUUID(), environment: "test", orgId, scopes: ["members.invite"] },
     { email: `${crypto.randomUUID()}@example.test`, role: "member" },
-  )).toThrow(expect.objectContaining({ name: "AuthorizationError" }));
+  )).toThrow(expect.objectContaining({ code: "LIVE_KEY_REQUIRED" }));
   const pending = await organizations.listPendingInvitationsForUser(email);
   for (const data of [result, listed, pending]) {
     expect(JSON.stringify(data).includes(token)).toBe(false);

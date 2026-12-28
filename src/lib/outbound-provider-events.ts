@@ -406,7 +406,17 @@ async function ingestMapped(
       ),
     );
     const seenSuppressions = new Set<string>();
-    const suppressions = (providerEvent.suppressions ?? []).filter(
+    const reported = providerEvent.suppressions ?? [];
+    // Mail that was forwarded bounces at an address that PaperBoy never wrote to.
+    // With one recipient there is no doubt whose it was.
+    const [only] = recipientSet;
+    const forwarded =
+      recipientSet.size === 1 &&
+      reported.length > 0 &&
+      reported.every(({ email }) => !recipientSet.has(email));
+    const suppressions = (
+      forwarded ? reported.map((suppression) => ({ ...suppression, email: only! })) : reported
+    ).filter(
       (suppression) => {
         if (
           !recipientSet.has(suppression.email) ||

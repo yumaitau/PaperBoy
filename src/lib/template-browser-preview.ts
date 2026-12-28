@@ -298,6 +298,8 @@ function shouldStripPreviewTag(tagName: string, tagBody: string): boolean {
   return false;
 }
 
+const COMMENT_END_PATTERN = /(?<=<!--)-?>|--!?>/g;
+
 /**
  * Strip PaperBoy open-tracking pixels and `<meta http-equiv="refresh">` tags
  * in strict O(n) time without catastrophic regex backtracking on unclosed tags.
@@ -310,9 +312,10 @@ function stripUnsafePreviewTags(html: string): string {
     const lt = html.indexOf("<", i);
     if (lt === -1) break;
     if (html.startsWith("<!--", lt)) {
-      const commentEnd = html.indexOf("-->", lt + 4);
-      if (commentEnd === -1) break;
-      i = commentEnd + 3;
+      // Browsers also end a comment at `<!-->`, `<!--->`, and `--!>`.
+      COMMENT_END_PATTERN.lastIndex = lt + 4;
+      if (!COMMENT_END_PATTERN.test(html)) break;
+      i = COMMENT_END_PATTERN.lastIndex;
       continue;
     }
     UNSAFE_TAG_START_PATTERN.lastIndex = lt;
@@ -351,7 +354,7 @@ function stripUnsafePreviewTags(html: string): string {
 
 /** Whether an email refers to pictures, styles, or fonts kept on the internet. */
 export function hasRemoteContent(html: string): boolean {
-  return /(?:\b(?:src|srcset|background|poster)\s*=|\burl\(|@import|<link\b[^>]*\bhref\s*=)\s*["']?\s*(?:https?:)?\/\//i.test(
+  return /(?:\b(?:src|srcset|background|poster)\s*=|\burl\(|@import|<link\b[^>]*\bhref\s*=)\s*(?:["']|&(?:quot|apos|#0*3[49]|#x0*2[27]);)?\s*(?:https?:)?\/\//i.test(
     html,
   );
 }

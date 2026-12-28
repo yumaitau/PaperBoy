@@ -1,16 +1,16 @@
-import { AuthorizationError, requireKeyScope } from "@/lib/authorization";
+import { requireKeyScope } from "@/lib/authorization";
 import {
   inviteAndEmailOrganizationMember,
   listOrganizationInvitationsForActor,
 } from "@/lib/organization-invites";
-import { revokeOrganizationInvitation } from "@/lib/organizations";
+import { OrganizationError, revokeOrganizationInvitation } from "@/lib/organizations";
 import type { PaperBoyMcpInvitationServices } from "@/mcp/invitation-tools";
 
 export const paperBoyMcpInvitationServices: PaperBoyMcpInvitationServices = {
   invite: (principal, input) => {
     requireKeyScope(principal.scopes, "members.invite");
     if (principal.environment !== "live") {
-      throw new AuthorizationError("members.invite");
+      throw new OrganizationError("LIVE_KEY_REQUIRED");
     }
     return inviteAndEmailOrganizationMember({
       actorUserId: principal.actorUserId,
@@ -29,7 +29,7 @@ export const paperBoyMcpInvitationServices: PaperBoyMcpInvitationServices = {
   revoke: async (principal, invitationId) => {
     requireKeyScope(principal.scopes, "members.invite");
     if (principal.environment !== "live") {
-      throw new AuthorizationError("members.invite");
+      throw new OrganizationError("LIVE_KEY_REQUIRED");
     }
     await revokeOrganizationInvitation({
       actorUserId: principal.actorUserId,

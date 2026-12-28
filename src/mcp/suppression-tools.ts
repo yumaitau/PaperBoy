@@ -104,7 +104,9 @@ const suppressionReasonSchema = z.enum([
 const suppressionIdSchema = z.string().uuid();
 const suppressionOutputSchema = z.object({
   createdAt: z.iso.datetime({ offset: true }),
-  email: z.email(),
+  // Whatever is stored. A stricter rule here would make one unusual address hide the
+  // whole page it is on.
+  email: z.string(),
   id: suppressionIdSchema,
   reason: suppressionReasonSchema,
   updatedAt: z.iso.datetime({ offset: true }),
@@ -295,7 +297,7 @@ export function registerPaperBoySuppressionTools(input: {
       description: PAPERBOY_SUPPRESSION_MCP_TOOL_DEFINITIONS[2].description,
       inputSchema: z
         .object({
-          email: z.email().max(254),
+          email: z.string().min(3).max(254),
           reason: suppressionReasonSchema.optional(),
         })
         .strict(),
@@ -329,7 +331,7 @@ export function registerPaperBoySuppressionTools(input: {
       description: PAPERBOY_SUPPRESSION_MCP_TOOL_DEFINITIONS[3].description,
       inputSchema: z
         .object({
-          email: z.email().max(254).optional(),
+          email: z.string().min(3).max(254).optional(),
           reason: suppressionReasonSchema.optional(),
           suppressionId: suppressionIdSchema,
         })

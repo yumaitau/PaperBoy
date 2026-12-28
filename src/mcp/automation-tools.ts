@@ -32,7 +32,7 @@ export const PAPERBOY_AUTOMATION_MCP_TOOL_DEFINITIONS = [
   },
   {
     description:
-      "Create one automation with 1-150 steps including a trigger step. Automations start disabled unless enabled.",
+      "Create one automation with 1-150 steps including exactly one trigger step. Automations start disabled unless enabled.",
     mutating: true,
     name: PAPERBOY_AUTOMATION_MCP_TOOL_NAMES[1],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,

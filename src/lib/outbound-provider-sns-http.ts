@@ -134,6 +134,14 @@ export async function handleAwsSesSnsRequest(
     });
     return json({ accepted: true }, 202);
   } catch (error) {
+    if (
+      error instanceof AwsSnsVerificationError &&
+      (error.code === "CERTIFICATE_UNAVAILABLE" || error.code === "CONFIRMATION_FAILED")
+    ) {
+      // AWS could not be reached for a moment. SNS sends again after a 5xx, but takes
+      // a 4xx for final, and the bounce or complaint would be lost.
+      return json({ accepted: false }, 503, { "Retry-After": "5" });
+    }
     if (error instanceof AwsSnsVerificationError) {
       return json({ accepted: false }, 403);
     }
