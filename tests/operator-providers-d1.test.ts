@@ -23,6 +23,8 @@ const environment: Record<string, string | undefined> = {
   PAPERBOY_OPERATOR_PROVIDER_ORGS: undefined,
   PAPERBOY_PUBLIC_SIGNUP_ENABLED: "false",
   PAPERBOY_PUBLIC_URL: "https://paperboy.example",
+  // A new workspace would start with a mail server if there is one, as CI has.
+  SMTP_URL: undefined,
 };
 const original = Object.keys(environment).map((name) => [name, process.env[name]] as const);
 const worker = globalThis as { __PAPERBOY_ENV__?: unknown };

@@ -47,6 +47,7 @@ const original = Object.keys(environment).map((name) => [name, process.env[name]
 const worker = globalThis as { __PAPERBOY_ENV__?: unknown };
 beforeAll(() => void Object.assign(process.env, environment));
 afterAll(() => {
+  setJobQueueProducer(null);
   for (const [name, value] of original) {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;

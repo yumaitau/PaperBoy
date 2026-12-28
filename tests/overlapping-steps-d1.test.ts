@@ -186,6 +186,7 @@ beforeAll(async () => {
   world = await buildWorld();
 });
 afterAll(() => {
+  setJobQueueProducer(null);
   for (const [name, value] of original) {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;

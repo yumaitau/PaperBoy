@@ -112,6 +112,8 @@ beforeAll(async () => {
     PAPERBOY_UNSUBSCRIBE_SIGNING_KEY: key(),
     PAPERBOY_WEBHOOK_ENCRYPTION_KEY: key(),
   });
+  // One test asks for the answer without a mail server; CI has one.
+  delete process.env.SMTP_URL;
   (globalThis as { __PAPERBOY_ENV__?: unknown }).__PAPERBOY_ENV__ = {
     EMAIL: { send: async () => ({ messageId: `<${randomUUID()}@cf.example>` }) },
   };
