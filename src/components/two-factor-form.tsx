@@ -38,7 +38,7 @@ export function TwoFactorForm({
     setIsPending(true);
     const form = new FormData(event.currentTarget);
     const rawCode = form.get("code");
-    const code = typeof rawCode === "string" ? rawCode.trim() : "";
+    const code = typeof rawCode === "string" ? rawCode.replace(/\s/g, "") : "";
     const trustDevice = form.get("trustDevice") === "on";
     try {
       const result =
@@ -145,10 +145,11 @@ export function TwoFactorForm({
             id="two-factor-code"
             inputMode={method === "totp" ? "numeric" : "text"}
             key={method}
-            maxLength={method === "totp" ? 6 : 64}
+            maxLength={method === "totp" ? 7 : 64}
             minLength={method === "totp" ? 6 : 4}
             name="code"
-            pattern={method === "totp" ? "[0-9]{6}" : undefined}
+            // Authenticator apps show a code as "123 456".
+            pattern={method === "totp" ? "[0-9]{3} ?[0-9]{3}" : undefined}
             required
             type="text"
           />

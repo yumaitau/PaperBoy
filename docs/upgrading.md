@@ -130,7 +130,9 @@ Beyond that:
 - **Deleting a contact by its address** returns the contact's ID, not the address.
 - **Failures.** When a provider refuses your account rather than the email, such
   as after a password change, the email is retried instead of failing at once.
-- **Webhooks.** Events still waiting follow the endpoint to a new address.
+- **Webhooks.** Events still waiting follow the endpoint to a new address. PaperBoy goes on
+  trying for more than a day while a receiver is down. It used to give up after two and a
+  half hours.
 
 ### What recipients and senders will notice
 

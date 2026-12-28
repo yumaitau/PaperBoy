@@ -41,7 +41,7 @@ setDefaultTimeout(300_000);
 const HISTORIES = Number(process.env.PAPERBOY_HISTORIES ?? 150);
 const SEED = Number(process.env.PAPERBOY_HISTORY_SEED ?? 20_261_227);
 const MINUTE = 60_000;
-const RETRY_AFTER_MINUTES = [1, 5, 30, 120];
+const RETRY_AFTER_MINUTES = [1, 5, 30, 120, 240, 240, 240, 240, 240, 240];
 
 function generator(seed: number) {
   let state = seed >>> 0;
@@ -241,7 +241,7 @@ test("whatever happens to its endpoint, an event arrives where it should and is 
       } else {
         event.heard = "unavailable";
         event.notBefore = clock + (RETRY_AFTER_MINUTES[event.attempts - 1] ?? 0) * MINUTE;
-        if (event.attempts >= 5) {
+        if (event.attempts > RETRY_AFTER_MINUTES.length) {
           event.heard = "refused";
           seen.spent += 1;
         }
@@ -390,8 +390,8 @@ test("whatever happens to its endpoint, an event arrives where it should and is 
     }
     for (let round = 0; round < 40 && faults.length === 0; round += 1) {
       // An outage goes on long enough to use up the attempts of what is waiting.
-      healthy = !outage || round >= 4;
-      wait(121);
+      healthy = !outage || round >= RETRY_AFTER_MINUTES.length;
+      wait(241);
       await cron();
       while (queue.some((entry) => entry.due <= clock)) await work();
       const rows = await local.db.select().from(webhookDeliveries);

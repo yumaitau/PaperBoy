@@ -38,10 +38,10 @@ async function device() {
   return page;
 }
 
-/** RFC 6238 code for an authenticator setup link. */
-function totp(uri) {
+/** RFC 6238 code for a setup key, both in the groups in which people see them. */
+function totp(setupKey) {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-  const bits = [...new URL(uri).searchParams.get("secret").replace(/=+$/, "")]
+  const bits = [...setupKey.replace(/[\s=]/g, "")]
     .map((character) => alphabet.indexOf(character).toString(2).padStart(5, "0"))
     .join("");
   const key = Buffer.from(bits.match(/.{8}/g).map((byte) => parseInt(byte, 2)));
@@ -49,7 +49,7 @@ function totp(uri) {
   counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
   const digest = createHmac("sha1", key).update(counter).digest();
   const code = digest.readUInt32BE(digest[19] & 15) & 0x7fffffff;
-  return String(code % 1_000_000).padStart(6, "0");
+  return String(code % 1_000_000).padStart(6, "0").replace(/^.{3}/, "$& ");
 }
 
 const error = (page) => page.locator(".form-error[role=alert]");
@@ -67,8 +67,14 @@ async function signInToSecondStep(page, path) {
   await page.waitForURL(/\/two-factor/);
 }
 
+/** Key by key, since only that stops at the length a box allows. */
+async function type(page, selector, text) {
+  await page.fill(selector, "");
+  await page.locator(selector).pressSequentially(text);
+}
+
 async function answer(page, code) {
-  await page.fill("#two-factor-code", code);
+  await type(page, "#two-factor-code", code);
   await page.getByRole("button", { name: "Verify and continue" }).click();
 }
 
@@ -137,7 +143,8 @@ try {
     setup = await main.locator(".secret-uri").innerText();
     codes = await main.locator(".backup-codes code").allInnerTexts();
     assert.ok(codes.length >= 8, "Recovery codes must be shown");
-    await main.fill("#mfa-confirm-code", totp(setup));
+    assert.match(setup, /^[A-Z2-7]{4}( [A-Z2-7]{1,4})+$/, "The key to type must be all there is");
+    await type(main, "#mfa-confirm-code", totp(setup));
     await main.getByRole("button", { name: "Verify and enable" }).click();
     await main.getByRole("button", { name: "Disable MFA" }).waitFor();
   });

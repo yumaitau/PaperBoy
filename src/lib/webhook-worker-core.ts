@@ -10,12 +10,25 @@ import {
 } from "@/lib/webhook-core";
 import {
   DELIVERY_LEASE_MS,
-  MAX_DELIVERY_ATTEMPTS,
   nextRetryAt,
   recordAccepted,
+  RETRY_DELAYS_MS,
 } from "@/lib/worker-core";
 
 export const WEBHOOK_HTTP_TIMEOUT_MS = 10_000;
+
+const FOUR_HOURS_MS = 4 * 60 * 60 * 1000;
+
+/**
+ * Unlike an email, which is soon out of date, an event is still wanted once the
+ * receiver is back. So go on for more than a day, which covers a night or a
+ * Sunday when nobody is there to repair it.
+ */
+export const WEBHOOK_RETRY_DELAYS_MS: readonly number[] = [
+  ...RETRY_DELAYS_MS,
+  ...Array<number>(6).fill(FOUR_HOURS_MS),
+];
+export const MAX_WEBHOOK_ATTEMPTS = WEBHOOK_RETRY_DELAYS_MS.length + 1;
 
 export type WebhookClaim = {
   attemptCount: number;
@@ -430,10 +443,10 @@ export async function processNextWebhook(input: {
   try {
     // Only workers that vanished leave this many attempts, and they may have
     // delivered it. Trying for ever would post the same event for ever.
-    if (claim.attemptCount > MAX_DELIVERY_ATTEMPTS) {
+    if (claim.attemptCount > MAX_WEBHOOK_ATTEMPTS) {
       throw new WebhookDeliveryError({
         code: "webhook_delivery_unconfirmed",
-        reason: `Nothing confirmed this event in ${MAX_DELIVERY_ATTEMPTS} attempts. It may have been delivered.`,
+        reason: `Nothing confirmed this event in ${MAX_WEBHOOK_ATTEMPTS} attempts. It may have been delivered.`,
         responseStatus: null,
         retryable: false,
       });
@@ -449,12 +462,12 @@ export async function processNextWebhook(input: {
     const failure = deliveryFailure(error);
     const failedAt = now();
 
-    if (failure.retryable && claim.attemptCount < MAX_DELIVERY_ATTEMPTS) {
+    if (failure.retryable && claim.attemptCount < MAX_WEBHOOK_ATTEMPTS) {
       const updated = await input.store.markRetry({
         attemptCount: claim.attemptCount,
         code: failure.code,
         deliveryId: claim.id,
-        nextAttemptAt: nextRetryAt(claim.attemptCount, failedAt),
+        nextAttemptAt: nextRetryAt(claim.attemptCount, failedAt, WEBHOOK_RETRY_DELAYS_MS),
         now: failedAt,
         reason: failure.reason,
         responseStatus: failure.responseStatus,
@@ -467,7 +480,7 @@ export async function processNextWebhook(input: {
     }
 
     const reason =
-      failure.retryable && claim.attemptCount >= MAX_DELIVERY_ATTEMPTS
+      failure.retryable && claim.attemptCount >= MAX_WEBHOOK_ATTEMPTS
         ? `Retry limit reached after ${claim.attemptCount} attempts. ${failure.reason}`
         : failure.reason;
     let truncatedReason = reason.slice(0, 1000);

@@ -22,6 +22,12 @@ type TotpEnrollment = {
   totpURI: string;
 };
 
+/** The key to type into an authenticator app, in the groups of four they show. */
+function setupKey(totpURI: string): string {
+  const secret = new URL(totpURI).searchParams.get("secret") ?? "";
+  return secret.match(/.{1,4}/g)?.join(" ") ?? "";
+}
+
 function password(form: FormData): string {
   const value = form.get("password");
   return typeof value === "string" ? value : "";
@@ -162,7 +168,7 @@ export function SecuritySettings({
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
     const rawCode = form.get("code");
-    const code = typeof rawCode === "string" ? rawCode.trim() : "";
+    const code = typeof rawCode === "string" ? rawCode.replace(/\s/g, "") : "";
     try {
       const result = await authClient.twoFactor.verifyTotp({
         code,
@@ -424,7 +430,8 @@ export function SecuritySettings({
             </div>
             <details>
               <summary>Can’t scan the QR code?</summary>
-              <code className="secret-uri">{enrollment.totpURI}</code>
+              <p>Enter this key in your authenticator app, as a time-based key:</p>
+              <code className="secret-uri">{setupKey(enrollment.totpURI)}</code>
             </details>
             <form className="settings-form" method="post" onSubmit={confirmTwoFactor}>
               <div className="field">
@@ -433,10 +440,10 @@ export function SecuritySettings({
                   autoComplete="one-time-code"
                   id="mfa-confirm-code"
                   inputMode="numeric"
-                  maxLength={6}
+                  maxLength={7}
                   minLength={6}
                   name="code"
-                  pattern="[0-9]{6}"
+                  pattern="[0-9]{3} ?[0-9]{3}"
                   required
                   type="text"
                 />

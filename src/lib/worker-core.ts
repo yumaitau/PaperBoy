@@ -215,7 +215,11 @@ function deliveryFailure(error: unknown): DeliveryFailure {
   };
 }
 
-export function nextRetryAt(attemptCount: number, now: Date): Date {
+export function nextRetryAt(
+  attemptCount: number,
+  now: Date,
+  delays: readonly number[] = RETRY_DELAYS_MS,
+): Date {
   if (!Number.isFinite(now.getTime())) {
     throw new RangeError("Retry base time must be a valid date.");
   }
@@ -224,9 +228,9 @@ export function nextRetryAt(attemptCount: number, now: Date): Date {
     : 1;
   const index = Math.max(
     0,
-    Math.min(safeAttempt - 1, RETRY_DELAYS_MS.length - 1),
+    Math.min(safeAttempt - 1, delays.length - 1),
   );
-  return new Date(now.getTime() + RETRY_DELAYS_MS[index]);
+  return new Date(now.getTime() + delays[index]!);
 }
 
 export const testSinkAdapter: OutboundProviderAdapter =

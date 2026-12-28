@@ -490,8 +490,55 @@ test("an event is not posted for ever when nothing confirms it", async () => {
       store: { ...store, claim: async (input) => ({ ...(await claim(input)), attemptCount }) },
       workerId: "worker",
     });
-  // Five workers have vanished with it already.
-  assert.deepEqual(await attempt(6), { deliveryId: "stranded", state: "failed" });
+  // As many workers as it has attempts have vanished with it already.
+  assert.deepEqual(await attempt(12), { deliveryId: "stranded", state: "failed" });
   assert.equal(posted, 0);
   assert.equal(calls.at(-1)[1].code, "webhook_delivery_unconfirmed");
+});
+
+test("an event outlasts a receiver that is down for a day", async () => {
+  const encryptionKey = Buffer.alloc(32, 9);
+  const claim = {
+    body: "{}",
+    endpointId: "11111111-1111-4111-8111-111111111111",
+    eventId: "22222222-2222-4222-8222-222222222222",
+    id: "55555555-5555-4555-8555-555555555555",
+    orgId: "33333333-3333-4333-8333-333333333333",
+    url: "https://hooks.example.com/paperboy",
+  };
+  claim.encryptedSecret = encryptWebhookSigningSecret({
+    context: { endpointId: claim.endpointId, orgId: claim.orgId },
+    encryptionKey,
+    secret: createWebhookSigningSecret(),
+  });
+  const hour = 60 * 60 * 1000;
+  /** Tries whenever the last answer says to, until the event is done with. */
+  async function deliver(downForMs) {
+    const { calls, store } = fakeStore(claim);
+    const waits = [];
+    let clock = firstAttemptAt.getTime();
+    for (;;) {
+      const { state } = await processNextWebhook({
+        encryptionKey,
+        fetch: async () => new Response(null, { status: clock < firstAttemptAt.getTime() + downForMs ? 530 : 204 }),
+        now: () => new Date(clock),
+        resolve: async () => ["93.184.216.34"],
+        store,
+        workerId: "worker",
+      });
+      if (state !== "retry") return { after: clock - firstAttemptAt.getTime(), reason: calls.at(-1)[1].reason, state, waits };
+      const next = calls.at(-1)[1].nextAttemptAt.getTime();
+      waits.push((next - clock) / 60_000);
+      clock = next;
+    }
+  }
+
+  const back = await deliver(24 * hour);
+  assert.equal(back.state, "delivered");
+  assert.ok(back.after - 24 * hour <= 4 * hour, "It arrives within four hours of the receiver coming back");
+
+  const gone = await deliver(Infinity);
+  assert.equal(gone.state, "failed");
+  assert.match(gone.reason, /^Retry limit reached after 11 attempts\./);
+  assert.deepEqual(gone.waits, [1, 5, 30, 120, 240, 240, 240, 240, 240, 240]);
 });
