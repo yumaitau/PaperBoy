@@ -32,20 +32,29 @@ export async function withInlinePictures(input: {
   html: string;
   read: (attachmentId: string) => Promise<Uint8Array>;
 }): Promise<string> {
-  let room = MAX_INLINE_PICTURE_BYTES;
-  const pictures = input.attachments.flatMap(({ byteSize, contentId, contentType, id }) => {
+  if (!/cid:/i.test(input.html)) return input.html;
+  const candidates = input.attachments.flatMap(({ byteSize, contentId, contentType, id }) => {
     const type = contentType.split(";")[0].trim().toLowerCase();
-    if (!contentId || !PICTURE_TYPES.has(type) || byteSize > room) return [];
-    room -= byteSize;
-    return [{ contentId, id, token: randomUUID(), type }];
+    if (!contentId || !PICTURE_TYPES.has(type) || byteSize > MAX_INLINE_PICTURE_BYTES) return [];
+    return [{ byteSize, contentId, id, token: randomUUID(), type }];
   });
-  if (pictures.length === 0 || !/cid:/i.test(input.html)) return input.html;
+  // To tokens that cannot occur in the message, and from those to the pictures.
+  const withTokens = (pictures: typeof candidates) =>
+    rewriteMimeCidReferences(
+      input.html,
+      new Map(pictures.map(({ contentId, token }) => [contentId, token])),
+    );
 
-  // First to tokens that cannot occur in the message, then to the pictures.
-  let html = rewriteMimeCidReferences(
-    input.html,
-    new Map(pictures.map(({ contentId, token }) => [contentId, token])),
-  );
+  // Some mail programs give every attachment an ID. Only those in use take up room.
+  const used = withTokens(candidates);
+  let room = MAX_INLINE_PICTURE_BYTES;
+  const pictures = candidates.filter(({ byteSize, token }) => {
+    if (byteSize > room || !used.includes(`cid:${token}`)) return false;
+    room -= byteSize;
+    return true;
+  });
+  if (pictures.length === 0) return input.html;
+  let html = withTokens(pictures);
   await Promise.all(
     pictures.map(async ({ id, token, type }) => {
       if (!html.includes(`cid:${token}`)) return;

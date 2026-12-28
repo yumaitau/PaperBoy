@@ -208,13 +208,16 @@ async function ingestParsedReport(
 
   const actorGuard = hasFeedbackIngestPermissionSql({ actorUserId, orgId });
 
-  for (const outcome of parsed.outcomes) {
+  for (const { mailedTo, ...reported } of parsed.outcomes) {
+    const recipients = recipientSetsByMessageId.get(reported.messageId);
+    // Mail that was forwarded fails at an address that PaperBoy never wrote to.
+    const outcome =
+      mailedTo && recipients?.has(mailedTo) ? { ...reported, recipient: mailedTo } : reported;
     const dedupKey = `${outcome.messageId}\0${outcome.recipient}\0${outcome.classification}`;
     if (seen.has(dedupKey)) {
       continue;
     }
     seen.add(dedupKey);
-    const recipients = recipientSetsByMessageId.get(outcome.messageId);
 
     if (!recipients || !recipients.has(outcome.recipient)) {
       continue;

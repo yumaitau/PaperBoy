@@ -60,6 +60,15 @@ test("many pictures share one limit", async () => {
   expect(shown.split("data:image/png")).toHaveLength(3);
 });
 
+test("a picture that is only attached takes no room from one in the text", async () => {
+  const shown = await withInlinePictures({
+    attachments: [picture("photo", { byteSize: MAX_INLINE_PICTURE_BYTES }), picture("logo")],
+    html: '<img src="cid:logo@mail">',
+    read: async () => PNG,
+  });
+  expect(shown).toBe(`<img src="${data}">`);
+});
+
 test("moving between the list and a message keeps the search and page", () => {
   expect(receivedHref({})).toBe("/app/received");
   expect(receivedHref({ page: 1, search: null })).toBe("/app/received");

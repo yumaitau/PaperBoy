@@ -28,6 +28,8 @@ export type FeedbackClassification =
 
 export type ParsedFeedbackOutcome = {
   classification: FeedbackClassification;
+  /** Whom the sender wrote to, if the address that failed is another. */
+  mailedTo?: string;
   messageId: string;
   recipient: string;
   status: string | null;
@@ -310,10 +312,10 @@ function parseDsn(
 
   for (const block of blocks) {
     const action = firstField(block, "action")?.toLowerCase() ?? null;
-    const status = firstField(block, "status")?.trim() ?? null;
-    const recipient =
-      typedAddress(firstField(block, "final-recipient")) ??
-      typedAddress(firstField(block, "original-recipient"));
+    // RFC 3464 lets a comment follow, as in "5.1.1 (user unknown)".
+    const status = firstField(block, "status")?.replace(/\(.*$/s, "").trim() ?? null;
+    const mailedTo = typedAddress(firstField(block, "original-recipient"));
+    const recipient = typedAddress(firstField(block, "final-recipient")) ?? mailedTo;
 
     if (!recipient || !status || !/^[45]\.[0-9]{1,3}\.[0-9]{1,3}$/.test(status)) {
       continue;
@@ -328,6 +330,7 @@ function parseDsn(
         action === "failed" && status.startsWith("5.")
           ? "hard_bounce"
           : "soft_bounce",
+      ...(mailedTo && mailedTo !== recipient ? { mailedTo } : {}),
       messageId,
       recipient,
       status,

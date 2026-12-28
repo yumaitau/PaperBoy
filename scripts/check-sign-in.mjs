@@ -246,6 +246,12 @@ try {
     await signIn(page);
     await reaches(page, "/app");
     await openSettings(page);
+    // The library wants a recent sign-in for this, which nobody can guess.
+    await db.prepare("update sessions set created_at = created_at - 90000000").run();
+    await page.fill("#passkey-name", "Work laptop");
+    await page.getByRole("button", { name: "Add passkey" }).click();
+    await page.getByText("Sign out and in again").waitFor();
+    await db.prepare("update sessions set created_at = created_at + 90000000").run();
     await page.fill("#passkey-name", "Work laptop");
     await page.getByRole("button", { name: "Add passkey" }).click();
     await page.locator(".passkey-list li").waitFor();

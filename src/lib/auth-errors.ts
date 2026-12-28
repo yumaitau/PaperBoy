@@ -10,6 +10,9 @@ export function authErrorMessage(
   if (error.code === "ACCOUNT_TEMPORARILY_LOCKED") {
     return "Too many wrong codes. This account is locked for 15 minutes.";
   }
+  if (error.code === "SESSION_NOT_FRESH") {
+    return "This needs a sign-in from the last 24 hours. Sign out and in again, then try once more.";
+  }
   return error.status === 429
     ? "Too many attempts. Wait a few seconds, then try again."
     : message;

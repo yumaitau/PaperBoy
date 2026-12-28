@@ -158,6 +158,22 @@ async function findExistingReceivedEmail(input: {
   );
 }
 
+/** A scanner may send each scan with the same words, and only the file differs. */
+async function hasSameAttachments(
+  receivedEmailId: string,
+  attachments: readonly { contentSha256: string }[],
+): Promise<boolean> {
+  const stored = await db
+    .select({ contentSha256: receivedEmailAttachments.contentSha256 })
+    .from(receivedEmailAttachments)
+    .where(eq(receivedEmailAttachments.receivedEmailId, receivedEmailId))
+    .orderBy(asc(receivedEmailAttachments.position));
+  return (
+    stored.length === attachments.length &&
+    stored.every(({ contentSha256 }, index) => contentSha256 === attachments[index]!.contentSha256)
+  );
+}
+
 async function authorizeInboundRecipient(input: {
   environment: ApiKeyPrincipal["environment"];
   orgId: string;
@@ -661,7 +677,8 @@ export async function receiveInboundEmail(input: {
           (existing.from === email.from &&
             existing.subject === email.subject &&
             existing.html === email.html &&
-            existing.textBody === email.text));
+            existing.textBody === email.text &&
+            (await hasSameAttachments(existing.id, email.attachments))));
       if (same) return recordFromRow(existing, true);
       if (existing && email.rfc822MessageId) {
         return receiveInboundEmail({ ...input, withoutMessageId: true });
