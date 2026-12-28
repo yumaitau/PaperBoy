@@ -209,3 +209,37 @@ test("HTTP handlers return 413 payload_too_large before calling services when JS
   assert.equal(broadcastSendRes.status, 413);
   assert.equal(serviceCalled, false);
 });
+
+test("a body means the same however it arrives and whatever is in it", async () => {
+  let seed = 7;
+  const random = (below) => {
+    seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return Math.floor((seed / 2_147_483_648) * below);
+  };
+  const parts = ["plain ", "é", "’", "🎉", "李", "\\n", "\\\\", '\\"', "\\u2019", "\ufeff", "\\’", "\\🎉", "\\", "x".repeat(40), "\u2028"];
+  let refused = 0;
+  for (let run = 0; run < 3_000; run += 1) {
+    const inside = Array.from({ length: random(12) }, () => parts[random(parts.length)]).join("");
+    const text = `{"a":"${inside}","b":"${"y".repeat(random(3) * 60)}"}`;
+    let expected;
+    try {
+      expected = JSON.parse(text);
+    } catch {
+      refused += 1;
+    }
+    const bytes = new TextEncoder().encode(text);
+    let at = 0;
+    const body = new ReadableStream({
+      pull(controller) {
+        if (at >= bytes.length) return controller.close();
+        const next = at + 1 + random(9);
+        controller.enqueue(bytes.slice(at, next));
+        at = next;
+      },
+    });
+    const read = readBoundedJson(new Request("https://paperboy.test", { body, duplex: "half", method: "POST" }), { maxBytes: 9_999 });
+    if (expected) assert.deepEqual(await read, expected, text);
+    else await assert.rejects(read, { code: "INVALID_JSON" }, text);
+  }
+  assert.ok(refused > 500 && refused < 2_500, `${refused} were not JSON`);
+});

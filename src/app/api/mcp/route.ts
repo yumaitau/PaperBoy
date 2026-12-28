@@ -4,7 +4,8 @@ import {
 } from "@/lib/api-key-request";
 import {
   MAX_EMAIL_JSON_BYTES,
-  readBoundedBytes,
+  readBoundedJson,
+  RequestJsonError,
   requestJsonErrorResponse,
 } from "@/lib/request-json";
 import {
@@ -135,28 +136,29 @@ async function handleMcpRequest(request: Request) {
     return apiKeyUnauthorizedResponse();
   }
 
-  let forwardedRequest = request;
-  if ((request.method === "POST" || request.method === "DELETE") && request.body) {
-    let bodyBytes: Uint8Array<ArrayBuffer>;
+  // Read here, as the library stops at 4 MiB and an email may have 10 MiB of files.
+  let parsedBody: unknown;
+  const headers = new Headers(request.headers);
+  headers.delete("content-length");
+  headers.delete("transfer-encoding");
+  let forwardedRequest = new Request(request.url, { headers, method: request.method });
+  if (request.method === "POST") {
     try {
-      bodyBytes = await readBoundedBytes(request, {
-        maxBytes: MAX_EMAIL_JSON_BYTES,
-      });
+      parsedBody = await readBoundedJson(request, { maxBytes: MAX_EMAIL_JSON_BYTES });
     } catch (error) {
-      return requestJsonErrorResponse(error);
+      if (!(error instanceof RequestJsonError) || error.code !== "INVALID_JSON") {
+        return requestJsonErrorResponse(error);
+      }
+      // The library answers this in the form that agents know.
+      forwardedRequest = new Request(request.url, { body: "{", headers, method: "POST" });
     }
-    const headers = new Headers(request.headers);
-    headers.delete("transfer-encoding");
-    headers.set("content-length", String(bodyBytes.byteLength));
-    forwardedRequest = new Request(request.url, {
-      body: bodyBytes,
-      headers,
-      method: request.method,
-    });
+  } else {
+    await request.body?.cancel().catch(() => undefined);
   }
 
   try {
     const response = await paperBoyMcpHttpHandler.fetch(forwardedRequest, {
+      parsedBody,
       authInfo: mcpAuthInfo(principal),
     });
 

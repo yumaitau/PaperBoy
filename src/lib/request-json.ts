@@ -15,36 +15,32 @@ export class RequestJsonError extends Error {
   }
 }
 
-export async function readBoundedBytes(
+/** Hands over the body as it arrives, up to `maxBytes`, and returns its size. */
+async function readBody(
   request: Request,
-  options: { maxBytes: number },
-): Promise<Uint8Array<ArrayBuffer>> {
+  maxBytes: number,
+  take: (chunk: Uint8Array) => void,
+): Promise<number> {
   const rawLength = request.headers.get("content-length")?.trim();
   if (rawLength && /^\d+$/.test(rawLength)) {
     const declared = Number(rawLength);
-    if (!Number.isFinite(declared) || declared > options.maxBytes) {
+    if (!Number.isFinite(declared) || declared > maxBytes) {
       await request.body?.cancel().catch(() => undefined);
       throw new RequestJsonError("TOO_LARGE");
     }
   }
 
-  if (!request.body) {
-    return new Uint8Array(0);
-  }
+  if (!request.body) return 0;
 
   const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
   let totalBytes = 0;
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done) return totalBytes;
       if (!value) continue;
-      if (value.byteLength > options.maxBytes - totalBytes) {
-        await reader.cancel().catch(() => undefined);
-        throw new RequestJsonError("TOO_LARGE");
-      }
-      chunks.push(value);
+      if (value.byteLength > maxBytes - totalBytes) throw new RequestJsonError("TOO_LARGE");
+      take(value);
       totalBytes += value.byteLength;
     }
   } catch (error) {
@@ -54,8 +50,14 @@ export async function readBoundedBytes(
   } finally {
     reader.releaseLock();
   }
+}
 
-  const combined = new Uint8Array(totalBytes);
+export async function readBoundedBytes(
+  request: Request,
+  options: { maxBytes: number },
+): Promise<Uint8Array<ArrayBuffer>> {
+  const chunks: Uint8Array[] = [];
+  const combined = new Uint8Array(await readBody(request, options.maxBytes, (chunk) => chunks.push(chunk)));
   let offset = 0;
   for (const chunk of chunks) {
     combined.set(chunk, offset);
@@ -64,36 +66,47 @@ export async function readBoundedBytes(
   return combined;
 }
 
+/**
+ * Joins the pieces of a JSON text. One character beyond Latin-1, such as a curly
+ * apostrophe, makes JavaScript keep all of it at two bytes each. With 10 MiB of
+ * attachments that is more than a Worker has room for, so a few such characters
+ * are written as JSON escapes, which mean the same.
+ */
+function joinJson(pieces: string[]): string {
+  let characters = 0;
+  let wide = 0;
+  let escapable = true;
+  let before = "";
+  for (const piece of pieces) {
+    characters += piece.length;
+    wide += piece.match(/[\u0100-\uffff]/g)?.length ?? 0;
+    // After a backslash it is a mistake, and must stay one.
+    escapable &&= !/\\[\u0100-\uffff]/.test(before + piece.slice(0, 1)) && !/\\[\u0100-\uffff]/.test(piece);
+    // A piece is empty when it was only part of a character.
+    before = piece.slice(-1) || before;
+  }
+  // An escape takes six bytes, so a text full of such characters is better left alone.
+  if (wide === 0 || wide > characters / 5 || !escapable) return pieces.join("");
+  return pieces
+    .map((piece) =>
+      piece.replace(/[\u0100-\uffff]/g, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`),
+    )
+    .join("");
+}
+
 export async function readBoundedJson(
   request: Request,
   options: { allowEmpty?: boolean; maxBytes: number },
 ): Promise<unknown> {
-  if (!request.body) {
-    const rawLength = request.headers.get("content-length")?.trim();
-    if (rawLength && /^\d+$/.test(rawLength)) {
-      const declared = Number(rawLength);
-      if (!Number.isFinite(declared) || declared > options.maxBytes) {
-        throw new RequestJsonError("TOO_LARGE");
-      }
-    }
-    if (options.allowEmpty) return {};
-    throw new RequestJsonError("INVALID_JSON");
-  }
-
-  const combined = await readBoundedBytes(request, options);
-
-  let text: string;
-  try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(combined);
-  } catch {
-    throw new RequestJsonError("INVALID_JSON");
-  }
-
-  if (options.allowEmpty && text.trim().length === 0) {
-    return {};
-  }
+  const pieces: string[] = [];
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  await readBody(request, options.maxBytes, (chunk) => pieces.push(decoder.decode(chunk, { stream: true })));
 
   try {
+    pieces.push(decoder.decode());
+    const text = joinJson(pieces);
+    pieces.length = 0;
+    if (options.allowEmpty && text.trim().length === 0) return {};
     return JSON.parse(text) as unknown;
   } catch {
     throw new RequestJsonError("INVALID_JSON");
