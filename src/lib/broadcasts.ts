@@ -51,6 +51,7 @@ import {
   type BroadcastHoldReason,
   type BroadcastRecipientStatus,
   type BroadcastStatus,
+  BroadcastLeaseLostError,
 } from "@/lib/broadcast-core";
 import { extractHtmlLinks, isTrackableUrl } from "@/lib/click-tracking-core";
 import { jsonChunks, jsonValuesChunk, runBatch, type BatchStatement } from "@/lib/d1-bulk";
@@ -888,6 +889,8 @@ export async function processBroadcast(
         });
       }
     } catch (error) {
+      // As when somebody who opted out is deleted this moment. The others still get it.
+      if (error instanceof BroadcastLeaseLostError) continue;
       const unavailable =
         error instanceof OpenTrackingConfigurationError ||
         error instanceof OutboundProviderConfigurationError ||

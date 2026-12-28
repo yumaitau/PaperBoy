@@ -112,6 +112,31 @@ test("another list, or another address, says nothing about this one", async () =
   expect(await deliver()).toEqual([ann, bob, cat]);
 });
 
+test("the broadcast goes on with the next person when somebody is deleted while their email is made", async () => {
+  const [{ id }] = await local.db.update(broadcasts).set({ scheduledFor: new Date(1) }).returning();
+  setDatabase(createDatabase(watchedBinding(local.sqlite) as never));
+  const work = () => processBroadcastJob({ broadcastId: id, orgId: actor.orgId }, { unsubscribeUrl });
+  const leave = async () => {
+    await mark(ann);
+    await deleteContact({ ...actor, audienceId, contactId: await idOf(ann) });
+  };
+  for (let at = 1; ; at += 1) {
+    await local.db.delete(messages);
+    await local.db.delete(contacts);
+    await importContacts({ ...actor, audienceId, csv });
+    await local.db.update(broadcasts).set({ completedAt: null, scheduledFor: new Date(1), status: "scheduled" });
+    for (const email of [ann, bob, cat]) {
+      const fresh = { contactId: await idOf(email), messageId: null, processedAt: null, status: "pending" } as const;
+      await local.db.update(broadcastRecipients).set(fresh).where(eq(broadcastRecipients.email, email));
+    }
+    const { first, second } = await runOverlapping(work, leave, at);
+    if (second === undefined) break;
+    expect({ at, first }).toEqual({ at, first: null });
+    expect((await local.db.select().from(broadcasts))[0].status).toBe("completed");
+  }
+  setDatabase(local.db);
+});
+
 /** Runs `leave` just before call number `at` of `work`, and says whether it had that many. */
 async function during(work: () => Promise<unknown>, leave: () => Promise<unknown>, at: number) {
   setDatabase(createDatabase(watchedBinding(local.sqlite) as never));

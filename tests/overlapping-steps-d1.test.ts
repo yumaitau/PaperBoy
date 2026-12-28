@@ -9,7 +9,9 @@ import { eq } from "drizzle-orm";
 import { createDatabase, setDatabase } from "../src/db/index";
 import { applyLocalMigrations } from "../src/db/local";
 import { contacts, orgs } from "../src/db/schema";
+import { createApiKey, revokeApiKey } from "../src/lib/api-keys";
 import { createAudience, deleteAudience, deleteContact, importContacts } from "../src/lib/audiences";
+import { resendFailedBroadcastEmails } from "../src/lib/broadcast-resend";
 import {
   cancelBroadcast,
   createBroadcast,
@@ -17,14 +19,19 @@ import {
   resumeBroadcast,
   sendBroadcast,
   updateScheduledBroadcast,
+  deleteBroadcast,
+  processBroadcastJob,
+  takeOverBroadcast,
 } from "../src/lib/broadcasts";
 import { setJobQueueProducer, type JobMessage } from "../src/lib/job-queue";
 import { cancelEmail, rescheduleEmail, retryEmail } from "../src/lib/message-lifecycle";
 import { queueEmail } from "../src/lib/messages";
+import { updateTopLevelContact } from "../src/lib/segments";
 import { createSuppression } from "../src/lib/suppressions";
 import { createTemplate, publishTemplate } from "../src/lib/templates";
 import { unsubscribe } from "../src/lib/unsubscribe";
 import { createUnsubscribeToken } from "../src/lib/unsubscribe-core";
+import { cancelEmailsOfRevokedKey } from "../src/lib/waiting-emails";
 import type { CloudflareEmailBuilder } from "../src/lib/workers-runtime";
 import { reconcile, runJob } from "../worker/jobs";
 import { seedMember, seedOrg, seedVerifiedDomain } from "./helpers/d1-seed";
@@ -105,8 +112,11 @@ async function buildWorld() {
     ).id;
   const ids = {
     due: await email("Due"),
+    ended: await broadcast("Ended"),
     failed: await email("Failed"),
+    keyed: await email("Keyed", later),
     later: await email("Later", later),
+    orphan: await broadcast("Orphan", later),
     paused: await broadcast("Paused"),
     planned: await broadcast("Planned", later),
     running: await broadcast("Running"),
@@ -115,12 +125,24 @@ async function buildWorld() {
   sqlite.exec(
     `update messages set status = 'failed', failed_at = ${START}, failure_reason = 'No', attempt_count = 1 where id = '${ids.failed}'`,
   );
+  // An outage failed everything that this one had passed on.
+  await processBroadcastJob({ broadcastId: ids.ended, orgId });
+  sqlite.exec(
+    `update messages set status = 'failed', failed_at = ${START}, failure_reason = 'Down', attempt_count = 5,
+       last_error_code = 'cloudflare_email_unavailable' where subject = 'Ended'`,
+  );
+  // Whoever planned this one has left, and the key behind that email was stolen.
+  sqlite.exec(`update broadcasts set created_by_user_id = null where id = '${ids.orphan}'`);
+  const key = await createApiKey({ ...actor, environment: "live", name: "Stolen" });
+  await revokeApiKey({ ...actor, apiKeyId: key.id });
+  sqlite.exec(`update messages set api_key_id = '${key.id}' where id = '${ids.keyed}'`);
   const [ann] = await db.select().from(contacts).where(eq(contacts.email, "ann@example.net"));
   return {
     actor,
     annId: ann.id,
     audienceId: audience.id,
     ids,
+    keyId: key.id,
     principal,
     templateId: await template("News"),
     snapshot: sqlite.serialize(),
@@ -135,6 +157,7 @@ const mail = (subject: keyof (typeof world)["ids"]) => ({
 });
 const steps: Record<string, () => Promise<unknown>> = {
   "cancel due": () => cancelEmail(mail("due")),
+  "cancel keyed": () => cancelEmailsOfRevokedKey({ ...world.actor, apiKeyId: world.keyId }),
   "cancel later": () => cancelEmail(mail("later")),
   "cancel planned": () => cancelBroadcast(own("planned")),
   "cancel running": () => cancelBroadcast(own("running")),
@@ -154,17 +177,24 @@ const steps: Record<string, () => Promise<unknown>> = {
     }),
   "delete ann": () =>
     deleteContact({ ...world.actor, audienceId: world.audienceId, contactId: world.annId }),
+  "delete ended": () => deleteBroadcast(own("ended")),
   "delete audience": () => deleteAudience({ ...world.actor, audienceId: world.audienceId }),
   "deliver due": () => runJob({ kind: "message", messageId: world.ids.due }),
+  "mark and delete ann": async () => {
+    await updateTopLevelContact({ ...world.actor, contactId: world.annId, payload: { unsubscribed: true } });
+    await deleteContact({ ...world.actor, audienceId: world.audienceId, contactId: world.annId });
+  },
   "pause running": () => pauseBroadcast(own("running")),
   "process running": () => runJob({ broadcastId: world.ids.running, kind: "broadcast", orgId: world.actor.orgId }),
   "reschedule later": () =>
     rescheduleEmail({ ...mail("later"), payload: { scheduled_at: new Date(START + 5 * MINUTE).toISOString() } }),
   "resume paused": () => resumeBroadcast(own("paused")),
   "retry failed": () => retryEmail(mail("failed")),
+  "send ended again": () => resendFailedBroadcastEmails(own("ended")),
   "send planned now": () => sendBroadcast({ ...own("planned"), payload: undefined }),
   "suppress bob": () =>
     createSuppression({ ...world.actor, payload: { email: "bob@example.net", reason: "complained" } }),
+  "take over orphan": () => takeOverBroadcast(own("orphan")),
   "unsubscribe ann": () => unsubscribe({ token: world.token }),
 };
 
@@ -255,6 +285,7 @@ function problems(result: Awaited<ReturnType<typeof overlap>>): string[] {
   }
   if (succeeded("cancel due") && count("Due")) found.push("Due was sent though cancelled");
   if (succeeded("cancel later") && count("Later")) found.push("Later was sent though cancelled");
+  if (succeeded("cancel keyed") !== (count("Keyed") === 0)) found.push("Keyed was sent though cancelled, or not sent");
   if (succeeded("cancel planned") && count("Planned") && !succeeded("send planned now")) {
     found.push("Planned was sent though cancelled");
   }
@@ -262,6 +293,9 @@ function problems(result: Awaited<ReturnType<typeof overlap>>): string[] {
   if (!succeeded("cancel later") && count("Later") !== 1) found.push("Later was not sent");
   if (succeeded("retry failed") !== (count("Failed") === 1)) found.push("Failed was not sent again as asked");
   const after = mailed.slice(result.during);
+  if (succeeded("mark and delete ann") && after.some(({ to }) => to === "ann@example.net")) {
+    found.push("ann got mail after being marked and deleted");
+  }
   if (succeeded("unsubscribe ann") && after.some(({ to }) => to === "ann@example.net")) found.push("ann got mail after leaving");
   if (succeeded("suppress bob") && after.some(({ to }) => to === "bob@example.net")) found.push("bob got mail after complaining");
   if (succeeded("cancel running") && after.some(({ subject }) => subject === "Running")) {
@@ -273,6 +307,13 @@ function problems(result: Awaited<ReturnType<typeof overlap>>): string[] {
     found.push("News did not reach cat");
   }
   if (!("delete audience" in result.done)) {
+    // An email whose broadcast is deleted at the same time may go either way.
+    if (succeeded("send ended again") && !("delete ended" in result.done) && count("Ended", "cat@example.net") !== 1) {
+      found.push("Ended did not reach cat when it was sent again");
+    }
+    if (succeeded("take over orphan") !== (count("Orphan", "cat@example.net") === 1)) {
+      found.push("Orphan did not go out as it should");
+    }
     for (const [subject, expected] of Object.entries(reaches)) {
       if (expected && count(subject, "cat@example.net") !== 1) found.push(`${subject} did not reach cat`);
     }
@@ -282,7 +323,7 @@ function problems(result: Awaited<ReturnType<typeof overlap>>): string[] {
 }
 
 test("steps that overlap leave nothing sent twice, lost, or stuck", async () => {
-  const repeatable = ["deliver due", "process running"];
+  const repeatable = ["deliver due", "process running", "send ended again", "take over orphan"];
   expect(
     await everyOverlap(
       Object.keys(steps),

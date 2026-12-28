@@ -35,6 +35,14 @@ export const BROADCAST_HOLD_MESSAGES: Record<BroadcastHoldReason, string> = {
     "PaperBoy cannot send at the moment. Ask the operator to check the email provider, rate limits, and signing keys. It tries again every five minutes, and nobody is skipped.",
 };
 
+/** Somebody else has taken over the recipient whose email is being made, or taken them off. */
+export class BroadcastLeaseLostError extends Error {
+  constructor() {
+    super("Broadcast recipient lease is no longer current.");
+    this.name = "BroadcastLeaseLostError";
+  }
+}
+
 export const BROADCAST_RECIPIENT_STATUSES = [
   "pending",
   "processing",

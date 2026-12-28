@@ -57,6 +57,7 @@ import { authorizeSendingDomain } from "@/lib/domains";
 import { isOrganizationInviteMessage } from "@/lib/organization-invite-content";
 import type { providerVerifiedSenderDomains } from "@/lib/provider-sender-identities";
 import { jsonValues } from "@/lib/d1-bulk";
+import { BroadcastLeaseLostError } from "@/lib/broadcast-core";
 import { OutcomeUnknownError, writtenAfterAll } from "@/lib/lost-answer";
 import { messageEventStatements } from "@/lib/message-events";
 import {
@@ -434,7 +435,7 @@ async function broadcastLeaseState(
     recipient.status !== "processing" ||
     recipient.updatedAt.getTime() !== lease.claimedAt.getTime()
   ) {
-    throw new Error("Broadcast recipient lease is no longer current.");
+    throw new BroadcastLeaseLostError();
   }
   return { kind: "available" };
 }
