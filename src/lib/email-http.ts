@@ -59,6 +59,8 @@ export function emailJson(
   });
 }
 
+const PROVIDER_RETRY_SECONDS = 30;
+
 export function describeEmailFailure(error: unknown): EmailFailure {
   if (error instanceof AuthorizationError) {
     return {
@@ -111,6 +113,23 @@ export function describeEmailFailure(error: unknown): EmailFailure {
             "The operator must configure PaperBoy's public URL and dedicated open-tracking signing key.",
         },
       },
+      status: 503,
+    };
+  }
+
+  // The provider could not say which domains may send. That passes, so an app must not
+  // take it for a refusal of this email, as it would a 4xx.
+  if (error instanceof OutboundProviderConfigurationError && error.code === "CONNECTION_FAILED") {
+    return {
+      body: {
+        error: {
+          code: "provider_connection_failed",
+          message: providerConfigurationErrorMessage(error),
+          provider: error.provider,
+          retry_after_seconds: PROVIDER_RETRY_SECONDS,
+        },
+      },
+      headers: { "Retry-After": String(PROVIDER_RETRY_SECONDS) },
       status: 503,
     };
   }

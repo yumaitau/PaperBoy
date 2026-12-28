@@ -286,6 +286,21 @@ test("a live provider without credentials fails closed with a clear 4xx", async 
   assert.match(body.error.message, /secret store/);
 });
 
+test("a provider that cannot be asked is a reason to try again, not a refusal", async () => {
+  const { dependencies } = testDependencies();
+  dependencies.queue = async () => {
+    throw new OutboundProviderConfigurationError("CONNECTION_FAILED", "aws-ses");
+  };
+  const response = await handleSendEmailRequest(request(validBody), dependencies);
+  const body = await response.json();
+
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get("retry-after"), "30");
+  assert.equal(body.error.code, "provider_connection_failed");
+  assert.equal(body.error.provider, "aws-ses");
+  assert.match(body.error.message, /nothing was sent. Try again shortly/);
+});
+
 test("a capped organization receives 429 with an exact Retry-After", async () => {
   const { dependencies } = testDependencies();
   dependencies.queue = async () => {

@@ -103,6 +103,9 @@ Beyond that:
   about 3 MiB.
 - **Checking a domain while DNS cannot be reached** no longer sets it back to
   `pending`, which stopped its mail. Only an answer that a record is missing does.
+- **When Amazon SES cannot be asked** which domains may send, the API answers `503
+  provider_connection_failed` with `Retry-After`. It used to answer `422`, which tells an app
+  to give the email up.
 - **A domain that two organisations have verified** receives for the one that did so
   last. Its mail used to bounce.
 - **Invitations** work for 30 days after they were last sent. Older ones that nobody

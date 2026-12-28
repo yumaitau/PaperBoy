@@ -472,7 +472,9 @@ function errorDetails(error: unknown) {
           ? "provider_credentials_missing"
           : error.code === "ADAPTER_UNAVAILABLE"
             ? "provider_adapter_unavailable"
-            : "provider_configuration_invalid",
+            : error.code === "CONNECTION_FAILED"
+              ? "provider_connection_failed"
+              : "provider_configuration_invalid",
       message: providerConfigurationErrorMessage(error),
       provider: error.provider,
     };

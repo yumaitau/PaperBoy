@@ -625,7 +625,7 @@ export function providerConfigurationErrorMessage(
     return `The operator must correct the ${label} secret-store configuration.`;
   }
   if (error.code === "CONNECTION_FAILED") {
-    return `${label} did not accept the provider connection test.`;
+    return `${label} could not be reached, or refused the connection, so nothing was sent. Try again shortly. If it goes on, the operator must check its credentials.`;
   }
   if (error.provider === "smtp" && isWorkersRuntime()) {
     return "SMTP delivery cannot run on Cloudflare Workers. Choose Cloudflare Email Service instead.";
