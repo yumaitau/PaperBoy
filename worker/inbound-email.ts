@@ -10,6 +10,7 @@ import {
 } from "@/lib/inbound";
 import { databaseBytes, databaseNearlyFull } from "@/lib/database-size";
 import { flushJobDispatches } from "@/lib/job-queue";
+import { forgetMailPutOff, rememberMailPutOff } from "@/lib/mail-put-off";
 
 /**
  * The parts of the Workers `ForwardableEmailMessage` this handler uses,
@@ -78,6 +79,19 @@ const INBOUND_STOPS_AT_PERCENT = 95;
 export async function handleInboundEmail(
   message: InboundEmailMessage,
 ): Promise<void> {
+  let stored: boolean;
+  try {
+    stored = await receive(message);
+  } catch (error) {
+    // Its sender waits and tries again, but hears nothing for days, and nor would we.
+    await rememberMailPutOff().catch(() => undefined);
+    throw error;
+  }
+  if (stored) await forgetMailPutOff().catch(() => undefined);
+}
+
+/** True once the mail is stored, false if it was turned away or dropped for good. */
+async function receive(message: InboundEmailMessage): Promise<boolean> {
   const parsedTo = parseEmailAddressField(message.to);
   const recipientDomain = parsedTo?.domain ?? "?";
   // Outcome log: recipient domain and result only, never addresses or content.
@@ -93,13 +107,13 @@ export async function handleInboundEmail(
   ) {
     outcome("rejected", "message exceeds inbound size limit");
     message.setReject("Message exceeds the PaperBoy inbound size limit.");
-    return;
+    return false;
   }
 
   if (!parsedTo) {
     outcome("rejected", "invalid envelope recipient");
     message.setReject("Unknown recipient.");
-    return;
+    return false;
   }
 
   const recipient = parsedTo.address;
@@ -113,7 +127,7 @@ export async function handleInboundEmail(
   if (!orgId) {
     outcome("rejected", "no organisation owns this recipient domain");
     message.setReject("Unknown recipient.");
-    return;
+    return false;
   }
 
   // Strangers must not take the last room there is, or sending stops as well. The
@@ -128,13 +142,13 @@ export async function handleInboundEmail(
   if (raw === null) {
     outcome("rejected", "message exceeds inbound size limit");
     message.setReject("Message exceeds the PaperBoy inbound size limit.");
-    return;
+    return false;
   }
 
   const sinkhole = inboundSinkholeReasonFromPayload({ email: raw });
   if (sinkhole) {
     outcome("discarded", sinkhole);
-    return; // Bounces and auto-replies are accepted and dropped, as before.
+    return false; // Bounces and auto-replies are accepted and dropped, as before.
   }
 
   try {
@@ -143,24 +157,26 @@ export async function handleInboundEmail(
       payload: { email: raw },
       principal: { environment: "live", orgId },
     });
-    outcome("discarded" in result ? "discarded" : "stored");
+    const stored = !("discarded" in result);
+    outcome(stored ? "stored" : "discarded");
+    return stored;
   } catch (error) {
     if (error instanceof EmailError) {
       if (error.code === "ATTACHMENTS_TOO_LARGE") {
         outcome("rejected", "attachments_too_large");
         message.setReject("Message exceeds the PaperBoy inbound size limit.");
-        return;
+        return false;
       }
       if (error.code === "VALIDATION_ERROR") {
         outcome("rejected", "invalid_message");
         message.setReject("Message could not be accepted as valid RFC 822 mail.");
-        return;
+        return false;
       }
     }
     if (error instanceof DomainError) {
       outcome("rejected", error.code.toLowerCase());
       message.setReject("Unknown recipient.");
-      return;
+      return false;
     }
     outcome(
       "failed",

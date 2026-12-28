@@ -165,6 +165,7 @@ Beyond that:
   stopped, the provider takes no more mail today, or it cannot be reached or refuses the
   account, or a broadcast that is due does not go out. The sign-in page, which many watch,
   loads all the same.
+- It also tells when received mail is put off, before the senders get it back.
 - The Emails page says how many emails wait because of the provider's daily limit.
 - New pages for received mail and webhooks, and "Send again" for a failed email.
 - A planned broadcast says when people have joined or left its audience since, and can take

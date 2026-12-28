@@ -1,6 +1,7 @@
 /** Emails of a broadcast that fail once it has passed them on, as in an outage of the provider. */
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
+import { createDatabase, setDatabase } from "../src/db";
 import type { LocalDatabase } from "../src/db/local";
 import { contacts, events, messages, orgMembers } from "../src/db/schema";
 import { createAudience, importContacts } from "../src/lib/audiences";
@@ -12,6 +13,7 @@ import { createTemplate, publishTemplate } from "../src/lib/templates";
 import { OutboundDeliveryError, processNextMessage } from "../src/lib/worker-core";
 import { installD1TestDatabase } from "./d1-test-helpers";
 import { seedMember, seedOrg } from "./helpers/d1-seed";
+import { faultyBinding } from "./support/faulty-d1";
 
 const environment = {
   PAPERBOY_PUBLIC_URL: "https://paperboy.example.com",
@@ -111,4 +113,27 @@ test("only somebody who may send, for a broadcast of theirs that has ended by it
   await expect(again({})).rejects.toMatchObject({ code: "INVALID_TRANSITION" });
   expect(await deliver()).toEqual([]);
   expect((await local.db.select().from(messages)).filter(({ status }) => status === "sent")).toHaveLength(1);
+});
+
+test("whichever database call fails while sending again, a second click reaches everybody once", async () => {
+  let clicks = 0;
+  for (const when of ["before", "after"] as const) {
+    for (let call = 1; ; call += 1) {
+      const id = await broadcast(`${when} ${call}`, everybody.slice(0, 3));
+      expect(await deliver(Object.fromEntries(everybody.map((email) => [email, outage])))).toEqual([]);
+      const { d1, state } = faultyBinding(local.sqlite, [{ call, when }]);
+      setDatabase(createDatabase(d1 as never));
+      state.armed = true;
+      const click = () => resendFailedBroadcastEmails({ ...actor, atOnce: 1, broadcastId: id });
+      const first = await click().then(() => true, () => false);
+      const reached = state.calls >= call;
+      setDatabase(local.db);
+      expect(first, `D1 call ${call} failed ${when} it ran`).toBe(!reached);
+      await click();
+      expect(await deliver()).toEqual(everybody.slice(0, 3).map((email) => `${when} ${call}: ${email}`));
+      clicks += 1;
+      if (!reached) break;
+    }
+  }
+  expect(clicks).toBeGreaterThan(10);
 });

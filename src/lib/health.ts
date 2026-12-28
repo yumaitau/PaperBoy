@@ -4,6 +4,7 @@ import { jobHeartbeats, messages } from "@/db/schema";
 import { stuckBroadcastQuery } from "@/lib/broadcast-trouble";
 import { heldByDailyLimit } from "@/lib/daily-limit";
 import { jobHeartbeatKey } from "@/lib/job-heartbeat";
+import { mailPutOffQuery } from "@/lib/mail-put-off";
 import { migrationsPending } from "@/lib/pending-migrations";
 import { stuckAtProviderQuery } from "@/lib/provider-trouble";
 
@@ -16,13 +17,14 @@ const OVERDUE_MS = 30 * 60_000;
  * left half an hour ago, as when the queue stands still while the cron goes on.
  * With `daily_limit` the provider takes no more today, also no sign-in codes, and with
  * `provider` it cannot be reached or refuses the account. `broadcast` is one that
- * should be going out and is not. With `migrations` the code is newer than the database.
+ * should be going out and is not. With `migrations` the code is newer than the database,
+ * and with `received_mail` mail from outside is put off, for whatever reason.
  */
-export type HealthProblem = "broadcast" | "daily_limit" | "database" | "jobs" | "migrations" | "overdue_email" | "provider";
+export type HealthProblem = "broadcast" | "daily_limit" | "database" | "jobs" | "migrations" | "overdue_email" | "provider" | "received_mail";
 
 export async function healthProblems(now = Date.now()): Promise<HealthProblem[]> {
   try {
-    const [[[heartbeat], [overdue], [held], [stuck], [broadcast]], behind] = await Promise.all([
+    const [[[heartbeat], [overdue], [held], [stuck], [broadcast], [putOff]], behind] = await Promise.all([
       db.batch([
         db
           .select({ key: jobHeartbeats.key })
@@ -38,6 +40,7 @@ export async function healthProblems(now = Date.now()): Promise<HealthProblem[]>
         db.select({ id: messages.id }).from(messages).where(heldByDailyLimit(now)).limit(1),
         stuckAtProviderQuery(now),
         stuckBroadcastQuery(now, OVERDUE_MS),
+        mailPutOffQuery(now),
       ]),
       migrationsPending(),
     ]);
@@ -48,6 +51,7 @@ export async function healthProblems(now = Date.now()): Promise<HealthProblem[]>
       ...(stuck ? ["provider" as const] : []),
       ...(broadcast ? ["broadcast" as const] : []),
       ...(behind ? ["migrations" as const] : []),
+      ...(putOff ? ["received_mail" as const] : []),
     ];
   } catch {
     return ["database"];
