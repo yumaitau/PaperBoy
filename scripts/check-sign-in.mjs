@@ -7,6 +7,7 @@
  *   bun run build:vinext && bun run test:sign-in
  */
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHmac, randomUUID } from "node:crypto";
 import { chromium } from "playwright";
 import { SENDER_DOMAIN, startLocalWorker } from "./local-worker.mjs";
@@ -30,8 +31,8 @@ async function check(name, run) {
 
 /** A separate device: its own cookies and its own address for rate limits. */
 const nextAddress = () => ({ "cf-connecting-ip": `198.51.100.${(clients += 1)}` });
-async function device() {
-  const context = await browser.newContext({ extraHTTPHeaders: nextAddress() });
+async function device(options = {}) {
+  const context = await browser.newContext({ ...options, extraHTTPHeaders: nextAddress() });
   const page = await context.newPage();
   page.setDefaultTimeout(15_000);
   latest = page;
@@ -315,9 +316,14 @@ try {
     assert.equal(await bo.locator("#email").inputValue(), "bo@example.com");
     await bo.fill("#name", "Bo");
     await bo.fill("#password", "another-password-1");
+    const invitation = bo.url();
     await bo.locator("form button[type=submit]").click();
-    await bo.getByRole("button", { name: "Accept invitation" }).click();
-    await reaches(bo, "/app/organization?saved=accepted");
+    await bo.getByRole("button", { name: "Accept invitation" }).waitFor();
+    // Faster than the page's scripts, which never come here. The form goes by itself then.
+    const quick = await device({ javaScriptEnabled: false, storageState: await bo.context().storageState() });
+    await quick.goto(invitation);
+    await quick.getByRole("button", { name: "Accept invitation" }).click();
+    await reaches(quick, "/app/organization?saved=accepted");
 
     const cy = await invite("cy@example.com");
     await cy.locator("#password").waitFor();
@@ -337,6 +343,25 @@ try {
     await main.waitForURL(/saved=invitation-withdrawn/);
     await cy.reload();
     await cy.getByRole("heading", { name: /no longer available/ }).waitFor();
+  });
+
+  await check("somebody faster than the page's scripts can still unsubscribe", async () => {
+    const { active_org_id: orgId } = await db.prepare("select active_org_id from users where email = ?").bind(EMAIL).first();
+    const email = "reader@example.net";
+    const make = `import { createUnsubscribeToken } from "./src/lib/unsubscribe-core.ts";
+      console.log(createUnsubscribeToken(${JSON.stringify({ contactId: randomUUID(), email, orgId })}));`;
+    const { PAPERBOY_UNSUBSCRIBE_SIGNING_KEY } = await mf.getBindings();
+    const token = execFileSync("bun", ["-e", make], {
+      cwd: new URL("../", import.meta.url),
+      encoding: "utf8",
+      env: { ...process.env, PAPERBOY_UNSUBSCRIBE_SIGNING_KEY },
+    }).trim();
+    const reader = await device({ javaScriptEnabled: false });
+    await reader.goto(`${origin}/unsubscribe?token=${encodeURIComponent(token)}`);
+    await reader.getByRole("button", { name: "Unsubscribe me" }).click();
+    await reader.getByText("You have been unsubscribed.").waitFor();
+    const kept = await db.prepare("select reason from email_suppressions where email = ?").bind(email).first();
+    assert.deepEqual(kept, { reason: "unsubscribed" });
   });
 
   await check("a new password signs other devices out", async () => {

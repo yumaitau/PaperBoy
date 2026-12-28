@@ -76,15 +76,16 @@ test("withSecurityHeaders handles null-body and WebSocket responses safely", () 
   );
 });
 
-test("withSecurityHeaders enforces Referrer-Policy: no-referrer on token-bearing public paths", () => {
-  for (const path of [
-    "/share/pbshare_v1.tok.sig",
-    "/invite/11111111-1111-4111-8111-111111111111",
-    "/unsubscribe?token=secret",
-    "/api/v1/attachments/download?token=secret",
-    "/api/v1/shared/pbshare_v1.tok.sig",
-    "/o/11111111-1111-4111-8111-111111111111/sig.gif",
-    "/c/11111111-1111-4111-8111-111111111111/sig?u=https://example.com",
+test("withSecurityHeaders keeps the address of token-bearing public paths from other sites", () => {
+  // Without any referrer, a form that is sent before the scripts are there is refused.
+  for (const [path, policy = "no-referrer"] of [
+    ["/share/pbshare_v1.tok.sig"],
+    ["/invite/11111111-1111-4111-8111-111111111111", "same-origin"],
+    ["/unsubscribe?token=secret", "same-origin"],
+    ["/api/v1/attachments/download?token=secret"],
+    ["/api/v1/shared/pbshare_v1.tok.sig"],
+    ["/o/11111111-1111-4111-8111-111111111111/sig.gif"],
+    ["/c/11111111-1111-4111-8111-111111111111/sig?u=https://example.com"],
   ]) {
     const response = withSecurityHeaders(
       new Request(`https://paperboy.example${path}`),
@@ -92,8 +93,8 @@ test("withSecurityHeaders enforces Referrer-Policy: no-referrer on token-bearing
     );
     assert.equal(
       response.headers.get("referrer-policy"),
-      "no-referrer",
-      `expected no-referrer for ${path}`,
+      policy,
+      `expected ${policy} for ${path}`,
     );
     assert.equal(
       response.headers.get("cache-control"),

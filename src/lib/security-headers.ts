@@ -9,7 +9,7 @@ const BASELINE_SECURITY_HEADERS: ReadonlyArray<readonly [string, string]> = [
 
 const HSTS_HEADER = "max-age=31536000; includeSubDomains";
 
-const NO_REFERRER_PATH_PREFIXES = [
+const TOKEN_PATH_PREFIXES = [
   "/share/",
   "/invite/",
   "/unsubscribe",
@@ -27,8 +27,19 @@ function requestUrl(request: Request): URL | null {
   }
 }
 
+/**
+ * Of those, the ones with a form. Without any referrer a browser sends the form with
+ * the origin "null" if somebody is faster than the page's scripts, and is refused as
+ * a stranger. Other sites learn nothing with this one either.
+ */
+const FORM_PATH_PREFIXES = ["/invite/", "/unsubscribe"];
+
 function isTokenBearingPath(pathname: string): boolean {
-  return NO_REFERRER_PATH_PREFIXES.some(
+  return hasPrefix(pathname, TOKEN_PATH_PREFIXES);
+}
+
+function hasPrefix(pathname: string, prefixes: readonly string[]): boolean {
+  return prefixes.some(
     (prefix) =>
       pathname === prefix ||
       pathname.startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`),
@@ -103,7 +114,11 @@ export function withSecurityHeaders(
   if (!headers.has("Referrer-Policy")) {
     headers.set(
       "Referrer-Policy",
-      tokenBearing ? "no-referrer" : "strict-origin-when-cross-origin",
+      !tokenBearing
+        ? "strict-origin-when-cross-origin"
+        : hasPrefix(parsedUrl!.pathname, FORM_PATH_PREFIXES)
+          ? "same-origin"
+          : "no-referrer",
     );
   }
   if (tokenBearing && !headers.has("Cache-Control")) {
