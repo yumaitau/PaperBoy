@@ -1,12 +1,14 @@
 import { and, eq, inArray, isNotNull, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
-import { broadcastRecipients, broadcasts, contacts } from "@/db/schema";
+import { broadcastRecipients, broadcasts, contacts, messages } from "@/db/schema";
+import { BROADCAST_DELETED } from "@/lib/message-status-core";
 
 /**
  * Take people who opted out off the broadcasts that are still to reach them,
  * before their contacts are deleted. The opt-out is kept with the contact, and a
- * broadcast has its own list of addresses, so they would otherwise be mailed.
- * Run it in the batch that deletes the contacts, before that, with its condition.
+ * broadcast has its own list of addresses, so they would otherwise be mailed. The
+ * same goes for emails that it has passed on and that still wait for the provider.
+ * Run both in the batch that deletes the contacts, before that, with its condition.
  */
 export function suppressBeforeDeleting(condition: SQL | undefined, now = new Date()) {
   const optedOut = and(condition, isNotNull(contacts.unsubscribedAt));
@@ -18,7 +20,12 @@ export function suppressBeforeDeleting(condition: SQL | undefined, now = new Dat
     join ${broadcastRecipients} as recipient
       on recipient.broadcast_id = ${broadcasts.id} and recipient.email = ${contacts.email}
     where ${contacts.audienceId} is null and ${optedOut})`;
-  return db
+  const theirs = sql`exists (select 1 from ${broadcastRecipients} as recipient
+    join ${contacts} on ${contacts.orgId} = ${messages.orgId}
+      and (${contacts.id} = recipient.contact_id
+        or (${contacts.audienceId} is null and ${contacts.email} = recipient.email))
+    where recipient.message_id = ${messages.id} and ${optedOut})`;
+  const planned = db
     .update(broadcastRecipients)
     .set({ processedAt: now, status: "suppressed", updatedAt: now })
     .where(
@@ -27,4 +34,10 @@ export function suppressBeforeDeleting(condition: SQL | undefined, now = new Dat
         sql`(${inArray(broadcastRecipients.contactId, listed)} or ${broadcastRecipients.id} in ${addressed})`,
       ),
     );
+  const waiting = db
+    .update(messages)
+    // The worker cancels what carries this, also if the provider puts it off just now.
+    .set({ lastErrorCode: BROADCAST_DELETED })
+    .where(and(inArray(messages.status, ["queued", "sending"]), theirs));
+  return [planned, waiting] as const;
 }

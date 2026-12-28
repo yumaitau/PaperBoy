@@ -76,19 +76,19 @@ async function readBoundedBytes(
 export async function handleInboundEmail(
   message: InboundEmailMessage,
 ): Promise<void> {
-  let stored: boolean;
+  let stored: string | null;
   try {
     stored = await receive(message);
   } catch (error) {
     // Its sender waits and tries again, but hears nothing for days, and nor would we.
-    await rememberMailPutOff().catch(() => undefined);
+    await rememberMailPutOff(error).catch(() => undefined);
     throw error;
   }
-  if (stored) await forgetMailPutOff().catch(() => undefined);
+  if (stored) await forgetMailPutOff(stored).catch(() => undefined);
 }
 
-/** True once the mail is stored, false if it was turned away or dropped for good. */
-async function receive(message: InboundEmailMessage): Promise<boolean> {
+/** The ID of the stored email, or null if it was turned away or dropped for good. */
+async function receive(message: InboundEmailMessage): Promise<string | null> {
   const parsedTo = parseEmailAddressField(message.to);
   const recipientDomain = parsedTo?.domain ?? "?";
   // Outcome log: recipient domain and result only, never addresses or content.
@@ -104,13 +104,13 @@ async function receive(message: InboundEmailMessage): Promise<boolean> {
   ) {
     outcome("rejected", "message exceeds inbound size limit");
     message.setReject("Message exceeds the PaperBoy inbound size limit.");
-    return false;
+    return null;
   }
 
   if (!parsedTo) {
     outcome("rejected", "invalid envelope recipient");
     message.setReject("Unknown recipient.");
-    return false;
+    return null;
   }
 
   const recipient = parsedTo.address;
@@ -124,7 +124,7 @@ async function receive(message: InboundEmailMessage): Promise<boolean> {
   if (!orgId) {
     outcome("rejected", "no organisation owns this recipient domain");
     message.setReject("Unknown recipient.");
-    return false;
+    return null;
   }
 
   // Strangers must not take the last room there is, or sending stops as well. The
@@ -139,13 +139,13 @@ async function receive(message: InboundEmailMessage): Promise<boolean> {
   if (raw === null) {
     outcome("rejected", "message exceeds inbound size limit");
     message.setReject("Message exceeds the PaperBoy inbound size limit.");
-    return false;
+    return null;
   }
 
   const sinkhole = inboundSinkholeReasonFromPayload({ email: raw });
   if (sinkhole) {
     outcome("discarded", sinkhole);
-    return false; // Bounces and auto-replies are accepted and dropped, as before.
+    return null; // Bounces and auto-replies are accepted and dropped, as before.
   }
 
   try {
@@ -154,26 +154,29 @@ async function receive(message: InboundEmailMessage): Promise<boolean> {
       payload: { email: raw },
       principal: { environment: "live", orgId },
     });
-    const stored = !("discarded" in result);
-    outcome(stored ? "stored" : "discarded");
-    return stored;
+    if ("discarded" in result) {
+      outcome("discarded");
+      return null;
+    }
+    outcome("stored");
+    return result.id;
   } catch (error) {
     if (error instanceof EmailError) {
       if (error.code === "ATTACHMENTS_TOO_LARGE") {
         outcome("rejected", "attachments_too_large");
         message.setReject("Message exceeds the PaperBoy inbound size limit.");
-        return false;
+        return null;
       }
       if (error.code === "VALIDATION_ERROR") {
         outcome("rejected", "invalid_message");
         message.setReject("Message could not be accepted as valid RFC 822 mail.");
-        return false;
+        return null;
       }
     }
     if (error instanceof DomainError) {
       outcome("rejected", error.code.toLowerCase());
       message.setReject("Unknown recipient.");
-      return false;
+      return null;
     }
     outcome(
       "failed",

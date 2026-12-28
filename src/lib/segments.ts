@@ -1690,9 +1690,9 @@ export async function deleteTopLevelContact(input: {
     eq(contacts.orgId, input.orgId),
     actorHasSegmentPermission(input, "audiences.delete"),
   );
-  const [[membership], , deleted] = await db.batch([
+  const [[membership], , , deleted] = await db.batch([
     segmentMembershipQuery(input),
-    suppressBeforeDeleting(contact),
+    ...suppressBeforeDeleting(contact),
     db.delete(contacts).where(contact).returning({ id: contacts.id }),
   ]);
   assertSegmentPermission(membership, "audiences.delete");

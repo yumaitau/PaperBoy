@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:t
 import { createDatabase, setDatabase } from "../src/db";
 import type { LocalDatabase } from "../src/db/local";
 import { receivedEmails, webhookDeliveries, webhookEndpoints } from "../src/db/schema";
+import { attachmentStore, AttachmentStorageError } from "../src/lib/attachment-storage";
 import { healthProblems } from "../src/lib/health";
 import { touchJobHeartbeat } from "../src/lib/job-heartbeat";
 import { setJobQueueProducer } from "../src/lib/job-queue";
@@ -36,8 +37,13 @@ afterEach(() => {
 });
 
 /** One try of the sender's server. False means that it is to try again. */
-async function arrives(name: string): Promise<boolean> {
-  const lines = ["From: ann@example.net", "To: help@shop.example.com", `Subject: ${name}`, `Message-ID: <${name}@example.net>`, "", "Hello"];
+async function arrives(name: string, withFile = false): Promise<boolean> {
+  const lines = ["From: ann@example.net", "To: help@shop.example.com", `Subject: ${name}`, `Message-ID: <${name}@example.net>`];
+  lines.push(
+    ...(withFile
+      ? ['Content-Type: multipart/mixed; boundary="b"', "", "--b", "", "Hello", "--b", 'Content-Disposition: attachment; filename="a.txt"', "", "File", "--b--", ""]
+      : ["", "Hello"]),
+  );
   const bytes = new TextEncoder().encode(lines.join("\r\n"));
   const message = {
     raw: new Response(bytes).body!,
@@ -80,6 +86,30 @@ test("a fault that passed long ago does not make the next one an alarm at once",
   expect(await told(25 * 60 + 16)).toEqual([]);
   // Nor does one that nobody has met again, as when a spammer does not come back.
   expect(await told(48 * 60)).toEqual([]);
+});
+
+test("mail with files is reported while only their storage is down", async () => {
+  const works = { ...attachmentStore };
+  const files = new Map<string, Buffer>();
+  attachmentStore.delete = async () => {};
+  attachmentStore.put = async () => {
+    throw new AttachmentStorageError("WRITE_FAILED");
+  };
+  try {
+    expect(await arrives("invoice", true)).toBe(false);
+    expect(await arrives("plain 1")).toBe(true);
+    await told(20);
+    expect(await arrives("invoice", true)).toBe(false);
+    expect(await arrives("plain 2")).toBe(true);
+    expect(await told(21)).toEqual(["received_mail"]);
+    attachmentStore.put = async ({ content, storageKey }) => void files.set(storageKey, content);
+    expect(await arrives("invoice", true)).toBe(true);
+    expect(await told(22)).toEqual([]);
+    expect(await stored()).toEqual(["invoice", "plain 1", "plain 2"]);
+    expect(files.size).toBe(1);
+  } finally {
+    Object.assign(attachmentStore, works);
+  }
 });
 
 test("whichever database call fails, the next try leaves one email and one webhook", async () => {

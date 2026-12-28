@@ -355,9 +355,9 @@ export async function deleteAudience(input: {
     await requireOrganizationPermission({ ...input, permission: "audiences.delete" });
     throw new AudienceError("AUDIENCE_NOT_FOUND");
   }
-  const [[membership], , deleted] = await db.batch([
+  const [[membership], , , deleted] = await db.batch([
     audienceMembershipQuery(input),
-    suppressBeforeDeleting(
+    ...suppressBeforeDeleting(
       and(
         eq(contacts.audienceId, input.audienceId),
         eq(contacts.orgId, input.orgId),
@@ -788,10 +788,10 @@ export async function deleteContact(input: {
     eq(contacts.orgId, input.orgId),
     actorHasAudiencePermission(input, "audiences.delete"),
   );
-  const [[membership], [audience], , deleted] = await db.batch([
+  const [[membership], [audience], , , deleted] = await db.batch([
     audienceMembershipQuery(input),
     audienceExistsQuery(input),
-    suppressBeforeDeleting(contact),
+    ...suppressBeforeDeleting(contact),
     db.delete(contacts).where(contact).returning({ id: contacts.id }),
   ]);
   assertAudiencePermission(membership, "audiences.delete");
@@ -814,10 +814,10 @@ export async function deleteUnsubscribedContacts(input: {
     isNotNull(contacts.unsubscribedAt),
     actorHasAudiencePermission(input, "audiences.delete"),
   );
-  const [[membership], [audience], , deleted] = await db.batch([
+  const [[membership], [audience], , , deleted] = await db.batch([
     audienceMembershipQuery(input),
     audienceExistsQuery(input),
-    suppressBeforeDeleting(unsubscribed),
+    ...suppressBeforeDeleting(unsubscribed),
     db.delete(contacts).where(unsubscribed).returning({ id: contacts.id }),
   ]);
   assertAudiencePermission(membership, "audiences.delete");
