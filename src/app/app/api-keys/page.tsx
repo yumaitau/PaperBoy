@@ -1,7 +1,7 @@
 import { TableScroll } from "@/components/ui/table-scroll";
 import { TableTime } from "@/components/ui/table-time";
 import { ConfirmForm } from "@/components/ui/confirm-form";
-import { deleteApiKeyAction, revokeApiKeyAction } from "./actions";
+import { cancelKeyEmailsAction, deleteApiKeyAction, revokeApiKeyAction } from "./actions";
 import { ApiKeyForm } from "./api-key-form";
 import { ActionButton } from "@/components/ui/submit-button";
 import { listApiKeyAuditEvents, listApiKeys } from "@/lib/api-keys";
@@ -10,13 +10,16 @@ import {
   formatApiKeyDisplay,
   isApiKeyEnvironment,
 } from "@/lib/api-key-crypto";
+import { unfinishedBroadcastsByKey } from "@/lib/broadcasts";
 import { can } from "@/lib/authorization";
-import { firstSearchParam, safeConsoleErrorMessage } from "@/lib/console-flash";
+import { firstSearchParam, safeConsoleErrorMessage, safeNonNegativeIntParam } from "@/lib/console-flash";
 import { requireOrganization } from "@/lib/session";
+import { waitingEmailsByKey } from "@/lib/waiting-emails";
 import { formatDateTime } from "@/lib/time";
 
 type ApiKeysPageProps = {
   searchParams: Promise<{
+    cancelled?: string | string[];
     error?: string | string[];
     saved?: string | string[];
   }>;
@@ -62,6 +65,22 @@ function auditDetailText(
   return "";
 }
 
+/** What else stops with a key, months from now if need be. */
+function unfinishedWarning(broadcasts: number): string {
+  if (broadcasts === 0) return "";
+  return broadcasts === 1
+    ? " 1 broadcast that it planned will not go out until somebody takes it over under Broadcasts."
+    : ` ${broadcasts} broadcasts that it planned will not go out until somebody takes them over under Broadcasts.`;
+}
+
+const emails = (count: number) => `${count} ${count === 1 ? "email" : "emails"}`;
+
+/** What a key leaves behind that still goes out. */
+function waitingWarning(count: number): string {
+  if (count === 0) return "";
+  return ` ${emails(count)} that it queued or scheduled still ${count === 1 ? "goes" : "go"} out. If you do not trust them, cancel them here once it is revoked.`;
+}
+
 export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
   const [{ organization, session }, status] = await Promise.all([
     requireOrganization(),
@@ -70,7 +89,7 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
   const canCreate = can(organization.role, "apiKeys.create");
   const canRead = can(organization.role, "apiKeys.read");
   const canRevoke = can(organization.role, "apiKeys.revoke");
-  const [keys, auditEvents] = canRead
+  const [keys, auditEvents, unfinished, waiting] = canRead
     ? await Promise.all([
         listApiKeys({
           actorUserId: session.user.id,
@@ -80,8 +99,10 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
           actorUserId: session.user.id,
           orgId: organization.id,
         }),
+        unfinishedBroadcastsByKey({ orgId: organization.id }),
+        waitingEmailsByKey({ orgId: organization.id }),
       ])
-    : [[], []];
+    : [[], [], new Map<string, number>(), new Map<string, number>()];
   const now = new Date();
   const columnCount = canRevoke ? 7 : 6;
   const errorMessage = safeConsoleErrorMessage(firstSearchParam(status.error));
@@ -105,6 +126,12 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
         </p>
       ) : null}
 
+      {saved === "emails-cancelled" ? (
+        <p className="form-success" role="status">
+          {emails(safeNonNegativeIntParam(firstSearchParam(status.cancelled)) ?? 0)} of that key
+          will not go out.
+        </p>
+      ) : null}
       {saved === "deleted" ? (
         <p className="form-success" role="status">
           API key permanently deleted.
@@ -206,7 +233,7 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
                             {!isRevoked ? (
                               <ConfirmForm
                                 action={revokeApiKeyAction}
-                                message={`Revoke "${key.name}"? Requests that use it are refused straight away, and it cannot be turned back on.`}
+                                message={`Revoke "${key.name}"? Requests that use it are refused straight away, and it cannot be turned back on.${unfinishedWarning(unfinished.get(key.id) ?? 0)}${waitingWarning(waiting.get(key.id) ?? 0)}`}
                               >
                                 <input
                                   name="apiKeyId"
@@ -221,9 +248,24 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
                                 </ActionButton>
                               </ConfirmForm>
                             ) : (
+                              <div className="table-manage-actions">
+                              {waiting.has(key.id) ? (
+                                <ConfirmForm
+                                  action={cancelKeyEmailsAction}
+                                  message={`Cancel ${emails(waiting.get(key.id)!)} that "${key.name}" queued or scheduled? This cannot be undone.`}
+                                >
+                                  <input name="apiKeyId" type="hidden" value={key.id} />
+                                  <ActionButton
+                                    aria-label={`Cancel waiting emails of ${key.name}`}
+                                    className="btn btn-danger btn-compact"
+                                  >
+                                    Cancel {emails(waiting.get(key.id)!)}
+                                  </ActionButton>
+                                </ConfirmForm>
+                              ) : null}
                               <ConfirmForm
                                 action={deleteApiKeyAction}
-                                message={`Permanently delete "${key.name}"? Its audit history is kept, but the key cannot be restored.`}
+                                message={`Permanently delete "${key.name}"? Its audit history is kept, but the key cannot be restored.${waiting.has(key.id) ? ` ${emails(waiting.get(key.id)!)} of it still go out, and cannot be cancelled together after this.` : ""}`}
                               >
                                 <input
                                   name="apiKeyId"
@@ -237,6 +279,7 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
                                   Delete
                                 </ActionButton>
                               </ConfirmForm>
+                              </div>
                             )}
                           </td>
                         ) : null}

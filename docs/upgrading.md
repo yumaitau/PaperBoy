@@ -159,6 +159,10 @@ Beyond that:
 - New pages for received mail and webhooks, and "Send again" for a failed email.
 - A planned broadcast says when people have joined or left its audience since, and can take
   the audience as it is now. It goes to those who were in it when it was planned, as before.
+- A broadcast planned with an API key that has been revoked since, or by somebody who has
+  left, says so and can be taken over. It used to stop when it was due, for good.
+- After you revoke an API key, you can cancel the emails that it still has scheduled, as you
+  would after a theft. They go out otherwise, as before.
 - Somebody who opted out and asks to come back can be subscribed again under **Lists**.
   Removing them from the suppression list never did that by itself.
 - After three sign-in attempts in ten seconds, a person is asked to wait.

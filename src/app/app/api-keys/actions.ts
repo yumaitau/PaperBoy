@@ -7,6 +7,7 @@ import { isApiKeyEnvironment } from "@/lib/api-key-crypto";
 import { isApiKeyTtl, apiKeyExpiryForTtl } from "@/lib/api-key-ttl";
 import { AuthorizationError, can } from "@/lib/authorization";
 import { requireOrganization } from "@/lib/session";
+import { cancelEmailsOfRevokedKey } from "@/lib/waiting-emails";
 
 export type CreateApiKeyState = {
   display: string | null;
@@ -118,6 +119,27 @@ export async function revokeApiKeyAction(formData: FormData) {
 
   revalidatePath("/app/api-keys");
   redirect("/app/api-keys?saved=revoked");
+}
+
+export async function cancelKeyEmailsAction(formData: FormData) {
+  const { organization, session } = await requireOrganization();
+  let cancelled: number;
+
+  try {
+    cancelled = await cancelEmailsOfRevokedKey({
+      actorUserId: session.user.id,
+      apiKeyId: formString(formData, "apiKeyId"),
+      orgId: organization.id,
+    });
+  } catch (error) {
+    redirect(
+      `/app/api-keys?error=${encodeURIComponent(apiKeyErrorMessage(error))}`,
+    );
+  }
+
+  revalidatePath("/app/api-keys");
+  revalidatePath("/app/logs");
+  redirect(`/app/api-keys?saved=emails-cancelled&cancelled=${cancelled}`);
 }
 
 export async function deleteApiKeyAction(formData: FormData) {

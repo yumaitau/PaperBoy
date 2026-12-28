@@ -16,6 +16,7 @@ import {
   getBroadcast,
   pauseBroadcast,
   resumeBroadcast,
+  takeOverBroadcast,
   updateScheduledBroadcast,
 } from "@/lib/broadcasts";
 import { requireConsoleSendPermission } from "@/lib/console-send";
@@ -207,6 +208,23 @@ export async function deleteBroadcastAction(formData: FormData) {
     actorUserId: session.user.id,
     orgId: organization.id,
   });
+}
+
+/** Send under one's own account what a revoked key or a former member had planned. */
+export async function takeOverBroadcastAction(formData: FormData) {
+  const { organization, session } = await requireOrganization();
+  try {
+    await takeOverBroadcast({
+      actorUserId: session.user.id,
+      broadcastId: formString(formData, "broadcastId"),
+      orgId: organization.id,
+    });
+  } catch (error) {
+    redirect(`/app/broadcasts?error=${errorCode(error)}`);
+  }
+
+  revalidatePath("/app/broadcasts");
+  redirect("/app/broadcasts?success=taken-over");
 }
 
 /** Plan a broadcast again for everybody who is in its audience now. */

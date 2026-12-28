@@ -6,6 +6,7 @@ import {
   pauseBroadcastAction,
   refreshBroadcastAudienceAction,
   resumeBroadcastAction,
+  takeOverBroadcastAction,
 } from "./actions";
 import Link from "next/link";
 import { DeliveryChoice } from "@/components/broadcasts/delivery-choice";
@@ -16,6 +17,7 @@ import { can } from "@/lib/authorization";
 import { firstSearchParam, lookupFlashMessage } from "@/lib/console-flash";
 import { listSendableAudiences } from "@/lib/audiences";
 import {
+  broadcastsWithoutSender,
   countWaitingBroadcastEmails,
   listBroadcasts,
   plannedAudienceChanges,
@@ -70,6 +72,7 @@ const successMessages: Record<string, string> = {
   pause: "Broadcast paused after its current recipient.",
   resume: "Broadcast resumed.",
   scheduled: "Broadcast scheduled.",
+  "taken-over": "The broadcast is under your account now and will go out.",
   updated: "Scheduled broadcast updated.",
 };
 
@@ -99,7 +102,7 @@ export default async function BroadcastsPage({
   const canCreate = can(organization.role, "broadcasts.create");
   const canControl = can(organization.role, "broadcasts.control");
   const canDelete = can(organization.role, "broadcasts.delete");
-  const [records, unsentEmails, audienceChanges, audiences, templates, domains, outboundProviders] = await Promise.all([
+  const [records, unsentEmails, audienceChanges, withoutSender, audiences, templates, domains, outboundProviders] = await Promise.all([
     canRead
       ? listBroadcasts({
           actorUserId: session.user.id,
@@ -110,6 +113,7 @@ export default async function BroadcastsPage({
     canRead
       ? plannedAudienceChanges({ orgId: organization.id })
       : new Map<string, AudienceChanges>(),
+    canRead ? broadcastsWithoutSender({ orgId: organization.id }) : new Set<string>(),
     canCreate
       ? listSendableAudiences({
           actorUserId: session.user.id,
@@ -388,6 +392,32 @@ export default async function BroadcastsPage({
                     Its audience has been deleted. It still goes to the {people(record.progress.pending)} who{" "}
                     {record.progress.pending === 1 ? "was" : "were"} in it, unless you cancel it.
                   </p>
+                ) : null}
+
+                {withoutSender.has(record.id) &&
+                (record.status === "scheduled" || record.status === "paused") ? (
+                  <div className="broadcast-audience-changes">
+                    {record.status === "scheduled" ? (
+                      <p>
+                        The API key or member that planned this may no longer send, so it will not go
+                        out unless somebody takes it over.
+                      </p>
+                    ) : null}
+                    {canCreate ? (
+                      <ConfirmForm
+                        action={takeOverBroadcastAction}
+                        message={`Take over "${record.name}"? It goes to ${people(record.progress.pending)}${record.status === "paused" ? ", starting now," : ""} under your account. Check first that you know who planned it.`}
+                      >
+                        <input name="broadcastId" type="hidden" value={record.id} />
+                        <ActionButton
+                          aria-label={`Take over: ${record.name}`}
+                          className="btn btn-compact"
+                        >
+                          Take over
+                        </ActionButton>
+                      </ConfirmForm>
+                    ) : null}
+                  </div>
                 ) : null}
 
                 {changes ? (

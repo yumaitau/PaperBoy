@@ -398,8 +398,18 @@ const runningBroadcast = (broadcastId: string) =>
  * creator; console broadcasts act for the user who created them.
  */
 function broadcastSenderQuery(input: { broadcastId: string; orgId: string }) {
+  return broadcastSenders(
+    and(eq(broadcasts.id, input.broadcastId), eq(broadcasts.orgId, input.orgId)),
+  ).limit(1);
+}
+
+function broadcastSenders(which: SQL | undefined) {
   return db
     .select({
+      apiKeyId: broadcasts.apiKeyId,
+      // The key has columns of these names too, and D1 keeps only one of a kind.
+      broadcastEnvironment: sql<"live" | "test">`${broadcasts.environment}`.as("broadcast_environment"),
+      broadcastId: sql<string>`${broadcasts.id}`.as("broadcast_id"),
       deletedAt: apiKeys.deletedAt,
       environment: apiKeys.environment,
       expiresAt: apiKeys.expiresAt,
@@ -426,13 +436,7 @@ function broadcastSenderQuery(input: { broadcastId: string; orgId: string }) {
         ),
       ),
     )
-    .where(
-      and(
-        eq(broadcasts.id, input.broadcastId),
-        eq(broadcasts.orgId, input.orgId),
-      ),
-    )
-    .limit(1);
+    .where(which);
 }
 
 /** The key, its scopes and environment, and the member's role must still allow sending. */
@@ -1852,6 +1856,85 @@ async function setBroadcastStatus(input: {
   }
 
   return { progress: updatedProgress!, row: updatedRow };
+}
+
+const unfinished = (orgId: string) =>
+  and(
+    eq(broadcasts.orgId, orgId),
+    inArray(broadcasts.status, ["scheduled", "running", "paused"]),
+  );
+
+/**
+ * Unfinished broadcasts whose key or member may no longer send them. They are held
+ * when they are due, which can be months after a key was replaced.
+ */
+export async function broadcastsWithoutSender(input: {
+  now?: Date;
+  orgId: string;
+}): Promise<Set<string>> {
+  const now = input.now ?? new Date();
+  const senders = await broadcastSenders(unfinished(input.orgId));
+  return new Set(
+    senders
+      .filter(
+        (sender) =>
+          !senderMaySend(
+            { apiKeyId: sender.apiKeyId, environment: sender.broadcastEnvironment },
+            sender,
+            now,
+          ),
+      )
+      .map(({ broadcastId }) => broadcastId),
+  );
+}
+
+/** How many unfinished broadcasts each API key still has to send. */
+export async function unfinishedBroadcastsByKey(input: {
+  orgId: string;
+}): Promise<Map<string, number>> {
+  const rows = await db
+    .select({ apiKeyId: broadcasts.apiKeyId, broadcasts: count() })
+    .from(broadcasts)
+    .where(and(unfinished(input.orgId), isNotNull(broadcasts.apiKeyId)))
+    .groupBy(broadcasts.apiKeyId);
+  return new Map(rows.map((row) => [row.apiKeyId!, row.broadcasts]));
+}
+
+/**
+ * Let a member send, under their own account, what a revoked key or somebody who has left
+ * had planned. A paused one goes on from where it stopped, so nobody gets it twice.
+ * Only for the console: a person has to decide it, or revoking a stolen key would not
+ * stop what was planned with it.
+ */
+export async function takeOverBroadcast(
+  input: { actorUserId: string; broadcastId: string; orgId: string },
+  dependencies: Pick<ProcessBroadcastDependencies, "now"> = {},
+): Promise<void> {
+  await requireOrganizationPermission({ ...input, permission: "broadcasts.create" });
+  requireBroadcastId(input.broadcastId);
+  const now = dependencies.now?.() ?? new Date();
+  const [sender] = await broadcastSenderQuery(input);
+  if (!sender) throw new BroadcastError("BROADCAST_NOT_FOUND");
+  const broadcast = { apiKeyId: sender.apiKeyId, environment: sender.broadcastEnvironment };
+  if (senderMaySend(broadcast, sender, now)) {
+    throw new BroadcastError("INVALID_TRANSITION");
+  }
+  const [taken] = await db
+    .update(broadcasts)
+    .set({ apiKeyId: null, createdByUserId: input.actorUserId, updatedAt: now })
+    .where(
+      and(
+        eq(broadcasts.id, input.broadcastId),
+        eq(broadcasts.orgId, input.orgId),
+        inArray(broadcasts.status, ["scheduled", "paused"]),
+        // Still the sender that was looked at above.
+        sender.apiKeyId ? eq(broadcasts.apiKeyId, sender.apiKeyId) : isNull(broadcasts.apiKeyId),
+        hasBroadcastPermissionSql(input, BROADCAST_CREATE_ROLES),
+      ),
+    )
+    .returning({ status: broadcasts.status });
+  if (!taken) throw new BroadcastError("INVALID_TRANSITION");
+  if (taken.status === "paused") await resumeBroadcast(input);
 }
 
 export async function pauseBroadcast(input: {

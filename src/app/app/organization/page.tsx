@@ -726,7 +726,7 @@ export default async function OrganizationPage({
                             {removable ? (
                               <ConfirmForm
                                 action={removeMemberAction}
-                                message={`Remove ${member.name} from ${organization.name}? They lose access, the API keys they created are revoked, and invitations they sent that are still open are withdrawn.`}
+                                message={`Remove ${member.name} from ${organization.name}? They lose access, the API keys they created are revoked, and invitations they sent that are still open are withdrawn. Broadcasts they planned wait until somebody takes them over.`}
                               >
                                 <input
                                   name="membershipId"

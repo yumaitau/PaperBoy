@@ -30,7 +30,7 @@ export const BROADCAST_HOLD_MESSAGES: Record<BroadcastHoldReason, string> = {
   domain_not_verified:
     "PaperBoy paused this broadcast because its sender domain is no longer accepted for sending. Put the domain right, then resume to reach everyone still pending.",
   sender_not_allowed:
-    "PaperBoy paused this broadcast because the member or API key that created it may no longer send broadcasts. Restore that access, then resume to reach everyone still pending.",
+    "PaperBoy paused this broadcast because the member or API key that created it may no longer send broadcasts. Take it over to send it to everyone still pending under your own account, or restore that access and resume.",
   sending_unavailable:
     "PaperBoy cannot send at the moment. Ask the operator to check the email provider, rate limits, and signing keys. It tries again every five minutes, and nobody is skipped.",
 };

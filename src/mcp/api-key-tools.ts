@@ -68,7 +68,7 @@ export const PAPERBOY_API_KEY_MCP_TOOL_DEFINITIONS = [
   },
   {
     description:
-      "Revoke one organization API key. Revoked keys stop working immediately.",
+      "Revoke one organization API key. Revoked keys stop working immediately. Emails that the key has queued or scheduled still go out, and are cancelled on the console's API keys page.",
     mutating: true,
     name: PAPERBOY_API_KEY_MCP_TOOL_NAMES[4],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,

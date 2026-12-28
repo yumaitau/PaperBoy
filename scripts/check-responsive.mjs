@@ -210,6 +210,32 @@ try {
     .bind(randomUUID(), orgId, Date.now())
     .run();
 
+  // Mail that a stolen key has scheduled can be stopped once the key is revoked.
+  const stolen = randomUUID();
+  const plant = () =>
+    db
+      .prepare(
+        `insert into messages (id, org_id, api_key_id, "from", "to", subject, text, environment, delivery_mode,
+           outbound_provider, status, next_attempt_at)
+         values (?, ?, ?, 'orders@example.com', '["reader@example.net"]', 'Planted', 'x', 'live', 'live', 'cloudflare-email', 'queued', ?)`,
+      )
+      .bind(randomUUID(), orgId, stolen, Date.UTC(2090, 0, 1))
+      .run();
+  await db
+    .prepare(
+      `insert into api_keys (id, org_id, name, key_id, key_hash, environment, revoked_at)
+       values (?, ?, 'Stolen laptop', 'stolen-key-id-01', ?, 'live', 1)`,
+    )
+    .bind(stolen, orgId, "0".repeat(64))
+    .run();
+  await plant();
+  await page.goto(`${baseURL}/app/api-keys`, { waitUntil: "networkidle" });
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Cancel waiting emails of Stolen laptop" }).click();
+  await page.getByText("1 email of that key will not go out.").waitFor();
+  assert.equal(await page.getByRole("button", { name: /^Cancel waiting emails/ }).count(), 0);
+  await plant();
+
   // A shared email fits a phone however long its links are.
   const long = `https://example.com/?t=${"x".repeat(400)}`;
   for (const [subject, field, body] of [["Plain", "text", long], [long, "html", `<p>${long}</p>`]]) {
@@ -416,7 +442,7 @@ try {
   await page.getByText("1 person joined the audience after this was planned and will not get it.").waitFor();
   await page.getByRole("button", { name: "Use the audience as it is now: Spring edition" }).click();
   await page.getByText("The broadcast now goes to everybody who is in its audience.").waitFor();
-  assert.equal(await page.locator(".broadcast-audience-changes").count(), 0, "The change is dealt with");
+  assert.equal(await page.getByRole("button", { name: /^Use the audience as it is now/ }).count(), 0, "The change is dealt with");
   const { n: recipients } = await db
     .prepare("select count(*) as n from broadcast_recipients where broadcast_id = ?")
     .bind(planned)
@@ -442,8 +468,14 @@ try {
       .prepare("insert into broadcast_recipients (id, broadcast_id, position, email) values (?, ?, 0, 'gone@example.net')")
       .bind(randomUUID(), orphan),
   ]);
-  await page.goto(`${baseURL}/app/broadcasts`);
+  await page.goto(`${baseURL}/app/broadcasts`, { waitUntil: "networkidle" });
   await page.getByText("It still goes to the 1 person who was in it, unless you cancel it.").waitFor();
+  // Nobody planned that one, as after somebody has left. It would never go out.
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Take over: Summer edition" }).click();
+  await page.getByText("The broadcast is under your account now and will go out.").waitFor();
+  assert.equal(await page.getByRole("button", { name: "Take over: Summer edition" }).count(), 0);
+  await page.getByRole("button", { name: "Take over: Spring edition" }).waitFor();
 
   // Somebody who opted out and asks to come back can be subscribed again.
   await db.prepare("update contacts set unsubscribed_at = 1 where email = 'late@example.net'").run();

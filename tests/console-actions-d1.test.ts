@@ -15,7 +15,7 @@ import {
   users,
   webhookDeliveries,
 } from "../src/db/schema";
-import { createApiKey } from "../src/lib/api-keys";
+import { createApiKey, revokeApiKey } from "../src/lib/api-keys";
 import { createAudience, createContact } from "../src/lib/audiences";
 import { createBroadcast } from "../src/lib/broadcasts";
 import { setJobQueueProducer } from "../src/lib/job-queue";
@@ -111,6 +111,8 @@ beforeAll(async () => {
     payload: { email: "blocked@example.net", reason: "manual" },
   });
   const apiKey = await createApiKey({ ...actor, environment: "live", name: `${MARK} key` });
+  const revokedKey = await createApiKey({ ...actor, environment: "live", name: `${MARK} old key` });
+  await revokeApiKey({ ...actor, apiKeyId: revokedKey.id });
   const broadcastAt = async (scheduledFor: string) =>
     (
       await createBroadcast(
@@ -132,6 +134,8 @@ beforeAll(async () => {
   local.sqlite.query("update broadcasts set status = 'paused', paused_at = 1 where id = ?").run(paused);
   const running = await broadcastAt("2090-03-01T00:00:00.000Z");
   local.sqlite.query("update broadcasts set status = 'running' where id = ?").run(running);
+  const orphaned = await broadcastAt("2090-04-01T00:00:00.000Z");
+  local.sqlite.query("update broadcasts set created_by_user_id = null where id = ?").run(orphaned);
 
   const [first, second, bare] = await db
     .insert(domains)
@@ -236,6 +240,10 @@ beforeAll(async () => {
       works: /^\/invite\//,
     },
     "app/actions.ts signOutAction": { open: "members", works: /^\/sign-in$/ },
+    "app/api-keys/actions.ts cancelKeyEmailsAction": {
+      fields: { apiKeyId: revokedKey.id },
+      works: /saved=emails-cancelled/,
+    },
     "app/api-keys/actions.ts createApiKeyAction": {
       before: [{ display: null, error: null, rawKey: null }],
       fields: { environment: "live", name: "Deploys", ttl: "never" },
@@ -334,6 +342,10 @@ beforeAll(async () => {
       before: [{ error: null, queuedId: null }],
       fields: { ...broadcastEdit, broadcastId: broadcast, text: "", to: "me@example.net" },
       works: /"error":null/,
+    },
+    "app/broadcasts/actions.ts takeOverBroadcastAction": {
+      fields: { broadcastId: orphaned },
+      works: /success=taken-over/,
     },
     "app/broadcasts/actions.ts updateBroadcastAction": {
       fields: { ...broadcastEdit, audienceId: audience.id, broadcastId: broadcast },
