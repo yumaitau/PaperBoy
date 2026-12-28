@@ -18,6 +18,7 @@ export type InboundEmailInput = {
   contentSha256: string;
   from: string;
   html: string | null;
+  replyTo: string[];
   rfc822MessageId: string | null;
   subject: string;
   text: string | null;
@@ -128,8 +129,8 @@ function normalizeMessageId(value: unknown): string | null {
  * for days. The text goes first: it is the shorter, and readable by itself.
  */
 function fitRow<T extends Omit<InboundEmailInput, "contentSha256">>(email: T): T {
-  const { bcc, cc, from, html, rfc822MessageId, subject, text, to } = email;
-  const room = MAX_ROW_CONTENT_BYTES - contentBytes(bcc, cc, from, rfc822MessageId, subject, to);
+  const { bcc, cc, from, html, replyTo, rfc822MessageId, subject, text, to } = email;
+  const room = MAX_ROW_CONTENT_BYTES - contentBytes(bcc, cc, from, replyTo, rfc822MessageId, subject, to);
   if (contentBytes(html, text) <= room) return email;
   const forText = Math.max(room - contentBytes(html), Math.floor(room / 2));
   const fittedText = text === null ? null : fitBytes(text, forText);
@@ -150,6 +151,8 @@ export function inboundEmailHash(
         cc: input.cc,
         from: input.from,
         html: input.html,
+        // Only where there is one, or a repeat of what was stored before looks new.
+        ...(input.replyTo.length > 0 ? { replyTo: input.replyTo } : {}),
         rfc822MessageId: input.rfc822MessageId,
         subject: input.subject,
         text: input.text,
@@ -216,6 +219,7 @@ export async function parseInboundEmailInput(
 
   const cc = parseAddressInput(value.cc, "cc", issues);
   const bcc = parseAddressInput(value.bcc, "bcc", issues);
+  const replyTo = parseAddressInput(value.reply_to, "reply_to", issues);
 
   if (issues.length > 0 || !from || !subject) {
     throw new EmailError("VALIDATION_ERROR", issues.slice(0, 100));
@@ -227,6 +231,7 @@ export async function parseInboundEmailInput(
     cc,
     from: from.formatted,
     html,
+    replyTo,
     rfc822MessageId: normalizeMessageId(value.message_id),
     subject,
     text,
@@ -307,6 +312,7 @@ export async function parseInboundMime(
     cc: formattedAddresses(mail.cc),
     from,
     html,
+    replyTo: formattedAddresses(mail.replyTo),
     rfc822MessageId: normalizeMessageId(mail.messageId),
     subject,
     text,
@@ -401,6 +407,7 @@ export function inboundEmailSummaryApiBody(record: {
   from: string;
   id: string;
   messageId: string | null;
+  replyTo: string[];
   subject: string;
   to: string[];
 }) {
@@ -412,6 +419,7 @@ export function inboundEmailSummaryApiBody(record: {
     id: record.id,
     message_id: record.messageId,
     object: "email" as const,
+    reply_to: record.replyTo.map(mailboxAddress),
     subject: record.subject,
     to: record.to.map(mailboxAddress),
   };
@@ -425,6 +433,7 @@ export function inboundEmailApiBody(record: {
   html: string | null;
   id: string;
   messageId: string | null;
+  replyTo: string[];
   subject: string;
   text: string | null;
   to: string[];
@@ -438,6 +447,7 @@ export function inboundEmailApiBody(record: {
     id: record.id,
     message_id: record.messageId,
     object: "email" as const,
+    reply_to: record.replyTo.map(mailboxAddress),
     subject: record.subject,
     text: record.text,
     to: record.to.map(mailboxAddress),

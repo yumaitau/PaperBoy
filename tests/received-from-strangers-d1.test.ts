@@ -7,6 +7,11 @@ import { receivedEmailAttachments, receivedEmails, webhookDeliveries, webhookEnd
 import { type AttachmentStore, attachmentStore } from "../src/lib/attachment-storage";
 import { withoutInvitationLinks } from "../src/lib/organization-invite-content";
 import { deleteExpiredReceivedEmails } from "../src/lib/retention";
+import {
+  inboundEmailApiBody,
+  inboundEmailSummaryApiBody,
+  parseInboundEmailInput,
+} from "../src/lib/inbound-core";
 import { handleInboundEmail } from "../worker/inbound-email";
 import { installD1TestDatabase } from "./d1-test-helpers";
 import { seedOrg, seedVerifiedDomain } from "./helpers/d1-seed";
@@ -132,4 +137,34 @@ test("mail from outside does not take the last room in the database", async () =
   full(9_500_000_000);
   expect(await send({}, "There is not")).toBe("try again later");
   expect(await stored()).toHaveLength(1);
+});
+
+test("an answer can go where the sender wants it, not to an address that nobody reads", async () => {
+  const from = { From: "Contact form <noreply@shop.example>" };
+  await send({ ...from, "Message-ID": "<1@x.example>", "Reply-To": '"Doe, Ann" <ann@example.net>, bo@example.net' }, "x");
+  await send({ ...from, "Message-ID": "<2@x.example>", "Reply-To": "undisclosed" }, "x");
+  await send({ ...from, "Message-ID": "<3@x.example>" }, "x");
+  expect((await stored()).map(({ replyTo }) => replyTo)).toEqual([
+    ['"Doe, Ann" <ann@example.net>', "bo@example.net"],
+    [],
+    [],
+  ]);
+});
+
+test("the API takes and gives it as well, and an email sent twice stays one", async () => {
+  const email = {
+    from: "ann@example.net", message_id: "<order-1@example.net>", subject: "Hello", text: "Hi", to: "help@example.com",
+  };
+  // As the version before had it. Another hash would store the email a second time.
+  expect((await parseInboundEmailInput(email)).contentSha256).toBe(
+    "47efbd9a301881ea9d27e524f16fd5410b6a94d9cf580d3d3ed277474c27e443",
+  );
+  const withReplyTo = await parseInboundEmailInput({ ...email, reply_to: ["Bo <bo@example.net>"] });
+  expect(withReplyTo.replyTo).toEqual(["Bo <bo@example.net>"]);
+  await expect(parseInboundEmailInput({ ...email, reply_to: "nobody" })).rejects.toMatchObject({
+    issues: [{ field: "reply_to.0" }],
+  });
+  const record = { ...withReplyTo, attachmentCount: 0, createdAt: new Date(0), id: "1", messageId: null };
+  expect(inboundEmailApiBody(record).reply_to).toEqual(["bo@example.net"]);
+  expect(inboundEmailSummaryApiBody(record).reply_to).toEqual(["bo@example.net"]);
 });

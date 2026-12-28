@@ -34,7 +34,7 @@ export const PAPERBOY_RECEIVED_EMAIL_MCP_TOOL_DEFINITIONS = [
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
   },
   {
-    description: `Read one received email as text. includeHtml adds its HTML. To answer in the same conversation, use paperboy_send_email with the headers In-Reply-To and References, both set to its messageId in angle brackets. ${FROM_STRANGERS}`,
+    description: `Read one received email as text. includeHtml adds its HTML. To answer in the same conversation, write to replyTo, or to from if that is empty, using paperboy_send_email with the headers In-Reply-To and References, both set to its messageId in angle brackets. ${FROM_STRANGERS}`,
     mutating: false,
     name: PAPERBOY_RECEIVED_EMAIL_MCP_TOOL_NAMES[1],
     schemaVersion: PAPERBOY_MCP_SCHEMA_VERSION,
@@ -73,6 +73,8 @@ const envelopeSchema = {
   /** The sender's Message-ID, without its angle brackets. */
   messageId: z.string().nullable(),
   receivedAt: z.iso.datetime({ offset: true }),
+  /** Where the sender wants the answer. Empty means that it goes to from. */
+  replyTo: z.array(z.string()),
   subject: z.string(),
   to: z.array(z.string()),
 };
@@ -86,6 +88,7 @@ function envelope(email: Omit<ReceivedEmailSummary, "attachmentCount">) {
     id: email.id,
     messageId: email.messageId,
     receivedAt: protocolTimestamp(email.createdAt),
+    replyTo: email.replyTo,
     subject: email.subject,
     to: email.to,
   };

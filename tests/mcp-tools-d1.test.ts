@@ -357,7 +357,8 @@ async function receive(lines: string[], to = "help@sender.example.com") {
 test("a customer's email is read and answered in the same conversation", async () => {
   const picture = Buffer.from("a picture").toString("base64");
   await receive([
-    "From: Carol <carol@example.net>", "To: help@sender.example.com", "Subject: My order",
+    "From: Contact form <noreply@shop.example>", "Reply-To: Carol <carol@example.net>",
+    "To: help@sender.example.com", "Subject: My order",
     "Message-ID: <order-1@example.net>", 'Content-Type: multipart/mixed; boundary="b"', "",
     "--b", "Content-Type: text/html; charset=utf-8", "", "<p>Where is it?</p><p>Thanks, <b>Carol</b></p>",
     "--b", 'Content-Type: image/png; name="box.png"', "Content-Transfer-Encoding: base64",
@@ -368,9 +369,9 @@ test("a customer's email is read and answered in the same conversation", async (
     "Message-ID: <long@example.net>", "Content-Type: text/plain; charset=utf-8", "", `${"x".repeat(99_999)}😀 the end`,
   ]);
 
-  type Received = Entity & { attachmentCount: number; from: string; messageId: string; subject: string };
+  type Received = Entity & { attachmentCount: number; from: string; messageId: string; replyTo: string[]; subject: string };
   const { emails: [newest] } = await call<{ emails: Received[] }>("list_received_emails", { limit: 1 });
-  expect(newest.subject).toBe("Long");
+  expect(newest).toMatchObject({ replyTo: [], subject: "Long" });
   const { emails: [order] } = await call<{ emails: Received[] }>("list_received_emails", { after: newest.id, limit: 1 });
   expect(order).toMatchObject({ attachmentCount: 1, messageId: "order-1@example.net", subject: "My order" });
   expect(JSON.stringify(order)).not.toContain("Where is it");
@@ -397,7 +398,8 @@ test("a customer's email is read and answered in the same conversation", async (
     headers: { "In-Reply-To": inReplyTo, References: inReplyTo },
     subject: `Re: ${order.subject}`,
     text: "It is on its way.",
-    to: order.from,
+    // Nobody reads what is sent to From.
+    to: order.replyTo,
   });
   await runJobs();
   const [sent] = await local.db.select().from(messages).where(eq(messages.id, reply.id));

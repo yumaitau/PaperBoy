@@ -1612,6 +1612,8 @@ export const receivedEmails = sqliteTable(
     to: json("to").$type<string[]>().notNull(),
     cc: json("cc").$type<string[]>().default(sql`'[]'`).notNull(),
     bcc: json("bcc").$type<string[]>().default(sql`'[]'`).notNull(),
+    /** Where the sender wants answers, such as the customer behind a contact form. */
+    replyTo: json("reply_to").$type<string[]>().default(sql`'[]'`).notNull(),
     subject: text("subject").notNull(),
     html: text("html"),
     textBody: text("text"),

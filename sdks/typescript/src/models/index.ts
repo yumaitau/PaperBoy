@@ -3581,6 +3581,12 @@ export interface ReceiveInboundEmailInput {
     bcc?: Recipients;
     /**
      * 
+     * @type {Recipients}
+     * @memberof ReceiveInboundEmailInput
+     */
+    reply_to?: Recipients;
+    /**
+     * 
      * @type {string}
      * @memberof ReceiveInboundEmailInput
      */
@@ -3646,6 +3652,12 @@ export interface ReceivedEmail {
      * @memberof ReceivedEmail
      */
     bcc?: Array<string>;
+    /**
+     * Where the sender wants answers. Empty means the from address.
+     * @type {Array<string>}
+     * @memberof ReceivedEmail
+     */
+    reply_to: Array<string>;
     /**
      * 
      * @type {string}
@@ -3845,6 +3857,12 @@ export interface ReceivedEmailSummary {
      * @memberof ReceivedEmailSummary
      */
     object: ReceivedEmailSummaryObjectEnum;
+    /**
+     * Where the sender wants answers. Empty means the from address.
+     * @type {Array<string>}
+     * @memberof ReceivedEmailSummary
+     */
+    reply_to: Array<string>;
     /**
      * 
      * @type {string}

@@ -63,6 +63,7 @@ class ReceiveInboundEmailInput implements ModelInterface, ArrayAccess, \JsonSeri
         'to' => '\PaperBoy\OpenApi\Model\Recipients',
         'cc' => '\PaperBoy\OpenApi\Model\Recipients',
         'bcc' => '\PaperBoy\OpenApi\Model\Recipients',
+        'reply_to' => '\PaperBoy\OpenApi\Model\Recipients',
         'subject' => 'string',
         'html' => 'string',
         'text' => 'string',
@@ -82,6 +83,7 @@ class ReceiveInboundEmailInput implements ModelInterface, ArrayAccess, \JsonSeri
         'to' => null,
         'cc' => null,
         'bcc' => null,
+        'reply_to' => null,
         'subject' => null,
         'html' => null,
         'text' => null,
@@ -99,6 +101,7 @@ class ReceiveInboundEmailInput implements ModelInterface, ArrayAccess, \JsonSeri
         'to' => false,
         'cc' => false,
         'bcc' => false,
+        'reply_to' => false,
         'subject' => false,
         'html' => false,
         'text' => false,
@@ -196,6 +199,7 @@ class ReceiveInboundEmailInput implements ModelInterface, ArrayAccess, \JsonSeri
         'to' => 'to',
         'cc' => 'cc',
         'bcc' => 'bcc',
+        'reply_to' => 'reply_to',
         'subject' => 'subject',
         'html' => 'html',
         'text' => 'text',
@@ -213,6 +217,7 @@ class ReceiveInboundEmailInput implements ModelInterface, ArrayAccess, \JsonSeri
         'to' => 'setTo',
         'cc' => 'setCc',
         'bcc' => 'setBcc',
+        'reply_to' => 'setReplyTo',
         'subject' => 'setSubject',
         'html' => 'setHtml',
         'text' => 'setText',
@@ -230,6 +235,7 @@ class ReceiveInboundEmailInput implements ModelInterface, ArrayAccess, \JsonSeri
         'to' => 'getTo',
         'cc' => 'getCc',
         'bcc' => 'getBcc',
+        'reply_to' => 'getReplyTo',
         'subject' => 'getSubject',
         'html' => 'getHtml',
         'text' => 'getText',
@@ -298,6 +304,7 @@ class ReceiveInboundEmailInput implements ModelInterface, ArrayAccess, \JsonSeri
         $this->setIfExists('to', $data ?? [], null);
         $this->setIfExists('cc', $data ?? [], null);
         $this->setIfExists('bcc', $data ?? [], null);
+        $this->setIfExists('reply_to', $data ?? [], null);
         $this->setIfExists('subject', $data ?? [], null);
         $this->setIfExists('html', $data ?? [], null);
         $this->setIfExists('text', $data ?? [], null);
@@ -531,6 +538,33 @@ class ReceiveInboundEmailInput implements ModelInterface, ArrayAccess, \JsonSeri
             throw new \InvalidArgumentException('non-nullable bcc cannot be null');
         }
         $this->container['bcc'] = $bcc;
+
+        return $this;
+    }
+
+    /**
+     * Gets reply_to
+     *
+     * @return \PaperBoy\OpenApi\Model\Recipients|null
+     */
+    public function getReplyTo()
+    {
+        return $this->container['reply_to'];
+    }
+
+    /**
+     * Sets reply_to
+     *
+     * @param \PaperBoy\OpenApi\Model\Recipients|null $reply_to reply_to
+     *
+     * @return self
+     */
+    public function setReplyTo($reply_to)
+    {
+        if (is_null($reply_to)) {
+            throw new \InvalidArgumentException('non-nullable reply_to cannot be null');
+        }
+        $this->container['reply_to'] = $reply_to;
 
         return $this;
     }

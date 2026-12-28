@@ -64,6 +64,7 @@ class ReceivedEmailSummary implements ModelInterface, ArrayAccess, \JsonSerializ
         'id' => 'string',
         'message_id' => 'string',
         'object' => 'string',
+        'reply_to' => 'string[]',
         'subject' => 'string',
         'to' => 'string[]'
     ];
@@ -83,6 +84,7 @@ class ReceivedEmailSummary implements ModelInterface, ArrayAccess, \JsonSerializ
         'id' => 'uuid',
         'message_id' => null,
         'object' => null,
+        'reply_to' => null,
         'subject' => null,
         'to' => null
     ];
@@ -100,6 +102,7 @@ class ReceivedEmailSummary implements ModelInterface, ArrayAccess, \JsonSerializ
         'id' => false,
         'message_id' => true,
         'object' => false,
+        'reply_to' => false,
         'subject' => false,
         'to' => false
     ];
@@ -197,6 +200,7 @@ class ReceivedEmailSummary implements ModelInterface, ArrayAccess, \JsonSerializ
         'id' => 'id',
         'message_id' => 'message_id',
         'object' => 'object',
+        'reply_to' => 'reply_to',
         'subject' => 'subject',
         'to' => 'to'
     ];
@@ -214,6 +218,7 @@ class ReceivedEmailSummary implements ModelInterface, ArrayAccess, \JsonSerializ
         'id' => 'setId',
         'message_id' => 'setMessageId',
         'object' => 'setObject',
+        'reply_to' => 'setReplyTo',
         'subject' => 'setSubject',
         'to' => 'setTo'
     ];
@@ -231,6 +236,7 @@ class ReceivedEmailSummary implements ModelInterface, ArrayAccess, \JsonSerializ
         'id' => 'getId',
         'message_id' => 'getMessageId',
         'object' => 'getObject',
+        'reply_to' => 'getReplyTo',
         'subject' => 'getSubject',
         'to' => 'getTo'
     ];
@@ -312,6 +318,7 @@ class ReceivedEmailSummary implements ModelInterface, ArrayAccess, \JsonSerializ
         $this->setIfExists('id', $data ?? [], null);
         $this->setIfExists('message_id', $data ?? [], null);
         $this->setIfExists('object', $data ?? [], null);
+        $this->setIfExists('reply_to', $data ?? [], null);
         $this->setIfExists('subject', $data ?? [], null);
         $this->setIfExists('to', $data ?? [], null);
     }
@@ -377,6 +384,9 @@ class ReceivedEmailSummary implements ModelInterface, ArrayAccess, \JsonSerializ
             );
         }
 
+        if ($this->container['reply_to'] === null) {
+            $invalidProperties[] = "'reply_to' can't be null";
+        }
         if ($this->container['subject'] === null) {
             $invalidProperties[] = "'subject' can't be null";
         }
@@ -604,6 +614,33 @@ class ReceivedEmailSummary implements ModelInterface, ArrayAccess, \JsonSerializ
             );
         }
         $this->container['object'] = $object;
+
+        return $this;
+    }
+
+    /**
+     * Gets reply_to
+     *
+     * @return string[]
+     */
+    public function getReplyTo()
+    {
+        return $this->container['reply_to'];
+    }
+
+    /**
+     * Sets reply_to
+     *
+     * @param string[] $reply_to Where the sender wants answers. Empty means the from address.
+     *
+     * @return self
+     */
+    public function setReplyTo($reply_to)
+    {
+        if (is_null($reply_to)) {
+            throw new \InvalidArgumentException('non-nullable reply_to cannot be null');
+        }
+        $this->container['reply_to'] = $reply_to;
 
         return $this;
     }

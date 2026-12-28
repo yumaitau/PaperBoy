@@ -5277,6 +5277,8 @@ components:
           $ref: '#/components/schemas/Recipients'
         bcc:
           $ref: '#/components/schemas/Recipients'
+        reply_to:
+          $ref: '#/components/schemas/Recipients'
         subject:
           type: string
           minLength: 1
@@ -5331,7 +5333,7 @@ components:
     ReceivedEmailSummary:
       type: object
       additionalProperties: false
-      required: [attachment_count, cc, created_at, from, id, message_id, object, subject, to]
+      required: [attachment_count, cc, created_at, from, id, message_id, object, reply_to, subject, to]
       properties:
         attachment_count:
           type: integer
@@ -5352,6 +5354,11 @@ components:
         object:
           type: string
           const: email
+        reply_to:
+          type: array
+          description: Where the sender wants answers. Empty means the from address.
+          items:
+            type: string
         subject:
           type: string
         to:
@@ -5361,7 +5368,7 @@ components:
     ReceivedEmail:
       type: object
       additionalProperties: false
-      required: [id, object, from, to, subject, created_at]
+      required: [id, object, from, reply_to, to, subject, created_at]
       properties:
         id:
           type: string
@@ -5381,6 +5388,11 @@ components:
             type: string
         bcc:
           type: array
+          items:
+            type: string
+        reply_to:
+          type: array
+          description: Where the sender wants answers. Empty means the from address.
           items:
             type: string
         subject:

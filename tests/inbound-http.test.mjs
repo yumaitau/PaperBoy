@@ -35,6 +35,7 @@ function dependencies() {
           html: payload.html ?? null,
           id: randomUUID(),
           messageId: payload.message_id ?? null,
+          replyTo: ["customer@example.net"],
           replayed: false,
           subject: payload.subject,
           text: payload.text ?? null,
@@ -52,6 +53,7 @@ function dependencies() {
         html: null,
         id: receivedEmailId,
         messageId: "orig@example.com",
+        replyTo: ["customer@example.net"],
         replayed: false,
         subject: "Re: My ticket",
         text: "The printer is still jammed.",
@@ -110,6 +112,7 @@ test("inbound get returns the fields a support desk fetches after email.received
     object: "email",
     subject: "Re: My ticket",
     text: "The printer is still jammed.",
+    reply_to: ["customer@example.net"],
     to: ["reply+abc123@mail.desk.test"],
   });
 });

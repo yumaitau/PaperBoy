@@ -593,14 +593,15 @@ try {
   const receivedId = randomUUID();
   await db
     .prepare(
-      `insert into received_emails (id, org_id, environment, "from", "to", subject, html, content_sha256)
-       values (?, ?, 'live', 'Stranger <stranger@example.net>', '["help@example.com"]', 'Parcel', ?, ?)`,
+      `insert into received_emails (id, org_id, environment, "from", "to", reply_to, subject, html, content_sha256)
+       values (?, ?, 'live', 'Stranger <stranger@example.net>', '["help@example.com"]', '["answers@example.net"]', 'Parcel', ?, ?)`,
     )
     .bind(receivedId, orgId, hostile, "0".repeat(64))
     .run();
   await page.goto(`${baseURL}/app/received?q=stranger`);
   await page.getByRole("link", { name: "Parcel" }).click();
   await page.frameLocator(".received-frame").getByText("Hello").waitFor();
+  await page.getByText("answers@example.net").waitFor();
   await page.waitForLoadState("networkidle");
   assert.deepEqual([...elsewhere], [], "Pages must load nothing from other sites");
   await context.route(`${remote}/**`, (route) => route.abort());

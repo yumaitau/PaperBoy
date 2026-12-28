@@ -95,6 +95,7 @@ export type ReceivedEmailRecord = {
   id: string;
   messageId: string | null;
   replayed: boolean;
+  replyTo: string[];
   subject: string;
   text: string | null;
   to: string[];
@@ -120,6 +121,7 @@ function recordFromRow(
     id: row.id,
     messageId: row.rfc822MessageId,
     replayed,
+    replyTo: row.replyTo,
     subject: row.subject,
     text: row.textBody,
     to: row.to,
@@ -499,6 +501,7 @@ export async function receiveInboundEmail(input: {
       id: receivedEmailId,
       messageId: email.rfc822MessageId,
       replayed: false,
+      replyTo: email.replyTo,
       subject: email.subject,
       text: email.text,
       to: email.to,
@@ -562,11 +565,12 @@ export async function receiveInboundEmail(input: {
       writeStatements.push(
         db.run(sql`
           insert into ${receivedEmails}
-            (id, org_id, domain_id, api_key_id, environment, "from", "to", cc, bcc,
+            (id, org_id, domain_id, api_key_id, environment, "from", "to", cc, bcc, reply_to,
              subject, html, text, rfc822_message_id, content_sha256, created_at, updated_at)
           select ${receivedEmailId}, ${input.principal.orgId}, ${domain.domainId},
             ${apiKeyId}, ${input.principal.environment}, ${email.from},
             ${JSON.stringify(email.to)}, ${JSON.stringify(email.cc)}, ${JSON.stringify(email.bcc)},
+            ${JSON.stringify(email.replyTo)},
             ${email.subject}, ${email.html}, ${email.text},
             ${email.rfc822MessageId}, ${email.contentSha256},
             ${createdAt.getTime()}, ${createdAt.getTime()}
@@ -605,6 +609,7 @@ export async function receiveInboundEmail(input: {
           to: email.to,
           cc: email.cc,
           bcc: email.bcc,
+          replyTo: email.replyTo,
           createdAt,
           updatedAt: createdAt,
         }),
@@ -736,6 +741,7 @@ export type ReceivedEmailSummary = {
   from: string;
   id: string;
   messageId: string | null;
+  replyTo: string[];
   subject: string;
   to: string[];
 };
@@ -750,6 +756,7 @@ const receivedSummarySelection = {
   from: receivedEmails.from,
   id: receivedEmails.id,
   messageId: receivedEmails.rfc822MessageId,
+  replyTo: receivedEmails.replyTo,
   subject: receivedEmails.subject,
   to: receivedEmails.to,
 };

@@ -1,0 +1,1 @@
+ALTER TABLE `received_emails` ADD `reply_to` text DEFAULT '[]' NOT NULL;

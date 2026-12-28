@@ -26,9 +26,9 @@ put an empty one in its place.
    [Deployment](../README.md#deployment)). A build without them makes a Worker
    called `paperboy-unconfigured`, so it cannot replace yours by mistake. Then
    run `bun install --frozen-lockfile`: the security fixes are in the libraries.
-2. **Apply migrations `0001` to `0003`:**
+2. **Apply migrations `0001` to `0004`:**
    `cf d1 migrations apply <database id> --dir migrations`. They replace some
-   indexes, add one small table, and change no data. The earlier version keeps working on the
+   indexes, add one small table and one column, and change no data. The earlier version keeps working on the
    migrated database, so you can migrate first and go back if you need to. Mail and
    broadcasts that one version has begun, the other finishes. Opt-out links do not
    survive going back: the earlier version refuses those in mail that the newer one has
@@ -117,6 +117,8 @@ Beyond that:
   the audiences that have it. They used to mail it again.
 - **Test keys** can no longer change live broadcasts (`404`) or report bounces of
   live mail.
+- **Received mail** has `reply_to`, where the sender wants answers. Contact forms and shops
+  often send from an address that nobody reads. Mail received before the upgrade has none.
 - **Received mail** that repeats a `Message-ID` with different content is stored,
   with `message_id` null. It used to be dropped.
 - **Paging.** Contact and suppression lists refuse an `after` that is not the ID

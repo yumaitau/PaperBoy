@@ -63,6 +63,8 @@ export default async function ReceivedEmailPage({
   };
   const people = [
     ["From", [email.from]],
+    // Shown where it differs, as an answer to From would then go astray.
+    ["Reply to", email.replyTo.join() === email.from ? [] : email.replyTo],
     ["To", email.to],
     ["Cc", email.cc],
     ["Bcc", email.bcc],
