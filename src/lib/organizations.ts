@@ -17,6 +17,7 @@ import {
 } from "@/lib/authorization";
 import { revokeMemberApiKeysStatements } from "@/lib/api-keys";
 import { normalizeEmailAddress } from "@/lib/email-core";
+import { byName } from "@/lib/name-order";
 import { isOrganizationInvitationId } from "@/lib/organization-invite-access";
 import { publicSignUpEnabled } from "@/lib/signup-policy";
 
@@ -311,7 +312,7 @@ export async function listUserOrganizations(userId: string) {
     .from(orgMembers)
     .innerJoin(orgs, eq(orgs.id, orgMembers.orgId))
     .where(eq(orgMembers.userId, userId))
-    .orderBy(asc(orgs.name), asc(orgs.id));
+    .orderBy(byName(orgs.name), asc(orgs.id));
 }
 
 export async function listOrganizationMembers(orgId: string) {
@@ -327,7 +328,7 @@ export async function listOrganizationMembers(orgId: string) {
     .from(orgMembers)
     .innerJoin(users, eq(users.id, orgMembers.userId))
     .where(eq(orgMembers.orgId, orgId))
-    .orderBy(asc(users.name), asc(orgMembers.id));
+    .orderBy(byName(users.name), asc(orgMembers.id));
 }
 
 export async function listOrganizationInvitations(orgId: string) {
@@ -366,7 +367,7 @@ export async function listPendingInvitationsForUser(email: string) {
         isNull(orgInvites.revokedAt),
       ),
     )
-    .orderBy(asc(orgs.name), asc(orgInvites.id));
+    .orderBy(byName(orgs.name), asc(orgInvites.id));
 }
 
 function invitationTokenHash(token: string): string {

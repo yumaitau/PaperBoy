@@ -7,6 +7,7 @@ import {
   rolesWithPermission,
   type OrgPermission,
 } from "@/lib/authorization";
+import { byName } from "@/lib/name-order";
 import {
   parseCreateTemplateInput,
   parseUpdateTemplateInput,
@@ -155,7 +156,7 @@ export async function listTemplates(input: {
       .select(templateSelection)
       .from(emailTemplates)
       .where(eq(emailTemplates.orgId, input.orgId))
-      .orderBy(asc(emailTemplates.name), asc(emailTemplates.id)),
+      .orderBy(byName(emailTemplates.name), asc(emailTemplates.id)),
   ]);
   assertOrganizationPermission(membership, "templates.read");
   return rows;
@@ -185,7 +186,7 @@ export async function listTemplateSummaries(input: {
       })
       .from(emailTemplates)
       .where(eq(emailTemplates.orgId, input.orgId))
-      .orderBy(asc(emailTemplates.name), asc(emailTemplates.id)),
+      .orderBy(byName(emailTemplates.name), asc(emailTemplates.id)),
   ]);
   assertOrganizationPermission(membership, "templates.read");
   return rows;

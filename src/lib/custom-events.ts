@@ -23,6 +23,7 @@ import {
   type EventDefinitionRecord,
   type EventOccurrenceRecord,
 } from "@/lib/custom-event-core";
+import { byName } from "@/lib/name-order";
 
 export type { EventDefinitionRecord, EventOccurrenceRecord };
 import { isPostgresErrorCode } from "@/lib/postgres-errors";
@@ -219,7 +220,7 @@ export async function listEvents(input: {
       .select(definitionSelection)
       .from(customEvents)
       .where(eq(customEvents.orgId, input.orgId))
-      .orderBy(asc(customEvents.name), asc(customEvents.id)),
+      .orderBy(byName(customEvents.name), asc(customEvents.id)),
   ]);
   assertEventPermission(membership, "events.read");
 
