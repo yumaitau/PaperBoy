@@ -546,6 +546,7 @@ async function persistQueuedMessage(input: {
     throw new RateLimitConfigurationError();
   }
   const window = createSendRateLimitWindow({
+    broadcast: input.broadcastRecipient !== undefined,
     environment: principal.environment,
     now: input.rateLimitNow,
     orgId: principal.orgId,
@@ -977,6 +978,7 @@ async function queueAuthorizedEmail(input: {
     if (!created.replayed) {
       requestMessageJob({
         attemptCount: 0,
+        bulk: input.broadcastRecipient !== undefined,
         messageId: created.id,
         runAt: created.nextAttemptAt,
       });

@@ -166,7 +166,8 @@ const UNAVAILABLE_RETRY_MS = 5 * 60 * 1000;
 // One queue job handles a bounded slice, then re-dispatches itself, so a large
 // broadcast never runs into Worker/D1 time limits.
 const DEFAULT_RECIPIENTS_PER_RUN = 100;
-const RUN_TIME_BUDGET_MS = 20_000;
+/** Then others in the queue get their turn, and the broadcast goes on in a new job. */
+const RUN_TIME_BUDGET_MS = 5_000;
 const CLAIM_ATTEMPTS = 5;
 
 const BROADCAST_ID_PATTERN =

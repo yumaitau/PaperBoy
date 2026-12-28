@@ -120,6 +120,11 @@ Beyond that:
   anything. Those you have keep working.
 - **`limit` above 100** for contacts or a broadcast's recipients gets `422`. It used
   to give 100, so a client that asked for 200 took the first page for the last.
+- **Broadcasts use at most 80% of the send limit** in each minute, so a long one takes a
+  quarter longer. The rest is kept for the emails that apps send meanwhile, which used to be
+  refused with `429` until the next minute. Raise the limit if you want both to be faster.
+- **Deleting somebody who opted out** also stops emails of a broadcast that still wait
+  for them, for example until tomorrow because of the provider's daily limit.
 - **Changing the address of an opted-out contact** keeps the old address opted out in
   the audiences that have it. They used to mail it again.
 - **Test keys** can no longer change live broadcasts (`404`) or report bounces of
@@ -181,6 +186,8 @@ Beyond that:
   published template changes what goes out at once, and can duplicate one.
 - Somebody who opted out and asks to come back can be subscribed again under **Lists**.
   Removing them from the suppression list never did that by itself.
+- Unsubscribing and accepting an invitation work before the page has finished loading. On a
+  slow connection a quick click was answered with "Forbidden", and nobody was unsubscribed.
 - After three sign-in attempts in ten seconds, a person is asked to wait.
 - Removing a member also withdraws the invitations they sent that are still open.
 - Pages run only the scripts that came with them, so one that a proxy adds, such

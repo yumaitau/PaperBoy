@@ -35,6 +35,9 @@ function kindOf(job: JobMessage): string {
   return job && typeof job === "object" && "kind" in job ? String(job.kind) : "unknown";
 }
 
+/** Emails of broadcasts that one batch sends side by side. */
+const BULK_AT_ONCE = 4;
+
 /** Run one queue message, and have the queue try it again later if it fails. */
 async function consume(message: Message<JobMessage>, ctx: ExecutionContext): Promise<void> {
   try {
@@ -71,13 +74,17 @@ export default {
     // A webhook can wait ten seconds for a customer's server that does not answer.
     // They all start at once, so that nobody's mail has to wait for them.
     const isWebhook = ({ body }: Message<JobMessage>) => kindOf(body) === "webhook";
-    const inTurn = async () => {
-      for (const message of batch.messages) {
-        if (!isWebhook(message)) await consume(message, ctx);
-      }
+    // Nor should somebody's sign-in code wait for a broadcast and its emails.
+    const isBroadcast = ({ body }: Message<JobMessage>) => kindOf(body) === "broadcast";
+    const isBulk = ({ body }: Message<JobMessage>) => Boolean(body && "bulk" in body && body.bulk);
+    const inTurn = async (waiting: Message<JobMessage>[]) => {
+      for (let next = waiting.shift(); next; next = waiting.shift()) await consume(next, ctx);
     };
+    const bulk = batch.messages.filter(isBulk);
     await Promise.all([
-      inTurn(),
+      inTurn(batch.messages.filter((job) => !isWebhook(job) && !isBroadcast(job) && !isBulk(job))),
+      inTurn(batch.messages.filter(isBroadcast)),
+      ...Array.from({ length: BULK_AT_ONCE }, () => inTurn(bulk)),
       ...batch.messages.filter(isWebhook).map((message) => consume(message, ctx)),
     ]);
   },

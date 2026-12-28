@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { and, asc, eq, exists, inArray, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { broadcasts, messages, webhookDeliveries, webhookEndpoints } from "@/db/schema";
+import { broadcastRecipients, broadcasts, messages, webhookDeliveries, webhookEndpoints } from "@/db/schema";
 import { jsonChunks, jsonValuesChunk, type BatchStatement } from "@/lib/d1-bulk";
 
 /**
@@ -29,6 +29,8 @@ export type BroadcastJobData = {
 export type MaintenanceJobData = Record<string, never>;
 
 export type MessageJobData = {
+  /** An email of a broadcast, which other mail need not wait for. It has no attachments. */
+  bulk?: true;
   messageId: string;
 };
 
@@ -187,11 +189,15 @@ async function dispatchBatch(
 
 export async function enqueueMessageJob(input: {
   attemptCount: number;
+  bulk?: boolean;
   messageId: string;
   runAt: Date;
 }): Promise<void> {
   requireUuid(input.messageId, "Message ID");
-  await dispatch({ kind: "message", messageId: input.messageId }, input.runAt);
+  await dispatch(
+    { kind: "message", messageId: input.messageId, ...(input.bulk ? { bulk: true as const } : {}) },
+    input.runAt,
+  );
 }
 
 /**
@@ -286,6 +292,7 @@ export async function flushJobDispatches(): Promise<void> {
 
 export function requestMessageJob(input: {
   attemptCount: number;
+  bulk?: boolean;
   messageId: string;
   runAt: Date;
 }): void {
@@ -510,6 +517,8 @@ export async function reconcilePendingJobs(
     db
       .select({
         attemptCount: messages.attemptCount,
+        bulk: sql<number>`exists (select 1 from ${broadcastRecipients} 
+          where ${broadcastRecipients.messageId} = ${sql.raw('"messages"."id"')})`,
         id: messages.id,
         leaseExpiresAt: messages.leaseExpiresAt,
         nextAttemptAt: messages.nextAttemptAt,
@@ -598,7 +607,11 @@ export async function reconcilePendingJobs(
       ...messageRows.map((message) => {
         requireUuid(message.id, "Message ID");
         return {
-          body: { kind: "message" as const, messageId: message.id },
+          body: {
+            kind: "message" as const,
+            messageId: message.id,
+            ...(message.bulk ? { bulk: true as const } : {}),
+          },
           runAt:
             message.status === "sending" && message.leaseExpiresAt
               ? message.leaseExpiresAt

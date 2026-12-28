@@ -224,7 +224,12 @@ export type SendRateLimitWindow = Awaited<ReturnType<typeof sendRateLimitWindow>
  * values so hot paths (like `queueEmail`) can batch the `orgs` and
  * `send_rate_limit_windows` reads in one D1 round trip.
  */
+/** The part of each minute's limit that broadcasts leave to an organisation's other mail. */
+const KEPT_FROM_BROADCASTS = 0.2;
+
 export function createSendRateLimitWindow(input: {
+  /** A long broadcast would otherwise have its app's sign-in codes refused for minutes. */
+  broadcast?: boolean;
   environment: ApiKeyEnvironment;
   now?: Date;
   orgId: string;
@@ -237,7 +242,8 @@ export function createSendRateLimitWindow(input: {
     liveOverride: input.organization.liveRateLimitPerMinute,
     testOverride: input.organization.testRateLimitPerMinute,
   });
-  const limit = limits[input.environment];
+  const whole = limits[input.environment];
+  const limit = input.broadcast ? Math.max(1, whole - Math.ceil(whole * KEPT_FROM_BROADCASTS)) : whole;
   const now = input.now ?? new Date();
   if (Number.isNaN(now.getTime())) throw new RateLimitConfigurationError();
   const windowStartedAt = new Date(
