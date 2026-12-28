@@ -3,7 +3,7 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { SubmitButton, useHydrated } from "@/components/ui/submit-button";
 import { authClient } from "@/lib/auth-client";
-import { authErrorMessage } from "@/lib/auth-errors";
+import { authErrorMessage, challengeRanOut } from "@/lib/auth-errors";
 import { safeAuthCallbackPath } from "@/lib/organization-invite-access";
 
 type VerificationMethod = "backup" | "totp";
@@ -17,6 +17,7 @@ export function TwoFactorForm({
   // Until the scripts run a click would be lost, and the code go in the wrong box.
   const hydrated = useHydrated();
   const [error, setError] = useState<string | null>(null);
+  const [ranOut, setRanOut] = useState(false);
   const [isPending, setIsPending] = useState(false);
   const [method, setMethod] = useState<VerificationMethod>("totp");
   const mountedRef = useRef(true);
@@ -51,6 +52,10 @@ export function TwoFactorForm({
 
       if (!mountedRef.current) return;
 
+      if (result.error && challengeRanOut(result.error)) {
+        setRanOut(true);
+        return;
+      }
       if (result.error) {
         setError(
           authErrorMessage(
@@ -75,6 +80,21 @@ export function TwoFactorForm({
         setIsPending(false);
       }
     }
+  }
+
+  if (ranOut) {
+    return (
+      <section className="auth-card" aria-labelledby="two-factor-title">
+        <p className="auth-kicker">Second factor</p>
+        <h1 id="two-factor-title">Sign in again</h1>
+        <p className="form-error" role="alert">
+          This sign-in has run out, so no code can finish it. Your code may well have been right.
+        </p>
+        <a className="btn btn-primary auth-submit" href={`/sign-in?callbackURL=${encodeURIComponent(callbackURL)}`}>
+          Back to sign-in
+        </a>
+      </section>
+    );
   }
 
   return (

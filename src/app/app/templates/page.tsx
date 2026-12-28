@@ -1,3 +1,4 @@
+import { PageOrganization } from "@/components/ui/page-organization";
 import {
   createTemplateAction,
   deleteTemplateAction,
@@ -349,6 +350,7 @@ export default async function TemplatesPage({
           <h2>Create template</h2>
           {canCreate ? (
             <form action={createTemplateAction} className="template-form">
+              <PageOrganization id={organization.id} />
               <KeepFormInput id="template" />
               <div className="template-form-heading">
                 <div className="field">

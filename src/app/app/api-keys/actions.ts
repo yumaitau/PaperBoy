@@ -56,7 +56,7 @@ export async function createApiKeyAction(
   _previousState: CreateApiKeyState,
   formData: FormData,
 ): Promise<CreateApiKeyState> {
-  const { organization, session } = await requireOrganization();
+  const { organization, session } = await requireOrganization(formData);
   if (!can(organization.role, "apiKeys.create")) {
     return {
       display: null,

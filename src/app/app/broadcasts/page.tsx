@@ -1,3 +1,4 @@
+import { PageOrganization } from "@/components/ui/page-organization";
 import {
   cancelBroadcastAction,
   createBroadcastAction,
@@ -171,6 +172,7 @@ export default async function BroadcastsPage({
           </p>
         ) : (
           <form action={createBroadcastAction} className="template-form">
+            <PageOrganization id={organization.id} />
             <KeepFormInput id="broadcast" />
             <div className="field">
               <label htmlFor="broadcast-name">Broadcast name</label>

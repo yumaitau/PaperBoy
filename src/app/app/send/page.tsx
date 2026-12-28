@@ -1,3 +1,4 @@
+import { PageOrganization } from "@/components/ui/page-organization";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { sendTestEmailAction } from "./actions";
@@ -184,6 +185,7 @@ export default async function Send({ searchParams }: SendPageProps) {
         <NothingToSendFrom settings={outboundProviders} />
       ) : (
         <form action={sendTestEmailAction} className="card send-compose-form">
+          <PageOrganization id={organization.id} />
           <KeepFormInput id="send" />
           <div className="send-envelope-grid">
             <div className="field">

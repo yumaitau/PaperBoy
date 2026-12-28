@@ -8,7 +8,7 @@ import { nextCookies } from "better-auth/next-js";
 import { twoFactor } from "better-auth/plugins";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import { consumeAuthRateLimit } from "@/lib/auth-rate-limits";
+import { consumeAuthRateLimit, forgetTrustedDevices } from "@/lib/auth-rate-limits";
 import {
   canCreateAccountForEmail,
   ensureDefaultOrganization,
@@ -41,6 +41,8 @@ function signUpInvitationToken(context: unknown): string | null {
   return match && isOrganizationInvitationId(match[1]) ? match[1] : null;
 }
 
+const FORGETS_DEVICES = new Set(["/change-password", "/two-factor/disable"]);
+
 export const auth = betterAuth({
   appName: "PaperBoy",
   baseURL,
@@ -60,6 +62,9 @@ export const auth = betterAuth({
     disableSignUp: false,
     enabled: true,
   },
+  // Nothing here uses it, and it would let whoever finds a session open try
+  // passwords with only the general limit.
+  disabledPaths: ["/verify-password"],
   advanced: {
     ipAddress: {
       // Cloudflare sets CF-Connecting-IP and clients cannot override it, unlike
@@ -81,6 +86,13 @@ export const auth = betterAuth({
         code: "FAILED_TO_CREATE_USER",
         message: "Failed to create user",
       });
+    }),
+    // Better Auth forgets only the browser that makes the change. Whoever does this
+    // because a device is lost means that one above all.
+    after: createAuthMiddleware(async (context) => {
+      if (!FORGETS_DEVICES.has(context.path) || context.context.returned instanceof APIError) return;
+      const userId = (context.context.newSession ?? context.context.session)?.user.id;
+      if (userId) await forgetTrustedDevices(userId);
     }),
   },
   databaseHooks: {

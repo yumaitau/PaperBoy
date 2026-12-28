@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lte, sql } from "drizzle-orm";
+import { and, eq, lte, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { authRateLimits, sessions, verifications } from "@/db/schema";
 
@@ -100,6 +100,19 @@ export async function consumeAuthRateLimit(
 /** Remove finished windows. Runs from the per-minute cron. */
 export async function deleteExpiredAuthRateLimits(now = Date.now()): Promise<void> {
   await db.delete(authRateLimits).where(lte(authRateLimits.expiresAt, now));
+}
+
+/** Ask for the second factor again on every device that was trusted for a while. */
+export async function forgetTrustedDevices(userId: string): Promise<void> {
+  await db
+    .delete(verifications)
+    .where(
+      and(
+        eq(verifications.value, userId),
+        // A range, so that the index finds them.
+        sql`${verifications.identifier} >= 'trust-device-' and ${verifications.identifier} < 'trust-device.'`,
+      ),
+    );
 }
 
 /**

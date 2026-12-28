@@ -88,8 +88,8 @@ function contactPlace(formData: FormData): Record<string, string> {
   };
 }
 
-async function context() {
-  const { organization, session } = await requireOrganization();
+async function context(form?: FormData) {
+  const { organization, session } = await requireOrganization(form);
   return {
     actorUserId: session.user.id,
     orgId: organization.id,
@@ -98,7 +98,7 @@ async function context() {
 }
 
 export async function createAudienceAction(formData: FormData) {
-  const actor = await context();
+  const actor = await context(formData);
   let created: Awaited<ReturnType<typeof createAudience>>;
   try {
     created = await createAudience({
@@ -276,7 +276,7 @@ export async function importContactsAction(formData: FormData) {
 }
 
 export async function createSegmentAction(formData: FormData) {
-  const actor = await context();
+  const actor = await context(formData);
   try {
     await createSegment({ ...actor, payload: { name: formData.get("name") } });
   } catch (error) {

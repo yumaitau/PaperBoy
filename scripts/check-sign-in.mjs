@@ -155,6 +155,16 @@ try {
     await page.waitForURL(`${origin}/sign-in?callbackURL=%2Fapp%2Ftemplates`);
   });
 
+  await check("a sign-in that took too long says so, and starts again at the page asked for", async () => {
+    const page = await device();
+    await signInToSecondStep(page, "/app/templates");
+    await db.prepare("update verifications set expires_at = 1").run();
+    await answer(page, totp(setup));
+    await page.getByRole("heading", { name: "Sign in again" }).waitFor();
+    await page.getByRole("link", { name: "Back to sign-in" }).click();
+    await page.waitForURL(`${origin}/sign-in?callbackURL=%2Fapp%2Ftemplates`);
+  });
+
   await check("a password alone does not open the console", async () => {
     const page = await device();
     await signInToSecondStep(page);

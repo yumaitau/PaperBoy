@@ -56,7 +56,7 @@ export async function addWebhookAction(
   _previousState: AddWebhookState,
   formData: FormData,
 ): Promise<AddWebhookState> {
-  const { organization, session } = await requireOrganization();
+  const { organization, session } = await requireOrganization(formData);
   const url = formString(formData, "url");
   try {
     const { endpoint, signingSecret } = await createWebhook({

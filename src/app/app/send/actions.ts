@@ -72,7 +72,7 @@ function errorRedirect(error: unknown): never {
 }
 
 export async function sendTestEmailAction(formData: FormData) {
-  const { organization, session } = await requireOrganization();
+  const { organization, session } = await requireOrganization(formData);
   let messageId: string;
 
   try {

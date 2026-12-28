@@ -99,7 +99,7 @@ function formString(formData: FormData, key: string): string {
 }
 
 export async function createBroadcastAction(formData: FormData) {
-  const { organization, session } = await requireOrganization();
+  const { organization, session } = await requireOrganization(formData);
   if (!can(organization.role, "broadcasts.create")) {
     redirect("/app/broadcasts?error=forbidden");
   }

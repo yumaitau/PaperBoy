@@ -17,3 +17,11 @@ export function authErrorMessage(
     ? "Too many attempts. Wait a few seconds, then try again."
     : message;
 }
+
+/** Whether a sign-in that waited for its second factor can no longer be finished. */
+export function challengeRanOut(error: { code?: string }): boolean {
+  return (
+    error.code === "INVALID_TWO_FACTOR_COOKIE" ||
+    error.code === "TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE"
+  );
+}

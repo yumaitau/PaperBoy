@@ -115,7 +115,7 @@ function templatePayload(formData: FormData) {
 }
 
 export async function createTemplateAction(formData: FormData) {
-  const { organization, session } = await requireOrganization();
+  const { organization, session } = await requireOrganization(formData);
   if (!can(organization.role, "templates.create")) {
     errorRedirect(new AuthorizationError("templates.create"));
   }

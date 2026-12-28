@@ -1,3 +1,4 @@
+import { PageOrganization } from "@/components/ui/page-organization";
 import { TableScroll } from "@/components/ui/table-scroll";
 import { TableTime } from "@/components/ui/table-time";
 import { ConfirmForm } from "@/components/ui/confirm-form";
@@ -79,6 +80,8 @@ const errorMessages: Record<string, string> = {
   sender_unavailable:
     "The invitation was saved, but no verified sending domain is ready for the invite email.",
   cannot_change_own_role: "Another owner has to change your role.",
+  switched_organization:
+    "You had switched to another organisation, so nothing was changed. This page is about the one you are in now.",
   owner_cannot_leave:
     "An owner cannot leave. Make somebody else an owner first, who can then change your role.",
   membership_required: "That organisation membership is no longer available.",
@@ -140,7 +143,9 @@ export default async function OrganizationPage({
       canReadMembers
         ? listOrganizationInvitations(organization.id)
         : Promise.resolve([]),
-      listPendingInvitationsForUser(session.user.email),
+      // Until the address is confirmed, anybody could have signed up with it. The
+      // email has the link that confirms it.
+      session.user.emailVerified ? listPendingInvitationsForUser(session.user.email) : [],
       getRateLimitSettings({
         actorUserId: session.user.id,
         orgId: organization.id,
@@ -257,23 +262,16 @@ export default async function OrganizationPage({
                 <br />
                 Role: {invitation.role}
               </p>
-              {session.user.emailVerified ? (
-                <form action={acceptInvitationAction}>
-                  <input
-                    name="invitationId"
-                    type="hidden"
-                    value={invitation.id}
-                  />
-                  <ActionButton className="btn btn-primary">
-                    Accept invitation
-                  </ActionButton>
-                </form>
-              ) : (
-                <p className="field-help">
-                  Open the invitation link emailed to {session.user.email} to
-                  confirm the address and join.
-                </p>
-              )}
+              <form action={acceptInvitationAction}>
+                <input
+                  name="invitationId"
+                  type="hidden"
+                  value={invitation.id}
+                />
+                <ActionButton className="btn btn-primary">
+                  Accept invitation
+                </ActionButton>
+              </form>
             </div>
           ))}
         </div>
@@ -317,6 +315,7 @@ export default async function OrganizationPage({
         ) : null}
         {canRename ? (
           <form action={renameOrganizationAction} className="rate-limit-form">
+            <PageOrganization id={organization.id} />
             <div className="field">
               <label htmlFor="organization-name">Organisation name</label>
               <input
@@ -357,6 +356,7 @@ export default async function OrganizationPage({
         </div>
         {canManageRateLimits ? (
           <form action={updateRateLimitsAction} className="rate-limit-form">
+            <PageOrganization id={organization.id} />
             <div className="field">
               <label htmlFor="liveLimitPerMinute">Live override per minute</label>
               <input
@@ -418,6 +418,7 @@ export default async function OrganizationPage({
             action={updateDefaultOutboundProviderAction}
             className="rate-limit-form"
           >
+              <PageOrganization id={organization.id} />
             <div className="field">
               <label htmlFor="default-outbound-provider">
                 Organisation default
@@ -525,6 +526,7 @@ export default async function OrganizationPage({
         </p>
         {canManageOpenTracking ? (
           <form action={updateOpenTrackingAction} className="rate-limit-form">
+            <PageOrganization id={organization.id} />
             <label className="confirmation-control" htmlFor="openTrackingEnabled">
               <input
                 defaultChecked={openTracking.enabled}
@@ -767,6 +769,7 @@ export default async function OrganizationPage({
                   </p>
                 ) : null}
                 <form action={inviteMemberAction} className="invite-form">
+                  <PageOrganization id={organization.id} />
                   <KeepFormInput id="invite" />
                   <div className="field">
                     <label htmlFor="invite-email">Email</label>

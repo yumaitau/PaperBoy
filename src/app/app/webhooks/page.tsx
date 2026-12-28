@@ -189,7 +189,7 @@ export default async function WebhooksPage({
               How to check the signature (opens in a new tab)
             </a>
           </p>
-          <AddWebhookForm />
+          <AddWebhookForm organizationId={organization.id} />
         </div>
       ) : null}
 

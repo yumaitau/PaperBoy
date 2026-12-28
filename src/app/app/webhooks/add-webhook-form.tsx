@@ -1,5 +1,6 @@
 "use client";
 
+import { PageOrganization } from "@/components/ui/page-organization";
 import { useActionState } from "react";
 import { SecretReveal } from "@/components/ui/secret-reveal";
 import { SubmitButton } from "@/components/ui/submit-button";
@@ -7,12 +8,13 @@ import { addWebhookAction, type AddWebhookState } from "./actions";
 
 const initialState: AddWebhookState = { error: null, signingSecret: null, url: "" };
 
-export function AddWebhookForm() {
+export function AddWebhookForm({ organizationId }: { organizationId: string }) {
   const [state, formAction, isPending] = useActionState(addWebhookAction, initialState);
 
   return (
     <>
       <form action={formAction} className="contact-search-form webhook-add-form">
+        <PageOrganization id={organizationId} />
         <div className="field">
           <label htmlFor="webhook-url">Endpoint address</label>
           <input

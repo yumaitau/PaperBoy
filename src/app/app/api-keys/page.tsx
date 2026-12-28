@@ -120,7 +120,7 @@ export default async function ApiKeysPage({ searchParams }: ApiKeysPageProps) {
               and is never stored by PaperBoy. Keys never expire unless you set
               an expiry.
             </p>
-            <ApiKeyForm />
+            <ApiKeyForm organizationId={organization.id} />
           </>
         ) : (
           <p>Owners and admins create API keys.</p>

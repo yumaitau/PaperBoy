@@ -1,5 +1,6 @@
 "use client";
 
+import { PageOrganization } from "@/components/ui/page-organization";
 import { useActionState } from "react";
 import { SecretReveal } from "@/components/ui/secret-reveal";
 import { API_KEY_TTL_OPTIONS } from "@/lib/api-key-ttl";
@@ -14,7 +15,7 @@ const initialState: CreateApiKeyState = {
   rawKey: null,
 };
 
-export function ApiKeyForm() {
+export function ApiKeyForm({ organizationId }: { organizationId: string }) {
   const [state, formAction, isPending] = useActionState(
     createApiKeyAction,
     initialState,
@@ -23,6 +24,7 @@ export function ApiKeyForm() {
   return (
     <>
       <form action={formAction} className="api-key-form">
+        <PageOrganization id={organizationId} />
         <div className="field">
           <label htmlFor="key-name">Key name</label>
           <input

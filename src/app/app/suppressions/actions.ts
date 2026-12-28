@@ -72,7 +72,7 @@ function suppressionPayload(formData: FormData) {
 }
 
 export async function createSuppressionAction(formData: FormData) {
-  const { organization, session } = await requireOrganization();
+  const { organization, session } = await requireOrganization(formData);
 
   try {
     await createSuppression({
@@ -136,7 +136,7 @@ export async function deleteSuppressionAction(formData: FormData) {
 }
 
 export async function importSuppressionsAction(formData: FormData) {
-  const { organization, session } = await requireOrganization();
+  const { organization, session } = await requireOrganization(formData);
   if (!can(organization.role, "suppressions.manage")) {
     errorRedirect(new AuthorizationError("suppressions.manage"));
   }

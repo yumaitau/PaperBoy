@@ -81,7 +81,7 @@ function errorLocation(error: unknown): string {
 }
 
 export async function inviteMemberAction(formData: FormData) {
-  const { organization, session } = await requireOrganization();
+  const { organization, session } = await requireOrganization(formData);
   let invited: Awaited<ReturnType<typeof inviteAndEmailOrganizationMember>>;
 
   try {
@@ -163,7 +163,7 @@ export async function switchOrganizationAction(formData: FormData) {
 }
 
 export async function renameOrganizationAction(formData: FormData) {
-  const { organization, session } = await requireOrganization();
+  const { organization, session } = await requireOrganization(formData);
 
   try {
     await renameOrganization({
@@ -247,7 +247,7 @@ function formLimit(value: FormDataEntryValue | null): number | null {
 }
 
 export async function updateRateLimitsAction(formData: FormData) {
-  const { organization, session } = await requireOrganization();
+  const { organization, session } = await requireOrganization(formData);
 
   try {
     await updateRateLimitSettings({
@@ -271,7 +271,7 @@ export async function updateRateLimitsAction(formData: FormData) {
 }
 
 export async function updateOpenTrackingAction(formData: FormData) {
-  const { organization, session } = await requireOrganization();
+  const { organization, session } = await requireOrganization(formData);
 
   try {
     await updateOpenTrackingSettings({
@@ -288,7 +288,7 @@ export async function updateOpenTrackingAction(formData: FormData) {
 }
 
 export async function updateDefaultOutboundProviderAction(formData: FormData) {
-  const { organization, session } = await requireOrganization();
+  const { organization, session } = await requireOrganization(formData);
 
   try {
     await updateOutboundProviderSettings({

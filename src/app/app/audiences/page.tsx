@@ -1,3 +1,4 @@
+import { PageOrganization } from "@/components/ui/page-organization";
 import { Pager } from "@/components/ui/pager";
 import { TableScroll } from "@/components/ui/table-scroll";
 import { TableTime } from "@/components/ui/table-time";
@@ -194,6 +195,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
         <h2>Create audience</h2>
         {canManage ? (
           <form action={createAudienceAction} className="audience-create-form">
+            <PageOrganization id={organization.id} />
             <KeepFormInput id="audience" />
             <div className="field">
               <label htmlFor="audience-name">Name</label>
@@ -473,6 +475,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
           </p>
           {canManageSegments ? (
             <form action={createSegmentAction} className="audience-create-form">
+              <PageOrganization id={organization.id} />
               <KeepFormInput id="segment" />
               <div className="field">
                 <label htmlFor="segment-name">Name</label>

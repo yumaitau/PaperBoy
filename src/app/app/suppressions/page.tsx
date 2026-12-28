@@ -1,3 +1,4 @@
+import { PageOrganization } from "@/components/ui/page-organization";
 import { TableScroll } from "@/components/ui/table-scroll";
 import { TableTime } from "@/components/ui/table-time";
 import { KeepFormInput } from "@/components/ui/keep-form-input";
@@ -107,6 +108,7 @@ export default async function SuppressionsPage({
         <h2>Add address</h2>
         {canManage ? (
           <form action={createSuppressionAction} className="suppression-create-form">
+            <PageOrganization id={organization.id} />
             <KeepFormInput id="suppression" />
             <div className="field">
               <label htmlFor="suppression-email">Email</label>
@@ -146,6 +148,7 @@ export default async function SuppressionsPage({
             action={importSuppressionsAction}
             className="suppression-import-form"
           >
+              <PageOrganization id={organization.id} />
             <div className="field">
               <label htmlFor="suppression-csv">CSV file</label>
               <input
