@@ -27,7 +27,7 @@ type Field = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 const NOT_KEPT = new Set(["button", "checkbox", "file", "image", "password", "reset", "submit"]);
 
 /** Fields worth keeping. Never passwords, and never a tick that gives consent. */
-function keptFields(form: HTMLFormElement): Field[] {
+export function keptFields(form: HTMLFormElement): Field[] {
   return [...form.elements].flatMap((element) =>
     (element instanceof HTMLInputElement ||
       element instanceof HTMLSelectElement ||

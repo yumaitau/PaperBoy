@@ -486,6 +486,10 @@ beforeAll(async () => {
       fields: { confirm: "yes", templateId: template.id },
       works: /saved=deleted/,
     },
+    "app/templates/actions.ts duplicateTemplateAction": {
+      fields: { templateId: template.id },
+      works: /saved=duplicated/,
+    },
     "app/templates/actions.ts publishTemplateAction": {
       fields: { templateId: template.id },
       works: /saved=published/,

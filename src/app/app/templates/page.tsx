@@ -2,12 +2,14 @@ import { PageOrganization } from "@/components/ui/page-organization";
 import {
   createTemplateAction,
   deleteTemplateAction,
+  duplicateTemplateAction,
   publishTemplateAction,
   updateTemplateAction,
 } from "./actions";
 import Link from "next/link";
 import { TemplateHtmlEditor } from "@/components/templates/template-html-editor";
 import { KeepFormInput } from "@/components/ui/keep-form-input";
+import { WarnUnsaved } from "@/components/ui/warn-unsaved";
 import { TableScroll } from "@/components/ui/table-scroll";
 import { TableTime } from "@/components/ui/table-time";
 import { ActionButton } from "@/components/ui/submit-button";
@@ -33,6 +35,7 @@ type TemplatesPageProps = {
 const savedMessages: Record<string, string> = {
   created: "Template created.",
   deleted: "Template deleted.",
+  duplicated: "This is a copy. Nothing is sent with it until you publish it.",
   published: "Template published. It is ready for broadcasts.",
   updated: "Template updated.",
 };
@@ -223,6 +226,12 @@ export default async function TemplatesPage({
                   </ActionButton>
                 </form>
               ) : null}
+              {canCreate ? (
+                <form action={duplicateTemplateAction}>
+                  <input name="templateId" type="hidden" value={selected.id} />
+                  <ActionButton className="btn btn-compact">Duplicate</ActionButton>
+                </form>
+              ) : null}
               <Link
                 className="btn btn-compact"
                 href={`/app/templates/${selected.id}/preview`}
@@ -235,6 +244,7 @@ export default async function TemplatesPage({
           {canUpdate ? (
             <form action={updateTemplateAction} className="template-form">
               <KeepFormInput id={`template-${selected.id}`} />
+              <WarnUnsaved />
               <input name="templateId" type="hidden" value={selected.id} />
               <input name="version" type="hidden" value={selected.version} />
               <div className="template-form-heading">
@@ -294,8 +304,14 @@ export default async function TemplatesPage({
                   rows={5}
                 />
               </div>
+              {selected.status === "published" ? (
+                <p className="field-help">
+                  This template is published, so apps that send with it use what you save at once.
+                  To work on it in private, duplicate it and bring the finished version back here.
+                </p>
+              ) : null}
               <ActionButton className="btn btn-primary">
-                Save changes
+                {selected.status === "published" ? "Save and use from now on" : "Save changes"}
               </ActionButton>
             </form>
         ) : (
@@ -352,6 +368,7 @@ export default async function TemplatesPage({
             <form action={createTemplateAction} className="template-form">
               <PageOrganization id={organization.id} />
               <KeepFormInput id="template" />
+              <WarnUnsaved />
               <div className="template-form-heading">
                 <div className="field">
                   <label htmlFor="template-name">Name</label>

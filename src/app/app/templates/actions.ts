@@ -8,6 +8,7 @@ import { TemplateError } from "@/lib/template-core";
 import {
   createTemplate,
   deleteTemplate,
+  duplicateTemplate,
   publishTemplate,
   updateTemplate,
 } from "@/lib/templates";
@@ -186,6 +187,27 @@ export async function deleteTemplateAction(formData: FormData) {
   revalidatePath("/app/templates");
   revalidatePath("/app/broadcasts");
   redirect("/app/templates?saved=deleted");
+}
+
+/** Open a draft with the saved content of a template, to change it in private. */
+export async function duplicateTemplateAction(formData: FormData) {
+  const { organization, session } = await requireOrganization();
+  const templateId = formString(formData, "templateId");
+  let copyId: string;
+
+  try {
+    const copy = await duplicateTemplate({
+      actorUserId: session.user.id,
+      orgId: organization.id,
+      templateId,
+    });
+    copyId = copy.id;
+  } catch (error) {
+    errorRedirect(error, templateId);
+  }
+
+  revalidatePath("/app/templates");
+  redirect(templatesUrl({ saved: "duplicated", template: copyId }));
 }
 
 export async function publishTemplateAction(formData: FormData) {

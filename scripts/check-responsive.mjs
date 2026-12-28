@@ -176,13 +176,57 @@ try {
   };
   await openTemplate("Welcome again");
   await page.locator("[id^=template-html-]").fill("<p>Unsaved</p>");
+  // A link must not throw away what was typed, unless somebody says so.
+  const asked = [];
+  const answer = (method) =>
+    page.once("dialog", (dialog) => {
+      asked.push(dialog.type());
+      return dialog[method]();
+    });
+  for (const leave of [
+    () => page.getByRole("link", { exact: true, name: "Preview" }).click(),
+    () => page.getByRole("link", { name: "Broadcasts" }).first().click(),
+    () => page.getByRole("button", { name: "Duplicate" }).click(),
+  ]) {
+    answer("dismiss");
+    await leave();
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator("[id^=template-html-]").inputValue(), "<p>Unsaved</p>", "A link lost what was typed");
+  }
+  const closingAsks = () =>
+    page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+  assert.equal(await closingAsks(), true, "Closing the tab lost what was typed");
+  answer("accept");
   await openTemplate("Welcome");
+  assert.deepEqual(asked, ["confirm", "confirm", "confirm", "confirm"]);
+  assert.equal(await closingAsks(), false, "Closing the tab asked for nothing");
+  // Looking around without a change is no reason to ask, and nor is a saved one.
+  const askedForNothing = (dialog) => assert.fail(`Asked for nothing: ${dialog.message()}`);
+  page.on("dialog", askedForNothing);
+  await page.locator(".template-card [name=subject]").click();
+  await openTemplate("Welcome again");
+  await openTemplate("Welcome");
+  page.off("dialog", askedForNothing);
   assert.equal(await page.locator(".template-card [name=html]").inputValue(), "<p>Hello</p>");
   await page.locator("[id^=template-html-]").fill("<p>Hello {{name}}</p>");
   await page.locator(".template-card").getByRole("button", { name: "Save changes" }).click();
   await page.waitForURL(/saved=updated/);
   await page.waitForTimeout(500);
   assert.equal(await page.locator(".template-card [name=html]").inputValue(), "<p>Hello {{name}}</p>", "Saving brought the old HTML back");
+  // A published one says that saving changes what goes out, and a copy is no part of that.
+  await page.getByRole("button", { name: "Publish saved version" }).click();
+  await page.waitForURL(/saved=published/);
+  await openTemplate("Welcome");
+  await page.getByRole("button", { name: "Save and use from now on" }).waitFor();
+  if (process.env.PAPERBOY_SCREENSHOT_DIR) {
+    await mkdir(process.env.PAPERBOY_SCREENSHOT_DIR, { recursive: true });
+    await page.locator(".template-card").screenshot({ path: `${process.env.PAPERBOY_SCREENSHOT_DIR}/template-published.png` });
+  }
+  await page.getByRole("button", { name: "Duplicate" }).click();
+  await page.getByText("This is a copy. Nothing is sent with it until you publish it.").waitFor();
+  await page.locator(".template-card h2", { hasText: /^Copy of Welcome$/ }).waitFor();
+  await page.getByRole("button", { name: "Save changes" }).waitFor();
+  await openTemplate("Welcome");
 
   // Sample data stays, so that a preview can be corrected and tried again.
   await page.locator(".template-card a[href$='/preview']").click();
