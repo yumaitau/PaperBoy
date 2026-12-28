@@ -510,6 +510,7 @@ test("mail that repeats a Message-ID is kept if only its file is another", async
     await scan("two");
     // The same email over another route is still the same email.
     await scan("one", "relay.example.org");
+    await scan("two", "relay.example.org");
     const files = await local.db.select({ filename: receivedEmailAttachments.filename }).from(receivedEmailAttachments);
     expect(files.map(({ filename }) => filename).sort()).toEqual(["one.pdf", "two.pdf"]);
     expect(await local.db.select().from(receivedEmails)).toHaveLength(2);

@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import {
   attachmentStorageKey,
@@ -159,6 +159,35 @@ async function findExistingReceivedEmail(input: {
 }
 
 /** A scanner may send each scan with the same words, and only the file differs. */
+/** Mail servers give up on an email after about five days. */
+const REDELIVERY_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * The latest from this sender that were stored without their Message-ID, because
+ * another email had it already. One of them may be the one that comes again.
+ */
+function receivedWithoutMessageId(input: {
+  email: { from: string; subject: string };
+  environment: "live" | "test";
+  orgId: string;
+}) {
+  return db
+    .select()
+    .from(receivedEmails)
+    .where(
+      and(
+        eq(receivedEmails.orgId, input.orgId),
+        eq(receivedEmails.environment, input.environment),
+        gt(receivedEmails.createdAt, new Date(Date.now() - REDELIVERY_MS)),
+        isNull(receivedEmails.rfc822MessageId),
+        eq(receivedEmails.from, input.email.from),
+        eq(receivedEmails.subject, input.email.subject),
+      ),
+    )
+    .orderBy(desc(receivedEmails.createdAt))
+    .limit(10);
+}
+
 async function hasSameAttachments(
   receivedEmailId: string,
   attachments: readonly { contentSha256: string }[],
@@ -669,18 +698,29 @@ export async function receiveInboundEmail(input: {
         orgId: input.principal.orgId,
         rfc822MessageId: email.rfc822MessageId,
       });
+      if (existing?.contentSha256 === email.contentSha256) return recordFromRow(existing, true);
       // A Message-ID ought to be unique, but some senders repeat one, and anybody
       // can use somebody else's. Only the same email counts as a repeat.
-      const same =
-        existing &&
-        (existing.contentSha256 === email.contentSha256 ||
-          (existing.from === email.from &&
-            existing.subject === email.subject &&
-            existing.html === email.html &&
-            existing.textBody === email.text &&
-            (await hasSameAttachments(existing.id, email.attachments))));
-      if (same) return recordFromRow(existing, true);
       if (existing && email.rfc822MessageId) {
+        const stored = [
+          existing,
+          ...(await receivedWithoutMessageId({
+            email,
+            environment: input.principal.environment,
+            orgId: input.principal.orgId,
+          })),
+        ];
+        for (const row of stored) {
+          if (
+            row.from === email.from &&
+            row.subject === email.subject &&
+            row.html === email.html &&
+            row.textBody === email.text &&
+            (await hasSameAttachments(row.id, email.attachments))
+          ) {
+            return recordFromRow(row, true);
+          }
+        }
         return receiveInboundEmail({ ...input, withoutMessageId: true });
       }
     }

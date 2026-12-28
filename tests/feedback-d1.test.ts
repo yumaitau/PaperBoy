@@ -318,3 +318,20 @@ test("a bounce counts however its report is written", async () => {
     await local.db.delete(messages);
   }
 });
+
+test("two people whose mail ends in one mailbox both bounced", async () => {
+  const report = String(await fixture("hard-bounce"));
+  const [ann, bob] = ["hard-bounce@example.net", "bob@example.net"];
+  const block = `Final-Recipient: rfc822; ${ann}`;
+  const start = report.indexOf(block);
+  const end = report.indexOf("\n\n", start);
+  const failure = report.slice(start, end);
+  const to = (original: string) =>
+    failure.replace(block, `Final-Recipient: rfc822; ${bob}\nOriginal-Recipient: rfc822; ${original}`);
+  const raw = `${report.slice(0, start)}${to(ann)}\n\n${to(bob)}${report.slice(end)}`;
+  const { orgId, userId } = await seedFeedbackTenant(local.db);
+  await local.db.update(messages).set({ to: [ann, bob] });
+  await ingestFeedbackReport({ actorUserId: userId, orgId, raw: Buffer.from(raw) });
+  const suppressed = await local.db.select({ email: emailSuppressions.email }).from(emailSuppressions);
+  expect(suppressed.map(({ email }) => email).toSorted()).toEqual([bob, ann]);
+});

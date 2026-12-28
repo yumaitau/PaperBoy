@@ -465,7 +465,7 @@ export async function parseFeedbackReport(
   const uniqueOutcomes: ParsedFeedbackOutcome[] = [];
   const seenOutcomes = new Set<string>();
   for (const outcome of outcomes) {
-    const key = `${outcome.classification}\0${outcome.messageId}\0${outcome.recipient}`;
+    const key = `${outcome.classification}\0${outcome.messageId}\0${outcome.recipient}\0${outcome.mailedTo ?? ""}`;
     if (seenOutcomes.has(key)) continue;
     seenOutcomes.add(key);
     uniqueOutcomes.push(outcome);

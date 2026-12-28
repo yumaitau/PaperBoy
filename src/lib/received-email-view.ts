@@ -33,10 +33,14 @@ export async function withInlinePictures(input: {
   read: (attachmentId: string) => Promise<Uint8Array>;
 }): Promise<string> {
   if (!/cid:/i.test(input.html)) return input.html;
+  // Pictures with the same ID share a token, so that whichever fits is shown.
+  const tokens = new Map<string, string>();
   const candidates = input.attachments.flatMap(({ byteSize, contentId, contentType, id }) => {
     const type = contentType.split(";")[0].trim().toLowerCase();
     if (!contentId || !PICTURE_TYPES.has(type) || byteSize > MAX_INLINE_PICTURE_BYTES) return [];
-    return [{ byteSize, contentId, id, token: randomUUID(), type }];
+    const token = tokens.get(contentId) ?? randomUUID();
+    tokens.set(contentId, token);
+    return [{ byteSize, contentId, id, token, type }];
   });
   // To tokens that cannot occur in the message, and from those to the pictures.
   const withTokens = (pictures: typeof candidates) =>
@@ -48,9 +52,11 @@ export async function withInlinePictures(input: {
   // Some mail programs give every attachment an ID. Only those in use take up room.
   const used = withTokens(candidates);
   let room = MAX_INLINE_PICTURE_BYTES;
+  const placed = new Set<string>();
   const pictures = candidates.filter(({ byteSize, token }) => {
-    if (byteSize > room || !used.includes(`cid:${token}`)) return false;
+    if (byteSize > room || placed.has(token) || !used.includes(`cid:${token}`)) return false;
     room -= byteSize;
+    placed.add(token);
     return true;
   });
   if (pictures.length === 0) return input.html;

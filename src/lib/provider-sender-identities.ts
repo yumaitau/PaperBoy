@@ -151,15 +151,18 @@ export async function readySenderDomains(input: {
     })
     .map((domain) => domain.name);
 
-  // What the default provider has verified is no use to a domain that goes through another.
-  const elsewhere = new Set(
-    input.domains
-      .filter(({ id }) => (effectiveProviders.get(id) ?? input.defaultProvider) !== input.defaultProvider)
-      .map(({ name }) => name),
+  // What the default provider has verified is no use to a domain that goes through
+  // another. What that other one has verified is, also without records of ours.
+  const elsewhere = new Map(
+    input.domains.flatMap(({ id, name }) => {
+      const provider = effectiveProviders.get(id) ?? input.defaultProvider;
+      return provider === input.defaultProvider ? [] : [[name, provider] as const];
+    }),
   );
   return [
     ...new Set([
       ...localDomains,
+      ...[...elsewhere].flatMap(([name, provider]) => (providerReady.get(provider)?.has(name) ? [name] : [])),
       ...(managed(input.defaultProvider)
         ? [...(providerReady.get(input.defaultProvider) ?? [])].filter((name) => !elsewhere.has(name))
         : []),
