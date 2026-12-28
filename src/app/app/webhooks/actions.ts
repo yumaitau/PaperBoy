@@ -8,6 +8,7 @@ import { WebhookError } from "@/lib/webhook-core";
 import {
   createWebhook,
   deleteWebhook,
+  replaceWebhookSecret,
   replayFailedWebhookEvents,
   replayWebhookEvent,
   updateWebhook,
@@ -94,6 +95,28 @@ export async function changeAddressAction(
     return { error: null, saved: true, url: endpoint.url };
   } catch (error) {
     return { error: webhookErrorMessage(error), saved: false, url };
+  }
+}
+
+export type ReplaceSecretState = { error: string | null; signingSecret: string | null };
+
+export async function replaceSecretAction(
+  _previousState: ReplaceSecretState,
+  formData: FormData,
+): Promise<ReplaceSecretState> {
+  const { organization, session } = await requireOrganization();
+  if (formData.get("confirm") !== "yes") {
+    return { error: "Confirm that your receiver will get the new secret.", signingSecret: null };
+  }
+  try {
+    const { signingSecret } = await replaceWebhookSecret({
+      actorUserId: session.user.id,
+      orgId: organization.id,
+      webhookId: formString(formData, "webhookId"),
+    });
+    return { error: null, signingSecret };
+  } catch (error) {
+    return { error: webhookErrorMessage(error), signingSecret: null };
   }
 }
 

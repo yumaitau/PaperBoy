@@ -94,7 +94,7 @@ not exist, so deploying it by mistake cannot replace your deployment.
   `email.received` webhook arrives. Forwarded addresses still forward.
 - Signing in works with a password and with a passkey. Passkeys depend on the
   host name, so they survive only if it is unchanged.
-- The Delivery page shows live jobs, and the dead-letter queue is empty.
+- The Emails page shows live jobs, and the dead-letter queue is empty.
 - For a day, watch Worker errors, the queue backlog, bounces, and complaints.
 
 ## Go back

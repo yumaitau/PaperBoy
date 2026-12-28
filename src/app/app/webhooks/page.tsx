@@ -9,6 +9,7 @@ import {
 } from "./actions";
 import { AddWebhookForm } from "./add-webhook-form";
 import { ChangeAddressForm } from "./change-address-form";
+import { ReplaceSecretForm } from "./replace-secret-form";
 import { ConfirmForm } from "@/components/ui/confirm-form";
 import { TableScroll } from "@/components/ui/table-scroll";
 import { TableTime } from "@/components/ui/table-time";
@@ -253,6 +254,7 @@ export default async function WebhooksPage({
           </div>
 
           {canManage ? <ChangeAddressForm url={endpoint.url} webhookId={endpoint.id} /> : null}
+          {canManage ? <ReplaceSecretForm url={endpoint.url} webhookId={endpoint.id} /> : null}
 
           {endpoint.id === open?.id ? (
             <div className="webhook-events">

@@ -131,7 +131,7 @@ export default async function Logs({ searchParams }: LogsPageProps) {
   if (!canRead) {
     return (
       <section className="dashboard-wide">
-        <h1 className="page-title">Delivery</h1>
+        <h1 className="page-title">Emails</h1>
         <p className="page-sub">
           Durable queue and worker outcomes. Times use{" "}
           <code>{session.user.timezone}</code>.
@@ -287,7 +287,7 @@ export default async function Logs({ searchParams }: LogsPageProps) {
 
   return (
     <section className="dashboard-wide">
-      <h1 className="page-title">Delivery</h1>
+      <h1 className="page-title">Emails</h1>
       <p className="page-sub">
         Durable queue and worker outcomes. Search, filter, and sort every
         matching message. Open a row to read the subject and body. Calendar
@@ -448,7 +448,7 @@ export default async function Logs({ searchParams }: LogsPageProps) {
             ? "No matching messages."
             : `Showing ${rangeStart}–${rangeEnd} of ${overview.total} matching message${overview.total === 1 ? "" : "s"}.`}
         </p>
-        {pager("Delivery pages")}
+        {pager("Email pages")}
       </div>
       <MessageLogTable
         canSend={canSend}
@@ -459,7 +459,7 @@ export default async function Logs({ searchParams }: LogsPageProps) {
       />
       {overview.total > MESSAGE_LOG_PAGE_SIZE ? (
         <div className="message-log-toolbar pager-after">
-          {pager("Delivery pages (end)")}
+          {pager("Email pages (end)")}
         </div>
       ) : null}
     </section>

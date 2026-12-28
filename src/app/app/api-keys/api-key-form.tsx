@@ -36,6 +36,13 @@ export function ApiKeyForm() {
           />
         </div>
         <div className="field">
+          <label htmlFor="key-environment">Mail it sends</label>
+          <select defaultValue="live" id="key-environment" name="environment">
+            <option value="live">Live: goes to people</option>
+            <option value="test">Test: never leaves PaperBoy</option>
+          </select>
+        </div>
+        <div className="field">
           <label htmlFor="key-ttl">Expires</label>
           <select defaultValue="never" id="key-ttl" name="ttl">
             {API_KEY_TTL_OPTIONS.map((option) => (

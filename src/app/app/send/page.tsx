@@ -167,7 +167,7 @@ export default async function Send({ searchParams }: SendPageProps) {
             state: <strong>{sent.status}</strong>.
           </p>
           <p>
-            <Link href="/app/logs">Open Delivery</Link> for its worker outcome.
+            <Link href="/app/logs">Open Emails</Link> for its worker outcome.
           </p>
         </div>
       ) : null}
@@ -250,7 +250,7 @@ export default async function Send({ searchParams }: SendPageProps) {
           <div className="send-submit-row">
             <p>
               This sends a real email. Follow it under{" "}
-              <Link href="/app/logs">Delivery</Link>.
+              <Link href="/app/logs">Emails</Link>.
             </p>
             <ActionButton className="btn btn-primary" waitForScripts>
               Send test email

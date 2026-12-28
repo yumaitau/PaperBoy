@@ -25,6 +25,8 @@ import {
   acceptOrganizationInvitation,
   OrganizationError,
   renameOrganization,
+  changeOrganizationMemberRole,
+  leaveOrganization,
   removeOrganizationMember,
   revokeOrganizationInvitation,
   switchActiveOrganization,
@@ -193,6 +195,41 @@ export async function removeMemberAction(formData: FormData) {
   revalidatePath("/app/organization");
   revalidatePath("/app/api-keys");
   redirect("/app/organization?saved=removed");
+}
+
+export async function changeMemberRoleAction(formData: FormData) {
+  const { organization, session } = await requireOrganization();
+
+  try {
+    await changeOrganizationMemberRole({
+      actorUserId: session.user.id,
+      membershipId: formString(formData, "membershipId"),
+      orgId: organization.id,
+      role: formString(formData, "role"),
+    });
+  } catch (error) {
+    redirect(errorLocation(error));
+  }
+
+  revalidatePath("/app/organization");
+  redirect("/app/organization?saved=role");
+}
+
+export async function leaveOrganizationAction(formData: FormData) {
+  const session = await requireSession();
+
+  try {
+    // The one on the page, which another tab may have switched away from.
+    await leaveOrganization({
+      actorUserId: session.user.id,
+      orgId: formString(formData, "orgId"),
+    });
+  } catch (error) {
+    redirect(errorLocation(error));
+  }
+
+  revalidatePath("/app", "layout");
+  redirect("/app/organization?saved=left");
 }
 
 const UNSIGNED_INT_PATTERN = /^\d+$/;

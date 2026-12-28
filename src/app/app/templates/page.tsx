@@ -159,6 +159,7 @@ export default async function TemplatesPage({
                           {canUpdate && template.status === "draft" ? (
                             <form action={publishTemplateAction}>
                               <input name="templateId" type="hidden" value={template.id} />
+                              <input name="version" type="hidden" value={template.version} />
                               <ActionButton
                                 aria-label={`Publish ${template.name}`}
                                 className="btn btn-compact"
@@ -215,6 +216,7 @@ export default async function TemplatesPage({
               {canUpdate && selected.status === "draft" ? (
                 <form action={publishTemplateAction}>
                   <input name="templateId" type="hidden" value={selected.id} />
+                  <input name="version" type="hidden" value={selected.version} />
                   <ActionButton className="btn btn-compact">
                     Publish saved version
                   </ActionButton>

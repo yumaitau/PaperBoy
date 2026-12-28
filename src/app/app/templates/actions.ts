@@ -193,13 +193,24 @@ export async function publishTemplateAction(formData: FormData) {
   if (!can(organization.role, "templates.update")) {
     errorRedirect(new AuthorizationError("templates.update"));
   }
+  const templateId = formString(formData, "templateId");
   try {
+    const version = Number(formString(formData, "version"));
     await publishTemplate({
       actorUserId: session.user.id,
+      ...(version > 0 ? { expectedVersion: version } : {}),
       orgId: organization.id,
-      templateId: formString(formData, "templateId"),
+      templateId,
     });
   } catch (error) {
+    if (error instanceof TemplateError && error.code === "TEMPLATE_CHANGED") {
+      redirect(
+        templatesUrl({
+          error: "Somebody has saved this template since you opened the page, so it was not published. Look at their version below, then publish it.",
+          template: templateId,
+        }),
+      );
+    }
     errorRedirect(error);
   }
   revalidatePath("/app/templates");

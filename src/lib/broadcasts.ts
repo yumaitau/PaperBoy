@@ -1240,6 +1240,27 @@ async function updateScheduledBroadcastOnce(
     permission: "broadcasts.control",
   });
   requireBroadcastId(input.broadcastId);
+  const refuseIfChanged = ({ updatedAt }: { updatedAt: Date }) => {
+    if (input.expectedUpdatedAt && updatedAt.getTime() !== input.expectedUpdatedAt) {
+      throw new BroadcastError("VALIDATION_ERROR", [
+        { field: "version", message: "Somebody else has changed this broadcast." },
+      ]);
+    }
+  };
+  const [initial] = await db
+    .select()
+    .from(broadcasts)
+    .where(
+      and(
+        eq(broadcasts.id, input.broadcastId),
+        eq(broadcasts.orgId, input.orgId),
+      ),
+    )
+    .limit(1);
+  // Before anything else is refused: the form comes back with the version that is
+  // there now, so nothing would say later that somebody had changed it.
+  if (initial) refuseIfChanged(initial);
+
   const definition = parseUpdateBroadcastInput(input.payload);
   const now = dependencies.now?.() ?? new Date();
   if (definition.scheduledFor && definition.scheduledFor <= now) {
@@ -1251,16 +1272,6 @@ async function updateScheduledBroadcastOnce(
     ]);
   }
 
-  const [initial] = await db
-    .select()
-    .from(broadcasts)
-    .where(
-      and(
-        eq(broadcasts.id, input.broadcastId),
-        eq(broadcasts.orgId, input.orgId),
-      ),
-    )
-    .limit(1);
   if (!initial) {
     throw new BroadcastError("BROADCAST_NOT_FOUND");
   }
@@ -1308,11 +1319,7 @@ async function updateScheduledBroadcastOnce(
     row: typeof broadcasts.$inferSelect;
     runAt: Date;
   } | null> => {
-    if (input.expectedUpdatedAt && current.updatedAt.getTime() !== input.expectedUpdatedAt) {
-      throw new BroadcastError("VALIDATION_ERROR", [
-        { field: "version", message: "Somebody else has changed this broadcast." },
-      ]);
-    }
+    refuseIfChanged(current);
     const before = templateBodies ?? { html: current.templateHtml, text: current.templateText };
     const nextTemplateHtml =
       definition.html !== undefined

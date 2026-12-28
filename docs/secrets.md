@@ -56,6 +56,7 @@ set them up before. For the next change, put the newest first:
 
 ## The webhook key
 
-There is no way to keep both. Set the new key, then delete each webhook and create
-it again. Each gets a new signing secret, which its receiver needs. That is also
-what to do if both the key and the database have leaked.
+There is no way to keep both. Set the new key, then open **Webhooks** and choose
+**Replace signing secret** for each endpoint. Its receiver needs the new one. That
+is also what to do if both the key and the database have leaked, or if only one
+signing secret has.

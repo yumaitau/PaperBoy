@@ -164,7 +164,7 @@ export async function listTemplates(input: {
 
 export type TemplateSummary = Pick<
   TemplateRecord,
-  "createdAt" | "id" | "name" | "publishedAt" | "status" | "subject" | "updatedAt"
+  "createdAt" | "id" | "name" | "publishedAt" | "status" | "subject" | "updatedAt" | "version"
 >;
 
 /** The console's lists. A body can be 2 MiB, so they are not read for these. */
@@ -183,6 +183,7 @@ export async function listTemplateSummaries(input: {
         status: emailTemplates.status,
         subject: emailTemplates.subject,
         updatedAt: emailTemplates.updatedAt,
+        version: emailTemplates.version,
       })
       .from(emailTemplates)
       .where(eq(emailTemplates.orgId, input.orgId))
@@ -318,6 +319,8 @@ export async function updateTemplate(input: {
 
 export async function publishTemplate(input: {
   actorUserId: string;
+  /** The version that was looked at; refuse to publish another. */
+  expectedVersion?: number;
   now?: Date;
   orgId: string;
   templateId: string;
@@ -352,6 +355,9 @@ export async function publishTemplate(input: {
     }
     if (!template) {
       throw new TemplateError("TEMPLATE_NOT_FOUND");
+    }
+    if (input.expectedVersion !== undefined && input.expectedVersion !== template.version) {
+      throw new TemplateError("TEMPLATE_CHANGED");
     }
     if (template.status === "published") {
       return template;

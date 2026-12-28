@@ -3,12 +3,13 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { AuthorizationError, can } from "@/lib/authorization";
-import { firstIssue } from "@/lib/console-flash";
+import { firstIssue, safeConsoleSearchQuery } from "@/lib/console-flash";
 import { CSV_NOT_UTF8 } from "@/lib/csv";
 import { requireOrganization } from "@/lib/session";
 import {
   MAX_SUPPRESSION_CSV_BYTES,
   SuppressionError,
+  isSuppressionReason,
 } from "@/lib/suppression-core";
 import {
   createSuppression,
@@ -43,12 +44,19 @@ function suppressionErrorMessage(error: unknown): string {
   return "That suppression action could not be completed. Try again.";
 }
 
-function errorRedirect(error: unknown): never {
-  redirect(
-    `/app/suppressions?error=${encodeURIComponent(
-      suppressionErrorMessage(error),
-    )}`,
-  );
+/** The page, with the search a row was found by, so that saving it does not lose that. */
+function suppressionsUrl(result: Record<string, string>, formData?: FormData): string {
+  const query = formData ? safeConsoleSearchQuery(formString(formData, "filterQuery"), 254) : "";
+  const reason = formData ? formString(formData, "filterReason") : "";
+  return `/app/suppressions?${new URLSearchParams({
+    ...(query ? { query } : {}),
+    ...(isSuppressionReason(reason) ? { reason } : {}),
+    ...result,
+  })}`;
+}
+
+function errorRedirect(error: unknown, formData?: FormData): never {
+  redirect(suppressionsUrl({ error: suppressionErrorMessage(error) }, formData));
 }
 
 function formString(formData: FormData, key: string): string {
@@ -92,12 +100,12 @@ export async function updateSuppressionAction(formData: FormData) {
       suppressionId: formString(formData, "suppressionId"),
     });
   } catch (error) {
-    errorRedirect(error);
+    errorRedirect(error, formData);
   }
 
   revalidatePath("/app/suppressions");
   revalidatePath("/app/audiences");
-  redirect("/app/suppressions?saved=updated");
+  redirect(suppressionsUrl({ saved: "updated" }, formData));
 }
 
 export async function deleteSuppressionAction(formData: FormData) {
@@ -109,7 +117,7 @@ export async function deleteSuppressionAction(formData: FormData) {
 
   if (formData.get("confirm") !== "yes") {
     redirect(
-      "/app/suppressions?error=Confirm%20that%20this%20address%20may%20receive%20future%20mail.",
+      suppressionsUrl({ error: "Confirm that this address may receive future mail." }, formData),
     );
   }
 
@@ -120,11 +128,11 @@ export async function deleteSuppressionAction(formData: FormData) {
       suppressionId: formString(formData, "suppressionId"),
     });
   } catch (error) {
-    errorRedirect(error);
+    errorRedirect(error, formData);
   }
 
   revalidatePath("/app/suppressions");
-  redirect("/app/suppressions?saved=deleted");
+  redirect(suppressionsUrl({ saved: "deleted" }, formData));
 }
 
 export async function importSuppressionsAction(formData: FormData) {

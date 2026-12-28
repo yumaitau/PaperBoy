@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import {
   apiKeys,
@@ -9,10 +9,12 @@ import {
   users,
 } from "@/db/schema";
 import {
+  can,
   isInviteableOrgRole,
   isOrgRole,
   requirePermission,
   rolesWithPermission,
+  type OrgPermission,
   type OrgRole,
 } from "@/lib/authorization";
 import { revokeMemberApiKeysStatements } from "@/lib/api-keys";
@@ -37,6 +39,7 @@ export type OrganizationContext = {
 
 export type OrganizationErrorCode =
   | "ALREADY_MEMBER"
+  | "CANNOT_CHANGE_OWN_ROLE"
   | "CANNOT_REMOVE_OWNER"
   | "CANNOT_REMOVE_SELF"
   | "INVALID_EMAIL"
@@ -45,6 +48,7 @@ export type OrganizationErrorCode =
   | "INVITATION_NOT_FOUND"
   | "INVITATION_REQUIRES_LINK"
   | "MEMBERSHIP_REQUIRED"
+  | "OWNER_CANNOT_LEAVE"
   | "USER_NOT_FOUND";
 
 export class OrganizationError extends Error {
@@ -882,19 +886,55 @@ export async function removeOrganizationMember(input: {
     throw new OrganizationError("CANNOT_REMOVE_OWNER");
   }
 
-  const fallbackActiveOrgId =
-    target.defaultOrgId && target.defaultOrgId !== target.orgId
-      ? target.defaultOrgId
-      : null;
-
   // Every statement is guarded on both the target membership still existing
   // with the role checked above and the actor still holding members.remove,
   // so a concurrent promotion to owner, actor removal/demotion, or second
   // removal turns the whole batch into a no-op. The delete runs last and reports.
-  const actorCanRemove = sql`exists (select 1 from ${orgMembers}
-    where ${orgMembers.orgId} = ${target.orgId}
+  const { currentActor, ended } = await endMembership({
+    actorUserId: input.actorUserId,
+    membershipId: input.membershipId,
+    onlyIf: actorHoldsPermission({ ...input, orgId: target.orgId }, "members.remove"),
+    target,
+  });
+
+  if (!currentActor || !isOrgRole(currentActor.role)) {
+    throw new OrganizationError("MEMBERSHIP_REQUIRED");
+  }
+  requirePermission(currentActor.role, "members.remove");
+
+  if (!ended) {
+    throw new OrganizationError("MEMBERSHIP_REQUIRED");
+  }
+}
+
+function actorHoldsPermission(
+  input: { actorUserId: string; orgId: string },
+  permission: OrgPermission,
+): SQL {
+  return sql`exists (select 1 from ${orgMembers}
+    where ${orgMembers.orgId} = ${input.orgId}
       and ${orgMembers.userId} = ${input.actorUserId}
-      and ${inArray(orgMembers.role, rolesWithPermission("members.remove"))})`;
+      and ${inArray(orgMembers.role, rolesWithPermission(permission))})`;
+}
+
+function memberRoleQuery(orgId: string, userId: string) {
+  return db
+    .select({ role: orgMembers.role })
+    .from(orgMembers)
+    .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, userId)))
+    .limit(1);
+}
+
+/** Take a membership away, with all that acts for it, if it still has the role that was read. */
+async function endMembership(input: {
+  actorUserId: string;
+  membershipId: string;
+  onlyIf?: SQL;
+  target: { defaultOrgId: string | null; orgId: string; role: string; userId: string };
+}) {
+  const { target } = input;
+  const fallbackActiveOrgId =
+    target.defaultOrgId && target.defaultOrgId !== target.orgId ? target.defaultOrgId : null;
   const removable = and(
     eq(orgMembers.id, input.membershipId),
     eq(orgMembers.orgId, target.orgId),
@@ -903,20 +943,11 @@ export async function removeOrganizationMember(input: {
   );
   const stillMemberAndAuthorized = and(
     sql`exists (select 1 from ${orgMembers} where ${removable})`,
-    actorCanRemove,
+    input.onlyIf,
   )!;
   const now = new Date();
   const [[currentActor], , , , , removed] = await db.batch([
-    db
-      .select({ role: orgMembers.role })
-      .from(orgMembers)
-      .where(
-        and(
-          eq(orgMembers.orgId, target.orgId),
-          eq(orgMembers.userId, input.actorUserId),
-        ),
-      )
-      .limit(1),
+    memberRoleQuery(target.orgId, input.actorUserId),
     // Keys act for their creator; a removed member's keys must stop working.
     ...revokeMemberApiKeysStatements({
       actorUserId: input.actorUserId,
@@ -951,16 +982,99 @@ export async function removeOrganizationMember(input: {
       ),
     db
       .delete(orgMembers)
-      .where(and(removable, actorCanRemove))
+      .where(and(removable, input.onlyIf))
       .returning({ id: orgMembers.id }),
   ]);
+  return { currentActor, ended: removed.length === 1 };
+}
 
+/**
+ * Give somebody another role. Only owners can, and never to themselves, so an
+ * organisation always keeps one. To hand it over, an owner makes somebody else an
+ * owner too, who can then change the first one's role.
+ */
+export async function changeOrganizationMemberRole(input: {
+  actorUserId: string;
+  membershipId: string;
+  orgId: string;
+  role: unknown;
+}): Promise<void> {
+  const [[actor], [target]] = await db.batch([
+    memberRoleQuery(input.orgId, input.actorUserId),
+    db
+      .select({ role: orgMembers.role, userId: orgMembers.userId })
+      .from(orgMembers)
+      .where(and(eq(orgMembers.id, input.membershipId), eq(orgMembers.orgId, input.orgId)))
+      .limit(1),
+  ]);
+  if (!actor || !isOrgRole(actor.role)) throw new OrganizationError("MEMBERSHIP_REQUIRED");
+  // Who may remove somebody may also decide what they can do.
+  requirePermission(actor.role, "members.remove");
+  if (!target) throw new OrganizationError("MEMBERSHIP_REQUIRED");
+  if (target.userId === input.actorUserId) throw new OrganizationError("CANNOT_CHANGE_OWN_ROLE");
+  if (!isOrgRole(input.role)) throw new OrganizationError("INVALID_ROLE");
+  const { role } = input;
+  if (role === target.role) return;
+
+  const now = new Date();
+  const unchanged = and(
+    eq(orgMembers.id, input.membershipId),
+    eq(orgMembers.orgId, input.orgId),
+    eq(orgMembers.role, target.role),
+  );
+  const authorized = actorHoldsPermission(input, "members.remove");
+  const [[currentActor], , changed] = await db.batch([
+    memberRoleQuery(input.orgId, input.actorUserId),
+    // Whoever may no longer invite could otherwise return through an invitation
+    // they sent to a second address of their own.
+    db
+      .update(orgInvites)
+      .set({ revokedAt: now, updatedAt: now })
+      .where(
+        and(
+          eq(orgInvites.orgId, input.orgId),
+          eq(orgInvites.invitedByUserId, target.userId),
+          isNull(orgInvites.acceptedAt),
+          isNull(orgInvites.revokedAt),
+          can(role, "members.invite") ? sql`0` : undefined,
+          sql`exists (select 1 from ${orgMembers} where ${unchanged})`,
+          authorized,
+        ),
+      ),
+    db
+      .update(orgMembers)
+      .set({ role, updatedAt: now })
+      .where(and(unchanged, authorized))
+      .returning({ id: orgMembers.id }),
+  ]);
   if (!currentActor || !isOrgRole(currentActor.role)) {
     throw new OrganizationError("MEMBERSHIP_REQUIRED");
   }
   requirePermission(currentActor.role, "members.remove");
+  if (changed.length !== 1) throw new OrganizationError("MEMBERSHIP_REQUIRED");
+}
 
-  if (removed.length !== 1) {
-    throw new OrganizationError("MEMBERSHIP_REQUIRED");
-  }
+/** Leave an organisation. An owner cannot, so that it is never without one. */
+export async function leaveOrganization(input: { actorUserId: string; orgId: string }): Promise<void> {
+  const [membership] = await db
+    .select({
+      defaultOrgId: users.defaultOrgId,
+      id: orgMembers.id,
+      orgId: orgMembers.orgId,
+      role: orgMembers.role,
+      userId: orgMembers.userId,
+    })
+    .from(orgMembers)
+    .innerJoin(users, eq(users.id, orgMembers.userId))
+    .where(and(eq(orgMembers.orgId, input.orgId), eq(orgMembers.userId, input.actorUserId)))
+    .limit(1);
+  if (!membership) throw new OrganizationError("MEMBERSHIP_REQUIRED");
+  if (membership.role === "owner") throw new OrganizationError("OWNER_CANNOT_LEAVE");
+  const { ended } = await endMembership({
+    actorUserId: input.actorUserId,
+    membershipId: membership.id,
+    target: membership,
+  });
+  // Their role has changed this very moment, perhaps to owner.
+  if (!ended) throw new OrganizationError("MEMBERSHIP_REQUIRED");
 }

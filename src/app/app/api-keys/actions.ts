@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { ApiKeyError, createApiKey, deleteApiKey, revokeApiKey } from "@/lib/api-keys";
+import { isApiKeyEnvironment } from "@/lib/api-key-crypto";
 import { isApiKeyTtl, apiKeyExpiryForTtl } from "@/lib/api-key-ttl";
 import { AuthorizationError, can } from "@/lib/authorization";
 import { requireOrganization } from "@/lib/session";
@@ -70,10 +71,15 @@ export async function createApiKeyAction(
     return { display: null, error: "Choose an expiry from the list.", rawKey: null };
   }
 
+  const environment = formData.get("environment") ?? "live";
+  if (!isApiKeyEnvironment(environment)) {
+    return { display: null, error: "Choose a live or a test key.", rawKey: null };
+  }
+
   try {
     const key = await createApiKey({
       actorUserId: session.user.id,
-      environment: "live",
+      environment,
       expiresAt: apiKeyExpiryForTtl(ttl, new Date()),
       name: formData.get("name"),
       orgId: organization.id,

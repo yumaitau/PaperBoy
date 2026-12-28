@@ -9,7 +9,9 @@ import { authenticateApiKey, createApiKey, deleteApiKey, revokeApiKey, updateApi
 import { createAudience } from "../src/lib/audiences";
 import {
   acceptOrganizationInvitation,
+  changeOrganizationMemberRole,
   inviteOrganizationMember,
+  leaveOrganization,
   removeOrganizationMember,
   revokeOrganizationInvitation,
 } from "../src/lib/organizations";
@@ -66,10 +68,15 @@ const steps: Record<string, () => Promise<unknown>> = {
   "accept in the console": () =>
     acceptOrganizationInvitation({ email: "eve@example.net", invitationId: world.invitationId, proof: "verified-session", userId: "eve" }),
   "ann invites": () => inviteOrganizationMember({ ...asAnn(), email: "fay@example.net", role: "member" }),
+  "ann leaves": () => leaveOrganization(asAnn()),
   "ann makes a key": () => createApiKey({ ...asAnn(), environment: "live", name: "Another" }),
   "ann makes an audience": () => createAudience({ ...asAnn(), payload: { name: "By Ann" } }),
   "delete the key": () => deleteApiKey({ ...asOwner(), apiKeyId: world.keyId }),
   "invite again": () => inviteOrganizationMember({ ...asOwner(), email: "eve@example.net", role: "admin" }),
+  "make ann a member": () =>
+    changeOrganizationMemberRole({ ...asOwner(), membershipId: world.membershipId, role: "member" }),
+  "make ann an owner": () =>
+    changeOrganizationMemberRole({ ...asOwner(), membershipId: world.membershipId, role: "owner" }),
   "narrow the key": () => updateApiKey({ ...asOwner(), apiKeyId: world.keyId, scopes: ["messages.read"] }),
   "remove ann": () => removeOrganizationMember({ ...asOwner(), membershipId: world.membershipId }),
   "revoke the key": () => revokeApiKey({ ...asOwner(), apiKeyId: world.keyId }),
@@ -96,13 +103,18 @@ async function overlap(first: string, second: string, at: number) {
     .from(orgInvites)
     .where(and(isNull(orgInvites.acceptedAt), isNull(orgInvites.revokedAt)));
   if (members.get("owner") !== "owner") problems.push("the owner lost the organisation");
-  if (succeeded("remove ann")) {
+  const gone = succeeded("remove ann") || succeeded("ann leaves");
+  if (gone) {
     if (members.has("ann")) problems.push("ann is still a member");
     if (liveKeys.some(({ createdByUserId }) => createdByUserId === "ann")) problems.push("a key of ann's still works");
     if (invitations.some(({ invitedByUserId }) => invitedByUserId === "ann")) problems.push("an invitation of ann's is still open");
     const later = await runOverlapping(() => callWithKey("Later"), async () => {}, 0);
     if (later.first === null) problems.push("ann's key was used after ann was removed");
   } else if (!members.has("ann")) problems.push("ann was removed, but nobody was told");
+  if (succeeded("make ann a member") && !("make ann an owner" in done) && !gone) {
+    if (members.get("ann") !== "member") problems.push("ann kept the old role");
+    if (invitations.some(({ invitedByUserId }) => invitedByUserId === "ann")) problems.push("ann's invitation is still open");
+  }
   if (succeeded("withdraw") && members.has("eve")) problems.push("eve joined with a withdrawn invitation");
   const accepted = succeeded("accept by link") || succeeded("accept in the console");
   if (accepted !== members.has("eve")) problems.push("what eve was told about joining is wrong");
@@ -124,3 +136,18 @@ test("access follows from membership, an open invitation, and a live key also wh
     await everyOverlap(Object.keys(steps), (first, second) => first !== second || twice.includes(first), overlap),
   ).toEqual([]);
 }, 600_000);
+
+test("two owners who take each other's role at once leave one owner", async () => {
+  for (let at = 0; at < 6; at += 1) {
+    sqlite.close();
+    const db = open(SqliteDatabase.deserialize(world.snapshot, { strict: true } as never));
+    await db.update(orgMembers).set({ role: "owner" }).where(eq(orgMembers.userId, "ann"));
+    const [owner] = await db.select().from(orgMembers).where(eq(orgMembers.userId, "owner"));
+    const demote = (actorUserId: string, membershipId: string) => () =>
+      changeOrganizationMemberRole({ actorUserId, membershipId, orgId: world.orgId, role: "member" });
+    const { first, second } = await runOverlapping(demote("owner", world.membershipId), demote("ann", owner!.id), at);
+    const roles = (await db.select().from(orgMembers)).map(({ role }) => role);
+    expect(roles.filter((role) => role === "owner")).toHaveLength(1);
+    expect([first, second].filter((refusal) => refusal === null)).toHaveLength(1);
+  }
+});

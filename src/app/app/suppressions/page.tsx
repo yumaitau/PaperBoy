@@ -291,6 +291,8 @@ export default async function SuppressionsPage({
                                   type="hidden"
                                   value={suppression.id}
                                 />
+                                <input name="filterQuery" type="hidden" value={query} />
+                                <input name="filterReason" type="hidden" value={reason ?? ""} />
                                 <ActionButton className="btn btn-compact">
                                   Save
                                 </ActionButton>
@@ -306,6 +308,8 @@ export default async function SuppressionsPage({
                                   type="hidden"
                                   value={suppression.id}
                                 />
+                                <input name="filterQuery" type="hidden" value={query} />
+                                <input name="filterReason" type="hidden" value={reason ?? ""} />
                                 <label className="confirmation-control">
                                   <input
                                     name="confirm"

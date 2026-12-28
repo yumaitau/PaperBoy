@@ -277,6 +277,11 @@ try {
     .run();
   await page.goto(`${baseURL}/app/webhooks`);
   assert.equal(await page.getByText(/whsec_/).count(), 0, "A signing secret is shown only once");
+  await page.getByText("Replace signing secret").click();
+  await page.getByLabel("I can give my receiver the new secret now").check();
+  await page.getByRole("button", { name: "Replace secret" }).click();
+  await page.getByText(/^whsec_\S+$/).waitFor();
+  await accessible(page, "The replaced signing secret");
   await page.getByRole("link", { name: "Show problems only" }).click();
   // A click while that page is still loading can lose the confirmation below.
   await page.getByRole("heading", { name: "Events with problems" }).waitFor();
@@ -377,12 +382,78 @@ try {
     )
     .bind(planned, orgId, audienceId, templateId, `<p>News <a href="${long}">${long}</a></p>`, Date.UTC(2090, 2, 1))
     .run();
+  // The page refreshes after a test email. That must not cost what was typed, nor
+  // hide that somebody else has saved in the meantime.
+  await page.goto(`${baseURL}/app/broadcasts/${planned}/preview`, { waitUntil: "networkidle" });
+  const subject = page.locator("#broadcast-edit-subject");
+  await page.locator("#broadcast-test-to").fill("colleague@example.net");
+  await subject.fill("Typed, not saved");
+  await db
+    .prepare("update broadcasts set template_subject = 'Theirs', updated_at = updated_at + 1000 where id = ?")
+    .bind(planned)
+    .run();
+  await page.getByRole("button", { name: "Test email" }).click();
+  await page.locator(".broadcast-test-status", { hasText: "queued" }).waitFor();
+  await page.waitForTimeout(500);
+  assert.equal(await page.locator("#broadcast-test-to").inputValue(), "colleague@example.net", "The test address was lost");
+  assert.equal(await subject.inputValue(), "Typed, not saved", "The refresh threw away what was typed");
+  const saveBroadcast = page.getByRole("button", { name: "Save changes" });
+  await saveBroadcast.click();
+  await page.getByText("Somebody has changed this broadcast").waitFor();
+  await page.waitForFunction(() => document.querySelector("#broadcast-edit-subject")?.value === "Typed, not saved");
+  await saveBroadcast.click();
+  await page.getByText("Scheduled broadcast updated.").waitFor();
+  assert.equal(await subject.inputValue(), "Typed, not saved");
+
+  // A list shows what was saved, so that saving again does not put the old choice back.
+  const blocked = `blocked-${randomUUID()}@example.net`;
+  await page.goto(`${baseURL}/app/suppressions?query=blocked-`, { waitUntil: "networkidle" });
+  await db
+    .prepare("insert into email_suppressions (id, org_id, email, reason) values (?, ?, ?, 'manual')")
+    .bind(randomUUID(), orgId, blocked)
+    .run();
+  await page.reload({ waitUntil: "networkidle" });
+  const row = page.locator(".suppression-table tbody tr");
+  const saveReason = async (reason) => {
+    await row.getByRole("combobox").selectOption(reason);
+    const saved = page.waitForResponse((response) => response.request().method() === "POST");
+    await row.getByRole("button", { name: "Save" }).click();
+    await saved;
+    await page.waitForURL(/query=blocked-&saved=updated/);
+    await page.waitForTimeout(500);
+    assert.equal(await row.getByRole("combobox").inputValue(), reason, "The list shows an old reason");
+  };
+  await saveReason("bounced");
+  await saveReason("complained");
+  await saveReason("bounced");
+
   // Click tracking is a form in a table, which only a sending domain brings up.
   await db
     .prepare("insert into domains (id, org_id, name, status, verification_token) values (?, ?, ?, 'verified', ?)")
     .bind(randomUUID(), orgId, "newsletters-and-receipts.mail.example.com", randomUUID())
     .run();
+  const colleague = randomUUID();
+  await db.batch([
+    db
+      .prepare("insert into users (id, name, email, email_verified) values (?, 'Robin Featherstonehaugh', ?, 1)")
+      .bind(colleague, `robin.featherstonehaugh-${colleague}@example.com`),
+    db.prepare("insert into org_members (id, org_id, user_id, role) values (?, ?, ?, 'member')").bind(randomUUID(), orgId, colleague),
+  ]);
   await page.goto(`${baseURL}/app/organization`, { waitUntil: "networkidle" });
+  // Somebody else's role, twice in a row, as the address stays the same then.
+  const changeRole = async (role) => {
+    await page.getByRole("combobox", { name: "Role of Robin Featherstonehaugh" }).selectOption(role);
+    const saved = page.waitForResponse((response) => response.request().method() === "POST");
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: "Change the role of Robin Featherstonehaugh" }).click();
+    await saved;
+    await page.getByText("Role changed.").waitFor();
+    await page.waitForTimeout(500);
+    assert.equal(await page.getByRole("combobox", { name: "Role of Robin Featherstonehaugh" }).inputValue(), role, "The list shows an old role");
+  };
+  await changeRole("owner");
+  await changeRole("agency");
+  await changeRole("admin");
   const clicks = page.getByRole("row", { name: /newsletters-and-receipts/ });
   await clicks.getByLabel("Track clicks").check();
   await clicks.getByRole("textbox").fill("click.newsletters-and-receipts.mail.example.com");

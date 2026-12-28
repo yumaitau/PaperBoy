@@ -232,7 +232,7 @@ test("console server actions and pages enforce auth, size caps, revalidation, an
   assert.match(broadcastWorkspace, /"unsubscribe-unavailable":/);
   assert.match(broadcastWorkspace, /id="broadcast-test-to"[\s\S]*maxLength=\{320\}/);
   assert.match(broadcastWorkspace, /id="broadcast-edit-from"[\s\S]*maxLength=\{320\}/);
-  assert.match(broadcastWorkspace, /persistedVersion !== syncedVersion/);
+  assert.match(broadcastWorkspace, /persistedVersion !== shown\.persistedVersion/);
   assert.match(
     orgPage,
     /\(providerSending === "true" \|\| providerSending === "false"\)/,

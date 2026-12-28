@@ -107,17 +107,30 @@ export function BroadcastPreviewWorkspace({
 }: BroadcastPreviewWorkspaceProps) {
   const deskRef = useRef<HTMLDivElement>(null);
   const persistedVersion = `${from}\0${subject}\0${html ?? ""}\0${scheduleInput}\0${sourceAudienceId ?? ""}`;
-  const [syncedVersion, setSyncedVersion] = useState(persistedVersion);
+  const [shown, setShown] = useState({ from, html: html ?? "", persistedVersion, subject, version });
+  const [saving, setSaving] = useState(false);
   const [htmlValue, setHtmlValue] = useState(html ?? "");
   const htmlField = useRestoredInput(setHtmlValue);
   const [fromValue, setFromValue] = useState(from);
   const [subjectValue, setSubjectValue] = useState(subject);
-  if (persistedVersion !== syncedVersion) {
-    setSyncedVersion(persistedVersion);
+  const [testTo, setTestTo] = useState(userEmail);
+  const changedElsewhere = persistedVersion !== shown.persistedVersion;
+  const typed =
+    fromValue !== shown.from || subjectValue !== shown.subject || htmlValue !== shown.html;
+  // The page can refresh by itself, as after a test email. If somebody else has
+  // saved by then, what is typed here stays, and so does the version it began with,
+  // which makes saving it say so.
+  if (changedElsewhere && (saving || !typed)) {
+    setShown({ from, html: html ?? "", persistedVersion, subject, version });
+    setSaving(false);
     setHtmlValue(html ?? "");
     setFromValue(from);
     setSubjectValue(subject);
   }
+  const edit = (set: (value: string) => void) => (event: { currentTarget: { value: string } }) => {
+    setSaving(false);
+    set(event.currentTarget.value);
+  };
   const previewDocument = useMemo(
     () => templateBrowserPreviewDocument(htmlValue),
     [htmlValue],
@@ -228,13 +241,14 @@ export function BroadcastPreviewWorkspace({
               <input
                 autoCapitalize="none"
                 autoComplete="email"
-                defaultValue={userEmail}
                 id="broadcast-test-to"
                 maxLength={320}
                 name="to"
+                onChange={(event) => setTestTo(event.currentTarget.value)}
                 required
                 spellCheck={false}
                 type="email"
+                value={testTo}
               />
               <button
                 className="broadcast-workspace-test"
@@ -337,10 +351,14 @@ export function BroadcastPreviewWorkspace({
 
               {canEdit ? (
                 <>
-                  <form action={updateBroadcastAction} className="broadcast-edit-form">
+                  <form
+                    action={updateBroadcastAction}
+                    className="broadcast-edit-form"
+                    onSubmit={() => setSaving(true)}
+                  >
                     <KeepFormInput id="broadcast-edit" />
                     <input name="broadcastId" type="hidden" value={broadcastId} />
-                    <input name="version" type="hidden" value={version} />
+                    <input name="version" type="hidden" value={changedElsewhere ? shown.version : version} />
                     <input
                       data-keep-input
                       name="html"
@@ -356,7 +374,7 @@ export function BroadcastPreviewWorkspace({
                         inputMode="email"
                         maxLength={320}
                         name="from"
-                        onChange={(event) => setFromValue(event.currentTarget.value)}
+                        onChange={edit(setFromValue)}
                         required
                         spellCheck={false}
                         value={fromValue}
@@ -391,7 +409,7 @@ export function BroadcastPreviewWorkspace({
                         id="broadcast-edit-subject"
                         maxLength={998}
                         name="subject"
-                        onChange={(event) => setSubjectValue(event.currentTarget.value)}
+                        onChange={edit(setSubjectValue)}
                         required
                         value={subjectValue}
                       />
@@ -470,7 +488,7 @@ export function BroadcastPreviewWorkspace({
                 className="broadcast-html-editor"
                 id="broadcast-edit-html"
                 maxLength={2 * 1024 * 1024}
-                onChange={(event) => setHtmlValue(event.currentTarget.value)}
+                onChange={edit(setHtmlValue)}
                 spellCheck={false}
                 value={htmlValue}
               />

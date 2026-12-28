@@ -516,6 +516,46 @@ export async function updateWebhook(input: {
   return { endpoint: endpointFromRow(updated), signingSecret: null };
 }
 
+/**
+ * Give an endpoint another signing secret, for when the old one may have got out.
+ * Everything sent from now on is signed with it, also what was waiting.
+ */
+export async function replaceWebhookSecret(input: {
+  actorUserId: string;
+  encryptionKey?: Buffer;
+  orgId: string;
+  webhookId: string;
+}): Promise<WebhookConfigurationResult> {
+  await requireWebhookPermission({ ...input, permission: "webhooks.manage" });
+  if (!UUID_PATTERN.test(input.webhookId)) throw new WebhookError("WEBHOOK_NOT_FOUND");
+  const signingSecret = createWebhookSigningSecret();
+  const encryptedSecret = encryptWebhookSigningSecret({
+    context: { endpointId: input.webhookId, orgId: input.orgId },
+    encryptionKey: input.encryptionKey ?? configuredWebhookEncryptionKey(),
+    secret: signingSecret,
+  });
+  const [[membership], [updated]] = await db.batch([
+    membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
+    db
+      .update(webhookEndpoints)
+      .set({ encryptedSecret, updatedAt: new Date() })
+      .where(
+        and(
+          eq(webhookEndpoints.id, input.webhookId),
+          eq(webhookEndpoints.orgId, input.orgId),
+          actorHasWebhookPermission(
+            { actorUserId: input.actorUserId, orgId: input.orgId },
+            "webhooks.manage",
+          ),
+        ),
+      )
+      .returning(),
+  ]);
+  assertWebhookPermission(membership, "webhooks.manage");
+  if (!updated) throw new WebhookError("WEBHOOK_NOT_FOUND");
+  return { endpoint: endpointFromRow(updated), signingSecret };
+}
+
 export async function deleteWebhook(input: {
   actorUserId: string | null;
   orgId: string;

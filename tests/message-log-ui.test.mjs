@@ -33,7 +33,7 @@ test("emails log shows subject in the list and body in the drawer", async () => 
   assert.match(page, /className="dashboard-wide"/);
   assert.match(page, /Newest first/);
   assert.match(page, /message-log-toolbar/);
-  assert.match(page, /Delivery pages \(end\)/);
+  assert.match(page, /Email pages \(end\)/);
   assert.match(actions, /dispatchQueuedOrganizationMessages/);
   assert.match(table, /message-log-subject/);
   assert.match(table, /row\.subject\.trim\(\) \|\| "\(no subject\)"/);

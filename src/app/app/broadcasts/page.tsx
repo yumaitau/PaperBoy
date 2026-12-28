@@ -57,7 +57,7 @@ const errorMessages: Record<string, string> = {
 const successMessages: Record<string, string> = {
   cancel: "Broadcast cancelled. Nobody else will get it.",
   created: "Broadcast created and queued.",
-  delete: "Broadcast deleted. Delivered messages remain in Delivery logs.",
+  delete: "Broadcast deleted. What was delivered stays under Emails.",
   pause: "Broadcast paused after its current recipient.",
   resume: "Broadcast resumed.",
   scheduled: "Broadcast scheduled.",

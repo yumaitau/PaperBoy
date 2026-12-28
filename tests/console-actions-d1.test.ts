@@ -238,7 +238,7 @@ beforeAll(async () => {
     "app/actions.ts signOutAction": { open: "members", works: /^\/sign-in$/ },
     "app/api-keys/actions.ts createApiKeyAction": {
       before: [{ display: null, error: null, rawKey: null }],
-      fields: { name: "Deploys", ttl: "never" },
+      fields: { environment: "live", name: "Deploys", ttl: "never" },
       works: /"error":null/,
     },
     "app/api-keys/actions.ts deleteApiKeyAction": {
@@ -374,6 +374,16 @@ beforeAll(async () => {
       fields: { email: "colleague@example.net", role: "member" },
       works: /saved=invitation/,
     },
+    "app/organization/actions.ts changeMemberRoleAction": {
+      fields: { membershipId, role: "admin" },
+      works: /saved=role/,
+    },
+    "app/organization/actions.ts leaveOrganizationAction": {
+      fields: { orgId },
+      open: "members",
+      // The owner has to stay; console-roles-d1.test.ts has those who may go.
+      works: /error=owner_cannot_leave/,
+    },
     "app/organization/actions.ts removeMemberAction": {
       fields: { membershipId },
       works: /saved=removed/,
@@ -477,6 +487,11 @@ beforeAll(async () => {
     "app/webhooks/actions.ts deleteWebhookAction": {
       fields: { webhookId: endpoint.id },
       works: /saved=deleted/,
+    },
+    "app/webhooks/actions.ts replaceSecretAction": {
+      before: [{ error: null, signingSecret: null }],
+      fields: { confirm: "yes", webhookId: endpoint.id },
+      works: /"signingSecret":"whsec_/,
     },
     "app/webhooks/actions.ts replayFailedWebhookEventsAction": {
       fields: { webhookId: endpoint.id },

@@ -12,11 +12,13 @@ import {
   testOutboundProviderAction,
   updateDefaultOutboundProviderAction,
   updateOpenTrackingAction,
+  changeMemberRoleAction,
+  leaveOrganizationAction,
   updateRateLimitsAction,
 } from "./actions";
 import Link from "next/link";
 import { ActionButton } from "@/components/ui/submit-button";
-import { can, isOrgRole } from "@/lib/authorization";
+import { ORG_ROLES, can, isOrgRole } from "@/lib/authorization";
 import { firstSearchParam, lookupFlashMessage } from "@/lib/console-flash";
 import {
   listOrganizationInvitations,
@@ -73,9 +75,12 @@ const errorMessages: Record<string, string> = {
   accept_url_unavailable:
     "The invitation was saved, but PaperBoy has no public URL to put in the email.",
   invite_email:
-    "The invitation was saved, but the invite email could not be queued. Check Delivery.",
+    "The invitation was saved, but the invite email could not be queued. Check Emails.",
   sender_unavailable:
     "The invitation was saved, but no verified sending domain is ready for the invite email.",
+  cannot_change_own_role: "Another owner has to change your role.",
+  owner_cannot_leave:
+    "An owner cannot leave. Make somebody else an owner first, who can then change your role.",
   membership_required: "That organisation membership is no longer available.",
   open_tracking_configuration:
     "The operator must configure the public URL and dedicated open-tracking signing key before tracking can be enabled.",
@@ -96,9 +101,11 @@ const errorMessages: Record<string, string> = {
 
 const successMessages: Record<string, string> = {
   accepted: "Invitation accepted. The new organisation is active.",
-  invitation: "Invitation emailed. It appears on Delivery and Overview.",
+  invitation: "Invitation emailed. It appears under Emails and on the overview.",
   "invitation-withdrawn": "Invitation withdrawn. Its link no longer works.",
+  left: "You have left that organisation.",
   removed: "Member removed.",
+  role: "Role changed.",
   renamed: "Organisation renamed.",
   "rate-limits": "Organisation rate limits saved.",
   "open-tracking": "Organisation open-tracking setting saved.",
@@ -297,6 +304,17 @@ export default async function OrganizationPage({
             </form>
           ) : null}
         </div>
+        {organization.role !== "owner" ? (
+          <ConfirmForm
+            action={leaveOrganizationAction}
+            message={`Leave ${organization.name}? You lose access, and the API keys you created stop working. To come back you need a new invitation.`}
+          >
+            <input name="orgId" type="hidden" value={organization.id} />
+            <ActionButton className="btn btn-danger btn-compact">
+              Leave organisation
+            </ActionButton>
+          </ConfirmForm>
+        ) : null}
         {canRename ? (
           <form action={renameOrganizationAction} className="rate-limit-form">
             <div className="field">
@@ -668,7 +686,34 @@ export default async function OrganizationPage({
                         <td>{member.name}</td>
                         <td>{member.email}</td>
                         <td>
-                          <span className="pill pill-muted">{role}</span>
+                          {canRemove && member.userId !== session.user.id ? (
+                            <ConfirmForm
+                              action={changeMemberRoleAction}
+                              className="inline-form"
+                              message={`Change what ${member.name} may do in ${organization.name}? It applies at once, also to the API keys they created. An owner can do everything, including changing your role.`}
+                            >
+                              <input name="membershipId" type="hidden" value={member.id} />
+                              <select
+                                aria-label={`Role of ${member.name}`}
+                                defaultValue={role}
+                                name="role"
+                              >
+                                {ORG_ROLES.map((value) => (
+                                  <option key={value} value={value}>
+                                    {value}
+                                  </option>
+                                ))}
+                              </select>
+                              <ActionButton
+                                aria-label={`Change the role of ${member.name}`}
+                                className="btn btn-compact"
+                              >
+                                Change
+                              </ActionButton>
+                            </ConfirmForm>
+                          ) : (
+                            <span className="pill pill-muted">{role}</span>
+                          )}
                         </td>
                         <td>
                           <TableTime timeZone={session.user.timezone} value={member.createdAt} />
@@ -711,14 +756,14 @@ export default async function OrganizationPage({
               <>
                 <p>
                   PaperBoy queues a live invite email from a verified sender
-                  identity. Open it on{" "}
-                  <Link href="/app/logs">Delivery</Link> like any other send. The
+                  identity. Open it under{" "}
+                  <Link href="/app/logs">Emails</Link> like any other send. The
                   recipient signs in with this address and accepts it here.
                 </p>
                 {queuedInviteId ? (
                   <p className="form-success" role="status">
-                    Invite email {queuedInviteId} is on{" "}
-                    <Link href="/app/logs">Delivery</Link>.
+                    Invite email {queuedInviteId} is under{" "}
+                    <Link href="/app/logs">Emails</Link>.
                   </p>
                 ) : null}
                 <form action={inviteMemberAction} className="invite-form">

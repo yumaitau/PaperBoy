@@ -235,11 +235,6 @@ export async function updateBroadcastAction(formData: FormData) {
     scheduleReference(formData.get("scheduleReference")),
     session.user.timezone,
   );
-  if (!schedule.date) {
-    redirect(
-      `/app/broadcasts/${encodeURIComponent(broadcastId)}/preview?error=invalid-schedule`,
-    );
-  }
 
   const version = Number(formData.get("version"));
   try {
@@ -254,14 +249,18 @@ export async function updateBroadcastAction(formData: FormData) {
         ...(typeof formData.get("html") === "string"
           ? { html: formData.get("html") }
           : {}),
-        scheduled_for: schedule.date.toISOString(),
+        // Refused like any other field, after the check for somebody else's change.
+        scheduled_for: schedule.date?.toISOString() ?? null,
         subject: formData.get("subject"),
       },
       refuseBlankVariables: true,
     });
   } catch (error) {
+    const code = errorCode(error);
     redirect(
-      `/app/broadcasts/${encodeURIComponent(broadcastId)}/preview?error=${errorCode(error)}`,
+      `/app/broadcasts/${encodeURIComponent(broadcastId)}/preview?error=${
+        code === "validation" && !schedule.date ? "invalid-schedule" : code
+      }`,
     );
   }
 

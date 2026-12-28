@@ -19,6 +19,8 @@ import {
 import {
   acceptOrganizationInvitation,
   inviteOrganizationMember,
+  changeOrganizationMemberRole,
+  leaveOrganization,
   removeOrganizationMember,
   revokeOrganizationInvitation,
 } from "../src/lib/organizations";
@@ -54,6 +56,7 @@ type Key = { dead: boolean; id: string; madeBy: string; raw: string };
 
 const STEPS = [
   "invite", "invite", "accept", "accept", "accept", "withdraw", "remove", "remove",
+  "change role", "change role", "change role", "leave",
   "make key", "make key", "use key", "use key", "revoke key", "narrow key",
 ] as const;
 
@@ -69,7 +72,7 @@ async function allowed(action: () => Promise<unknown>): Promise<boolean> {
 }
 
 test("whatever happens, access follows from membership, an open invitation, and a live key", async () => {
-  const happened = { deadInvitationTried: 0, deadKeyTried: 0, joined: 0, keyUsed: 0, removed: 0 };
+  const happened = { deadInvitationTried: 0, deadKeyTried: 0, demoted: 0, joined: 0, keyUsed: 0, left: 0, removed: 0 };
 
   for (let run = 0; run < HISTORIES; run += 1) {
     const local = installTestDatabase();
@@ -104,6 +107,9 @@ test("whatever happens, access follows from membership, an open invitation, and 
       const invitation = invitations.length ? pick(invitations) : null;
       const key = keys.length ? pick(keys) : null;
       if (name === "accept" && invitation && random(4)) actor = invitation.email.split("@")[0]!;
+      if (name === "change role" && random(5)) {
+        actor = pick(Object.keys(before).filter((id) => before[id] === "owner"));
+      }
       const role = before[actor];
       history.push(`${actor}: ${name}`);
       const rule = (broken: string) => `${broken} after ${history.join(", ")}`;
@@ -177,6 +183,34 @@ test("whatever happens, access follows from membership, an open invitation, and 
           happened.removed += 1;
           break;
         }
+        case "change role": {
+          const target = pick(Object.keys(before));
+          const wanted = pick(["owner", "owner", "admin", "agency", "member"] as const);
+          const [membership] = await local.db
+            .select({ id: orgMembers.id })
+            .from(orgMembers)
+            .where(and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, target)));
+          const done = await allowed(() =>
+            changeOrganizationMemberRole({ actorUserId: actor, membershipId: membership!.id, orgId, role: wanted }),
+          );
+          expect(done, rule(`making ${target} ${wanted}`)).toBe(role === "owner" && target !== actor);
+          if (!done) break;
+          expect((await members())[target], rule("got another role")).toBe(wanted);
+          if (!may(wanted, "members.invite")) {
+            for (const one of invitations) if (one.sentBy === target && before[target] !== wanted) one.open = false;
+          }
+          if (before[target] === "owner" && wanted !== "owner") happened.demoted += 1;
+          break;
+        }
+        case "leave": {
+          const done = await allowed(() => leaveOrganization({ actorUserId: actor, orgId }));
+          expect(done, rule("leaving")).toBe(role !== undefined && role !== "owner");
+          if (!done) break;
+          for (const one of keys) if (one.madeBy === actor) one.dead = true;
+          for (const one of invitations) if (one.sentBy === actor) one.open = false;
+          happened.left += 1;
+          break;
+        }
         case "make key": {
           const done = await allowed(async () => {
             const made = await createApiKey({
@@ -228,7 +262,7 @@ test("whatever happens, access follows from membership, an open invitation, and 
       }
 
       const after = await members();
-      expect(after.owner, rule("the owner lost the organisation")).toBe("owner");
+      expect(Object.values(after), rule("nobody owns the organisation")).toContain("owner");
       if (name !== "accept") {
         const joined = Object.keys(after).filter((id) => !(id in before));
         expect(joined, rule("joined without an invitation")).toEqual([]);

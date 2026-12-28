@@ -78,6 +78,8 @@ export const postgresWebhookStore: WebhookStore = {
       .update(webhookDeliveries)
       .set({
         attemptCount: sql`${webhookDeliveries.attemptCount} + 1`,
+        // Like the address below. One that was replaced may be known to others.
+        encryptedSecret: sql`(select ${webhookEndpoints.encryptedSecret} from ${webhookEndpoints} where ${webhookEndpoints.id} = ${webhookDeliveries.endpointId})`,
         lastAttemptAt: input.now,
         leaseExpiresAt: input.leaseExpiresAt,
         status: "sending",
