@@ -37,6 +37,7 @@ import {
   encryptWebhookSigningSecret,
   parseWebhookConfigurationInput,
 } from "@/lib/webhook-core";
+import { WEBHOOK_RETRY_DELAYS_MS } from "@/lib/webhook-worker-core";
 
 export type WebhookEndpointRecord = {
   createdAt: Date;
@@ -669,7 +670,13 @@ export type WebhookHealth = {
   retrying: number;
 };
 
-/** How events from the last 24 hours fared, by endpoint. Quiet endpoints are absent. */
+/** How long after it happened an event can still be tried for the last time. */
+const TRIED_FOR_MS = WEBHOOK_RETRY_DELAYS_MS.reduce((sum, delay) => sum + delay, 60 * 60_000);
+
+/**
+ * How events fared in the last 24 hours, by endpoint. Quiet endpoints are absent. An
+ * event is given up more than a day after it happened, so failures count from then.
+ */
 export async function getWebhookHealth(input: {
   actorUserId: string | null;
   now?: Date;
@@ -679,27 +686,33 @@ export async function getWebhookHealth(input: {
     throw new WebhookError("MEMBERSHIP_REQUIRED");
   }
   const since = new Date((input.now ?? new Date()).getTime() - 24 * 60 * 60 * 1000);
+  const isRecent = gte(webhookDeliveries.createdAt, since);
   const [[membership], rows] = await db.batch([
     membershipQuery({ actorUserId: input.actorUserId, orgId: input.orgId }),
     db
       .select({
-        accepted: count(webhookDeliveries.deliveredAt),
+        accepted: sql<number>`count(case when ${isRecent} then ${webhookDeliveries.deliveredAt} end)`,
         endpointId: webhookDeliveries.endpointId,
-        failed: count(webhookDeliveries.failedAt),
+        failed: sql<number>`count(case when ${or(isRecent, gte(webhookDeliveries.failedAt, since))} then ${webhookDeliveries.failedAt} end)`,
         lastAcceptedAt: max(webhookDeliveries.deliveredAt),
+        recent: sql<number>`count(case when ${isRecent} then 1 end)`,
         retrying: sql<number>`count(case when ${isRetrying} then 1 end)`,
       })
       .from(webhookDeliveries)
       .where(
         and(
           eq(webhookDeliveries.orgId, input.orgId),
-          gte(webhookDeliveries.createdAt, since),
+          gte(webhookDeliveries.createdAt, new Date(since.getTime() - TRIED_FOR_MS)),
         ),
       )
       .groupBy(webhookDeliveries.endpointId),
   ]);
   assertWebhookPermission(membership, "webhooks.read");
-  return new Map(rows.map(({ endpointId, ...health }) => [endpointId, health]));
+  return new Map(
+    rows
+      .filter(({ failed, recent, retrying }) => recent + failed + retrying > 0)
+      .map(({ endpointId, recent: _recent, ...health }) => [endpointId, health]),
+  );
 }
 
 export async function listWebhookEvents(input: {

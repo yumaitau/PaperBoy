@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { LocalDatabase } from "../src/db/local";
-import { orgMembers, webhookDeliveries, webhookEndpoints } from "../src/db/schema";
+import { orgMembers, receivedEmails, webhookDeliveries, webhookEndpoints } from "../src/db/schema";
 import { flushJobDispatches, setJobQueueProducer, type JobMessage } from "../src/lib/job-queue";
 import {
   countFailedWebhookEvents,
@@ -10,6 +10,7 @@ import {
   REPLAY_FAILED_LIMIT,
   replayFailedWebhookEvents,
 } from "../src/lib/webhooks";
+import { WEBHOOK_RETRY_DELAYS_MS } from "../src/lib/webhook-worker-core";
 import { installD1TestDatabase, seedOrgUsers } from "./d1-test-helpers";
 
 const orgId = crypto.randomUUID();
@@ -181,4 +182,43 @@ test("failed events go out again only for someone who may, and to an endpoint th
   await expect(again({})).rejects.toThrow();
   const rows = await local.db.select({ status: webhookDeliveries.status }).from(webhookDeliveries);
   expect(rows.filter(({ status }) => status === "failed")).toHaveLength(117);
+});
+
+test("an event that failed today after all its attempts counts today, however old it is", async () => {
+  const now = new Date("2026-12-29T00:00:00Z");
+  const hoursAgo = (hours: number) => new Date(now.getTime() - hours * 60 * 60_000);
+  const lastTry = WEBHOOK_RETRY_DELAYS_MS.reduce((sum, delay) => sum + delay, 0);
+  const row = async (createdAt: Date, state: object) => {
+    const receivedEmailId = crypto.randomUUID();
+    await local.db.insert(receivedEmails).values({
+      contentSha256: receivedEmailId.replaceAll("-", "").repeat(2),
+      from: "a@example.net",
+      id: receivedEmailId,
+      orgId,
+      subject: "Hi",
+      textBody: "Hi",
+      to: ["b@example.com"],
+    });
+    await local.db.insert(webhookDeliveries).values({
+      body: "{}",
+      createdAt,
+      encryptedSecret: "x".repeat(64),
+      endpointId: otherWebhookId,
+      orgId,
+      receivedEmailId,
+      url: "https://hooks.example.com/",
+      ...state,
+    });
+  };
+  const health = async () => (await getWebhookHealth({ actorUserId, now, orgId })).get(otherWebhookId);
+  // Of yesterday's outage only what is still being tried, or was given up today, is news.
+  await row(hoursAgo(25), { deliveredAt: hoursAgo(25), status: "delivered" });
+  await row(hoursAgo(25), { failedAt: hoursAgo(25), failureReason: "Refused", status: "failed" });
+  expect(await health()).toBeUndefined();
+  await row(new Date(now.getTime() - lastTry), { failedAt: now, failureReason: "Down", status: "failed" });
+  await row(hoursAgo(25), { failureReason: "Down", status: "queued" });
+  expect(await health()).toMatchObject({ accepted: 0, failed: 1, retrying: 1 });
+  await local.db.delete(webhookDeliveries).where(eq(webhookDeliveries.endpointId, otherWebhookId));
+  await row(hoursAgo(0), {});
+  expect(await health()).toMatchObject({ accepted: 0, failed: 0, retrying: 0 });
 });
