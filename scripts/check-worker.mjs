@@ -406,6 +406,18 @@ try {
     }
   });
 
+  await check("an address on an international domain is one address, and is found", async () => {
+    await api("POST", "/api/v1/suppressions", { email: "info@müller.example", reason: "unsubscribed" });
+    for (const query of ["müller.example", "info@MÜLLER.example", "xn--mller-kva.example"]) {
+      const { data } = await api("GET", `/api/v1/suppressions?query=${encodeURIComponent(query)}`);
+      assert.deepEqual(data.map(({ email }) => email), ["info@xn--mller-kva.example"], query);
+    }
+    // D1 refuses a query more than 100 levels deep, and each letter to fold is one.
+    const letters = Array.from({ length: 200 }, (_, n) => String.fromCodePoint(0x400 + n)).join("");
+    const { data } = await api("GET", `/api/v1/suppressions?query=${encodeURIComponent(letters)}`);
+    assert.deepEqual(data, [], "a search of many different letters");
+  });
+
   const failures = await rows(
     "select last_error_code from messages where last_error_code is not null union all select last_error_code from webhook_deliveries where last_error_code is not null",
   );

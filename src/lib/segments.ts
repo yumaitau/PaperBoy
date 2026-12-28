@@ -22,6 +22,7 @@ import { AudienceError, parseCsvTable } from "@/lib/audience-core";
 import { csvDataRows } from "@/lib/csv";
 import { jsonChunks, jsonValues } from "@/lib/d1-bulk";
 import { suppressBeforeDeleting } from "@/lib/deleted-opt-outs";
+import { byName } from "@/lib/name-order";
 import {
   MAX_CONTACT_TOPIC_REFS,
   SegmentError,
@@ -254,7 +255,7 @@ async function membershipsForContacts(
           eq(segments.orgId, orgId),
         ),
       )
-      .orderBy(asc(segments.name), asc(segments.id)),
+      .orderBy(byName(segments.name), asc(segments.id)),
     db
       .select({
         contactId: contactTopics.contactId,
@@ -270,7 +271,7 @@ async function membershipsForContacts(
           eq(topics.orgId, orgId),
         ),
       )
-      .orderBy(asc(topics.name), asc(topics.id)),
+      .orderBy(byName(topics.name), asc(topics.id)),
   ]);
 
   for (const id of contactIds) {
@@ -581,7 +582,7 @@ export async function listSegments(input: {
         segments.createdAt,
         segments.updatedAt,
       )
-      .orderBy(asc(segments.name), asc(segments.id)),
+      .orderBy(byName(segments.name), asc(segments.id)),
   ]);
   assertSegmentPermission(membership, "segments.read");
 
@@ -775,7 +776,7 @@ export async function listTopics(input: {
       .select(topicSelection)
       .from(topics)
       .where(eq(topics.orgId, input.orgId))
-      .orderBy(asc(topics.name), asc(topics.id)),
+      .orderBy(byName(topics.name), asc(topics.id)),
   ]);
   assertSegmentPermission(membership, "topics.read");
 
@@ -962,7 +963,7 @@ export async function listContactProperties(input: {
       .select(propertySelection)
       .from(contactProperties)
       .where(eq(contactProperties.orgId, input.orgId))
-      .orderBy(asc(contactProperties.key), asc(contactProperties.id)),
+      .orderBy(byName(contactProperties.key), asc(contactProperties.id)),
   ]);
   assertSegmentPermission(membership, "contactProperties.read");
 
@@ -1176,7 +1177,7 @@ export async function createTopLevelContact(input: {
             eq(segments.orgId, input.orgId),
           ),
         )
-        .orderBy(asc(segments.name), asc(segments.id)),
+        .orderBy(byName(segments.name), asc(segments.id)),
       db
         .select({
           id: topics.id,
@@ -1191,7 +1192,7 @@ export async function createTopLevelContact(input: {
             eq(topics.orgId, input.orgId),
           ),
         )
-        .orderBy(asc(topics.name), asc(topics.id)),
+        .orderBy(byName(topics.name), asc(topics.id)),
     ];
     const results = await db.batch(
       writeBatch as [BatchStatement, ...BatchStatement[]],
@@ -1337,7 +1338,7 @@ export async function getTopLevelContact(input: {
             eq(segments.orgId, input.orgId),
           ),
         )
-        .orderBy(asc(segments.name), asc(segments.id)),
+        .orderBy(byName(segments.name), asc(segments.id)),
       db
         .select({
           id: topics.id,
@@ -1352,7 +1353,7 @@ export async function getTopLevelContact(input: {
             eq(topics.orgId, input.orgId),
           ),
         )
-        .orderBy(asc(topics.name), asc(topics.id)),
+        .orderBy(byName(topics.name), asc(topics.id)),
     ]);
     assertSegmentPermission(membership, "audiences.read");
     if (!row) {
@@ -1505,7 +1506,7 @@ export async function updateTopLevelContact(input: {
       .where(
         and(eq(contactSegments.contactId, id), eq(segments.orgId, input.orgId)),
       )
-      .orderBy(asc(segments.name), asc(segments.id));
+      .orderBy(byName(segments.name), asc(segments.id));
     const contactTopicsQuery = db
       .select({
         id: topics.id,
@@ -1515,7 +1516,7 @@ export async function updateTopLevelContact(input: {
       .from(contactTopics)
       .innerJoin(topics, eq(topics.id, contactTopics.topicId))
       .where(and(eq(contactTopics.contactId, id), eq(topics.orgId, input.orgId)))
-      .orderBy(asc(topics.name), asc(topics.id));
+      .orderBy(byName(topics.name), asc(topics.id));
 
     // Before the change itself, which may give the contact another address.
     const copies = setCopiesUnsubscribed({
@@ -1681,7 +1682,7 @@ export async function addContactToSegment(input: {
       .where(
         and(eq(contactSegments.contactId, id), eq(segments.orgId, input.orgId)),
       )
-      .orderBy(asc(segments.name), asc(segments.id)),
+      .orderBy(byName(segments.name), asc(segments.id)),
     db
       .select({
         id: topics.id,
@@ -1691,7 +1692,7 @@ export async function addContactToSegment(input: {
       .from(contactTopics)
       .innerJoin(topics, eq(topics.id, contactTopics.topicId))
       .where(and(eq(contactTopics.contactId, id), eq(topics.orgId, input.orgId)))
-      .orderBy(asc(topics.name), asc(topics.id)),
+      .orderBy(byName(topics.name), asc(topics.id)),
   ];
   const results = await db.batch(
     writeBatch as [BatchStatement, ...BatchStatement[]],
@@ -1761,7 +1762,7 @@ export async function removeContactFromSegment(input: {
       .where(
         and(eq(contactSegments.contactId, id), eq(segments.orgId, input.orgId)),
       )
-      .orderBy(asc(segments.name), asc(segments.id)),
+      .orderBy(byName(segments.name), asc(segments.id)),
     db
       .select({
         id: topics.id,
@@ -1771,7 +1772,7 @@ export async function removeContactFromSegment(input: {
       .from(contactTopics)
       .innerJoin(topics, eq(topics.id, contactTopics.topicId))
       .where(and(eq(contactTopics.contactId, id), eq(topics.orgId, input.orgId)))
-      .orderBy(asc(topics.name), asc(topics.id)),
+      .orderBy(byName(topics.name), asc(topics.id)),
   ]);
   assertSegmentPermission(writeMembership, "audiences.manage");
   if (!row) {
@@ -1847,7 +1848,7 @@ export async function setContactTopic(input: {
       .where(
         and(eq(contactSegments.contactId, id), eq(segments.orgId, input.orgId)),
       )
-      .orderBy(asc(segments.name), asc(segments.id)),
+      .orderBy(byName(segments.name), asc(segments.id)),
     db
       .select({
         id: topics.id,
@@ -1857,7 +1858,7 @@ export async function setContactTopic(input: {
       .from(contactTopics)
       .innerJoin(topics, eq(topics.id, contactTopics.topicId))
       .where(and(eq(contactTopics.contactId, id), eq(topics.orgId, input.orgId)))
-      .orderBy(asc(topics.name), asc(topics.id)),
+      .orderBy(byName(topics.name), asc(topics.id)),
   ];
   const results = await db.batch(
     writeBatch as [BatchStatement, ...BatchStatement[]],
@@ -1996,7 +1997,7 @@ export async function updateContactTopics(input: {
       .where(
         and(eq(contactSegments.contactId, id), eq(segments.orgId, input.orgId)),
       )
-      .orderBy(asc(segments.name), asc(segments.id)),
+      .orderBy(byName(segments.name), asc(segments.id)),
     db
       .select({
         id: topics.id,
@@ -2006,7 +2007,7 @@ export async function updateContactTopics(input: {
       .from(contactTopics)
       .innerJoin(topics, eq(topics.id, contactTopics.topicId))
       .where(and(eq(contactTopics.contactId, id), eq(topics.orgId, input.orgId)))
-      .orderBy(asc(topics.name), asc(topics.id)),
+      .orderBy(byName(topics.name), asc(topics.id)),
   ];
   const results = await db.batch(
     writeBatch as [BatchStatement, ...BatchStatement[]],
@@ -2099,7 +2100,7 @@ export async function removeContactTopic(input: {
       .where(
         and(eq(contactSegments.contactId, id), eq(segments.orgId, input.orgId)),
       )
-      .orderBy(asc(segments.name), asc(segments.id)),
+      .orderBy(byName(segments.name), asc(segments.id)),
     db
       .select({
         id: topics.id,
@@ -2109,7 +2110,7 @@ export async function removeContactTopic(input: {
       .from(contactTopics)
       .innerJoin(topics, eq(topics.id, contactTopics.topicId))
       .where(and(eq(contactTopics.contactId, id), eq(topics.orgId, input.orgId)))
-      .orderBy(asc(topics.name), asc(topics.id)),
+      .orderBy(byName(topics.name), asc(topics.id)),
   ]);
   assertSegmentPermission(writeMembership, "audiences.manage");
   if (!row) {

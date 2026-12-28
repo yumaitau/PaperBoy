@@ -36,6 +36,7 @@ import {
 import { safeConsoleSearchQuery } from "@/lib/console-flash";
 import { jsonChunks } from "@/lib/d1-bulk";
 import { suppressBeforeDeleting } from "@/lib/deleted-opt-outs";
+import { byName } from "@/lib/name-order";
 import { isPostgresErrorCode } from "@/lib/postgres-errors";
 import { containsInsensitive } from "@/lib/postgres-search";
 
@@ -186,7 +187,7 @@ export async function listAudiences(input: {
         audiences.createdAt,
         audiences.updatedAt,
       )
-      .orderBy(desc(audiences.updatedAt), asc(audiences.name), asc(audiences.id)),
+      .orderBy(desc(audiences.updatedAt), byName(audiences.name), asc(audiences.id)),
   ]);
   assertAudiencePermission(membership, "audiences.read");
   return rows.map(({ active, total, ...row }) => ({

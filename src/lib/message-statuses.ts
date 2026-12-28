@@ -211,7 +211,10 @@ function messageFilters(
           containsInsensitive(messages.to, query),
           containsInsensitive(messages.cc, query),
           containsInsensitive(messages.bcc, query),
-          containsInsensitive(messages.tags, query),
+          sql`exists (select 1 from json_each(${messages.tags}) as tag where ${or(
+            containsInsensitive(sql`json_extract(tag.value, '$.name')`, query),
+            containsInsensitive(sql`json_extract(tag.value, '$.value')`, query),
+          )})`,
         )
       : undefined,
   );
