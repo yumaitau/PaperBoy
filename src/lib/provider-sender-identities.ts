@@ -151,11 +151,17 @@ export async function readySenderDomains(input: {
     })
     .map((domain) => domain.name);
 
+  // What the default provider has verified is no use to a domain that goes through another.
+  const elsewhere = new Set(
+    input.domains
+      .filter(({ id }) => (effectiveProviders.get(id) ?? input.defaultProvider) !== input.defaultProvider)
+      .map(({ name }) => name),
+  );
   return [
     ...new Set([
       ...localDomains,
       ...(managed(input.defaultProvider)
-        ? [...(providerReady.get(input.defaultProvider) ?? [])]
+        ? [...(providerReady.get(input.defaultProvider) ?? [])].filter((name) => !elsewhere.has(name))
         : []),
     ]),
   ].sort();

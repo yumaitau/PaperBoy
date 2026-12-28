@@ -232,7 +232,8 @@ function isNonPublicIpv4([a, b, c]: number[]): boolean {
     (a === 100 && b >= 64 && b <= 127) ||
     (a === 169 && b === 254) ||
     (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 0) ||
+    // 192.0.0.0/24 (IETF protocols) and 192.0.2.0/24 (TEST-NET-1). The rest is public.
+    (a === 192 && b === 0 && (c === 0 || c === 2)) ||
     (a === 192 && b === 168) ||
     (a === 198 && (b === 18 || b === 19)) ||
     // 198.51.100.0/24 (TEST-NET-2) and 203.0.113.0/24 (TEST-NET-3), RFC 5737

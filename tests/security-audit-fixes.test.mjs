@@ -28,14 +28,14 @@ test("CSV export neutralizes formula-leading text but keeps numbers", () => {
 test("webhook URLs cannot target private, loopback, or reserved networks", () => {
   for (const address of [
     "127.0.0.1", "10.0.0.5", "172.20.1.1", "192.168.0.1", "169.254.169.254",
-    "100.64.1.1", "0.0.0.0", "198.51.100.1", "203.0.113.1",
+    "100.64.1.1", "0.0.0.0", "192.0.0.8", "192.0.2.1", "198.51.100.1", "203.0.113.1",
     "::1", "fd00::1", "fe80::1", "::ffff:10.0.0.1", "64:ff9b::a00:1",
     "::ffff:0:10.0.0.1", "64:ff9b:1::8.8.8.8", "100::1", "fec0::1",
     "2002:0a00:0001::1", "2001::1", "2001:2::1", "2001:10::1", "2001:20::1",
   ]) {
     assert.equal(isNonPublicAddress(address), true, address);
   }
-  for (const address of ["8.8.8.8", "172.32.0.1", "2606:4700::1111", "::ffff:8.8.8.8"]) {
+  for (const address of ["192.0.1.1", "192.0.78.24", "192.0.255.1", "192.1.0.1", "8.8.8.8", "172.32.0.1", "2606:4700::1111", "::ffff:8.8.8.8"]) {
     assert.equal(isNonPublicAddress(address), false, address);
   }
   for (const url of [

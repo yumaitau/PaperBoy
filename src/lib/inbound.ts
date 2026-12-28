@@ -282,7 +282,12 @@ export async function findLiveOrgForInboundRecipients(
   }
 
   const domainOwners = await db
-    .selectDistinct({ orgId: domains.orgId, status: domains.status })
+    .select({
+      name: domains.name,
+      orgId: domains.orgId,
+      status: domains.status,
+      verifiedAt: domains.verifiedAt,
+    })
     .from(domains)
     .where(sql`${domains.name} in ${jsonValues(recipientDomains)}`);
 
@@ -310,10 +315,23 @@ export async function findLiveOrgForInboundRecipients(
 
   // Anybody can add the name of a domain. Whoever has proven in its DNS that it
   // is theirs gets its mail, whatever others have added.
-  for (const { orgId } of domainOwners.filter(({ status }) => status === "verified")) {
-    if (!(await checkOrganization(orgId))) return null;
-  }
+  const proven = domainOwners.filter(({ status }) => status === "verified");
+  for (const { orgId } of proven) await checkOrganization(orgId);
   if (matches.length === 1) return matches[0];
+  if (matches.length > 1) {
+    // A domain may have changed hands since. Its records can only be put there by
+    // whoever has it, so the last to prove it gets the mail.
+    const latest = new Set(
+      recipientDomains.map((name) => {
+        const [first, second] = proven
+          .filter((owner) => owner.name === name && matches.includes(owner.orgId))
+          .map(({ orgId, verifiedAt }) => ({ orgId, at: verifiedAt?.getTime() ?? 0 }))
+          .sort((a, b) => b.at - a.at);
+        return first && first.at !== second?.at ? first.orgId : null;
+      }),
+    );
+    return latest.size === 1 ? [...latest][0]! : null;
+  }
 
   for (const owner of domainOwners) {
     if (!(await checkOrganization(owner.orgId))) {
