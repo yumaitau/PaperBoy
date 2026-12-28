@@ -640,19 +640,23 @@ async function claimRecipient(input: {
           ),
         )
         .limit(1),
-      // The recipient list is a snapshot, so a contact may have opted out since:
-      // either the listed contact or the organisation-level one for the address.
+      // The recipient list is a snapshot, so a contact may have opted out since: the
+      // listed one, one for the address that its audience has got in its place, as when
+      // somebody imports the list again, or the organisation-level one.
       db
         .select({ id: contacts.id })
         .from(contacts)
         .where(
           and(
-            eq(contacts.orgId, broadcast.orgId),
             isNotNull(contacts.unsubscribedAt),
-            or(
-              recipient.contactId ? eq(contacts.id, recipient.contactId) : undefined,
-              and(isNull(contacts.audienceId), eq(contacts.email, recipient.email)),
-            ),
+            // Two lookups by index. With "or", or with the plus left out, SQLite reads
+            // every contact of the organisation for each recipient.
+            sql`+${contacts.orgId} = ${broadcast.orgId}`,
+            sql`${contacts.id} in (
+              select id from ${contacts} where id = ${recipient.contactId}
+              union all
+              select id from ${contacts} where org_id = ${broadcast.orgId} and email = ${recipient.email}
+                and (audience_id is null or audience_id = ${broadcast.sourceAudienceId}))`,
           ),
         )
         .limit(1),

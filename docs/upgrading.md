@@ -123,6 +123,8 @@ Beyond that:
 - **Broadcasts use at most 80% of the send limit** in each minute, so a long one takes a
   quarter longer. The rest is kept for the emails that apps send meanwhile, which used to be
   refused with `429` until the next minute. Raise the limit if you want both to be faster.
+- **Importing a list again** after deleting it no longer hides who opts out from broadcasts
+  that were planned before. Marking the new contact was not enough; an unsubscribe link was.
 - **Deleting somebody who opted out** also stops emails of a broadcast that still wait
   for them, for example until tomorrow because of the provider's daily limit.
 - **Changing the address of an opted-out contact** keeps the old address opted out in

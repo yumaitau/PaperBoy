@@ -176,7 +176,9 @@ test("checking opt-outs looks contacts up by index", async () => {
   // The recipient snapshot, then the check before the send.
   expect(plans).toHaveLength(2);
   for (const step of plans.flat()) expect(step).toMatch(/^SEARCH .*\((id|audience_id|org_id)=\?/);
-  expect(plans.flat().filter((step) => step.includes("AND email=?)"))).toHaveLength(2);
+  // By audience, and then never again without an address or an ID.
+  expect(plans[0]).toHaveLength(2);
+  for (const step of plans[1]) expect(step).toMatch(/\(id=\?\)|AND email=\?\)/);
 });
 
 test("deleting somebody who opted out leaves planned broadcasts as they were", async () => {

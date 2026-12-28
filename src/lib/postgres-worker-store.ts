@@ -73,8 +73,9 @@ async function deliveryRefusal(message: {
     select 'unsubscribed' from ${broadcastRecipients} as recipient
     join ${contacts} as contact
       on contact.org_id = ${message.orgId} and contact.email = recipient.email
+    join ${broadcasts} as broadcast on broadcast.id = recipient.broadcast_id
     where recipient.message_id = ${message.id} and contact.unsubscribed_at is not null
-      and contact.audience_id is null
+      and (contact.audience_id is null or contact.audience_id = broadcast.source_audience_id)
     limit 1
   `);
   if (!refused) return null;
