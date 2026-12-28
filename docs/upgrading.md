@@ -90,6 +90,8 @@ Beyond that:
 - **A key that expires** can create only keys that expire by the same time, and must
   say when: without `expires_at` it now gets `422`. A key lent for a day could make
   a permanent one.
+- **Agents can attach 10 MiB** in all, as REST clients can. They were refused beyond
+  about 3 MiB.
 - **Test keys** can no longer change live broadcasts (`404`) or report bounces of
   live mail.
 - **Received mail** that repeats a `Message-ID` with different content is stored,

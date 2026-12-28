@@ -605,17 +605,18 @@ function parseAttachments(
         message: "Provide canonical Base64 file content.",
       });
     } else {
-      decoded = Buffer.from(content, "base64");
+      // Only the end can hold "=" or stray bits, so nothing large is encoded again.
+      const end = content.slice(-4);
+      const canonical =
+        !/[^A-Za-z0-9+/]/.test(content.slice(0, -4)) &&
+        Buffer.from(end, "base64").toString("base64") === end;
+      decoded = canonical ? Buffer.from(content, "base64") : null;
 
-      if (
-        decoded.length === 0 ||
-        decoded.toString("base64") !== content
-      ) {
+      if (!decoded) {
         issues.push({
           field: `attachments.${index}.content`,
           message: "Provide canonical Base64 file content.",
         });
-        decoded = null;
       } else {
         totalBytes += decoded.length;
         if (totalBytes > MAX_ATTACHMENT_BYTES) {

@@ -338,6 +338,19 @@ test("mail, its events, and webhook history", async () => {
   await call("replay_webhook_event", { eventId, webhookId });
 });
 
+test("an agent can attach as much as the tool says", async () => {
+  const { id: messageId } = await call<Entity>("send_email", {
+    // One character beyond Latin-1, which must arrive as it is.
+    attachments: [{ content: randomBytes(9 * 1024 * 1024).toString("base64"), filename: "It’s big 🎉.pdf" }],
+    from: FROM,
+    subject: "The report you asked for",
+    text: "Hi",
+    to: "reports@example.net",
+  });
+  const listed = await call<{ attachments: { filename: string }[] }>("list_email_attachments", { messageId });
+  expect(listed.attachments).toMatchObject([{ filename: "It’s big 🎉.pdf" }]);
+});
+
 test("templates, audiences, and broadcasts", async () => {
   const { audience } = await call<{ audience: Entity }>("create_audience", { name: "Readers" });
   const audienceId = audience.id;

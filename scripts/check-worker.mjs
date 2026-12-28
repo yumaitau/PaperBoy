@@ -199,6 +199,23 @@ try {
     assert.equal(await (await request(pathname + search)).text(), "hello");
   });
 
+  await check("an agent can send a file of 9 MiB", async () => {
+    const bytes = randomBytes(9 * 1024 * 1024);
+    const { id } = await tool("paperboy_send_email", {
+      attachments: [{ content: bytes.toString("base64"), filename: "It’s big.pdf" }],
+      from: FROM,
+      subject: "The report you asked for 🎉",
+      text: "Attached.",
+      to: "reports@example.net",
+    });
+    await settle(async () => (await row("select status from messages where id = ?", id)).status === "sent", "The big email");
+    const { data } = await api("GET", `/api/v1/emails/${id}/attachments`);
+    assert.deepEqual(data.map(({ filename }) => filename), ["It’s big.pdf"]);
+    const { pathname, search } = new URL(data[0].download_url);
+    const kept = Buffer.from(await (await request(pathname + search)).arrayBuffer());
+    assert.ok(kept.equals(bytes), "The file was changed on the way");
+  });
+
   await check("a 250-recipient broadcast sends once each, can be left in one click, and handles a bounce", async () => {
     const template = await api("POST", "/api/v1/templates", {
       name: "News",
