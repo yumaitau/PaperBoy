@@ -68,6 +68,24 @@ test("a client with a key can start and see the tools", async () => {
   expect(called.text).toContain('"audiences":[]');
 });
 
+test("the tool list is no longer than it has to be, and tools still check what they get", async () => {
+  const { text } = await ask({ body: rpc("tools/list") });
+  // Agents load all of it at the start of each session. It was 410 KB.
+  expect(text.length).toBeLessThan(240_000);
+  // Written out next to each time and ID, in either order.
+  expect(text).not.toMatch(/"format":"(?:date-time|uuid)","pattern"|"pattern":"(?:[^"\\\\]|\\\\.)*","format":"(?:date-time|uuid)"/);
+  // What only a pattern can say is still there.
+  expect(text).toContain('"pattern":"^[A-Za-z0-9_]{1,50}$"');
+
+  const call = async (name: string, args: object) =>
+    (await ask({ body: rpc("tools/call", { arguments: args, name }) })).text;
+  expect(await call("paperboy_get_audience", { audienceId: "not-an-id" })).toMatch(/audienceId: Invalid UUID/);
+  const email = { from: "a@example.com", subject: "x", text: "x", to: "b@example.net" };
+  expect(await call("paperboy_send_email", { ...email, scheduled_at: "tomorrow-ish" })).toMatch(
+    /scheduled_at: Invalid ISO datetime/,
+  );
+});
+
 test("nothing is said to anybody without a key", async () => {
   for (const [method, body] of [["POST", HELLO], ["POST", rpc("tools/list")], ["GET", null], ["DELETE", null]] as const) {
     for (const as of [null, "", "pb_live_wrong", `${key}x`]) {

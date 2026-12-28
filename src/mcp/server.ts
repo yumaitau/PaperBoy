@@ -1,4 +1,8 @@
-import { McpServer } from "@modelcontextprotocol/server";
+import {
+  McpServer,
+  type RegisteredTool,
+  type StandardSchemaWithJSON,
+} from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import type { ApiKeyPrincipal } from "@/lib/api-key-auth";
 import { DNS_OPERATOR_GUIDE } from "@/lib/dns-operator-guide";
@@ -8,6 +12,7 @@ import {
   PAPERBOY_MCP_SCHEMA_VERSION,
   PAPERBOY_MCP_VERSION,
 } from "@/mcp/contract";
+import { listedBriefly } from "@/mcp/listed-schema";
 import {
   PAPERBOY_AUDIENCE_MCP_TOOL_DEFINITIONS,
   PAPERBOY_AUDIENCE_MCP_TOOL_NAMES,
@@ -529,6 +534,21 @@ export function createPaperBoyMcpServer(
         "PaperBoy operations are bound to the organization and environment on the authenticated API key. Protocol timestamps are UTC. Never request or expose the API key in tool arguments or output.",
     },
   );
+  const registerTool = server.registerTool.bind(server) as (
+    name: string,
+    config: { inputSchema?: StandardSchemaWithJSON; outputSchema?: StandardSchemaWithJSON },
+    run: unknown,
+  ) => RegisteredTool;
+  server.registerTool = ((name, config, run) =>
+    registerTool(
+      name,
+      {
+        ...config,
+        inputSchema: listedBriefly(config.inputSchema),
+        outputSchema: listedBriefly(config.outputSchema),
+      },
+      run,
+    )) as typeof registerTool as typeof server.registerTool;
 
   server.registerTool(
     PAPERBOY_MCP_TOOL_NAMES[0],
