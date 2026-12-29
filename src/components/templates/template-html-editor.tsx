@@ -6,8 +6,27 @@ import { useRestoredInput } from "@/components/ui/keep-form-input";
 import { templateBrowserPreviewDocument } from "@/lib/template-browser-preview";
 import type { VisualEmailContent } from "./visual-email-editor";
 
+/** Instead of the error page, which would take what somebody has written with it. */
+function EditorNotLoaded() {
+  return (
+    <p className="form-error" role="alert">
+      The visual editor could not be loaded. Either the connection failed, or PaperBoy was
+      updated while this page was open. Nothing you have written is lost: choose HTML to go
+      on, or copy it and reload the page to get the editor.
+    </p>
+  );
+}
+
 const VisualEmailEditor = dynamic(
-  () => import("./visual-email-editor").then((module) => module.VisualEmailEditor),
+  async () => {
+    // Not with then(): Vite would load the editor's styles outside of it, and their
+    // failure would get past.
+    try {
+      return (await import("./visual-email-editor")).VisualEmailEditor;
+    } catch {
+      return EditorNotLoaded;
+    }
+  },
   {
     loading: () => <p className="field-help">Loading visual editor…</p>,
     ssr: false,

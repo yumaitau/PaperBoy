@@ -249,6 +249,20 @@ try {
   await page.getByRole("button", { name: "Save changes" }).waitFor();
   await openTemplate("Welcome");
 
+  // The visual editor comes on the first click. If it cannot, as after a deploy, that
+  // must not cost what somebody has written.
+  await page.goto(`${baseURL}/app/send`, { waitUntil: "networkidle" });
+  await page.locator("#send-html").fill("<p>An hour of work</p>");
+  const noScripts = (route) => route.fulfill({ status: 404 });
+  await page.route("**/_next/static/**", noScripts);
+  await page.getByRole("button", { exact: true, name: "Visual" }).click();
+  await page.getByText("The visual editor could not be loaded.").waitFor();
+  await page.unroute("**/_next/static/**", noScripts);
+  await page.getByRole("button", { exact: true, name: "HTML" }).click();
+  assert.equal(await page.locator("#send-html").inputValue(), "<p>An hour of work</p>", "A failed editor lost the HTML");
+  await page.goto(`${baseURL}/app/templates`, { waitUntil: "networkidle" });
+  await openTemplate("Welcome");
+
   // Sample data stays, so that a preview can be corrected and tried again.
   await page.locator(".template-card a[href$='/preview']").click();
   await page.waitForURL(/\/preview$/);
