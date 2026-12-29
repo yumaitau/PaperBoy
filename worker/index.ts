@@ -3,7 +3,7 @@ import { bindWorkerEnv } from "@/db";
 import { runWithExecutionContext, type JobMessage } from "@/lib/job-queue";
 import { keepLogsPrivate, privateError } from "@/lib/private-logs";
 import { withContentSecurityPolicy, withSecurityHeaders } from "@/lib/security-headers";
-import { runWithRequestUrl } from "@/lib/sign-in-path";
+import { runWithRequest } from "@/lib/sign-in-path";
 
 /**
  * PaperBoy Worker entry.
@@ -64,7 +64,7 @@ export default {
     bind(env);
     const request = withContentSecurityPolicy(received);
     const response = await runWithExecutionContext(ctx, () =>
-      runWithRequestUrl(request.url, () => vinext.fetch(request, env, ctx)),
+      runWithRequest(request, () => vinext.fetch(request, env, ctx)),
     );
     return withSecurityHeaders(request, response);
   },

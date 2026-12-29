@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { runWithRequestUrl, signInPath } from "../src/lib/sign-in-path.ts";
+import { runWithRequest, signInPath } from "../src/lib/sign-in-path.ts";
 
-const from = (path) => runWithRequestUrl(`https://paperboy.example.com${path}`, signInPath);
+const from = (path, method = "GET") =>
+  runWithRequest({ method, url: `https://paperboy.example.com${path}` }, signInPath);
 
 test("a signed-out visitor is returned to the page they opened", () => {
   assert.equal(from("/app/logs"), "/sign-in?callbackURL=%2Fapp%2Flogs");
@@ -11,6 +12,13 @@ test("a signed-out visitor is returned to the page they opened", () => {
     `/sign-in?callbackURL=${encodeURIComponent("/app/logs?status=sent&q=a%26b")}`,
   );
   assert.equal(from("/app?range=30"), "/sign-in?callbackURL=%2Fapp%3Frange%3D30");
+});
+
+test("a form that was sent after the session ended says so on the way back", () => {
+  assert.equal(
+    from("/app/audiences?audience=1&error=Taken&saved=created", "POST"),
+    `/sign-in?callbackURL=${encodeURIComponent("/app/audiences?audience=1&unsent=1")}`,
+  );
 });
 
 test("sign-in stays plain when there is no page to return to", () => {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useRef, useSyncExternalStore, type RefObject } from "react";
 
 /** Fired on a `data-keep-input` hidden field, whose component owns the value. */
 const RESTORE_INPUT_EVENT = "paperboy:restore-input";
@@ -42,6 +42,14 @@ export function keptFields(form: HTMLFormElement): Field[] {
 
 const storageKey = (id: string) => `paperboy:form:${id}`;
 
+/** Whether the page is back with a form that was refused, or that a sign-in came between. */
+export function useFormCameBack(): boolean {
+  const search = useSearchParams();
+  return search.has("error") || search.has("unsent");
+}
+
+const never = () => () => {};
+
 /** Whether the form with this id was sent and has not been accepted since. */
 export function hasKeptInput(id: string): boolean {
   try {
@@ -70,11 +78,14 @@ function setValue(field: Field, value: string): void {
 /**
  * Keeps what was typed when the server refuses a form. Put it inside a form whose
  * action redirects back with `?error=`; the page would otherwise return an empty
- * form. `id` must be unique among the forms on the page.
+ * form. The same goes for one that was sent after the session had ended, which it
+ * says. `id` must be unique among the forms on the page.
  */
 export function KeepFormInput({ id }: { id: string }) {
   const marker = useRef<HTMLSpanElement>(null);
-  const refused = useSearchParams().has("error");
+  const refused = useFormCameBack();
+  const unsent = useSearchParams().has("unsent");
+  const kept = useSyncExternalStore(never, () => hasKeptInput(id), () => false);
 
   useEffect(() => {
     const form = marker.current?.closest("form");
@@ -130,5 +141,15 @@ export function KeepFormInput({ id }: { id: string }) {
     };
   }, [id, refused]);
 
-  return <span hidden ref={marker} />;
+  return (
+    <>
+      <span hidden ref={marker} />
+      {unsent && kept ? (
+        <p className="form-error" role="alert">
+          You were signed out before this was sent. What you had typed is back. Tick boxes
+          and files again where there are any, and send it once more.
+        </p>
+      ) : null}
+    </>
+  );
 }

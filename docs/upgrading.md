@@ -192,6 +192,8 @@ Beyond that:
   Removing them from the suppression list never did that by itself.
 - Unsubscribing and accepting an invitation work before the page has finished loading. On a
   slow connection a quick click was answered with "Forbidden", and nobody was unsubscribed.
+- What somebody has typed is still there when their session ended before they sent it. They
+  sign in, and the page says that it has to be sent again.
 - After three sign-in attempts in ten seconds, a person is asked to wait.
 - Removing a member also withdraws the invitations they sent that are still open.
 - Pages run only the scripts that came with them, so one that a proxy adds, such

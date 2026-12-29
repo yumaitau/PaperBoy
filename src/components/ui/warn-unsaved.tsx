@@ -1,8 +1,7 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
 import { useEffect, useRef } from "react";
-import { hasKeptInput, keptFields } from "@/components/ui/keep-form-input";
+import { hasKeptInput, keptFields, useFormCameBack } from "@/components/ui/keep-form-input";
 
 const written = (form: HTMLFormElement) =>
   JSON.stringify(
@@ -17,7 +16,7 @@ const written = (form: HTMLFormElement) =>
  */
 export function WarnUnsaved({ id }: { id: string }) {
   const marker = useRef<HTMLSpanElement>(null);
-  const refused = useSearchParams().has("error");
+  const refused = useFormCameBack();
 
   useEffect(() => {
     const form = marker.current?.closest("form");

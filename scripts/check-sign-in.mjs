@@ -163,6 +163,31 @@ try {
     await page.waitForURL(`${origin}/sign-in?callbackURL=%2Fapp%2Ftemplates`);
   });
 
+  await check("what somebody has written is still there when their session ended before they sent it", async () => {
+    const page = await device();
+    await signInToSecondStep(page, "/app/audiences");
+    await answer(page, totp(setup));
+    await reaches(page, "/app/audiences");
+    await page.waitForLoadState("networkidle");
+    const name = page.locator("form", { has: page.getByRole("button", { name: "Create audience" }) }).locator("[name=name]");
+    await name.fill("Readers of the Sunday edition");
+    await page.context().clearCookies();
+    await page.getByRole("button", { name: "Create audience" }).click();
+    await page.waitForURL(/\/sign-in\?/);
+    await page.fill("#email", EMAIL);
+    await page.fill("#password", password);
+    await page.locator("form button[type=submit]").click();
+    await page.waitForURL(/\/two-factor/);
+    await answer(page, totp(setup));
+    await page.waitForURL(/\/app\/audiences/);
+    await page.waitForLoadState("networkidle");
+    assert.equal(await name.inputValue(), "Readers of the Sunday edition", "Signing in again lost what was typed");
+    await page.getByText("You were signed out before this was sent.").waitFor();
+    await page.getByRole("button", { name: "Create audience" }).click();
+    await page.waitForURL(/saved=/);
+    await page.getByRole("heading", { name: "Readers of the Sunday edition" }).first().waitFor();
+  });
+
   await check("a sign-in that took too long says so, and starts again at the page asked for", async () => {
     const page = await device();
     await signInToSecondStep(page, "/app/templates");
