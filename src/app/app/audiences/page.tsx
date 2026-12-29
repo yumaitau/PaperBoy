@@ -25,6 +25,7 @@ import {
 } from "@/lib/audience-core";
 import { getAudience, listAudiences, listContactPage } from "@/lib/audiences";
 import { can } from "@/lib/authorization";
+import { shownAs } from "@/lib/changed-fields";
 import {
   firstSearchParam,
   safeConsoleErrorMessage,
@@ -175,6 +176,7 @@ export default async function AudiencesPage({ searchParams }: Props) {
         : savedKey === "audience-deleted" ? "Audience and its contacts deleted."
           : savedKey === "contact-created" ? "Contact added."
             : savedKey === "contact-updated" ? "Contact updated."
+            : savedKey === "contact-unchanged" ? "You had not changed that contact, so nothing was saved."
               : savedKey === "contact-resubscribed" ? "Contact subscribed again. New broadcasts include them."
               : savedKey === "contact-deleted" ? "Contact deleted."
                 : savedKey === "unsubscribed-deleted"
@@ -428,6 +430,8 @@ export default async function AudiencesPage({ searchParams }: Props) {
                                     <form action={updateContactAction} id={`contact-${contact.id}`}>
                                       <input name="audienceId" type="hidden" value={selected.id} />
                                       <input name="contactId" type="hidden" value={contact.id} />
+                                      <input name={shownAs("email")} type="hidden" value={contact.email} />
+                                      <input name={shownAs("name")} type="hidden" value={contact.name ?? ""} />
                                       <input name="contactPage" type="hidden" value={contactPage.page} />
                                       <input name="contactQuery" type="hidden" value={contactQuery ?? ""} />
                                       <ActionButton className="btn btn-compact">Save</ActionButton>

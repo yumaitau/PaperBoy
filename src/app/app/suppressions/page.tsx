@@ -11,6 +11,7 @@ import {
 } from "./actions";
 import { ActionButton } from "@/components/ui/submit-button";
 import { can } from "@/lib/authorization";
+import { shownAs } from "@/lib/changed-fields";
 import {
   firstSearchParam,
   safeConsoleErrorMessage,
@@ -77,6 +78,8 @@ export default async function SuppressionsPage({
       ? "Address suppressed. New sends will stop before provider delivery."
       : savedKey === "updated"
         ? "Suppression updated."
+        : savedKey === "unchanged"
+        ? "You had not changed that suppression, so nothing was saved."
         : savedKey === "deleted"
           ? "Suppression removed. The address may receive mail again, but broadcasts leave out a contact marked Unsubscribed until you subscribe it again under Lists."
           : savedKey === "imported"
@@ -294,6 +297,8 @@ export default async function SuppressionsPage({
                                   type="hidden"
                                   value={suppression.id}
                                 />
+                                <input name={shownAs("email")} type="hidden" value={suppression.email} />
+                                <input name={shownAs("reason")} type="hidden" value={suppression.reason} />
                                 <input name="filterQuery" type="hidden" value={query} />
                                 <input name="filterReason" type="hidden" value={reason ?? ""} />
                                 <ActionButton className="btn btn-compact">

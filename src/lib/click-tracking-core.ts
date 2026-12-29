@@ -56,8 +56,9 @@ export function parseTrackingSubdomain(value: unknown): string | null {
 }
 
 export function parseUpdateDomainClickTrackingInput(value: unknown): {
-  enabled: boolean;
-  trackingSubdomain: string | null;
+  enabled?: boolean;
+  /** Null goes back to PaperBoy's own address. */
+  trackingSubdomain?: string | null;
 } {
   if (!isRecord(value)) {
     throw new ClickTrackingError("VALIDATION_ERROR", [
@@ -70,9 +71,9 @@ export function parseUpdateDomainClickTrackingInput(value: unknown): {
       issues.push({ field, message: "This field is not supported." });
     }
   }
-  if (!Object.hasOwn(value, "enabled")) {
-    issues.push({ field: "enabled", message: "Choose true or false." });
-  } else if (typeof value.enabled !== "boolean") {
+  if (value.enabled === undefined && value.tracking_subdomain === undefined) {
+    issues.push({ field: "body", message: "Provide enabled or tracking_subdomain to update." });
+  } else if (value.enabled !== undefined && typeof value.enabled !== "boolean") {
     issues.push({ field: "enabled", message: "Must be true or false." });
   }
   let trackingSubdomain: string | null = null;
@@ -102,8 +103,8 @@ export function parseUpdateDomainClickTrackingInput(value: unknown): {
     throw new ClickTrackingError("VALIDATION_ERROR", issues.slice(0, 100));
   }
   return {
-    enabled: value.enabled as boolean,
-    trackingSubdomain,
+    ...(value.enabled === undefined ? {} : { enabled: value.enabled as boolean }),
+    ...(value.tracking_subdomain === undefined ? {} : { trackingSubdomain }),
   };
 }
 

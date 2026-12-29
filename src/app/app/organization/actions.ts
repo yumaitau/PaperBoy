@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { AuthorizationError } from "@/lib/authorization";
+import { changedFields } from "@/lib/changed-fields";
 import { inviteAndEmailOrganizationMember } from "@/lib/organization-invites";
 import {
   OpenTrackingConfigurationError,
@@ -248,18 +249,20 @@ function formLimit(value: FormDataEntryValue | null): number | null {
 
 export async function updateRateLimitsAction(formData: FormData) {
   const { organization, session } = await requireOrganization(formData);
+  const changed = changedFields(formData, ["liveLimitPerMinute", "testLimitPerMinute"]);
+  if (!changed) redirect("/app/organization?saved=rate-limits-unchanged");
 
   try {
     await updateRateLimitSettings({
       actorUserId: session.user.id,
       orgId: organization.id,
       payload: {
-        live_limit_per_minute: formLimit(
-          formData.get("liveLimitPerMinute"),
-        ),
-        test_limit_per_minute: formLimit(
-          formData.get("testLimitPerMinute"),
-        ),
+        ...("liveLimitPerMinute" in changed
+          ? { live_limit_per_minute: formLimit(changed.liveLimitPerMinute) }
+          : {}),
+        ...("testLimitPerMinute" in changed
+          ? { test_limit_per_minute: formLimit(changed.testLimitPerMinute) }
+          : {}),
       },
     });
   } catch (error) {

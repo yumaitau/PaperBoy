@@ -671,6 +671,26 @@ try {
   await page.getByText("Contact subscribed again. New broadcasts include them.").waitFor();
   assert.equal(await page.locator("summary", { hasText: "Subscribe again" }).count(), 0);
 
+  // Two people have the list open. The second one to save must not undo what the first did.
+  const colleaguesPage = await context.newPage();
+  await colleaguesPage.goto(page.url(), { waitUntil: "networkidle" });
+  const saveContact = async (from, label, value) => {
+    const contact = from.locator(".contact-table tbody tr", { has: from.getByLabel(label) });
+    await contact.getByLabel(label).fill(value);
+    await contact.getByRole("button", { name: "Save", exact: true }).click();
+    await from.getByText("Contact updated.").waitFor();
+  };
+  await saveContact(page, "Email for late@example.net", "corrected@example.net");
+  await saveContact(colleaguesPage, "Name for late@example.net", "Lee Late");
+  assert.deepEqual(
+    (await db.prepare("select email, name from contacts where name = 'Lee Late' or email = 'corrected@example.net'").all()).results,
+    [{ email: "corrected@example.net", name: "Lee Late" }],
+  );
+  await colleaguesPage.getByRole("button", { name: "Save", exact: true }).last().click();
+  await colleaguesPage.getByText("You had not changed that contact, so nothing was saved.").waitFor();
+  await colleaguesPage.close();
+  await db.prepare("update contacts set email = 'late@example.net', name = null where name = 'Lee Late'").run();
+
   // A list shows what was saved, so that saving again does not put the old choice back.
   const blocked = `blocked-${randomUUID()}@example.net`;
   await page.goto(`${baseURL}/app/suppressions?query=blocked-`, { waitUntil: "networkidle" });
@@ -725,6 +745,24 @@ try {
   await clicks.getByRole("textbox").fill("click.newsletters-and-receipts.mail.example.com");
   await clicks.getByRole("button", { name: "Save" }).click();
   await clicks.getByText("On · click.newsletters-and-receipts.mail.example.com").waitFor();
+  // A colleague's page from now, which has the tick, must not bring it back later.
+  const oldPage = await context.newPage();
+  await oldPage.goto(`${baseURL}/app/organization`, { waitUntil: "networkidle" });
+  await clicks.getByLabel("Track clicks").uncheck();
+  await clicks.getByRole("button", { name: "Save" }).click();
+  await clicks.getByText("Off", { exact: true }).waitFor();
+  const oldClicks = oldPage.getByRole("row", { name: /newsletters-and-receipts/ });
+  await oldClicks.getByRole("textbox").fill("links.newsletters-and-receipts.mail.example.com");
+  await oldClicks.getByRole("button", { name: "Save" }).click();
+  await oldPage.getByText("Domain click-tracking setting saved.").waitFor();
+  assert.deepEqual(
+    await db.prepare("select click_tracking_enabled as enabled, click_tracking_subdomain as address from domains").first(),
+    { address: "links.newsletters-and-receipts.mail.example.com", enabled: 0 },
+  );
+  await oldPage.close();
+  await db
+    .prepare("update domains set click_tracking_enabled = 1, click_tracking_subdomain = 'click.newsletters-and-receipts.mail.example.com'")
+    .run();
   const details = [
     `/app/audiences?audience=${audienceId}`,
     `/app/broadcasts/${planned}/preview`,

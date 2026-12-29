@@ -3,7 +3,6 @@ import { db } from "@/db";
 import { domains, orgMembers } from "@/db/schema";
 import {
   ClickTrackingError,
-  parseTrackingSubdomain,
   parseUpdateDomainClickTrackingInput,
   verifyClickTrackingSignature,
 } from "@/lib/click-tracking-core";
@@ -121,18 +120,12 @@ export async function updateDomainClickTracking(input: {
   }
 
   let changes: ReturnType<typeof parseUpdateDomainClickTrackingInput>;
-  let trackingSubdomain: string | null;
   try {
     changes = parseUpdateDomainClickTrackingInput(input.payload);
     if (changes.enabled) {
       parseOpenTrackingSigningKey();
       openTrackingPublicUrl();
     }
-    // Normalise once more before writing.
-    trackingSubdomain =
-      changes.trackingSubdomain === null
-        ? null
-        : parseTrackingSubdomain(changes.trackingSubdomain);
   } catch (error) {
     await requireDomainPermission({
       actorUserId: input.actorUserId,
@@ -149,7 +142,7 @@ export async function updateDomainClickTracking(input: {
       .update(domains)
       .set({
         clickTrackingEnabled: changes.enabled,
-        clickTrackingSubdomain: trackingSubdomain,
+        clickTrackingSubdomain: changes.trackingSubdomain,
         updatedAt: now,
       })
       .where(

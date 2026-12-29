@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { AuthorizationError, can } from "@/lib/authorization";
+import { changedFields } from "@/lib/changed-fields";
 import { firstIssue, safeConsoleSearchQuery } from "@/lib/console-flash";
 import { CSV_NOT_UTF8 } from "@/lib/csv";
 import { requireOrganization } from "@/lib/session";
@@ -91,12 +92,14 @@ export async function createSuppressionAction(formData: FormData) {
 
 export async function updateSuppressionAction(formData: FormData) {
   const { organization, session } = await requireOrganization();
+  const payload = changedFields(formData, ["email", "reason"]);
+  if (!payload) redirect(suppressionsUrl({ saved: "unchanged" }, formData));
 
   try {
     await updateSuppression({
       actorUserId: session.user.id,
       orgId: organization.id,
-      payload: suppressionPayload(formData),
+      payload,
       suppressionId: formString(formData, "suppressionId"),
     });
   } catch (error) {

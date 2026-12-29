@@ -22,8 +22,9 @@ const target = "https://example.com/welcome?edition=morning";
 test("click-tracking setting input is strict", () => {
   assert.deepEqual(
     parseUpdateDomainClickTrackingInput({ enabled: true }),
-    { enabled: true, trackingSubdomain: null },
+    { enabled: true },
   );
+  assert.deepEqual(parseUpdateDomainClickTrackingInput({ tracking_subdomain: "" }), { trackingSubdomain: null });
   assert.deepEqual(
     parseUpdateDomainClickTrackingInput({
       enabled: true,

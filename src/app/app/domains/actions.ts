@@ -16,6 +16,7 @@ import {
   verifyDomain,
 } from "@/lib/domains";
 import { ClickTrackingError } from "@/lib/click-tracking-core";
+import { changedFields } from "@/lib/changed-fields";
 import { updateDomainClickTracking } from "@/lib/click-tracking";
 import { OpenTrackingConfigurationError } from "@/lib/open-tracking-core";
 import { requireOrganization } from "@/lib/session";
@@ -206,17 +207,19 @@ export async function finalizeDkimRotationAction(formData: FormData) {
 
 export async function updateDomainClickTrackingAction(formData: FormData) {
   const { organization, session } = await requireOrganization();
+  const changed = changedFields(formData, ["enabled", "trackingSubdomain"]);
+  if (!changed) redirect("/app/organization?saved=click-tracking-unchanged");
 
   try {
-    const rawTrackingSubdomain = formData.get("trackingSubdomain");
     await updateDomainClickTracking({
       actorUserId: session.user.id,
       domainId: formString(formData, "domainId"),
       orgId: organization.id,
       payload: {
-        enabled: formData.get("enabled") === "on",
-        tracking_subdomain:
-          rawTrackingSubdomain === null ? "" : rawTrackingSubdomain,
+        ...("enabled" in changed ? { enabled: changed.enabled === "on" } : {}),
+        ...("trackingSubdomain" in changed
+          ? { tracking_subdomain: changed.trackingSubdomain ?? "" }
+          : {}),
       },
     });
   } catch (error) {

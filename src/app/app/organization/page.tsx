@@ -20,6 +20,7 @@ import {
 import Link from "next/link";
 import { ActionButton } from "@/components/ui/submit-button";
 import { ORG_ROLES, can, isOrgRole } from "@/lib/authorization";
+import { shownAs } from "@/lib/changed-fields";
 import { firstSearchParam, lookupFlashMessage } from "@/lib/console-flash";
 import {
   listOrganizationInvitations,
@@ -111,8 +112,10 @@ const successMessages: Record<string, string> = {
   role: "Role changed.",
   renamed: "Organisation renamed.",
   "rate-limits": "Organisation rate limits saved.",
+  "rate-limits-unchanged": "You had not changed the rate limits, so nothing was saved.",
   "open-tracking": "Organisation open-tracking setting saved.",
   "click-tracking": "Domain click-tracking setting saved.",
+  "click-tracking-unchanged": "You had not changed that domain's click tracking, so nothing was saved.",
   "outbound-provider": "Organisation default outbound provider saved.",
   "domain-provider": "Domain outbound-provider override saved.",
   "provider-tested": "Provider connection test passed.",
@@ -358,6 +361,8 @@ export default async function OrganizationPage({
         {canManageRateLimits ? (
           <form action={updateRateLimitsAction} className="rate-limit-form">
             <PageOrganization id={organization.id} />
+            <input name={shownAs("liveLimitPerMinute")} type="hidden" value={rateLimits.liveOverridePerMinute ?? ""} />
+            <input name={shownAs("testLimitPerMinute")} type="hidden" value={rateLimits.testOverridePerMinute ?? ""} />
             <div className="field">
               <label htmlFor="liveLimitPerMinute">Live override per minute</label>
               <input
@@ -607,6 +612,8 @@ export default async function OrganizationPage({
                             type="hidden"
                             value={domain.id}
                           />
+                          <input name={shownAs("enabled")} type="hidden" value={domain.clickTrackingEnabled ? "on" : ""} />
+                          <input name={shownAs("trackingSubdomain")} type="hidden" value={domain.clickTrackingSubdomain ?? ""} />
                           <label
                             className="confirmation-control"
                             htmlFor={`click-${domain.id}`}

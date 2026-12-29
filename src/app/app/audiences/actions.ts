@@ -19,6 +19,7 @@ import {
   updateContact,
 } from "@/lib/audiences";
 import { AuthorizationError, can } from "@/lib/authorization";
+import { changedFields } from "@/lib/changed-fields";
 import { firstIssue } from "@/lib/console-flash";
 import { CSV_NOT_UTF8 } from "@/lib/csv";
 import { SegmentError } from "@/lib/segment-core";
@@ -164,12 +165,14 @@ export async function updateContactAction(formData: FormData) {
   const actor = await context();
   const audienceId = formString(formData, "audienceId");
   const place = contactPlace(formData);
+  const payload = changedFields(formData, ["email", "name"]);
+  if (!payload) redirect(destination(audienceId, { ...place, saved: "contact-unchanged" }));
   try {
     await updateContact({
       ...actor,
       audienceId,
       contactId: formString(formData, "contactId"),
-      payload: { email: formData.get("email"), name: formData.get("name") },
+      payload,
     });
   } catch (error) { errorRedirect(error, audienceId, place); }
   revalidatePath("/app/audiences");
