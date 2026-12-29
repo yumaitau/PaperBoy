@@ -5,6 +5,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { eq } from "drizzle-orm";
 import type { LocalDatabase } from "../src/db/local";
 import {
+  broadcasts,
   domainDkimKeys,
   domains,
   messages,
@@ -314,6 +315,7 @@ beforeAll(async () => {
     },
     "app/broadcasts/actions.ts createBroadcastAction": {
       fields: {
+        attempt: crypto.randomUUID(),
         audienceId: audience.id,
         consentConfirmed: "yes",
         delivery: "scheduled",
@@ -759,4 +761,42 @@ test("no form can crash one or send the browser somewhere else", async () => {
     }
   }
   expect(wrong).toEqual([]);
+});
+
+test("sending the broadcast form again after its answer was lost makes no second one", async () => {
+  const { createBroadcastAction } = await import("../src/app/app/broadcasts/actions");
+  const ann = await signUp("Ann");
+  const actor = { actorUserId: ann.id, orgId: ann.orgId };
+  signInAs(ann);
+  await local.db.update(orgs).set({ outboundProvider: "cloudflare-email" });
+  const audience = await createAudience({ ...actor, payload: { name: "Readers" } });
+  await createContact({ ...actor, audienceId: audience.id, payload: { email: "reader@example.net" } });
+  const template = await createTemplate({ ...actor, payload: { name: "News", subject: "News", text: "News" } });
+  await publishTemplate({ ...actor, templateId: template.id });
+  const send = (attempt: string, name = "Edition", when = "2090-03-01T09:00") =>
+    answer(() =>
+      createBroadcastAction(
+        form({
+          attempt,
+          audienceId: audience.id,
+          consentConfirmed: "yes",
+          delivery: when ? "scheduled" : "now",
+          from: "news@sender.example.com",
+          name,
+          scheduledLocal: when,
+          templateId: template.id,
+        }),
+      ),
+    );
+  const attempt = crypto.randomUUID();
+  expect(await send(attempt)).toMatch(/success=scheduled/);
+  expect(await send(attempt)).toMatch(/success=found/);
+  // Neither a new time nor "now" has reached the first one, so do not say that it has.
+  expect(await send(attempt, "Edition", "2090-04-01T09:00")).toMatch(/success=found/);
+  expect(await send(attempt, "Edition", "")).toMatch(/success=found/);
+  expect(await send(attempt, "Changed since")).toMatch(/error=already-created/);
+  const made = () => local.db.select().from(broadcasts).where(eq(broadcasts.orgId, ann.orgId));
+  expect(await made()).toHaveLength(1);
+  expect(await send(crypto.randomUUID())).toMatch(/success=scheduled/);
+  expect(await made()).toHaveLength(2);
 });

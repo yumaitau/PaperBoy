@@ -80,6 +80,10 @@ function errorCode(error: unknown): string {
       return "not-found";
     }
 
+    if (error.code === "IDEMPOTENCY_CONFLICT") {
+      return "already-created";
+    }
+
     if (error.code === "INVALID_TRANSITION") {
       return "invalid-transition";
     }
@@ -128,8 +132,12 @@ export async function createBroadcastAction(formData: FormData) {
     redirect("/app/broadcasts?error=now-or-later");
   }
 
+  const started = Date.now();
+  let already: boolean;
   try {
-    await createBroadcast({
+    const { createdAt } = await createBroadcast({
+      // After a lost answer people send it again, and must not get two broadcasts.
+      idempotencyKey: formString(formData, "attempt") || null,
       payload: {
         audience_id: formData.get("audienceId"),
         from: formData.get("from"),
@@ -146,13 +154,15 @@ export async function createBroadcastAction(formData: FormData) {
       },
       refuseBlankVariables: true,
     });
+    // It is as it was then. A new time or a corrected template has not reached it.
+    already = createdAt.getTime() < started;
   } catch (error) {
     redirect(`/app/broadcasts?error=${errorCode(error)}`);
   }
 
   revalidatePath("/app");
   revalidatePath("/app/broadcasts");
-  redirect(`/app/broadcasts?success=${scheduledFor ? "scheduled" : "created"}`);
+  redirect(`/app/broadcasts?success=${already ? "found" : scheduledFor ? "scheduled" : "created"}`);
 }
 
 async function control(

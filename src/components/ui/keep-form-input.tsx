@@ -1,7 +1,15 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useEffect, useRef, useSyncExternalStore, type RefObject } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type RefObject,
+} from "react";
 
 /** Fired on a `data-keep-input` hidden field, whose component owns the value. */
 const RESTORE_INPUT_EVENT = "paperboy:restore-input";
@@ -22,6 +30,26 @@ export function useRestoredInput(onRestore: (value: string) => void): RefObject<
   return field;
 }
 
+/**
+ * Names one attempt at sending a form. `value` is new with every answer of the server,
+ * but a form that comes back keeps the one it was sent with. If only the answer was
+ * lost, the server can tell that it has done this already.
+ */
+export function AttemptKey({ value }: { value: string }) {
+  const [sentWith, setSentWith] = useState({ since: value, key: value });
+  const field = useRestoredInput((key) => setSentWith({ key, since: value }));
+  return (
+    <input
+      data-keep-input
+      name="attempt"
+      readOnly
+      ref={field}
+      type="hidden"
+      value={sentWith.since === value ? sentWith.key : value}
+    />
+  );
+}
+
 type Field = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 
 const NOT_KEPT = new Set(["button", "checkbox", "file", "image", "password", "reset", "submit"]);
@@ -40,7 +68,16 @@ export function keptFields(form: HTMLFormElement): Field[] {
   );
 }
 
-const storageKey = (id: string) => `paperboy:form:${id}`;
+/** Whose forms these are. Somebody else may sign in to the same tab. */
+const Owner = createContext("");
+export function FormOwner({ children, id }: { children: React.ReactNode; id: string }) {
+  return <Owner value={id}>{children}</Owner>;
+}
+
+/** The form with this id, of whoever is signed in. */
+export function useKeptKey(id: string): string {
+  return `paperboy:form:${useContext(Owner)}:${id}`;
+}
 
 /** Whether the page is back with a form that was refused, or that a sign-in came between. */
 export function useFormCameBack(): boolean {
@@ -48,12 +85,16 @@ export function useFormCameBack(): boolean {
   return search.has("error") || search.has("unsent");
 }
 
+/** The form that has been sent and has had no answer yet. */
+let unanswered: string | null = null;
+export const isFormUnanswered = () => unanswered !== null;
+
 const never = () => () => {};
 
-/** Whether the form with this id was sent and has not been accepted since. */
-export function hasKeptInput(id: string): boolean {
+/** Whether the form with this key was sent and has not been accepted since. */
+export function hasKeptInput(key: string): boolean {
   try {
-    return sessionStorage.getItem(storageKey(id)) !== null;
+    return sessionStorage.getItem(key) !== null;
   } catch {
     return false;
   }
@@ -84,15 +125,21 @@ function setValue(field: Field, value: string): void {
 export function KeepFormInput({ id }: { id: string }) {
   const marker = useRef<HTMLSpanElement>(null);
   const refused = useFormCameBack();
-  const unsent = useSearchParams().has("unsent");
-  const kept = useSyncExternalStore(never, () => hasKeptInput(id), () => false);
+  const unsent = useSearchParams().get("unsent");
+  const key = useKeptKey(id);
+  const kept = useSyncExternalStore(never, () => hasKeptInput(key), () => false);
 
   useEffect(() => {
     const form = marker.current?.closest("form");
     if (!form) return;
-    const key = storageKey(id);
+    // An answer can also come as a new page around the form.
+    unanswered = null;
 
+    const answered = () => {
+      unanswered = null;
+    };
     const save = () => {
+      unanswered = id;
       const values = keptFields(form)
         .filter((field) => field.type !== "radio" || (field as HTMLInputElement).checked)
         .map((field) => [field.name, field.value]);
@@ -124,6 +171,8 @@ export function KeepFormInput({ id }: { id: string }) {
     };
 
     form.addEventListener("submit", save);
+    // React does this once an answer has come, whatever it is.
+    form.addEventListener("reset", answered);
     if (refused) {
       restoreSoon();
       form.addEventListener("reset", restoreSoon);
@@ -137,17 +186,21 @@ export function KeepFormInput({ id }: { id: string }) {
     return () => {
       clearTimeout(timer);
       form.removeEventListener("submit", save);
+      form.removeEventListener("reset", answered);
       form.removeEventListener("reset", restoreSoon);
     };
-  }, [id, refused]);
+  }, [id, key, refused]);
 
   return (
     <>
       <span hidden ref={marker} />
       {unsent && kept ? (
         <p className="form-error" role="alert">
-          You were signed out before this was sent. What you had typed is back. Tick boxes
-          and files again where there are any, and send it once more.
+          {unsent === "maybe"
+            ? "Something went wrong while this was being sent, so it may have arrived or not. Look for it first. "
+            : "You were signed out before this was sent. "}
+          What you had typed is back. Tick boxes and files again where there are any
+          {unsent === "maybe" ? " if you send it once more." : ", and send it once more."}
         </p>
       ) : null}
     </>

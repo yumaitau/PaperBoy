@@ -487,6 +487,48 @@ try {
   await page.unroute("**/app/broadcasts*", slowly);
   const made = await db.prepare("select count(*) as n from broadcasts where name = 'Once only'").first();
   assert.equal(made.n, 1, "Three clicks must make one broadcast");
+  // The connection fails once the server has made it. People send it again, and nobody
+  // may get it twice.
+  const lost = (name) => db.prepare("select count(*) as n from broadcasts where name = ?").bind(name).first();
+  const fillIn = async (name) => {
+    await page.locator("#broadcast-name").fill(name);
+    await page.locator("#broadcast-audience").selectOption(audienceId);
+    await page.locator("#broadcast-template").selectOption(templateId);
+    await page.locator("#broadcast-from").fill("news@sender.example.com");
+    await page.locator("[name=consentConfirmed]").check();
+  };
+  const loseAnswer = async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    await route.fetch({ maxRedirects: 0 }).catch(() => {});
+    await route.abort("connectionreset");
+  };
+  const send = page.getByRole("button", { name: "Send or schedule broadcast" });
+  const errorsBefore = errors.length;
+  await fillIn("Answer lost");
+  await page.route("**/app/broadcasts*", loseAnswer);
+  await send.click();
+  await page.getByText("what you had typed comes back").waitFor();
+  assert.equal((await lost("Answer lost")).n, 1);
+  await page.unroute("**/app/broadcasts*", loseAnswer);
+  // What is kept is for whoever wrote it, not for the next person in this tab.
+  const { id: writer } = await db.prepare("select id from users").first();
+  const keptFor = await page.evaluate(() => Object.keys(sessionStorage).filter((name) => name.startsWith("paperboy:form:")));
+  assert.deepEqual(keptFor, [`paperboy:form:${writer}:broadcast`]);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByText("so it may have arrived or not. Look for it first.").waitFor();
+  assert.equal(await page.locator("#broadcast-name").inputValue(), "Answer lost", "A lost connection lost what was typed");
+  await page.locator("[name=consentConfirmed]").check();
+  await send.click();
+  await page.waitForURL(/success=found/);
+  await page.getByText("This had been created the first time you sent it.").waitFor();
+  assert.equal((await lost("Answer lost")).n, 1, "Sending again after a lost answer made a second broadcast");
+  // The next one is another, although it looks the same.
+  await fillIn("Answer lost");
+  await send.click();
+  await page.waitForFunction(() => document.querySelector("#broadcast-name")?.value === "");
+  assert.equal((await lost("Answer lost")).n, 2, "A new broadcast was taken for the last one");
+  // The browser reports the lost connection itself.
+  errors.splice(errorsBefore);
   const planned = randomUUID();
   await db
     .prepare(

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { hasKeptInput, keptFields, useFormCameBack } from "@/components/ui/keep-form-input";
+import { hasKeptInput, keptFields, useFormCameBack, useKeptKey } from "@/components/ui/keep-form-input";
 
 const written = (form: HTMLFormElement) =>
   JSON.stringify(
@@ -17,6 +17,7 @@ const written = (form: HTMLFormElement) =>
 export function WarnUnsaved({ id }: { id: string }) {
   const marker = useRef<HTMLSpanElement>(null);
   const refused = useFormCameBack();
+  const key = useKeptKey(id);
 
   useEffect(() => {
     const form = marker.current?.closest("form");
@@ -25,7 +26,7 @@ export function WarnUnsaved({ id }: { id: string }) {
     // load late have settled. What a refused form gives back is not saved yet.
     let saved: string | null;
     const start = () => {
-      saved = refused && hasKeptInput(id) ? "" : null;
+      saved = refused && hasKeptInput(key) ? "" : null;
     };
     start();
     const begin = () => {
@@ -83,7 +84,7 @@ export function WarnUnsaved({ id }: { id: string }) {
       document.removeEventListener("submit", otherForm, true);
       window.removeEventListener("beforeunload", closing);
     };
-  }, [id, refused]);
+  }, [key, refused]);
 
   return <span hidden ref={marker} />;
 }

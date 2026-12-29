@@ -12,7 +12,7 @@ import {
 import Link from "next/link";
 import { DeliveryChoice } from "@/components/broadcasts/delivery-choice";
 import { ConfirmForm } from "@/components/ui/confirm-form";
-import { KeepFormInput } from "@/components/ui/keep-form-input";
+import { AttemptKey, KeepFormInput } from "@/components/ui/keep-form-input";
 import { ActionButton } from "@/components/ui/submit-button";
 import { can } from "@/lib/authorization";
 import { firstSearchParam, lookupFlashMessage } from "@/lib/console-flash";
@@ -47,6 +47,8 @@ type BroadcastsPageProps = {
 };
 
 const errorMessages: Record<string, string> = {
+  "already-created":
+    "You have sent this form before, and its broadcast was created then. Look at it below. Nothing was created or changed now. For another one, open Broadcasts in the menu and start again.",
   "audience-empty": "Choose an audience with at least one active subscribed contact.",
   "audience-not-found": "That audience is no longer available.",
   "changed-elsewhere": "Somebody else has changed that broadcast. Look at it as it is now, then try again.",
@@ -72,6 +74,7 @@ const successMessages: Record<string, string> = {
   audience: "The broadcast now goes to everybody who is in its audience.",
   cancel: "Broadcast cancelled. Nobody else will get it.",
   created: "Broadcast created and queued.",
+  found: "This had been created the first time you sent it. Nothing was created or changed now, so look below whether it is as you want it.",
   delete: "Broadcast deleted. What was delivered stays under Emails.",
   pause: "Broadcast paused after its current recipient.",
   resume: "Broadcast resumed.",
@@ -81,6 +84,8 @@ const successMessages: Record<string, string> = {
   "taken-over": "The broadcast is under your account now and will go out.",
   updated: "Scheduled broadcast updated.",
 };
+
+const newAttempt = () => crypto.randomUUID();
 
 const people = (count: number) => `${count} ${count === 1 ? "person" : "people"}`;
 
@@ -212,6 +217,7 @@ export default async function BroadcastsPage({
           <form action={createBroadcastAction} className="template-form">
             <PageOrganization id={organization.id} />
             <KeepFormInput id="broadcast" />
+            <AttemptKey value={newAttempt()} />
             <div className="field">
               <label htmlFor="broadcast-name">Broadcast name</label>
               <input id="broadcast-name" maxLength={120} name="name" required />

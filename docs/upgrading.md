@@ -194,6 +194,8 @@ Beyond that:
   slow connection a quick click was answered with "Forbidden", and nobody was unsubscribed.
 - What somebody has typed is still there when their session ended before they sent it. They
   sign in, and the page says that it has to be sent again.
+- When the connection fails while a form is being sent, "Try again" brings back what was
+  typed. A broadcast that had been created all the same is not created a second time.
 - After three sign-in attempts in ten seconds, a person is asked to wait.
 - Removing a member also withdraws the invitations they sent that are still open.
 - Pages run only the scripts that came with them, so one that a proxy adds, such

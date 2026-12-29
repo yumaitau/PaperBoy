@@ -24,7 +24,7 @@ export function signInPath(): string {
   searchParams.delete("_rsc");
   if (request.method === "POST") {
     // What the page said about the form before this one no longer holds.
-    for (const said of ["error", "saved", "success"]) searchParams.delete(said);
+    for (const said of ["error", "queued", "saved", "success"]) searchParams.delete(said);
     searchParams.set(UNSENT_PARAM, "1");
   }
   const search = searchParams.toString();
