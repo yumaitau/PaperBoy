@@ -34,6 +34,8 @@ beforeEach(async () => {
 afterEach(() => {
   setJobQueueProducer(null);
   setSystemTime();
+  // The Worker leaves its bindings to whatever runs next.
+  delete (globalThis as { __PAPERBOY_ENV__?: unknown }).__PAPERBOY_ENV__;
   local.close();
 });
 

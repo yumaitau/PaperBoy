@@ -345,9 +345,9 @@ try {
     await cy.getByRole("heading", { name: /no longer available/ }).waitFor();
   });
 
-  await check("somebody faster than the page's scripts can still unsubscribe", async () => {
+  /** The unsubscribe page of a valid link, once `click` has pressed its button. */
+  const leaves = async (email, options, click) => {
     const { active_org_id: orgId } = await db.prepare("select active_org_id from users where email = ?").bind(EMAIL).first();
-    const email = "reader@example.net";
     const make = `import { createUnsubscribeToken } from "./src/lib/unsubscribe-core.ts";
       console.log(createUnsubscribeToken(${JSON.stringify({ contactId: randomUUID(), email, orgId })}));`;
     const { PAPERBOY_UNSUBSCRIBE_SIGNING_KEY } = await mf.getBindings();
@@ -356,13 +356,23 @@ try {
       encoding: "utf8",
       env: { ...process.env, PAPERBOY_UNSUBSCRIBE_SIGNING_KEY },
     }).trim();
-    const reader = await device({ javaScriptEnabled: false });
-    await reader.goto(`${origin}/unsubscribe?token=${encodeURIComponent(token)}`);
-    await reader.getByRole("button", { name: "Unsubscribe me" }).click();
+    const reader = await device(options);
+    await reader.goto(`${origin}/unsubscribe?token=${encodeURIComponent(token)}`, { waitUntil: "networkidle" });
+    await click(reader, reader.getByRole("button", { name: "Unsubscribe me" }));
     await reader.getByText("You have been unsubscribed.").waitFor();
     const kept = await db.prepare("select reason from email_suppressions where email = ?").bind(email).first();
     assert.deepEqual(kept, { reason: "unsubscribed" });
-  });
+  };
+  await check("somebody faster than the page's scripts can still unsubscribe", () =>
+    leaves("quick@example.net", { javaScriptEnabled: false }, (_page, button) => button.click()),
+  );
+  await check("a page that was open during a deploy goes on working", () =>
+    leaves("open@example.net", {}, async (page, button) => {
+      // A deploy takes away the files of the version before it.
+      await page.route("**/_next/static/**", (route) => route.fulfill({ status: 404 }));
+      await button.click();
+    }),
+  );
 
   await check("a new password signs other devices out", async () => {
     const other = await device();

@@ -54,8 +54,9 @@ put an empty one in its place.
 
 `bun run jobs` is gone. The Worker's queue and cron had already replaced it.
 
-People who have the console open need do nothing. Their page goes on working, and
-moves to the new version with the next thing they do.
+Whoever has the console open should reload it after this upgrade: the first button they
+press fails otherwise, with "Something went wrong". From this version on, an open page goes
+on working through a deploy, and moves to the new version with the next thing they do.
 
 ### What API clients will notice
 
