@@ -424,12 +424,17 @@ export function requestEventWebhookJobs(eventIds: readonly string[]): void {
   );
 }
 
+/** In a query on messages alone, whose columns drizzle does not name in full. */
+const isOfBroadcast = sql<number>`exists (select 1 from ${broadcastRecipients}
+  where ${broadcastRecipients.messageId} = ${sql.raw('"messages"."id"')})`;
+
 export async function enqueuePendingMessage(messageId: string): Promise<void> {
   requireUuid(messageId, "Message ID");
   const now = new Date();
   const [message] = await db
     .select({
       attemptCount: messages.attemptCount,
+      bulk: isOfBroadcast,
       leaseExpiresAt: messages.leaseExpiresAt,
       nextAttemptAt: messages.nextAttemptAt,
       status: messages.status,
@@ -450,6 +455,7 @@ export async function enqueuePendingMessage(messageId: string): Promise<void> {
   if (!runAt) return;
   await enqueueMessageJob({
     attemptCount: message.attemptCount,
+    bulk: Boolean(message.bulk),
     messageId,
     runAt,
   });
@@ -517,8 +523,7 @@ export async function reconcilePendingJobs(
     db
       .select({
         attemptCount: messages.attemptCount,
-        bulk: sql<number>`exists (select 1 from ${broadcastRecipients} 
-          where ${broadcastRecipients.messageId} = ${sql.raw('"messages"."id"')})`,
+        bulk: isOfBroadcast,
         id: messages.id,
         leaseExpiresAt: messages.leaseExpiresAt,
         nextAttemptAt: messages.nextAttemptAt,

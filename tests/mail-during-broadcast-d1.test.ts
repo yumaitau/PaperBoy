@@ -133,3 +133,39 @@ test("an email does not queue up behind the broadcast in its batch", async () =>
   expect(most).toBeGreaterThan(2);
   expect(most).toBeLessThanOrEqual(5);
 });
+
+test("nor behind newsletters that the provider could not take at first", async () => {
+  setSystemTime(new Date(START));
+  const id = await broadcast(9);
+  await processBroadcastJob({ broadcastId: id, orgId: actor.orgId }, { unsubscribeUrl });
+  const live = { deliveryMode: "live", environment: "live", outboundProvider: "cloudflare-email" } as const;
+  await local.db.update(messages).set(live);
+  const subjects: string[] = [];
+  let down = true;
+  const EMAIL = {
+    send: async ({ subject }: { subject: string }) => {
+      if (down) throw Object.assign(new Error("Down"), { code: "E_INTERNAL_SERVER_ERROR" });
+      subjects.push(subject);
+      return { messageId: crypto.randomUUID() };
+    },
+  };
+  const run = async () => {
+    const batch = jobs.filter(({ kind }) => kind === "message");
+    jobs.length = 0;
+    await worker.queue(
+      { messages: batch.map((body) => ({ ack() {}, attempts: 1, body, retry() {} })) } as never,
+      { EMAIL } as never,
+      { waitUntil() {} } as never,
+    );
+  };
+  await run();
+  expect(jobs.filter(({ kind }) => kind === "message")).toHaveLength(9);
+  // It is back when they are due again, and that is when somebody signs in.
+  down = false;
+  setSystemTime(new Date(START + 10 * 60_000));
+  await code();
+  await local.db.update(messages).set(live);
+  await run();
+  expect(subjects).toHaveLength(10);
+  expect(subjects.indexOf("Your code")).toBeLessThan(5);
+});
