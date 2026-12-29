@@ -435,8 +435,8 @@ export default async function BroadcastsPage({
                   <div className="broadcast-audience-changes">
                     {record.status === "scheduled" ? (
                       <p>
-                        The API key or member that planned this may no longer send, so it will not go
-                        out unless somebody takes it over.
+                        The API key or member that planned this will not be allowed to send when it is
+                        due, so it will not go out unless somebody takes it over.
                       </p>
                     ) : null}
                     {canCreate ? (

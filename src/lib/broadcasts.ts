@@ -418,6 +418,7 @@ function broadcastSenders(which: SQL | undefined) {
       keyId: apiKeys.id,
       revokedAt: apiKeys.revokedAt,
       role: orgMembers.role,
+      scheduledFor: broadcasts.scheduledFor,
       scopes: apiKeys.scopes,
     })
     .from(broadcasts)
@@ -440,6 +441,10 @@ function broadcastSenders(which: SQL | undefined) {
     )
     .where(which);
 }
+
+/** When a broadcast needs its sender. A key can work today and have expired by then. */
+const whenDue = (scheduledFor: Date | null, now: Date) =>
+  scheduledFor && scheduledFor > now ? scheduledFor : now;
 
 /** The key, its scopes and environment, and the member's role must still allow sending. */
 function senderMaySend(
@@ -1889,7 +1894,7 @@ export async function broadcastsWithoutSender(input: {
           !senderMaySend(
             { apiKeyId: sender.apiKeyId, environment: sender.broadcastEnvironment },
             sender,
-            now,
+            whenDue(sender.scheduledFor, now),
           ),
       )
       .map(({ broadcastId }) => broadcastId),
@@ -1924,7 +1929,7 @@ export async function takeOverBroadcast(
   const [sender] = await broadcastSenderQuery(input);
   if (!sender) throw new BroadcastError("BROADCAST_NOT_FOUND");
   const broadcast = { apiKeyId: sender.apiKeyId, environment: sender.broadcastEnvironment };
-  if (senderMaySend(broadcast, sender, now)) {
+  if (senderMaySend(broadcast, sender, whenDue(sender.scheduledFor, now))) {
     throw new BroadcastError("INVALID_TRANSITION");
   }
   const [taken] = await db

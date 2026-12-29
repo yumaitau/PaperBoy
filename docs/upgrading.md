@@ -177,8 +177,9 @@ Beyond that:
 - New pages for received mail and webhooks, and "Send again" for a failed email.
 - A planned broadcast says when people have joined or left its audience since, and can take
   the audience as it is now. It goes to those who were in it when it was planned, as before.
-- A broadcast planned with an API key that has been revoked since, or by somebody who has
-  left, says so and can be taken over. It used to stop when it was due, for good.
+- A broadcast planned with an API key that has been revoked since or will have expired by
+  then, or by somebody who has left, says so and can be taken over. It used to stop when it
+  was due, for good.
 - A broadcast says how many of its emails failed after it had passed them on, as in an outage
   of the provider, and can send those again. It used to say `completed` and nothing more.
 - After you revoke an API key, you can cancel the emails that it still has scheduled, as you

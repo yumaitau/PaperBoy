@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { LocalDatabase } from "../src/db/local";
-import { orgMembers } from "../src/db/schema";
+import { apiKeys, orgMembers } from "../src/db/schema";
 import { createApiKey, revokeApiKey } from "../src/lib/api-keys";
 import { createAudience, createContact } from "../src/lib/audiences";
 import { AuthorizationError } from "../src/lib/authorization";
@@ -134,4 +134,22 @@ test("so is one that somebody planned in the console before they left", async ()
   await takeOver(id);
   expect((await run(id)).status).toBe("completed");
   expect(mailed.sort()).toEqual(PEOPLE);
+});
+
+test("a key that will have expired by then is reported in time, and can be taken over from", async () => {
+  const id = await plan();
+  const expires = async (at: number) =>
+    local.db.update(apiKeys).set({ expiresAt: new Date(at) }).where(eq(apiKeys.id, apiKeyId));
+  await expires(START.getTime() + 60_000);
+  expect(await broadcastsWithoutSender({ orgId })).toEqual(new Set());
+  await expect(takeOverBroadcast({ actorUserId: admin, broadcastId: id, orgId })).rejects.toMatchObject({
+    code: "INVALID_TRANSITION",
+  });
+  // The key works today, and that is the day to say so.
+  await expires(START.getTime() - 60_000);
+  expect(await broadcastsWithoutSender({ orgId })).toEqual(new Set([id]));
+  await takeOverBroadcast({ actorUserId: admin, broadcastId: id, orgId });
+  expect(await broadcastsWithoutSender({ orgId })).toEqual(new Set());
+  expect((await run(id)).status).toBe("completed");
+  expect(mailed).toHaveLength(3);
 });
